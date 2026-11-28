@@ -22,190 +22,60 @@ import (
 //	  -> /opt/apothecary/<name>.sock    (the shim dir, on the run volume)
 //	  -> the sandbox pod's dial-in mux -> the engine (host_k8s.go)
 
-// containerID resolves the env's running container via the id label (on the
-// run's inner daemon).
-func (a *Adapter) containerID(ctx context.Context, name string) (string, error) {
-	cidOut, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"ps", "-q", "--filter", "label=" + label(name)}, nil, nil)
-	if err != nil {
-		return "", err
-	}
-	cid, _, _ := strings.Cut(strings.TrimSpace(string(cidOut)), "\n")
-	if code != 0 || cid == "" {
-		return "", fmt.Errorf("workspace %s: no running container", name)
-	}
-	return cid, nil
+// workspaceID is the env's running workspace's id (its definition's ID).
+func (a *Adapter) workspaceID(ctx context.Context, name string) (Definition, defEnv, string, error) {
+	def, e := a.defFor(name), a.defEnv(name, a.srcDir(name))
+	id, err := def.ID(ctx, e)
+	return def, e, id, err
 }
 
-// relayTarget picks the host the in-container relay should dial for port.
-//
-// The relay runs inside the WORKSPACE container, so its loopback only reaches
-// what the workspace itself serves. In a compose devcontainer the interesting
-// ports often belong to SIBLING services (a database, a cache): those have
-// their own network namespace and answer at <service>:<port> — the compose
-// service name is a DNS alias on the shared network — never on the workspace's
-// 127.0.0.1. Relaying to loopback there just gets connection-refused.
-//
-// Siblings are matched on declared image ports (Config.ExposedPorts), not a
-// runtime probe: a service's port is declarative, while an app's dev-server
-// port is started at runtime and never declared — so an unmatched port
-// correctly falls back to loopback, preserving today's behavior for
-// non-compose workspaces and for the workspace's own ports.
-func (a *Adapter) relayTarget(ctx context.Context, name, cid string, port int) string {
-	const loopback = "127.0.0.1"
-	project := a.inspectField(ctx, name, cid, `{{index .Config.Labels "com.docker.compose.project"}}`)
-	if project == "" {
-		return loopback // not a compose devcontainer: nothing else to reach
+// relayTarget picks the host the in-workspace relay dials for port: the
+// definition's answer (a compose sibling that declares it), else a sibling a
+// prior ScanSiblingPorts saw listening on it, else the workspace's loopback.
+func (a *Adapter) relayTarget(ctx context.Context, def Definition, e defEnv, id string, port int) string {
+	if t := def.RelayTarget(ctx, e, id, port); t != loopback {
+		return t
 	}
-	out, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"ps", "-q", "--filter", "label=com.docker.compose.project=" + project}, nil, nil)
-	if err != nil || code != 0 {
-		return loopback
+	if svc := a.scannedSibling(envport.EnvID(e.name), port); svc != "" {
+		return svc
 	}
-	var candidates []string
-	for _, sib := range strings.Fields(string(out)) {
-		if strings.HasPrefix(cid, sib) || strings.HasPrefix(sib, cid) {
-			continue // the workspace container itself
-		}
-		meta := a.inspectField(ctx, name, sib,
-			`{{index .Config.Labels "com.docker.compose.service"}} {{json .Config.ExposedPorts}}`)
-		svc, exposed, _ := strings.Cut(meta, " ")
-		if svc == "" || !strings.Contains(exposed, fmt.Sprintf("%q", strconv.Itoa(port)+"/tcp")) {
-			continue
-		}
-		candidates = append(candidates, svc)
-	}
-	if len(candidates) == 0 {
-		// No service DECLARES this port. It may still be a runtime listener a
-		// sibling scan discovered (an undeclared db, a service that binds a
-		// port it never exposed in its image) — route there if we saw it.
-		if svc := a.scannedSibling(envport.EnvID(name), port); svc != "" {
-			return svc
-		}
-		return loopback
-	}
-	// Deterministic on ties, and loud about it — silently guessing between two
-	// services would be a confusing way to reach the wrong database.
-	sort.Strings(candidates)
-	if len(candidates) > 1 {
-		slog.Warn("devcontainer: several compose services declare this port; relaying to the first",
-			"port", port, "services", candidates, "chosen", candidates[0])
-	}
-	return candidates[0]
+	return loopback
 }
 
-// scannedSibling returns the compose service a prior ScanSiblingPorts saw
-// listening on port, or "" — the expose-routing supplement for undeclared
-// sibling ports.
+// loopback is the workspace's own address, where a relay dials what the
+// workspace itself serves.
+const loopback = "127.0.0.1"
+
+// scannedSibling returns the sibling a prior ScanSiblingPorts saw listening
+// on port, or "" — the expose-routing supplement for undeclared sibling
+// ports.
 func (a *Adapter) scannedSibling(env envport.EnvID, port int) string {
 	a.sibPortsMu.Lock()
 	defer a.sibPortsMu.Unlock()
 	return a.sibPorts[env][port]
 }
 
-// ScanSiblingPorts (envport.SiblingPortScanner) discovers listeners inside the
-// run's compose SIBLING containers — a database or cache the in-workspace
-// scanner cannot see. Only wildcard binds (0.0.0.0/::) are reported: a
-// loopback-only listener in a sibling is unreachable across containers, so
-// listing it would only offer an expose that connection-refuses. Results also
-// prime the expose-routing cache (see scannedSibling). Best-effort per
-// sibling: no shell, no cat, or no procfs just yields nothing.
+// ScanSiblingPorts (envport.SiblingPortScanner) discovers listeners in the
+// run's SIBLING containers (a compose devcontainer's database or cache),
+// which the in-workspace scanner cannot see: the definition's answer. The
+// result primes the expose-routing cache (scannedSibling). A workspace with
+// no siblings leaves the cache as it was.
 func (a *Adapter) ScanSiblingPorts(ctx context.Context, env envport.EnvID) []envport.ObservedPort {
-	name := string(env)
-	cid, err := a.containerID(ctx, name)
+	def, e, id, err := a.workspaceID(ctx, string(env))
 	if err != nil {
-		return nil
-	}
-	project := a.inspectField(ctx, name, cid, `{{index .Config.Labels "com.docker.compose.project"}}`)
-	if project == "" {
-		return nil // not a compose devcontainer: no siblings
-	}
-	out, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"ps", "-q", "--filter", "label=com.docker.compose.project=" + project}, nil, nil)
-	if err != nil || code != 0 {
 		return nil
 	}
 	exclude := map[int]bool{}
 	for _, p := range a.host.bridgePorts() {
 		exclude[p] = true
 	}
-	var observed []envport.ObservedPort
-	routes := map[int]string{}
-	for _, sib := range strings.Fields(string(out)) {
-		if strings.HasPrefix(cid, sib) || strings.HasPrefix(sib, cid) {
-			continue // the workspace container itself — scanned in-container
-		}
-		svc := a.inspectField(ctx, name, sib, `{{index .Config.Labels "com.docker.compose.service"}}`)
-		if svc == "" {
-			continue
-		}
-		tables, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-			[]string{"exec", sib, "sh", "-c", "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null"}, nil, nil)
-		if err != nil || code != 0 {
-			continue // scratch image, no shell, exec disabled — skip silently
-		}
-		for _, port := range parseWildcardListeners(string(tables)) {
-			if port < 9 || exclude[port] {
-				continue
-			}
-			if _, seen := routes[port]; seen {
-				continue // first sibling wins the port (deterministic via ps order)
-			}
-			routes[port] = svc
-			observed = append(observed, envport.ObservedPort{Port: port, Service: svc})
-		}
+	observed, routes := def.SiblingPorts(ctx, e, id, exclude)
+	if routes != nil {
+		a.sibPortsMu.Lock()
+		a.sibPorts[env] = routes
+		a.sibPortsMu.Unlock()
 	}
-	a.sibPortsMu.Lock()
-	a.sibPorts[env] = routes
-	a.sibPortsMu.Unlock()
-	sort.Slice(observed, func(i, j int) bool { return observed[i].Port < observed[j].Port })
 	return observed
-}
-
-// parseWildcardListeners returns the ports of LISTEN (st=0A) rows whose local
-// address is a wildcard bind (0.0.0.0 or ::) in a /proc/net/tcp{,6} table —
-// the sibling listeners actually reachable from another container.
-func parseWildcardListeners(table string) []int {
-	var out []int
-	seen := map[int]bool{}
-	lines := strings.Split(table, "\n")
-	for _, line := range lines {
-		f := strings.Fields(line)
-		if len(f) < 4 || f[3] != "0A" {
-			continue
-		}
-		hexIP, hexPort, ok := strings.Cut(f[1], ":")
-		if !ok {
-			continue
-		}
-		// Wildcard only: all-zero v4 (8 chars) or v6 (32 chars).
-		if hexIP != strings.Repeat("0", len(hexIP)) || (len(hexIP) != 8 && len(hexIP) != 32) {
-			continue
-		}
-		port, err := strconv.ParseInt(hexPort, 16, 32)
-		if err != nil || port < 1 || port > 65535 || seen[int(port)] {
-			continue
-		}
-		seen[int(port)] = true
-		out = append(out, int(port))
-	}
-	return out
-}
-
-// inspectField returns one `docker inspect --format` value from the run's
-// inner daemon, or "" on any failure (callers treat that as "unknown" and
-// fall back).
-func (a *Adapter) inspectField(ctx context.Context, name, ref, format string) string {
-	out, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"inspect", ref, "--format", format}, nil, nil)
-	if err != nil || code != 0 {
-		return ""
-	}
-	v := strings.TrimSpace(string(out))
-	if v == "<no value>" {
-		return ""
-	}
-	return v
 }
 
 // startRelay launches the mounted static shim's relay detached inside the
@@ -213,14 +83,14 @@ func (a *Adapter) inspectField(ctx context.Context, name, ref, format string) st
 // also starts the port-discovery scanner alongside it (same shim binary,
 // same detached-exec model, same reattach-driven respawn).
 func (a *Adapter) startRelay(ctx context.Context, name string) error {
-	cid, err := a.containerID(ctx, name)
+	def, _, id, err := a.workspaceID(ctx, name)
 	if err != nil {
 		return err
 	}
-	if err := a.host.startBridgeRelay(ctx, name, cid); err != nil {
+	if err := a.host.startBridgeRelay(ctx, name, id); err != nil {
 		return err
 	}
-	a.startPortScan(ctx, name, cid)
+	a.startPortScan(ctx, name, def, id)
 	return nil
 }
 
@@ -229,7 +99,7 @@ func (a *Adapter) startRelay(ctx context.Context, name string) error {
 // The scanner's own singleton guard makes a re-run (reattach after an engine
 // restart where the container survived) a quiet no-op. The bridge's own
 // forward-relay ports are excluded so they never show up as "discovered".
-func (a *Adapter) startPortScan(ctx context.Context, name, cid string) {
+func (a *Adapter) startPortScan(ctx context.Context, name string, def Definition, id string) {
 	var excl []string
 	for _, port := range a.host.bridgePorts() {
 		excl = append(excl, strconv.Itoa(port))
@@ -237,8 +107,8 @@ func (a *Adapter) startPortScan(ctx context.Context, name, cid string) {
 	// code-server has its own "Open editor" affordance — don't also surface it
 	// as a discovered app port.
 	excl = append(excl, strconv.Itoa(envport.CodeServerPort))
-	args := []string{"exec", "-d", cid, "/opt/apothecary/shim", "portscan", "--exclude", strings.Join(excl, ",")}
-	_, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin, args, nil, nil)
+	argv := append(def.EnterArgs(id, false, true), "/opt/apothecary/shim", "portscan", "--exclude", strings.Join(excl, ","))
+	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil || code != 0 {
 		slog.Warn("devcontainer: port discovery scanner did not start",
 			"env", name, "exit", code, "err", err, "stderr", shell.Tail(string(stderr), 256))
@@ -440,17 +310,17 @@ func (a *Adapter) AppPorts(ctx context.Context, env envport.EnvID) []int {
 func (a *Adapter) ExposePort(ctx context.Context, env envport.EnvID, port int) (envport.PortConn, error) {
 	name := string(env)
 	sock := fmt.Sprintf("app-%d.sock", port)
-	cid, err := a.containerID(ctx, name)
+	def, e, id, err := a.workspaceID(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	spec := fmt.Sprintf("/opt/apothecary/%s:%s:%d", sock, a.relayTarget(ctx, name, cid, port), port)
+	spec := fmt.Sprintf("/opt/apothecary/%s:%s:%d", sock, a.relayTarget(ctx, def, e, id, port), port)
 	// As root: the relay creates its socket in the shim dir, which only root,
 	// the engine and the remote user's group may write (rootInit), and a bare
 	// exec runs as the image's default user — `USER node` in a Dockerfile.
 	// It only pipes bytes; the socket is opened to every uid below.
-	_, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"exec", "-d", "-u", "root", cid, "/opt/apothecary/shim", "relay", "--reverse", spec}, nil, nil)
+	argv := append(def.EnterArgs(id, true, true), "/opt/apothecary/shim", "relay", "--reverse", spec)
+	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -10,10 +10,13 @@ import (
 	"apothecary/internal/ports/envport"
 )
 
-// Definition is how a repo describes its workspace, and how to build and enter
-// it inside a run's sandbox (a devcontainer: in the sandbox's own docker
-// daemon). The repo picks it (Detect, first match wins) — it is a property of
-// the checkout, never of the provisioner or of the sandbox's runtime.
+// Definition is how a workspace is described, and how to build and enter it
+// inside a run's sandbox. Everything the adapter does in a workspace once it
+// exists goes through it: what the workspace is (a devcontainer is a
+// container on the sandbox's own docker daemon) is the definition's detail,
+// never the adapter's or the host's. A repo's devcontainer is picked by
+// Detect (first match wins), a property of the checkout, never of the
+// provisioner or of the sandbox's runtime.
 type Definition interface {
 	// Name is stable and recorded per run, so an env keeps its definition
 	// across engine restarts without re-detecting.
@@ -49,6 +52,32 @@ type Definition interface {
 	// nil on any miss; the adapter unions them with the project's list when
 	// the browser editor starts.
 	EditorExtensions(ctx context.Context, e defEnv) []string
+
+	// ID is the running workspace's id on its host (a devcontainer: its
+	// container's), for EnterArgs and the log; an error when none runs.
+	ID(ctx context.Context, e defEnv) (string, error)
+	// EnterArgs is the command prefix that runs a program in workspace id,
+	// as root or as its user, detached or waited for, with nothing of the
+	// workspace's environment (ExecArgs is the remote user's exec, with it).
+	// The caller appends the program and its arguments.
+	EnterArgs(id string, root, detach bool) []string
+	// State is the workspace's own state, its sandbox up: absent when Up
+	// has not made it yet.
+	State(ctx context.Context, e defEnv) (envport.EnvStatus, error)
+	// RelayTarget is the host a reverse relay in workspace id dials for
+	// port: 127.0.0.1, or a sibling that serves it (a compose service).
+	RelayTarget(ctx context.Context, e defEnv, id string, port int) string
+	// SiblingPorts are the ports the workspace's siblings listen on (a
+	// compose devcontainer's other services), and which sibling serves
+	// each; none for a workspace that has none. exclude are never reported.
+	SiblingPorts(ctx context.Context, e defEnv, id string, exclude map[int]bool) ([]envport.ObservedPort, map[int]string)
+	// Reset empties the sandbox for a from-scratch rebuild: every container
+	// the definition made, and what they hold. The checkout stays.
+	Reset(ctx context.Context, e defEnv) error
+	// Finish runs once the workspace answers, last in a provision: what
+	// the definition does that nothing after it depends on (a
+	// devcontainer: its build cache saved, its container named).
+	Finish(ctx context.Context, e defEnv, ws Workspace, o upOptions)
 }
 
 // defEnv is what a definition gets from the adapter: the env, its checkout,

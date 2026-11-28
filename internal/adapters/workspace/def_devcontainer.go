@@ -67,14 +67,14 @@ type upResult struct {
 	Description           string `json:"description"`
 }
 
-// Up is a single idempotent create-or-start: `devcontainer up` with our
+// upOnce is a single idempotent create-or-start: `devcontainer up` with our
 // id-label creates the container on first call and restarts/reuses it on every
 // later one (crash recovery). The repo's lifecycle hooks are NOT run here
 // (--skip-post-create/--skip-post-attach): RunUserCommands runs them, exactly
 // as the spec prescribes, once rootInit has given the remote user the
 // checkout — otherwise a non-root user's postCreateCommand meets a tree the
 // engine cloned as root.
-func (d devcontainerDef) Up(ctx context.Context, e defEnv, spec envport.EnvSpec, o upOptions) (Workspace, error) {
+func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvSpec, o upOptions) (Workspace, error) {
 	plog := o.plog
 	if plog == nil {
 		plog = func(string, ...any) {}

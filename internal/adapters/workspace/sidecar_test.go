@@ -229,7 +229,7 @@ func TestStartRelayNeedsAContainer(t *testing.T) {
 		t.Error("relay with no container")
 	}
 	a = newTestAdapter(t, &ruleRunner{rules: []rule{fail("ps -q", 1, "")}})
-	if _, err := a.containerID(context.Background(), "w"); err == nil {
+	if _, err := a.defFor("w").ID(context.Background(), envOf(a, "w")); err == nil {
 		t.Error("a failed ps found a container")
 	}
 }
@@ -240,7 +240,7 @@ func TestRelayTargetWhenPsFails(t *testing.T) {
 		fail("ps -q --filter label=com.docker.compose.project=proj", 1, ""),
 	}}
 	a := newTestAdapter(t, r)
-	if got := a.relayTarget(context.Background(), "w", "cid", 5432); got != "127.0.0.1" {
+	if got := relayTargetOf(a, "w", "cid", 5432); got != "127.0.0.1" {
 		t.Errorf("target = %q", got)
 	}
 }
@@ -253,7 +253,7 @@ func TestInspectFieldUnknowns(t *testing.T) {
 		"no value": {match: "inspect", resp: response{stdout: "<no value>\n"}},
 	} {
 		a := newTestAdapter(t, &ruleRunner{rules: []rule{r}})
-		if got := a.inspectField(ctx, "w", "c", "{{.X}}"); got != "" {
+		if got := devDef(a).inspectField(ctx, envOf(a, "w"), "c", "{{.X}}"); got != "" {
 			t.Errorf("%s = %q", name, got)
 		}
 	}

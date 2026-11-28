@@ -366,7 +366,7 @@ func (h *testHost) stopSandbox(_ context.Context, name string) error {
 func (h *testHost) canStop(envport.Runtime) error           { return h.canStopErr }
 func (h *testHost) checkStop(context.Context, string) error { return h.canStopErr }
 
-func (h *testHost) resetSandbox(_ context.Context, name string) error {
+func (h *testHost) resetSandbox(_ context.Context, name string, _ func(context.Context) error) error {
 	h.resets = append(h.resets, name)
 	h.steps = append(h.steps, "reset "+name)
 	return h.resetErr
@@ -441,4 +441,21 @@ func hostOf(t *testing.T, a *Adapter) *testHost {
 		t.Fatalf("adapter host is %T, not the test host", a.host)
 	}
 	return h
+}
+
+// devDef is a's devcontainer definition.
+func devDef(a *Adapter) devcontainerDef { return a.defs[0].(devcontainerDef) }
+
+// envOf binds a's definitions to env name.
+func envOf(a *Adapter, name string) defEnv { return a.defEnv(name, a.srcDir(name)) }
+
+// relayTargetOf is where a's relay for port in env name's container cid goes.
+func relayTargetOf(a *Adapter, name, cid string, port int) string {
+	return a.relayTarget(context.Background(), a.defFor(name), envOf(a, name), cid, port)
+}
+
+// devReset is the devcontainer's reset of env name, as provision hands it
+// to the host.
+func devReset(a *Adapter, name string) func(context.Context) error {
+	return func(ctx context.Context) error { return devDef(a).Reset(ctx, envOf(a, name)) }
 }

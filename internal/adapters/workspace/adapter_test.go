@@ -274,11 +274,11 @@ func TestRootInitShimDirWithoutAFolder(t *testing.T) {
 func TestRenameIsBestEffort(t *testing.T) {
 	r := &ruleRunner{rules: []rule{fail("rename", 1, "name in use")}}
 	a := newTestAdapter(t, r)
-	a.renameContainer(context.Background(), "", "w")
+	devDef(a).renameContainer(context.Background(), envOf(a, "w"), "")
 	if len(r.snapshot()) != 0 {
 		t.Error("renamed nothing")
 	}
-	a.renameContainer(context.Background(), "cid", "w") // must not panic or fail the provision
+	devDef(a).renameContainer(context.Background(), envOf(a, "w"), "cid") // must not panic or fail the provision
 	if !r.saw("rename cid w") {
 		t.Errorf("calls = %v", r.lines())
 	}

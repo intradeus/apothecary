@@ -19,11 +19,12 @@ import (
 //   - the DEFINITION is what gets built inside that sandbox, read from the
 //     repo: today a devcontainer.json (def_devcontainer.go).
 //
-// Both hosts give the definition the same thing — a docker daemon to build and
-// run in, and the run folder at the same path the engine computes — so a
-// definition never knows which host it runs on, and everything the adapter does
-// once the workspace container exists (exec, files, sidecar, ports, editor,
-// services) is definition- and host-blind.
+// Every host gives the definition the same thing (the sandbox, and the run
+// folder at the same path the engine computes), so a definition never knows
+// which host it runs on. Everything the adapter does once the workspace
+// exists (exec, files, sidecar, ports, editor, services) goes through the
+// definition (definition.go): that a devcontainer is a container on the
+// sandbox's own docker daemon is the devcontainer's detail.
 
 // Host is where a run's sandbox runs. Unexported methods: the set is the
 // adapter's own seam, not a public extension point.
@@ -44,9 +45,10 @@ type Host interface {
 	contained(rt envport.Runtime) bool
 	containedHint() string
 
-	// runInner runs one CLI invocation against the run's sandbox: its inner
-	// docker daemon, its checkout, its devcontainer CLI. A sandbox whose
-	// runtime refuses to start the process at all is errSandboxBroken.
+	// runInner runs one CLI invocation in the run's sandbox (its checkout,
+	// and what the definition drives there: a devcontainer's CLI and docker
+	// daemon). A sandbox whose runtime refuses to start the process at all
+	// is errSandboxBroken.
 	runInner(ctx context.Context, name, bin string, args []string, stdin []byte, tee io.Writer, extraEnv ...string) ([]byte, []byte, int, error)
 
 	// fs is the run folder as the sandbox sees it (the checkout lives there).
@@ -65,10 +67,11 @@ type Host interface {
 	stopSandbox(ctx context.Context, name string) error
 	canStop(rt envport.Runtime) error
 	checkStop(ctx context.Context, name string) error
-	// resetSandbox empties the sandbox for a compose rebuild: every workspace
-	// and side container goes, and with them what they hold in the daemon.
-	// The checkout stays: agent commits live there and nowhere else yet.
-	resetSandbox(ctx context.Context, name string) error
+	// resetSandbox empties the sandbox for a compose rebuild, through reset
+	// (the definition's: every workspace and side container goes, and with
+	// them what they hold in the daemon), when the sandbox is up. The
+	// checkout stays: agent commits live there and nowhere else yet.
+	resetSandbox(ctx context.Context, name string, reset func(context.Context) error) error
 
 	// The engine bridge: what makes engineURL reachable from inside the
 	// workspace. bridgePorts are the workspace-loopback ports it occupies

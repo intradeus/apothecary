@@ -683,7 +683,7 @@ func liveSleepWake(ctx context.Context, t *testing.T, a *Adapter, c *kube.Client
 	if _, err := a.Exec(ctx, env, envport.Command{Script: "echo kept > .apo-live-sleep"}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := a.containerID(ctx, name)
+	before, err := a.defFor(name).ID(ctx, envOf(a, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +709,7 @@ func liveSleepWake(ctx context.Context, t *testing.T, a *Adapter, c *kube.Client
 	if st, err := a.Status(ctx, env); err != nil || st != envport.EnvRunning {
 		t.Fatalf("awake: status = %s %v", st, err)
 	}
-	if after, err := a.containerID(ctx, name); err != nil || after != before {
+	if after, err := a.defFor(name).ID(ctx, envOf(a, name)); err != nil || after != before {
 		t.Errorf("workspace container %s before sleep, %s after (%v): rebuilt", before, after, err)
 	}
 	if res, err := a.Exec(ctx, env, envport.Command{Script: "cat .apo-live-sleep"}); err != nil || !strings.Contains(res.Output, "kept") {
@@ -784,3 +784,4 @@ func liveNoCrossRun(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, n
 	}
 	t.Log("cross-run: a second run of the project is unreachable from the first through their gateway")
 }
+

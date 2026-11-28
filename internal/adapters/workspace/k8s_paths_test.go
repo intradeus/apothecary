@@ -1091,7 +1091,7 @@ func TestK8sResetSandboxKeepsThePodAndItsVolume(t *testing.T) {
 		return "", "", 0
 	}}
 	_, h := k8sWith(t, k, false)
-	if err := h.resetSandbox(context.Background(), "w"); err != nil {
+	if err := h.resetSandbox(context.Background(), "w", devReset(h.a, "w")); err != nil {
 		t.Fatal(err)
 	}
 	if len(k.deleted) != 0 {
@@ -1110,7 +1110,7 @@ func TestK8sResetSandboxEdges(t *testing.T) {
 		t.Errorf("exec in an ended pod: %v", argv)
 		return "", "", 0
 	}}
-	if _, h := k8sWith(t, dead, false); h.resetSandbox(ctx, "w") != nil {
+	if _, h := k8sWith(t, dead, false); h.resetSandbox(ctx, "w", devReset(h.a, "w")) != nil {
 		t.Error("an ended pod is nothing to fail on")
 	}
 	// A daemon that will not empty stops the rebuild: `up` would reuse what is left.
@@ -1121,12 +1121,12 @@ func TestK8sResetSandboxEdges(t *testing.T) {
 			}
 			return "c1\n", "", 0
 		}}
-		if _, h := k8sWith(t, k, false); h.resetSandbox(ctx, "w") == nil {
+		if _, h := k8sWith(t, k, false); h.resetSandbox(ctx, "w", devReset(h.a, "w")) == nil {
 			t.Errorf("a failed docker %s went unnoticed", step)
 		}
 	}
 	gone := &kubeFake{secrets: map[string]string{}}
-	if _, h := k8sWith(t, gone, false, kubeRule{match: "pod w -o json", stderr: "api down", code: 1}); h.resetSandbox(ctx, "w") == nil {
+	if _, h := k8sWith(t, gone, false, kubeRule{match: "pod w -o json", stderr: "api down", code: 1}); h.resetSandbox(ctx, "w", devReset(h.a, "w")) == nil {
 		t.Error("an unreachable cluster went unnoticed")
 	}
 }

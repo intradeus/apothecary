@@ -1055,7 +1055,7 @@ func TestRelayTargetResolvesComposeSiblings(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newTestAdapter(t, &scriptRunner{responses: tc.responses})
-			if got := a.relayTarget(context.Background(), "ws1", selfCID, tc.port); got != tc.want {
+			if got := relayTargetOf(a, "ws1", selfCID, tc.port); got != tc.want {
 				t.Errorf("relayTarget(%d) = %q, want %q", tc.port, got, tc.want)
 			}
 		})
@@ -1225,7 +1225,7 @@ func TestRelayTargetPrefersScannedSibling(t *testing.T) {
 		{stdout: `db {}`},        // cid2 declares NO ports
 	}})
 	a.sibPorts["ws1"] = map[int]string{6379: "cache"} // prior scan
-	if got := a.relayTarget(context.Background(), "ws1", "cid1", 6379); got != "cache" {
+	if got := relayTargetOf(a, "ws1", "cid1", 6379); got != "cache" {
 		t.Errorf("relayTarget(6379) = %q, want cache (from scan cache)", got)
 	}
 }
