@@ -28,7 +28,10 @@ itself, in a namespace of its own:
   the VPC CNI's network policy support). Without it the sandbox could route
   around its gateway, and any pod could dial a sandbox. The provisioner's
   Test checks it: a pod under a sandbox's egress rule must reach the
-  engine, and one under a policy that allows no egress must not.
+  engine, and one under a policy that allows no egress must not. The
+  tunnel inside the pod is the way to the gateway, not the lock: a root
+  process in a workspace with Docker on (or any privileged sandbox) can
+  tear it down, and the policy is what then holds it.
 - The **`wireguard` kernel module** on the nodes (in-tree since Linux 5.6;
   loaded on demand). Where a kernel has none (a Kata guest's, or the nodes
   of a k3d cluster inside a Kata workspace), the sandbox and the gateway
@@ -184,7 +187,9 @@ picks among them (Settings → Workspace).
 All four run docker inside, compose and k3d included. User-namespaced pods
 on a cluster inside the sandbox run under `kata` and `privileged`, and under
 `userns` where the nodes' kubelets give a pod more than 65536 ids ([nested
-user namespaces](#nested-user-namespaces)); never under `sysbox`.
+user namespaces](#nested-user-namespaces)); never under `sysbox`. A
+workshop that sets its workspace up itself ([custom](custom-workspace.md))
+runs under any but `privileged`: its root script runs in the sandbox itself.
 
 ### Installing Kata
 

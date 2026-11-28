@@ -1,8 +1,10 @@
 # Plan: `custom`, a workspace definition set on the workshop
 
-Status: ready for review (2026-11-28). Nothing is built. Every decision
-below is the owner's, taken on 2026-11-27 and 28. What is left is a yes on
-the phases, and the items under "To verify", which no decision settles.
+Status: built (2026-11-28), phases 0 to 6, with the deviations recorded in
+the 2026-11-28 notes in `docs/notes/`. Every decision below is the
+owner's, taken on 2026-11-27 and 28. Of "To verify", sysbox in a
+Kubernetes pod is settled (the sysbox suite, strict); the Kata items are
+for the kata suite.
 
 `custom` is a second workspace definition a workshop can use in place of a
 devcontainer. The person who owns the workshop decides how the workspace
