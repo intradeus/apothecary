@@ -337,3 +337,47 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
+// A custom workspace is dirty when the workshop now says another document,
+// the other Docker switch or another definition; unreadable or unwired is
+// clean.
+func TestCustomConfigDirty(t *testing.T) {
+	ctx := context.Background()
+	a := newTestAdapter(t, &ruleRunner{})
+	if err := os.MkdirAll(a.folderFor("w"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.recordDefinition("w", customDef{doc: testCustom})
+	a.recordEnvSource("w", envSource{Project: "P1"})
+	if d, err := a.ConfigDirty(ctx, "w"); d || err != nil {
+		t.Errorf("unwired: %v %v", d, err)
+	}
+	now := struct {
+		def    string
+		doc    envport.CustomWorkspace
+		docker bool
+		err    error
+	}{envport.DefinitionCustom, testCustom, false, nil}
+	var asked string
+	a.cfg.ProjectDefinition = func(_ context.Context, p string) (string, envport.CustomWorkspace, bool, error) {
+		asked = p
+		return now.def, now.doc, now.docker, now.err
+	}
+	check := func(what string, want bool) {
+		t.Helper()
+		if d, err := a.ConfigDirty(ctx, "w"); d != want || err != nil {
+			t.Errorf("%s: dirty %v %v", what, d, err)
+		}
+	}
+	check("the same", false)
+	if asked != "P1" {
+		t.Errorf("asked about %q", asked)
+	}
+	now.doc.OnWorkspaceCreate = "pnpm i"
+	check("another user script", true)
+	now.doc, now.docker = testCustom, true
+	check("Docker turned on", true)
+	now.docker, now.def = false, envport.DefinitionDevcontainer
+	check("back to a devcontainer", true)
+	now.err = errors.New("store down")
+	check("unreadable", false)
+}

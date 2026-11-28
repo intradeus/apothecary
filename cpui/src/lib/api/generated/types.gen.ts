@@ -543,6 +543,11 @@ export type CurationView = {
 	threads?: ThreadsDocument;
 };
 
+export type CustomWorkspaceValidation = {
+	errors?: Array<string>;
+	ok: boolean;
+};
+
 export type Dashboard = {
 	builtin: boolean;
 	created_at: string;
@@ -2501,6 +2506,10 @@ export type UserUpdateRequest = {
 	role?: string;
 };
 
+export type ValidateCustomWorkspaceRequest = {
+	document: string;
+};
+
 export type ValidateFlowRequest = {
 	params?: {
 		[key: string]: string;
@@ -2557,6 +2566,8 @@ export type WorkspaceConfig = {
 	blocked_domains?: Array<string>;
 	browser?: BrowserConfig;
 	code_server_extensions?: Array<string>;
+	custom?: string;
+	definition?: string;
 	denied_domains?: Array<string>;
 	docker?: boolean;
 	editor?: EditorConfig;
@@ -13464,6 +13475,46 @@ export type ResetUserPasswordResponses = {
 
 export type ResetUserPasswordResponse =
 	ResetUserPasswordResponses[keyof ResetUserPasswordResponses];
+
+export type ValidateCustomWorkspaceData = {
+	body: ValidateCustomWorkspaceRequest;
+	path?: never;
+	query?: never;
+	url: '/api/workspace/custom/validate';
+};
+
+export type ValidateCustomWorkspaceErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ValidateCustomWorkspaceResponses = {
+	/**
+	 * OK
+	 */
+	200: CustomWorkspaceValidation;
+};
+
+export type ValidateCustomWorkspaceResponse =
+	ValidateCustomWorkspaceResponses[keyof ValidateCustomWorkspaceResponses];
 
 export type GetHealthzData = {
 	body?: never;

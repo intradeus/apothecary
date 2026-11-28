@@ -1405,7 +1405,7 @@ func (e *Engine) reclaimEnv(ctx context.Context, v run.View) error {
 // provider kinds — harnesses route provider/model themselves (openrouter
 // serves anthropic/*), so any check would false-negative. hasDevcontainer
 // reports whether the repo carries a devcontainer config at either standard
-// path — the workspace definition apothecary requires.
+// path — what a workshop on the devcontainer definition requires.
 func hasDevcontainer(ctx context.Context, res *resolution.Resolution) (bool, error) {
 	for _, p := range []string{".devcontainer/devcontainer.json", ".devcontainer.json"} {
 		ok, err := res.RepoHost.FileExists(ctx, res.RepoRef, p)
@@ -1417,6 +1417,27 @@ func hasDevcontainer(ctx context.Context, res *resolution.Resolution) (bool, err
 		}
 	}
 	return false, nil
+}
+
+// checkDefinition: the workshop's workspace definition can set a workspace
+// up. On the devcontainer definition the repository must carry one (there
+// is no apothecary-built fallback); a custom one must read (it was checked
+// when saved) and needs nothing of the repository.
+func checkDefinition(ctx context.Context, res *resolution.Resolution) error {
+	if res.WorkspaceDefinitionErr != nil {
+		return res.WorkspaceDefinitionErr
+	}
+	if res.WorkspaceDefinition == envport.DefinitionCustom {
+		return nil
+	}
+	dc, err := hasDevcontainer(ctx, res)
+	if err != nil {
+		return fmt.Errorf("checking for a devcontainer: %w", err)
+	}
+	if !dc {
+		return fmt.Errorf("repo has no .devcontainer/devcontainer.json — the workshop runs the repo's own devcontainer; add one, or set the workshop's workspace up itself (Workspace → Definition: custom)")
+	}
+	return nil
 }
 
 func (e *Engine) preflight(ctx context.Context, res *resolution.Resolution, fl *flow.Flow) error {
@@ -1443,12 +1464,8 @@ func (e *Engine) preflight(ctx context.Context, res *resolution.Resolution, fl *
 			return fmt.Errorf("preflight: %s not found in repo", res.AgentsMDPath)
 		}
 	}
-	// Every workspace runs the repo's OWN devcontainer — there is no
-	// apothecary-built fallback image.
-	if dc, derr := hasDevcontainer(ctx, res); derr != nil {
-		return fmt.Errorf("preflight: checking for a devcontainer: %w", derr)
-	} else if !dc {
-		return fmt.Errorf("preflight: repo has no .devcontainer/devcontainer.json — apothecary runs the repo's own devcontainer")
+	if err := checkDefinition(ctx, res); err != nil {
+		return fmt.Errorf("preflight: %w", err)
 	}
 	for i := range fl.Phases {
 		if err := res.PhaseAvailable(&fl.Phases[i]); err != nil {
@@ -2557,11 +2574,7 @@ func (e *Engine) PreflightProject(ctx context.Context, projectID string) []Prefl
 		}
 		steps = append(steps, step("repo_file:"+res.AgentsMDPath, ferr))
 	}
-	dc, dcErr := hasDevcontainer(ctx, res)
-	if dcErr == nil && !dc {
-		dcErr = fmt.Errorf("no .devcontainer/devcontainer.json in repo")
-	}
-	steps = append(steps, step("devcontainer", dcErr))
+	steps = append(steps, step("definition", checkDefinition(ctx, res)))
 	if fl != nil {
 		steps = append(steps, step("flow_refs", e.preflightFlowRefs(res, fl)))
 		if res.Models != nil {

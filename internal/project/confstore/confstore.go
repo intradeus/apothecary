@@ -145,6 +145,17 @@ type WorkspaceConfig struct {
 	// the admin approved on the provisioner; "" is the provisioner's default.
 	// Checked when the project is saved and again at each provision.
 	Runtime envport.Runtime `json:"runtime,omitempty"`
+	// Definition is how this project's workspaces are set up:
+	// "" (envport.DefinitionDevcontainer) the repository's own
+	// devcontainer, envport.DefinitionCustom the Custom document. Like the
+	// runtime, it applies to a new sandbox or a rebuild, never to one
+	// running: a run keeps the definition it was built with.
+	Definition string `json:"definition,omitempty"`
+	// Custom is the custom definition's YAML document, kept as written
+	// (comments included); internal/workspace/customdef reads it. Kept
+	// under a devcontainer too, so switching back and forth loses nothing;
+	// checked only under custom.
+	Custom string `json:"custom,omitempty"`
 	// IdleMinutes is how long one of this project's sandboxes may sit unused
 	// before it is stopped (its storage kept, woken on the next use): 0 the
 	// instance's default (System → Limits), envport.IdleNever never.

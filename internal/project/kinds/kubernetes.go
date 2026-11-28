@@ -128,9 +128,10 @@ func (k Kubernetes) New(cfg Config, deps ProvisionerDeps) (Provisioner, error) {
 	runtime := choice.Default
 	nested, _ := nestedUserNamespaces(cfg) // read by kubernetesChoice already
 	a := workspaceadapter.New(workspaceadapter.Config{
-		RunsDir:         deps.RunsDir,
-		WorkspaceDocker: deps.WorkspaceDocker,
-		ProjectEnv:      deps.ProjectEnv,
+		RunsDir:           deps.RunsDir,
+		WorkspaceDocker:   deps.WorkspaceDocker,
+		ProjectEnv:        deps.ProjectEnv,
+		ProjectDefinition: deps.ProjectDefinition,
 		Kube: &workspaceadapter.KubeConfig{
 			Kube:                 &kube.Client{Kubeconfig: path, Context: cfg.Str("context", ""), Namespace: ns},
 			SandboxImage:         cfg.Str("sandbox_image", d.SandboxImage),
@@ -260,14 +261,13 @@ func (k Kubernetes) RuntimeChoice(cfg Config) (envport.RuntimeChoice, error) {
 // classes its pods name: its default (kubernetesRuntime), and the runtimes
 // it approves (its runtimes field, which must include the default; else the
 // deployment's list, the default added when it lacks it; else the default
-// alone), with what the workspace definition needs and which sandboxes
-// cannot be stopped and kept.
+// alone), with which sandboxes cannot be stopped and kept.
 func kubernetesChoice(cfg Config, d KubernetesDefaults) (envport.RuntimeChoice, map[envport.Runtime]string, error) {
 	def, err := kubernetesRuntime(cfg, d)
 	if err != nil {
 		return envport.RuntimeChoice{}, nil, err
 	}
-	c := envport.RuntimeChoice{Default: def, Needs: workspaceadapter.Needs()}
+	c := envport.RuntimeChoice{Default: def}
 	own := cfg.Str("runtimes", "")
 	listed := d.Runtimes
 	if own != "" {

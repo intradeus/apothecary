@@ -117,6 +117,10 @@ type Config struct {
 	// ProjectEnv reads a project's workspace variables as stored now
 	// (kinds.ProvisionerDeps.ProjectEnv, wsenv.go); nil = none.
 	ProjectEnv func(ctx context.Context, projectID string) (map[string]string, error)
+	// ProjectDefinition reads a project's workspace definition as stored now
+	// (kinds.ProvisionerDeps.ProjectDefinition): what a custom workspace's
+	// ConfigDirty compares with what it was built from; nil = never dirty.
+	ProjectDefinition func(ctx context.Context, projectID string) (string, envport.CustomWorkspace, bool, error)
 }
 
 type Adapter struct {
@@ -173,17 +177,6 @@ type CmdRunner interface {
 // definitions are the workspace definitions an adapter detects, in order.
 func definitions(cfg Config) []Definition {
 	return []Definition{devcontainerDef{bin: cfg.DevcontainerBin, docker: cfg.DockerBin}}
-}
-
-// Needs is what this adapter's workspace definitions ask of a sandbox's
-// runtime, together: a runtime a project picks must give it, whichever
-// definition its repo turns out to use.
-func Needs() envport.RuntimeCapabilities {
-	var need envport.RuntimeCapabilities
-	for _, d := range definitions(Config{}) {
-		need = need.Union(d.Needs())
-	}
-	return need
 }
 
 func New(cfg Config) *Adapter {

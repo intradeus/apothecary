@@ -134,10 +134,12 @@ func check(ctx context.Context, res *resolution.Resolution, runID string, opts O
 		return failed, noTeardown
 	}
 	env, err := envp.Provision(ctx, envport.EnvSpec{
-		Runtime: runtime,
-		RunID:   runID,
-		RepoURL: res.RepoRef.URL,
-		Branch:  branch,
+		Runtime:    runtime,
+		Definition: res.WorkspaceDefinition,
+		Custom:     res.WorkspaceCustom,
+		RunID:      runID,
+		RepoURL:    res.RepoRef.URL,
+		Branch:     branch,
 		// The provisioner forks the branch off the default branch before
 		// the build, as a run's is; bootstrap below re-enters it.
 		SourceBranch: res.RepoRef.DefaultBranch,

@@ -155,6 +155,8 @@ func runEnvSpec(v run.View, res *resolution.Resolution) (envport.EnvSpec, error)
 	}
 	return envport.EnvSpec{
 		Runtime:            runtime,
+		Definition:         res.WorkspaceDefinition,
+		Custom:             res.WorkspaceCustom,
 		RunID:              v.RunID,
 		RepoURL:            res.RepoRef.URL,
 		Branch:             v.Branch,

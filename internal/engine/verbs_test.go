@@ -631,7 +631,10 @@ func TestPreflightNamesWhatIsMissing(t *testing.T) {
 		{"AGENTS.md", func(h *harness) { h.repoHost.MissingFiles = map[string]bool{"AGENTS.md": true} }, "AGENTS.md not found in repo", "repo_file:AGENTS.md"},
 		{"devcontainer", func(h *harness) {
 			h.repoHost.MissingFiles = map[string]bool{".devcontainer/devcontainer.json": true, ".devcontainer.json": true}
-		}, "repo has no .devcontainer/devcontainer.json", "devcontainer"},
+		}, "repo has no .devcontainer/devcontainer.json", "definition"},
+		{"an unreadable custom definition", func(h *harness) {
+			h.res.WorkspaceDefinition, h.res.WorkspaceDefinitionErr = envport.DefinitionCustom, errors.New("workspace.custom: line 2: boom")
+		}, "workspace.custom: line 2: boom", "definition"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

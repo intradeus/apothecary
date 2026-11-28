@@ -773,6 +773,9 @@ import type {
 	UploadAttachmentsData,
 	UploadAttachmentsErrors,
 	UploadAttachmentsResponses,
+	ValidateCustomWorkspaceData,
+	ValidateCustomWorkspaceErrors,
+	ValidateCustomWorkspaceResponses,
 	ValidateFlowData,
 	ValidateFlowErrors,
 	ValidateFlowResponses,
@@ -7432,6 +7435,39 @@ export const resetUserPassword = <ThrowOnError extends boolean = false>(
 			}
 		],
 		url: '/api/users/{id}/password',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Validate a custom workspace document without saving it
+ *
+ * The workshop form's check as a person types: the engine's own reading of the document, each error naming its key and line. Stores nothing.
+ */
+export const validateCustomWorkspace = <ThrowOnError extends boolean = false>(
+	options: Options<ValidateCustomWorkspaceData, ThrowOnError>
+): RequestResult<ValidateCustomWorkspaceResponses, ValidateCustomWorkspaceErrors, ThrowOnError> =>
+	(options.client ?? client).post<
+		ValidateCustomWorkspaceResponses,
+		ValidateCustomWorkspaceErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/workspace/custom/validate',
 		...options,
 		headers: {
 			'Content-Type': 'application/json',

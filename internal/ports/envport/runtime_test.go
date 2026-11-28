@@ -94,7 +94,7 @@ func TestRuntimeChoiceValidate(t *testing.T) {
 }
 
 func TestRuntimeChoiceChoose(t *testing.T) {
-	c := RuntimeChoice{Default: RuntimeSysbox, Approved: []Runtime{RuntimePrivileged, RuntimeSysbox}, Needs: RuntimeCapabilities{NestedContainers: true}}
+	c := RuntimeChoice{Default: RuntimeSysbox, Approved: []Runtime{RuntimePrivileged, RuntimeSysbox}}
 	if rt, err := c.Choose("", RuntimeCapabilities{}); err != nil || rt != RuntimeSysbox {
 		t.Errorf("unset = %s, %v; want the default", rt, err)
 	}
@@ -115,10 +115,28 @@ func TestRuntimeChoiceChoose(t *testing.T) {
 	if _, err := only.Choose("", RuntimeCapabilities{UserNamespaces: true}); err == nil || !strings.Contains(err.Error(), "no approved runtime gives it") {
 		t.Errorf("unsatisfiable: %v", err)
 	}
-	// The definition's needs count as much as the project's.
-	def := RuntimeChoice{Default: RuntimeSysbox, Approved: []Runtime{RuntimeSysbox}, Needs: RuntimeCapabilities{UserNamespaces: true}}
-	if _, err := def.Choose("", RuntimeCapabilities{}); err == nil {
-		t.Error("the definition's need was ignored")
+	// A custom workspace needs a contained sandbox: privileged is refused,
+	// naming the one that is.
+	if _, err := c.Choose(RuntimePrivileged, DefinitionNeeds(DefinitionCustom)); err == nil ||
+		!strings.Contains(err.Error(), "a sandbox contained from its node") || !strings.Contains(err.Error(), "choose sysbox") {
+		t.Errorf("custom on privileged: %v", err)
+	}
+}
+
+func TestDefinitions(t *testing.T) {
+	for in, want := range map[string]string{"": DefinitionDevcontainer, "devcontainer": DefinitionDevcontainer, "custom": DefinitionCustom} {
+		if got, err := ParseDefinition(in); err != nil || got != want {
+			t.Errorf("%q = %q %v", in, got, err)
+		}
+	}
+	if _, err := ParseDefinition("nix"); err == nil || !strings.Contains(err.Error(), "known: devcontainer, custom") {
+		t.Errorf("unknown: %v", err)
+	}
+	if DefinitionNeeds("") != (RuntimeCapabilities{NestedContainers: true}) || DefinitionNeeds(DefinitionCustom) != (RuntimeCapabilities{Contained: true}) {
+		t.Error("needs")
+	}
+	if d := Definitions(); len(d) != 2 || d[0] != DefinitionDevcontainer {
+		t.Errorf("definitions = %v", d)
 	}
 }
 

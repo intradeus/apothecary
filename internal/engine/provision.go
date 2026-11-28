@@ -174,9 +174,11 @@ func (x *exec) ensureEnv() (err error) {
 		return x.append(&event.EnvFailed{Error: err.Error()})
 	}
 	spec := envport.EnvSpec{
-		Runtime: runtime,
-		RunID:   rs.RunID,
-		RepoURL: x.res.RepoRef.URL,
+		Runtime:    runtime,
+		Definition: x.res.WorkspaceDefinition,
+		Custom:     x.res.WorkspaceCustom,
+		RunID:      rs.RunID,
+		RepoURL:    x.res.RepoRef.URL,
 		// The provisioner puts the checkout on the run's branch before the
 		// devcontainer is built from it — from the merge request's head when
 		// the run was created on one, else forked off the source branch —

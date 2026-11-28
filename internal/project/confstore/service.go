@@ -464,6 +464,9 @@ func (s *Service) validateProject(ctx context.Context, p *Project) error {
 	if err := validateEnv(&p.Workspace); err != nil {
 		return err
 	}
+	if err := validateDefinition(&p.Workspace); err != nil {
+		return err
+	}
 	refs := []struct{ id, port, field string }{
 		{p.RepoAccountID, PortRepository, "repo_account_id"},
 		{p.ProvisionerID, PortProvisioner, "provisioner_id"},

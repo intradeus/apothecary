@@ -590,7 +590,7 @@ func TestKubernetesRuntimeChoice(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.Default != c.def || !slices.Equal(got.Approved, c.approved) || !got.Needs.NestedContainers {
+			if err != nil || got.Default != c.def || !slices.Equal(got.Approved, c.approved) {
 				t.Errorf("= %+v, %v; want %s of %v", got, err, c.def, c.approved)
 			}
 		})

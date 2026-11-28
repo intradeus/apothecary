@@ -13,7 +13,7 @@ import (
 )
 
 // offeringProvKind offers sysbox (its default) and privileged, unless its
-// config says "broken"; every runtime needs nested containers.
+// config says "broken".
 type offeringProvKind struct{ countingProvKind }
 
 func (offeringProvKind) Descriptor() kinds.Descriptor {
@@ -28,8 +28,7 @@ func (offeringProvKind) RuntimeChoice(cfg kinds.Config) (envport.RuntimeChoice, 
 	if cfg.Str("privileged", "") != "" {
 		approved = append(approved, envport.RuntimePrivileged)
 	}
-	return envport.RuntimeChoice{Default: envport.RuntimeSysbox, Approved: approved,
-		Needs: envport.RuntimeCapabilities{NestedContainers: true}}, nil
+	return envport.RuntimeChoice{Default: envport.RuntimeSysbox, Approved: approved}, nil
 }
 
 func offering(t *testing.T, values map[string]any) (*Resolver, *confstore.Service, confstore.Project) {
@@ -109,6 +108,23 @@ func TestCheckRuntime(t *testing.T) {
 	}
 	if _, err := resolveRuntime(t, broken, bp.ID); err == nil {
 		t.Error("a broken offer resolved a runtime")
+	}
+
+	// A custom workspace needs a contained sandbox: sysbox passes, privileged
+	// is refused, the refusal saying why.
+	priv, _, pr := offering(t, map[string]any{"privileged": "yes"})
+	custom := confstore.WorkspaceConfig{Definition: envport.DefinitionCustom}
+	if err := priv.CheckRuntime(ctx, pr.ProvisionerID, custom); err != nil {
+		t.Errorf("custom on sysbox: %v", err)
+	}
+	custom.Runtime = envport.RuntimePrivileged
+	if err := priv.CheckRuntime(ctx, pr.ProvisionerID, custom); err == nil ||
+		!strings.Contains(err.Error(), "choose sysbox") || !strings.Contains(err.Error(), "a custom workspace runs its root script in the sandbox itself") {
+		t.Errorf("custom on privileged: %v", err)
+	}
+	custom.Docker = true
+	if err := priv.CheckRuntime(ctx, pr.ProvisionerID, custom); err == nil || !strings.Contains(err.Error(), "a custom workspace runs its root script") {
+		t.Errorf("custom with Docker on privileged: %v", err)
 	}
 
 	plain, _, pp, _, _ := setup(t)
