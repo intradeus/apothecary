@@ -33,6 +33,13 @@ import (
 // mirrorRegistryConfig configures the pull-through Docker Hub cache.
 // proxy.remoteurl is what makes it a read-through mirror rather than a
 // registry; delete.enabled lets the proxy scheduler's TTL actually evict.
+//
+// No blob descriptor cache: when one repository's copy of a layer expires,
+// the proxy deletes the layer's data for every repository that shares it,
+// and leaves the cached descriptor behind. The other repositories then
+// answer 200 with the layer's length and no body ("short read: expected N
+// bytes but got 0") until the child restarts. Without the cache the missing
+// data is a miss, fetched again from Docker Hub.
 const mirrorRegistryConfig = `version: 0.1
 log:
   level: warn
@@ -41,8 +48,6 @@ storage:
     rootdirectory: /var/lib/registry
   delete:
     enabled: true
-  cache:
-    blobdescriptor: inmemory
 http:
   addr: :5000
   secret: apothecary-mirror
