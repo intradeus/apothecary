@@ -778,6 +778,8 @@ describe('what each call sends', () => {
 				docker: true,
 				size: { milli_cpu: 2500, memory_mib: 6144 },
 				runtime: 'sysbox',
+				definition: 'custom',
+				custom: 'version: 1\n# kept\n',
 				egress_mode: 'deny',
 				env: { NX_PARALLEL: '${APO_CPUS}' },
 				editor: {
@@ -2290,6 +2292,19 @@ describe('the rest of the surface', () => {
 	it('reads a negative cap as no cap', async () => {
 		reply('getLimits', answer({ max_concurrent_runs: -1, max_environments: 2 }));
 		expect(await system.limits()).toMatchObject({ maxConcurrentRuns: null, maxEnvironments: 2 });
+	});
+
+	it('checks a custom workspace document, answering its errors', async () => {
+		const fn = reply(
+			'validateCustomWorkspace',
+			answer({ ok: false, errors: ['line 2: unknown key'] })
+		);
+		await expect(system.checkCustomWorkspace('version: 1\nx: y\n')).resolves.toEqual([
+			'line 2: unknown key'
+		]);
+		expect(fn).toHaveBeenCalledWith({ body: { document: 'version: 1\nx: y\n' } });
+		reply('validateCustomWorkspace', answer({ ok: true }));
+		await expect(system.checkCustomWorkspace('version: 1\n')).resolves.toEqual([]);
 	});
 
 	it('reads the runtime offer', async () => {

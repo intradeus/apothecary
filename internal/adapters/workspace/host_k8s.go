@@ -32,7 +32,7 @@ type KubeConfig struct {
 	// Kube is kubectl aimed at the namespace sandboxes, gateways and their
 	// secrets live in.
 	Kube *kube.Client
-	// Images (cluster-pullable): the sandbox (docker:dind + git + node +
+	// Images (cluster-pullable): the sandbox (Ubuntu + docker + git + node +
 	// @devcontainers/cli + WireGuard), the shim, the tools bundle (harness
 	// CLIs + code-server, seeded onto the run volume) and the egress gateway.
 	SandboxImage, ShimImage, ToolsImage, GatewayImage string
@@ -414,11 +414,21 @@ func (h *k8sHost) ensurePod(ctx context.Context, name string, spec envport.EnvSp
 		}
 		want = &p
 		replace, note := shapeChange(pod, p, name)
+		why := "the workshop's sandbox size or runtime changed"
+		if !replace && note == "" && spec.Definition == envport.DefinitionCustom {
+			// A custom workspace is its sandbox container: a rebuild is a
+			// new one, without what the root script installed in the last.
+			if usesClaim(pod, name) {
+				replace, why = true, "a custom workspace's rebuild starts a fresh sandbox"
+			} else {
+				note = "its disks go with it (emptydir storage), so the rebuild runs the scripts again in this one"
+			}
+		}
 		if note != "" {
 			plog("→ keeping the sandbox pod: %s\n", note)
 		}
 		if replace {
-			plog("→ replacing the sandbox pod: the workshop's sandbox size or runtime changed; its volume and checkout are kept\n")
+			plog("→ replacing the sandbox pod: %s; its volume and checkout are kept\n", why)
 			if err := k.Delete(ctx, "pod", name, true); err != nil {
 				return envport.SandboxSize{}, err
 			}
@@ -594,13 +604,7 @@ func (h *k8sHost) networkPolicy(name, project string) (kube.NetworkPolicy, error
 	if err != nil {
 		return kube.NetworkPolicy{}, err
 	}
-	engine := kube.NetworkPolicyPeer{PodSelector: &kube.LabelSelector{MatchLabels: map[string]string{egressgw.EngineAppLabel: egressgw.EngineAppValue}}}
-	if h.cfg.EngineNamespace != "" {
-		engine.NamespaceSelector = kube.NamespaceSelector(h.cfg.EngineNamespace)
-	}
-	if h.cfg.EngineCIDR != "" {
-		engine = kube.NetworkPolicyPeer{IPBlock: &kube.IPBlock{CIDR: h.cfg.EngineCIDR}}
-	}
+	engine := h.enginePeer()
 	spec := kube.NetworkPolicySpec{
 		PodSelector: kube.LabelSelector{MatchLabels: map[string]string{k8sLabelRun: name}},
 		PolicyTypes: []string{"Ingress"},
@@ -619,6 +623,19 @@ func (h *k8sHost) networkPolicy(name, project string) (kube.NetworkPolicy, error
 	return kube.NetworkPolicy{TypeMeta: kube.NetworkPolicyType(),
 		Metadata: kube.ObjectMeta{Name: runSecretName(name), Labels: h.labels(name, project)},
 		Spec:     spec}, nil
+}
+
+// enginePeer is the engine as a policy names it: its pods (in its
+// namespace), or, for an engine outside the cluster, its address.
+func (h *k8sHost) enginePeer() kube.NetworkPolicyPeer {
+	if h.cfg.EngineCIDR != "" {
+		return kube.NetworkPolicyPeer{IPBlock: &kube.IPBlock{CIDR: h.cfg.EngineCIDR}}
+	}
+	engine := kube.NetworkPolicyPeer{PodSelector: &kube.LabelSelector{MatchLabels: map[string]string{egressgw.EngineAppLabel: egressgw.EngineAppValue}}}
+	if h.cfg.EngineNamespace != "" {
+		engine.NamespaceSelector = kube.NamespaceSelector(h.cfg.EngineNamespace)
+	}
+	return engine
 }
 
 // engineIP is the engine Service's address for the sandbox's /32 route: the
@@ -657,6 +674,13 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 			return kube.Pod{}, fmt.Errorf("kubernetes: a %s sandbox needs a size, CPU and memory (they size its VM; a ceiling alone does not): set the workshop's, or the instance's default in System → Limits", rt.name)
 		}
 	}
+	// A custom workspace is the sandbox container itself (def_custom.go):
+	// a docker daemon beside it only when the workshop's Docker is on.
+	custom := spec.Definition == envport.DefinitionCustom
+	if custom && !rt.caps().Contained {
+		return kube.Pod{}, fmt.Errorf("kubernetes: a custom workspace runs its root script in the sandbox itself, and sandbox runtime %s does not contain it from its node: choose %s", rt.name, containedRuntimes())
+	}
+	daemon := !custom || spec.Docker
 	runMount := kube.VolumeMount{Name: "data", SubPath: "run", MountPath: folder}
 	dockerMount := kube.VolumeMount{Name: "data", SubPath: "docker", MountPath: "/var/lib/docker"}
 	// The sandbox container's own mounts: the run folder and docker's data,
@@ -669,6 +693,9 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		dockerMount = kube.VolumeMount{Name: "docker", MountPath: "/var/lib/docker"}
 		sandboxMounts = []kube.VolumeMount{dockerMount, runMount}
 	}
+	if !daemon {
+		sandboxMounts = []kube.VolumeMount{runMount}
+	}
 	if vmClaim {
 		// The claim is a device the sandbox formats and mounts: the run folder
 		// and docker's data on it, and the shim and tools the init containers
@@ -676,6 +703,10 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		// init containers and the relay keep the run volume at the folder.
 		sandboxMounts = []kube.VolumeMount{{Name: "run", MountPath: vmSeedDir}}
 	}
+	// A custom workspace with no daemon is privileged only where it must
+	// mount its own disk (a VM's raw-block claim), and drops NET_ADMIN from
+	// every process the engine starts there (customDef.netDrop).
+	sandboxPrivileged := rt.privileged && (daemon || vmClaim)
 	sandbox := kube.Container{
 		Name: sandboxContainer, Image: h.cfg.SandboxImage, ImagePullPolicy: h.cfg.PullPolicy,
 		// apo-dockerd wraps the dind entrypoint: dockerd on the default socket,
@@ -689,7 +720,26 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 			PeriodSeconds: 3, TimeoutSeconds: 5, FailureThreshold: 100},
 		VolumeMounts: append(sandboxMounts, kube.VolumeMount{Name: "apo", MountPath: "/run/apo"}),
 	}
-	if rt.vm {
+	if custom {
+		// apo-sandbox links the home, the run's state and the shim into the
+		// run folder, then waits (or starts the daemon), under tini, which
+		// reaps what the workspace leaves.
+		sandbox.Command = []string{"tini", "--", "apo-sandbox"}
+		sandbox.Env = []kube.EnvVar{{Name: "APO_RUN_DIR", Value: folder}}
+		if daemon {
+			sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_DOCKER", Value: "1"}, kube.EnvVar{Name: "DOCKER_TLS_CERTDIR", Value: ""})
+		} else {
+			// sysbox hands root every capability unless told to honour the
+			// pod's: the ordinary container set, no NET_ADMIN.
+			sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "SYSBOX_HONOR_CAPS", Value: "TRUE"})
+			sandbox.ReadinessProbe = &kube.Probe{Exec: &kube.ExecAction{Command: []string{"test", "-e", customReady}},
+				PeriodSeconds: 2, TimeoutSeconds: 5, FailureThreshold: 150}
+			if !sandboxPrivileged {
+				sandbox.SecurityContext = nil
+			}
+		}
+	}
+	if rt.vm && daemon {
 		sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_DEV_PRELUDE", Value: "1"})
 	}
 	if rt.usernsNesting {
@@ -697,10 +747,11 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 	}
 	if vmClaim {
 		sandbox.VolumeDevices = []kube.VolumeDevice{{Name: "data", DevicePath: vmDataDevice}}
-		sandbox.Env = append(sandbox.Env,
-			kube.EnvVar{Name: "APO_DATA_DEVICE", Value: vmDataDevice},
-			kube.EnvVar{Name: "APO_RUN_DIR", Value: folder},
-			kube.EnvVar{Name: "APO_SEED_DIR", Value: vmSeedDir})
+		sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_DATA_DEVICE", Value: vmDataDevice})
+		if !custom {
+			sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_RUN_DIR", Value: folder})
+		}
+		sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_SEED_DIR", Value: vmSeedDir})
 	}
 	seed := kube.Container{Name: "shim-seed", Image: h.cfg.ShimImage, ImagePullPolicy: h.cfg.PullPolicy,
 		Args: []string{"seed", filepath.Join(folder, "shim")}, VolumeMounts: []kube.VolumeMount{runMount}}
@@ -745,8 +796,11 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 			kube.Volume{Name: "data", PersistentVolumeClaim: &kube.PersistentVolumeClaimVolumeSource{ClaimName: dataClaimName(name)}})
 	} else if rt.vm {
 		pod.Spec.Volumes = append(pod.Spec.Volumes,
-			kube.Volume{Name: "run", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}},
-			kube.Volume{Name: "docker", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}})
+			kube.Volume{Name: "run", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}})
+		if daemon {
+			pod.Spec.Volumes = append(pod.Spec.Volumes,
+				kube.Volume{Name: "docker", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}})
+		}
 	} else if h.cfg.Storage == "pvc" {
 		pod.Spec.Volumes = append(pod.Spec.Volumes, kube.Volume{Name: "data",
 			PersistentVolumeClaim: &kube.PersistentVolumeClaimVolumeSource{ClaimName: dataClaimName(name)}})
@@ -803,6 +857,12 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, kube.EnvVar{Name: "APO_GATEWAY_IP", Value: att.GatewayIP})
 	}
 	pod.Spec.InitContainers = append(pod.Spec.InitContainers, relay)
+	if custom {
+		annotations[definitionAnnotation] = envport.DefinitionCustom
+		if spec.Docker {
+			annotations[definitionAnnotation] += "+docker"
+		}
+	}
 	annotations[shapeAnnotation] = podShape(rt, pod)
 	return pod, nil
 }
@@ -1068,40 +1128,17 @@ func (h *k8sHost) checkStop(ctx context.Context, name string) error {
 	return nil
 }
 
-// resetSandbox empties the pod's daemon and leaves the pod: the checkout is on
-// the volume under it, which an emptyDir would lose with the pod, and a live
-// pod keeps its tunnel to the gateway. It runs after prepare, whose ensurePod
-// has already replaced a pod that refused exec. An ended pod has nothing to
-// empty.
-func (h *k8sHost) resetSandbox(ctx context.Context, name string) error {
+// resetSandbox empties the pod for a compose rebuild (the definition's
+// reset) and leaves the pod: the checkout is on the volume under it, which
+// an emptyDir would lose with the pod, and a live pod keeps its tunnel to
+// the gateway. It runs after prepare, whose ensurePod has already replaced a
+// pod that refused exec. An ended pod has nothing to empty.
+func (h *k8sHost) resetSandbox(ctx context.Context, name string, reset func(context.Context) error) error {
 	state, err := h.sandboxState(ctx, name)
 	if err != nil || state != "running" {
 		return err
 	}
-	docker := func(args ...string) ([]byte, error) {
-		out, stderr, code, err := h.runInner(ctx, name, h.a.cfg.DockerBin, args, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if code != 0 {
-			return nil, fmt.Errorf("docker %s: exit %d: %s", args[0], code, shell.Tail(string(stderr), 512))
-		}
-		return out, nil
-	}
-	out, err := docker("ps", "-aq")
-	if err != nil {
-		return err
-	}
-	if ids := strings.Fields(string(out)); len(ids) > 0 {
-		if _, err := docker(append([]string{"rm", "-f", "-v"}, ids...)...); err != nil {
-			return err
-		}
-	}
-	if _, err := docker("volume", "prune", "-af"); err != nil {
-		return err
-	}
-	_, err = docker("network", "prune", "-f")
-	return err
+	return reset(ctx)
 }
 
 // --- the engine bridge: a Service, no relay ------------------------------------
@@ -1489,8 +1526,12 @@ func (h *k8sHost) test(ctx context.Context) error {
 		return err
 	}
 	// Last: a pod under each runtime the integration builds, so a cluster
-	// without one fails here rather than at a run.
-	return h.probeRuntimes(ctx)
+	// without one fails here rather than at a run; then whether its network
+	// enforces the policies sandboxes rest on (policy_probe.go).
+	if err := h.probeRuntimes(ctx); err != nil {
+		return err
+	}
+	return h.probePolicies(ctx)
 }
 
 func (h *k8sHost) close() {
@@ -1506,3 +1547,18 @@ func (h *k8sHost) close() {
 }
 
 var _ Host = (*k8sHost)(nil)
+
+// containedRuntimes names, sorted, every runtime that contains its sandbox
+// from its node: those a custom workspace runs under.
+func containedRuntimes() string {
+	var out []string
+	for _, r := range envport.Runtimes() {
+		if r.Capabilities().Contained {
+			out = append(out, string(r))
+		}
+	}
+	if len(out) > 1 {
+		return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
+	}
+	return strings.Join(out, "")
+}

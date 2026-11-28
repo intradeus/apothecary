@@ -1992,6 +1992,20 @@ main:
 
 // A repo without a devcontainer is refused at run creation — apothecary runs
 // the repo's own devcontainer, there is no built fallback image.
+// A workshop that sets its workspace up itself (the custom definition) asks
+// nothing of the repository: no devcontainer, and the run is made.
+func TestPreflightTakesACustomWorkspaceWithoutDevcontainer(t *testing.T) {
+	h := newHarness(t, mustFlow(t, loopFlowDoc))
+	h.repoHost.MissingFiles = map[string]bool{
+		".devcontainer/devcontainer.json": true,
+		".devcontainer.json":              true,
+	}
+	h.res.WorkspaceDefinition = envport.DefinitionCustom
+	if _, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "loop", testProject); err != nil {
+		t.Fatalf("a custom workshop without a devcontainer: %v", err)
+	}
+}
+
 func TestPreflightRejectsRepoWithoutDevcontainer(t *testing.T) {
 	h := newHarness(t, mustFlow(t, loopFlowDoc))
 	h.repoHost.MissingFiles = map[string]bool{

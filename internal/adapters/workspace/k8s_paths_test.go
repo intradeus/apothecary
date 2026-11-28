@@ -28,6 +28,8 @@ type kubeRule struct {
 	match, out, stderr string
 	code               int
 	err                error
+	// get limits the rule to reads (kubectl get).
+	get bool
 }
 
 type kubeRules struct {
@@ -38,6 +40,9 @@ type kubeRules struct {
 func (k *kubeRules) Run(ctx context.Context, bin string, args []string, stdin []byte, tee io.Writer, env ...string) ([]byte, []byte, int, error) {
 	line := strings.Join(args, " ")
 	for _, r := range k.rules {
+		if r.get && !slices.Contains(args, "get") {
+			continue
+		}
 		if strings.Contains(line, r.match) {
 			return []byte(r.out), []byte(r.stderr), r.code, r.err
 		}
@@ -950,7 +955,7 @@ func TestK8sProbe(t *testing.T) {
 	yes := kubeRule{match: "auth can-i", out: "yes\n"}
 	ran := probeRan
 	t.Run("healthy", func(t *testing.T) {
-		a, h := k8sWith(t, &kubeFake{}, true, version, yes, ran)
+		a, h := k8sWith(t, &kubeFake{}, true, version, yes, policyEnforced[0], policyEnforced[1], ran)
 		h.cfg.Forward = true
 		if err := a.Test(ctx); err != nil {
 			t.Errorf("err = %v", err)
@@ -993,7 +998,7 @@ func TestK8sProbe(t *testing.T) {
 			}
 		}
 		// The gateway image only matters with the firewall on.
-		a, h := k8sWith(t, &kubeFake{}, false, version, yes, ran)
+		a, h := k8sWith(t, &kubeFake{}, false, version, yes, policyEnforced[0], policyEnforced[1], ran)
 		h.cfg.GatewayImage = ""
 		if err := a.Test(ctx); err != nil {
 			t.Errorf("firewall off = %v", err)
@@ -1086,7 +1091,7 @@ func TestK8sResetSandboxKeepsThePodAndItsVolume(t *testing.T) {
 		return "", "", 0
 	}}
 	_, h := k8sWith(t, k, false)
-	if err := h.resetSandbox(context.Background(), "w"); err != nil {
+	if err := h.resetSandbox(context.Background(), "w", devReset(h.a, "w")); err != nil {
 		t.Fatal(err)
 	}
 	if len(k.deleted) != 0 {
@@ -1105,7 +1110,7 @@ func TestK8sResetSandboxEdges(t *testing.T) {
 		t.Errorf("exec in an ended pod: %v", argv)
 		return "", "", 0
 	}}
-	if _, h := k8sWith(t, dead, false); h.resetSandbox(ctx, "w") != nil {
+	if _, h := k8sWith(t, dead, false); h.resetSandbox(ctx, "w", devReset(h.a, "w")) != nil {
 		t.Error("an ended pod is nothing to fail on")
 	}
 	// A daemon that will not empty stops the rebuild: `up` would reuse what is left.
@@ -1116,12 +1121,12 @@ func TestK8sResetSandboxEdges(t *testing.T) {
 			}
 			return "c1\n", "", 0
 		}}
-		if _, h := k8sWith(t, k, false); h.resetSandbox(ctx, "w") == nil {
+		if _, h := k8sWith(t, k, false); h.resetSandbox(ctx, "w", devReset(h.a, "w")) == nil {
 			t.Errorf("a failed docker %s went unnoticed", step)
 		}
 	}
 	gone := &kubeFake{secrets: map[string]string{}}
-	if _, h := k8sWith(t, gone, false, kubeRule{match: "pod w -o json", stderr: "api down", code: 1}); h.resetSandbox(ctx, "w") == nil {
+	if _, h := k8sWith(t, gone, false, kubeRule{match: "pod w -o json", stderr: "api down", code: 1}); h.resetSandbox(ctx, "w", devReset(h.a, "w")) == nil {
 		t.Error("an unreachable cluster went unnoticed")
 	}
 }

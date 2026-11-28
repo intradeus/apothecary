@@ -123,6 +123,17 @@ func (r *Resolver) projectEnv(ctx context.Context, projectID string) (map[string
 	return p.Workspace.Env, nil
 }
 
+// projectDefinition is a project's workspace definition as stored now (the
+// provisioner's ProjectDefinition).
+func (r *Resolver) projectDefinition(ctx context.Context, projectID string) (string, envport.CustomWorkspace, bool, error) {
+	p, err := r.conf.GetProject(ctx, projectID)
+	if err != nil {
+		return "", envport.CustomWorkspace{}, false, err
+	}
+	def, custom, err := workspaceDefinition(p.Workspace)
+	return def, custom, p.Workspace.Docker, err
+}
+
 // driftFor reports in's image drift to the notices; nil when none are wired.
 func (r *Resolver) driftFor(in confstore.Integration) func(ctx context.Context, part string, err error) {
 	if r.notices == nil {
@@ -265,6 +276,7 @@ func (r *Resolver) Resolve(ctx context.Context, projectID string) (*resolution.R
 		return nil, err
 	}
 	runtime, runtimeErr := r.chooseRuntime(provInt, p.Workspace)
+	definition, custom, definitionErr := workspaceDefinition(p.Workspace)
 	prov, release, err := r.acquireProvisioner(provInt)
 	if err != nil {
 		return nil, err
@@ -399,10 +411,14 @@ func (r *Resolver) Resolve(ctx context.Context, projectID string) (*resolution.R
 		WorkspaceIdleAfter:  policy.IdleAfter(p.Workspace.IdleMinutes),
 		WorkspaceRuntime:    runtime,
 		WorkspaceRuntimeErr: runtimeErr,
-		ExtraRepos:          extras,
-		RepoHosts:           repoHosts,
-		HarnessKind:         defaultKind,
-		HarnessKinds:        kindList,
+
+		WorkspaceDefinition:    definition,
+		WorkspaceCustom:        custom,
+		WorkspaceDefinitionErr: definitionErr,
+		ExtraRepos:             extras,
+		RepoHosts:              repoHosts,
+		HarnessKind:            defaultKind,
+		HarnessKinds:           kindList,
 		Models: func(ctx context.Context, kind string) ([]string, error) {
 			h, ok := byKind[kind]
 			if !ok {
@@ -553,11 +569,12 @@ func (r *Resolver) acquireProvisioner(in confstore.Integration) (kinds.Provision
 	}
 	if e == nil {
 		prov, err := pk.New(kindConfig(in), kinds.ProvisionerDeps{
-			RunsDir:         r.runsDir,
-			EnginePort:      r.enginePort,
-			WorkspaceDocker: r.workspaceDocker,
-			Drift:           r.driftFor(in),
-			ProjectEnv:      r.projectEnv,
+			RunsDir:           r.runsDir,
+			EnginePort:        r.enginePort,
+			WorkspaceDocker:   r.workspaceDocker,
+			Drift:             r.driftFor(in),
+			ProjectEnv:        r.projectEnv,
+			ProjectDefinition: r.projectDefinition,
 		})
 		if err != nil {
 			return nil, nil, unresolvable(fmt.Errorf("provisioner %s: %v", in.Name, err))

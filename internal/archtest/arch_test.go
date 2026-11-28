@@ -89,6 +89,9 @@ var rules = []rule{
 	// The git steps a checkout is set up with, shared by the provisioners
 	// (before the devcontainer build) and bootstrap (inside the workspace).
 	{pkg: "internal/workspace/checkout", mayImport: []string{"internal/platform/shell"}},
+	// A workshop's custom workspace document: read by the store when it is
+	// saved and by the resolver; it knows the port's type and nothing else.
+	{pkg: "internal/workspace/customdef", mayImport: []string{"internal/ports/envport"}},
 	{pkg: "internal/workspace/bootstrap", mayImport: []string{
 		"internal/flow/agentspec", "internal/run/event", "internal/ports/", "internal/platform/shell", "internal/skills",
 		"internal/workspace/checkout",

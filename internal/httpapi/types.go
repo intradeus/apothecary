@@ -523,6 +523,18 @@ type StartPhaseRequest struct {
 // ValidateFlowRequest checks a flow document without saving it. Params, when
 // given, are bound values to validate it with too (a workshop's bindings): a
 // value that breaks a rule is reported like any error.
+// ValidateCustomWorkspaceRequest is a custom workspace document to check.
+type ValidateCustomWorkspaceRequest struct {
+	Document string `json:"document"`
+}
+
+// CustomWorkspaceValidation is the verdict: OK, or Errors, each naming the
+// key and its line ("line 3: …").
+type CustomWorkspaceValidation struct {
+	OK     bool     `json:"ok"`
+	Errors []string `json:"errors,omitempty"`
+}
+
 type ValidateFlowRequest struct {
 	YAML   string            `json:"yaml"`
 	Params map[string]string `json:"params,omitempty"`

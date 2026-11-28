@@ -136,13 +136,12 @@ func (have RuntimeCapabilities) Union(o RuntimeCapabilities) RuntimeCapabilities
 }
 
 // RuntimeChoice is what a provisioner offers projects: the runtime a project
-// that names none gets, the runtimes an admin approved (Default among them),
-// and what the provisioner's workspace definition needs of any of them.
+// that names none gets, and the runtimes an admin approved (Default among
+// them). What a project needs of them is its own (its workspace definition's
+// and its settings', DefinitionNeeds), checked by Choose.
 type RuntimeChoice struct {
 	Default  Runtime   `json:"default"`
 	Approved []Runtime `json:"approved"`
-	// Needs is the definition's (a devcontainer: nested containers).
-	Needs RuntimeCapabilities `json:"-"`
 	// NoSleep is why this provisioner's sandboxes cannot be stopped when
 	// idle and kept (EnvSleeper.CanSleep); "" when they can. NoSleepUnder
 	// is the same, for sandboxes under one approved runtime alone (a VM's
@@ -191,7 +190,8 @@ func (c RuntimeChoice) Validate() error {
 
 // Choose is the runtime a project's sandbox runs under: want, or the
 // default when want is ""; refused when the admin did not approve it, or
-// when it cannot give what the definition and the project (need) ask for.
+// when it cannot give what the project (need: its definition's and its
+// settings') asks for.
 // A refusal names the fix: the approved runtimes that would do.
 func (c RuntimeChoice) Choose(want Runtime, need RuntimeCapabilities) (Runtime, error) {
 	rt := want
@@ -201,10 +201,9 @@ func (c RuntimeChoice) Choose(want Runtime, need RuntimeCapabilities) (Runtime, 
 	if !slices.Contains(c.Approved, rt) {
 		return "", fmt.Errorf("sandbox runtime %s is not approved on this instance (approved: %s; an admin approves runtimes on the provisioner, System → Provisioner)", rt, joinRuntimes(c.Approved))
 	}
-	all := c.Needs.Union(need)
-	if missing := c.Capabilities(rt).Missing(all); len(missing) > 0 {
+	if missing := c.Capabilities(rt).Missing(need); len(missing) > 0 {
 		fix := "no approved runtime gives it: ask an admin to approve one that does"
-		if ok := c.Satisfying(all, c.Approved); len(ok) > 0 {
+		if ok := c.Satisfying(need, c.Approved); len(ok) > 0 {
 			fix = "choose " + joinRuntimes(ok)
 		}
 		return "", fmt.Errorf("sandbox runtime %s cannot give this workshop %s: %s", rt, strings.Join(missing, ", "), fix)

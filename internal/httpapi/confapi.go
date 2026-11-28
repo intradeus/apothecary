@@ -23,6 +23,7 @@ import (
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/project/kinds"
 	"apothecary/internal/project/resolution"
+	"apothecary/internal/workspace/customdef"
 	"apothecary/internal/workspace/envcheck"
 	"apothecary/internal/workspace/resources"
 	"apothecary/internal/workspace/wsinfo"
@@ -932,6 +933,20 @@ func (s *Server) deleteFlowBinding(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// validateCustomWorkspace answers the workshop form with what saving the
+// document would say of it (customdef, as confstore reads it).
+func (s *Server) validateCustomWorkspace(w http.ResponseWriter, r *http.Request) {
+	var body ValidateCustomWorkspaceRequest
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if _, err := customdef.Parse(body.Document); err != nil {
+		writeJSON(w, http.StatusOK, CustomWorkspaceValidation{Errors: []string{err.Error()}})
+		return
+	}
+	writeJSON(w, http.StatusOK, CustomWorkspaceValidation{OK: true})
+}
+
 // validateFlow answers the editor with the document's real verdict. Since v3
 // a flow carries its agents, so every contract violation is a parse error and
 // there is no second, project-aware pass to fold in: `errors` refuse the
@@ -1278,6 +1293,12 @@ func (s *Server) flowRoutes() []Route {
 					"yaml":   "The whole flow document, as YAML.",
 					"params": "Values for the flow's parameters by name, as a workshop binds them (list_flow_bindings); omit to check the document with its own defaults.",
 				}}},
+
+		{Method: "POST", Path: "/api/workspace/custom/validate", ID: "validateCustomWorkspace", Tag: tagProjects,
+			Summary: "Validate a custom workspace document without saving it",
+			Doc:     "The workshop form's check as a person types: the engine's own reading of the document, each error naming its key and line. Stores nothing.",
+			Handler: s.validateCustomWorkspace, Body: ValidateCustomWorkspaceRequest{}, Returns: CustomWorkspaceValidation{},
+			Enabled: haveConf, Action: authz.ProjectRead},
 
 		{Method: "GET", Path: "/api/projects/{id}/flows", ID: "listFlows", Tag: tagFlows,
 			Summary: "A project's flows, with the templates it has not adopted",

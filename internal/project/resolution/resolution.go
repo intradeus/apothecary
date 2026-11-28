@@ -114,6 +114,15 @@ type Resolution struct {
 	// serves goes on working.
 	WorkspaceRuntime    envport.Runtime
 	WorkspaceRuntimeErr error
+	// WorkspaceDefinition is how the run's workspace is set up
+	// (envport.DefinitionDevcontainer or envport.DefinitionCustom), and
+	// WorkspaceCustom a custom one's document, read. WorkspaceDefinitionErr
+	// is why a stored document does not read (it was checked when saved):
+	// like the runtime's, only a sandbox about to be created is refused
+	// for it (SandboxRuntime).
+	WorkspaceDefinition    string
+	WorkspaceCustom        envport.CustomWorkspace
+	WorkspaceDefinitionErr error
 	// HarnessKind is a deterministic FALLBACK harness kind (the first
 	// available in the project's set) — NOT a project-chosen default. The
 	// real default is the flow's defaults.harness, applied per stage; this
@@ -364,10 +373,14 @@ func ForRun(ctx context.Context, r Resolver, v run.View) (*Resolution, error) {
 }
 
 // SandboxRuntime is the runtime a sandbox created now runs under, or why
-// none may be created.
+// none may be created: its runtime refused, or its workspace definition
+// unreadable.
 func (r *Resolution) SandboxRuntime() (envport.Runtime, error) {
 	if r.WorkspaceRuntimeErr != nil {
 		return "", fmt.Errorf("sandbox runtime: %w", r.WorkspaceRuntimeErr)
+	}
+	if r.WorkspaceDefinitionErr != nil {
+		return "", fmt.Errorf("workspace definition: %w", r.WorkspaceDefinitionErr)
 	}
 	return r.WorkspaceRuntime, nil
 }

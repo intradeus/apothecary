@@ -164,14 +164,18 @@ export const sleepRefusal = (offer: RuntimeOffer, pick: string): string | undefi
 export const effectiveRuntime = (offer: RuntimeOffer, pick: string): string =>
 	pick || offer.default;
 
-/** Why the workshop cannot run under its pick, as a message key; null when it can. */
+/** Why the workshop cannot run under its pick, as a message key; null when it can.
+ *  A custom workspace (definition 'custom') runs its root script in the
+ *  sandbox itself, so it needs a sandbox contained from its node. */
 export function runtimeProblem(
 	offer: RuntimeOffer,
 	pick: string,
-	docker: boolean
-): 'notApproved' | 'noDocker' | null {
+	docker: boolean,
+	definition = ''
+): 'notApproved' | 'noDocker' | 'noCustom' | null {
 	const rt = offer.approved.find((r) => r.name === effectiveRuntime(offer, pick));
 	if (!rt) return 'notApproved';
+	if (definition === 'custom' && !rt.capabilities.contained) return 'noCustom';
 	if (docker && !rt.capabilities.nestedContainers) return 'noDocker';
 	return null;
 }

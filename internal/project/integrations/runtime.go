@@ -8,6 +8,7 @@ import (
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/project/kinds"
+	"apothecary/internal/workspace/customdef"
 )
 
 // projectNeeds is what a project's own settings ask of its sandbox's
@@ -58,15 +59,25 @@ func (r *Resolver) chooseRuntime(in confstore.Integration, w confstore.Workspace
 	if w.Docker && r.workspaceDocker == "off" {
 		return "", errDoorClosed
 	}
-	need := projectNeeds(w, r.workspaceDocker)
+	// What the workshop's workspace definition asks, then its settings.
+	def := envport.DefinitionNeeds(w.Definition)
+	need := def.Union(projectNeeds(w, r.workspaceDocker))
 	rt, err := c.Choose(w.Runtime, need)
-	if err != nil && need.Contained {
+	if err == nil {
+		return rt, nil
+	}
+	if w.Definition == envport.DefinitionCustom {
+		if _, own := c.Choose(w.Runtime, def); own != nil {
+			return "", fmt.Errorf("%w; a custom workspace runs its root script in the sandbox itself, so its sandbox must be contained from its node", err)
+		}
+	}
+	if need.Contained && !def.Contained {
 		// Refused for the door alone: say why a contained sandbox is asked.
-		if _, plain := c.Choose(w.Runtime, envport.RuntimeCapabilities{NestedContainers: true}); plain == nil {
+		if _, plain := c.Choose(w.Runtime, def.Union(envport.RuntimeCapabilities{NestedContainers: true})); plain == nil {
 			err = fmt.Errorf("%w; the workshop's Docker hands its sandbox's docker daemon to the workspace, which this deployment (APOTHECARY_WORKSPACE_DOCKER=auto) allows only in a contained sandbox; or turn the workshop's Docker off", err)
 		}
 	}
-	return rt, err
+	return "", err
 }
 
 // RuntimeChoice is what the provisioner integration offers workshops (the
@@ -89,4 +100,18 @@ func (r *Resolver) CheckRuntime(ctx context.Context, provisionerID string, w con
 	}
 	_, err = r.chooseRuntime(in, w)
 	return err
+}
+
+// workspaceDefinition is how a project's workspaces are set up: its
+// definition, and a custom one's document read.
+func workspaceDefinition(w confstore.WorkspaceConfig) (string, envport.CustomWorkspace, error) {
+	def, err := envport.ParseDefinition(w.Definition)
+	if err != nil || def != envport.DefinitionCustom {
+		return def, envport.CustomWorkspace{}, err
+	}
+	c, err := customdef.Parse(w.Custom)
+	if err != nil {
+		err = fmt.Errorf("workspace.custom: %w", err)
+	}
+	return def, c, err
 }

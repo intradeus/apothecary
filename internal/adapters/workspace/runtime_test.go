@@ -72,16 +72,13 @@ func TestRuntimeClassName(t *testing.T) {
 	}
 }
 
-// The devcontainer definition builds in the sandbox's docker daemon, which
-// both runtimes give.
-func TestDevcontainerNeedsNestedContainers(t *testing.T) {
-	need := devcontainerDef{}.Needs()
-	if !need.NestedContainers || need.NestedKubernetes || need.UserNamespaces || need.Contained {
-		t.Errorf("needs = %+v", need)
-	}
-	for _, r := range envport.Runtimes() {
-		if m := r.Capabilities().Missing(need); len(m) != 0 {
-			t.Errorf("%s lacks %v", r, m)
+// Each definition asks of its runtime what the port says it does: the
+// devcontainer builds in the sandbox's docker daemon, a custom workspace
+// runs its root script in a contained sandbox.
+func TestDefinitionsNeedWhatThePortSays(t *testing.T) {
+	for _, d := range []Definition{devcontainerDef{}, customDef{}} {
+		if d.Needs() != envport.DefinitionNeeds(d.Name()) {
+			t.Errorf("%s needs %+v", d.Name(), d.Needs())
 		}
 	}
 }

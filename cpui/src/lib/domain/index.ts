@@ -28,3 +28,4 @@ export * from './swarm';
 export * from './ref';
 export * from './sandbox';
 export * from './envVars';
+export * from './customWorkspace';

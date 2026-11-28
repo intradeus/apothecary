@@ -24,7 +24,8 @@
 #   sandbox-test      the sandbox suites on those images: harness (the
 #                     harness CLIs), k3d (the k8s suite, the provisioner as
 #                     a cluster integration, then the privileged runtime's),
-#                     sysbox and kata (each runtime's, on a rig of its own)
+#                     sysbox, kata and userns (each runtime's, on a rig of
+#                     its own)
 #   engine-image      the engine's image
 #
 # A job runs only when a change touches its side: go (everything but cpui/,
@@ -473,7 +474,9 @@ jobs:
         # userns (k3s under systemd, its containerd's runc-userns handler).
         suite: [harness, k3d, sysbox, kata, userns]
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # sysbox, kata and userns run a sandbox's whole life twice: under a devcontainer,
+    # then under a custom workspace.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

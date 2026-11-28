@@ -117,6 +117,10 @@ type Config struct {
 	// ProjectEnv reads a project's workspace variables as stored now
 	// (kinds.ProvisionerDeps.ProjectEnv, wsenv.go); nil = none.
 	ProjectEnv func(ctx context.Context, projectID string) (map[string]string, error)
+	// ProjectDefinition reads a project's workspace definition as stored now
+	// (kinds.ProvisionerDeps.ProjectDefinition): what a custom workspace's
+	// ConfigDirty compares with what it was built from; nil = never dirty.
+	ProjectDefinition func(ctx context.Context, projectID string) (string, envport.CustomWorkspace, bool, error)
 }
 
 type Adapter struct {
@@ -173,17 +177,6 @@ type CmdRunner interface {
 // definitions are the workspace definitions an adapter detects, in order.
 func definitions(cfg Config) []Definition {
 	return []Definition{devcontainerDef{bin: cfg.DevcontainerBin, docker: cfg.DockerBin}}
-}
-
-// Needs is what this adapter's workspace definitions ask of a sandbox's
-// runtime, together: a runtime a project picks must give it, whichever
-// definition its repo turns out to use.
-func Needs() envport.RuntimeCapabilities {
-	var need envport.RuntimeCapabilities
-	for _, d := range definitions(Config{}) {
-		need = need.Union(d.Needs())
-	}
-	return need
 }
 
 func New(cfg Config) *Adapter {
@@ -424,11 +417,20 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	// The host opens the run's egress as soon as it is attached to the
 	// gateway; whatever way provisioning ends, it closes here.
 	defer a.closeProvisionEgress(ctx, spec.Project, name, plog)
+	// A run keeps the definition it was built with until a rebuild: a wake
+	// or a recovery runs the document it started with, whatever the
+	// workshop says now.
+	spec = a.keepDefinition(name, spec, rebuild)
 	p, err := a.host.prepare(ctx, name, spec, rebuild, plog, func(ctx context.Context, src string) (Definition, error) {
 		fsys := a.host.fs(name)
-		def, err := a.detect(ctx, fsys, src)
-		if err != nil {
-			return nil, err
+		var def Definition
+		if spec.Definition == envport.DefinitionCustom {
+			def = customDef{doc: spec.Custom, docker: spec.Docker, src: src}
+		} else {
+			var err error
+			if def, err = a.detect(ctx, fsys, src); err != nil {
+				return nil, err
+			}
 		}
 		asks := def.SandboxDaemonUse(ctx, fsys, src)
 		if asks == "" && spec.Docker {
@@ -450,7 +452,8 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	removeExisting := false
 	if rebuild {
 		if p.def.IsCompose(ctx, a.defEnv(name, p.src)) {
-			if err := a.host.resetSandbox(ctx, name); err != nil {
+			env := a.defEnv(name, p.src)
+			if err := a.host.resetSandbox(ctx, name, func(ctx context.Context) error { return p.def.Reset(ctx, env) }); err != nil {
 				return left, fmt.Errorf("rebuild %s: teardown: %w", name, err)
 			}
 		} else {
@@ -465,10 +468,11 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		removeExisting: removeExisting,
 		noCache:        spec.NoCache,
 		docker:         injectDocker,
+		env:            a.workspaceEnv(ctx, name),
 		log:            logW,
 		plog:           plog,
 	}
-	ws, err := a.up(ctx, name, p, spec, &opts)
+	ws, err := p.def.Up(ctx, a.defEnv(name, p.src), spec, opts)
 	if err != nil {
 		return left, err
 	}
@@ -497,70 +501,10 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	if err := a.waitReady(ctx, name); err != nil {
 		return left, err
 	}
-	// The other half of the cache. The CLI builds with BUILDKIT_INLINE_CACHE=1,
-	// so the image it just built carries the metadata --cache-from needs — but
-	// only if the image outlives this run's daemon, which is what the push is
-	// for. It is the ONLY export path a compose devcontainer has.
-	a.pushBuildCache(ctx, name, p.gwIP, spec.Project, ws.ContainerID, logW)
-	// Last, once the container is up and wired: give it the human-friendly
-	// docker name. Nothing above depends on the name (all lookups key off the
-	// container ID or the apothecary.env id-label), so it's safe to do last.
-	a.renameContainer(ctx, ws.ContainerID, name)
+	// Last, what nothing above depends on (a devcontainer's build cache and
+	// its container's name).
+	p.def.Finish(ctx, a.defEnv(name, p.src), ws, opts)
 	return envport.EnvID(name), nil
-}
-
-// up runs the definition's Up and makes sure the container it hands back is
-// one the CLI created for this workspace, with our mounts and labels.
-//
-// For a compose configuration the CLI does not look its container up by our
-// id-labels: it takes whatever container the compose project already has for
-// the service, and reuses it as it is. A repository whose initializeCommand
-// runs `docker compose up -d` with the devcontainer's own service (so that
-// VS Code reuses it) starts that container itself, and it does so on every
-// `up`, a recovery's too: the override the CLI adds changes the service's
-// config, so compose replaces our container with its own. The container the
-// CLI returns then has neither /opt/apothecary nor our labels, and every
-// later step fails on it.
-//
-// Such a container is never ours to keep, so one more `up` with
-// --remove-existing-container replaces it: the CLI removes it and creates the
-// service's container with our mounts and labels, the sibling services left
-// running. If even that leaves a foreign container, the error says so.
-func (a *Adapter) up(ctx context.Context, name string, p prep, spec envport.EnvSpec, opts *upOptions) (Workspace, error) {
-	env := a.defEnv(name, p.src)
-	ws, err := p.def.Up(ctx, env, spec, *opts)
-	if err != nil {
-		return Workspace{}, err
-	}
-	ours, err := a.ownsContainer(ctx, name, ws.ContainerID)
-	if err != nil || ours {
-		return ws, err
-	}
-	if !opts.removeExisting {
-		opts.plog("→ the devcontainer CLI reused a container it did not create (the repository's initializeCommand started it?): replacing it\n")
-		opts.removeExisting = true
-		if ws, err = p.def.Up(ctx, env, spec, *opts); err != nil {
-			return Workspace{}, err
-		}
-		if ours, err = a.ownsContainer(ctx, name, ws.ContainerID); err != nil || ours {
-			return ws, err
-		}
-	}
-	return Workspace{}, fmt.Errorf("workspace %s: the devcontainer CLI reused container %s, which it did not create, so it has none of apothecary's mounts and labels; does the repository's initializeCommand start the devcontainer's service?", name, shortID(ws.ContainerID))
-}
-
-// ownsContainer reports whether the container carries this workspace's
-// id-label, on the run's daemon.
-func (a *Adapter) ownsContainer(ctx context.Context, name, containerID string) (bool, error) {
-	out, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"ps", "-aq", "--filter", "id=" + containerID, "--filter", "label=" + label(name)}, nil, nil)
-	if err != nil {
-		return false, err
-	}
-	if code != 0 {
-		return false, fmt.Errorf("workspace %s: look up container %s: exit %d: %s", name, shortID(containerID), code, shell.Tail(string(stderr), 512))
-	}
-	return strings.TrimSpace(string(out)) != "", nil
 }
 
 // shortID is a container id as docker prints it.
@@ -631,7 +575,32 @@ func (a *Adapter) recordDefinition(name string, d Definition) {
 	a.defMu.Lock()
 	a.defByEnv[name] = d
 	a.defMu.Unlock()
+	if c, ok := d.(customDef); ok {
+		_ = a.recordCustom(name, c)
+	}
 	_ = os.WriteFile(filepath.Join(a.folderFor(name), definitionFile), []byte(d.Name()+"\n"), 0o644)
+}
+
+// keepDefinition is spec with the definition env name was built with, when
+// it was built and this is not a rebuild: a custom one's document and
+// Docker switch too.
+func (a *Adapter) keepDefinition(name string, spec envport.EnvSpec, rebuild bool) envport.EnvSpec {
+	if rebuild {
+		return spec
+	}
+	b, err := os.ReadFile(filepath.Join(a.folderFor(name), definitionFile))
+	if err != nil {
+		return spec
+	}
+	switch strings.TrimSpace(string(b)) {
+	case envport.DefinitionCustom:
+		if c, ok := a.recordedCustom(name); ok {
+			spec.Definition, spec.Custom, spec.Docker = envport.DefinitionCustom, c.doc, c.docker
+		}
+	case envport.DefinitionDevcontainer:
+		spec.Definition = envport.DefinitionDevcontainer
+	}
+	return spec
 }
 
 // defFor is the definition an env was built with: remembered, recorded, or —
@@ -650,6 +619,9 @@ func (a *Adapter) defFor(name string) Definition {
 				d = c
 				break
 			}
+		}
+		if c, ok := a.recordedCustom(name); ok && want == envport.DefinitionCustom {
+			d = c
 		}
 	}
 	a.defByEnv[name] = d
@@ -683,22 +655,6 @@ func (a *Adapter) inWorkspaceWith(ctx context.Context, name string, vars, remote
 	bin, args := a.defFor(name).ExecArgs(name, remoteEnv...)
 	args = append(args, envPrefix(vars)...)
 	return a.runInner(ctx, name, bin, append(args, cmd...), stdin, tee)
-}
-
-// renameContainer gives the CLI-built container a human-friendly docker name
-// (the run's slug). Cosmetic and best-effort: every lookup keys off the
-// apothecary.env id-label, and on reuse the container is already named `name`
-// so docker rejects the no-op rename — a non-zero exit is logged, never fatal.
-func (a *Adapter) renameContainer(ctx context.Context, containerID, name string) {
-	if containerID == "" {
-		return
-	}
-	if _, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"rename", containerID, name}, nil, nil); err != nil || code != 0 {
-		slog.Debug("devcontainer container rename skipped",
-			"container", containerID, "name", name, "exit", code, "err", err,
-			"stderr", shell.Tail(string(stderr), 256))
-	}
 }
 
 // policyFor maps an EnvSpec's egress inputs to the gateway policy file. Allow
@@ -901,8 +857,8 @@ for f in /opt/apothecary/tools/$libc/bin/*; do
   chmod 0755 "$b"
 done
 true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own)
-	_, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"exec", "-u", "root", res.ContainerID, "sh", "-c", script}, nil, nil)
+	argv := append(a.defFor(name).EnterArgs(res.ContainerID, true, false), "sh", "-c", script)
+	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {
 		return err
 	}
@@ -1150,39 +1106,16 @@ func (a *Adapter) status(ctx context.Context, name string) (envport.EnvStatus, e
 		}
 		return envport.EnvAbsent, nil
 	case "running":
-		return a.workspaceState(ctx, name) // sandbox up → query the inner workspace
+		// The sandbox up: the workspace's own state, the definition's.
+		st, err := a.defFor(name).State(ctx, a.defEnv(name, a.srcDir(name)))
+		if errors.Is(err, errSandboxBroken) {
+			return envport.EnvBroken, nil
+		}
+		return st, err
 	case "created", "restarting":
 		return envport.EnvStarting, nil
 	case "broken":
 		return envport.EnvBroken, nil
-	default: // exited, paused, dead, removing
-		return envport.EnvStopped, nil
-	}
-}
-
-// workspaceState maps the workspace container's `docker ps` state for our
-// id-label, on the sandbox's inner daemon. A sandbox that refuses the exec is
-// a state, broken, not a failure to answer: the host did answer.
-func (a *Adapter) workspaceState(ctx context.Context, name string) (envport.EnvStatus, error) {
-	stdout, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"ps", "-a", "--filter", "label=" + label(name), "--format", "{{.State}}"}, nil, nil)
-	if errors.Is(err, errSandboxBroken) {
-		return envport.EnvBroken, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if code != 0 {
-		return "", fmt.Errorf("docker ps: exit %d: %s", code, shell.Tail(string(stderr), 512))
-	}
-	state, _, _ := strings.Cut(strings.TrimSpace(string(stdout)), "\n")
-	switch state {
-	case "":
-		return envport.EnvAbsent, nil
-	case "running":
-		return envport.EnvRunning, nil
-	case "created", "restarting":
-		return envport.EnvStarting, nil
 	default: // exited, paused, dead, removing
 		return envport.EnvStopped, nil
 	}
@@ -1527,44 +1460,6 @@ func (a *Adapter) ClearBuildCache(ctx context.Context, project string) error {
 		return fmt.Errorf("build cache: this project has no gateway to hold one")
 	}
 	return a.gw.ClearBuildCache(ctx, project)
-}
-
-// pushBuildCache publishes the freshly built devcontainer image into the
-// project's build-cache registry, so the project's NEXT run restores it
-// instead of rebuilding (measured: 77s of a 90s provision was the build).
-//
-// Best-effort throughout, and deliberately so: every failure here costs a
-// slower next build and nothing else, while failing the provision over it
-// would trade a real workspace for a cache. The push is cheap after the first
-// one — the registry already has every unchanged layer.
-func (a *Adapter) pushBuildCache(ctx context.Context, name, gwIP, project, containerID string, logW io.Writer) {
-	if gwIP == "" || project == "" || containerID == "" {
-		return
-	}
-	plog := func(format string, args ...any) {
-		if logW != nil {
-			fmt.Fprintf(logW, format, args...)
-		}
-	}
-	img, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"inspect", containerID, "--format", "{{.Config.Image}}"}, nil, nil)
-	image := strings.TrimSpace(string(img))
-	if err != nil || code != 0 || image == "" {
-		plog("→ build cache: could not resolve the built image; next build starts cold\n")
-		return
-	}
-	ref := egressgw.BuildCacheImageRef(gwIP, project)
-	if _, _, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"tag", image, ref}, nil, nil); err != nil || code != 0 {
-		plog("→ build cache: could not tag %s; next build starts cold\n", image)
-		return
-	}
-	plog("→ saving the build cache for this project's next run\n")
-	if _, stderr, code, err := a.runInner(ctx, name, a.cfg.DockerBin,
-		[]string{"push", ref}, nil, logW); err != nil || code != 0 {
-		plog("→ build cache: push failed (%s); next build starts cold\n",
-			strings.TrimSpace(shell.Tail(string(stderr), 200)))
-	}
 }
 
 // engineHostPort splits the workspace-visible engine URL for a /dev/tcp probe.

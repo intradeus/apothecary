@@ -154,6 +154,11 @@ type ProvisionerDeps struct {
 	// starts in that project's workspaces gets, so a change reaches the next
 	// one with no rebuild. nil = none.
 	ProjectEnv func(ctx context.Context, projectID string) (map[string]string, error)
+	// ProjectDefinition reads a project's workspace definition as stored
+	// now: its name, a custom one's document read, and its Docker switch,
+	// which a custom workspace is built with. A custom workspace's "changed,
+	// rebuild?" hint compares them with what it was built from. nil = none.
+	ProjectDefinition func(ctx context.Context, projectID string) (string, envport.CustomWorkspace, bool, error)
 }
 
 type ProvisionerKind interface {

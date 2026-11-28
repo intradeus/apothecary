@@ -1246,6 +1246,17 @@ components:
       required:
         - documents
       type: object
+    CustomWorkspaceValidation:
+      properties:
+        errors:
+          items:
+            type: string
+          type: array
+        ok:
+          type: boolean
+      required:
+        - ok
+      type: object
     Dashboard:
       properties:
         builtin:
@@ -5744,6 +5755,13 @@ components:
         role:
           type: string
       type: object
+    ValidateCustomWorkspaceRequest:
+      properties:
+        document:
+          type: string
+      required:
+        - document
+      type: object
     ValidateFlowRequest:
       properties:
         params:
@@ -5883,6 +5901,10 @@ components:
           items:
             type: string
           type: array
+        custom:
+          type: string
+        definition:
+          type: string
         denied_domains:
           items:
             type: string
@@ -17805,6 +17827,50 @@ paths:
       tags:
         - users
       x-apothecary-action: instance:admin
+  /api/workspace/custom/validate:
+    post:
+      description: 'The workshop form''s check as a person types: the engine''s own reading of the document, each error naming its key and line. Stores nothing.'
+      operationId: validateCustomWorkspace
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateCustomWorkspaceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomWorkspaceValidation'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Validate a custom workspace document without saving it
+      tags:
+        - projects
+      x-apothecary-action: project:read
   /healthz:
     get:
       operationId: getHealthz

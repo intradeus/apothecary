@@ -13,7 +13,8 @@ import (
 )
 
 // A "dirty" workspace: its container was built from a
-// devcontainer configuration that has since changed — an agent edited the
+// configuration that has since changed (for a custom workspace, the
+// workshop's document, customDirty) — an agent edited the
 // Dockerfile, a human added a feature — so a rebuild would produce something
 // different. Provision records a digest of the build inputs next to the run
 // (configSumFile); ConfigDirty recomputes it from the checkout and compares.
@@ -40,6 +41,9 @@ func (a *Adapter) recordConfigDigest(name, src string, plog func(string, ...any)
 // write failed) reports clean — unknown is not dirty.
 func (a *Adapter) ConfigDirty(ctx context.Context, env envport.EnvID) (bool, error) {
 	name := string(env)
+	if built, ok := a.defFor(name).(customDef); ok {
+		return a.customDirty(ctx, name, built)
+	}
 	recorded, err := os.ReadFile(filepath.Join(a.folderFor(name), configSumFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -52,6 +56,21 @@ func (a *Adapter) ConfigDirty(ctx context.Context, env envport.EnvID) (bool, err
 		return false, fmt.Errorf("digest %s devcontainer config: %w", name, err)
 	}
 	return current != strings.TrimSpace(string(recorded)), nil
+}
+
+// customDirty: a custom workspace was built from the workshop's document and
+// Docker switch, and a rebuild would build from what the workshop says now:
+// another definition, another document, the other switch. A workshop that
+// cannot be read now is not dirty: unknown is not dirty.
+func (a *Adapter) customDirty(ctx context.Context, name string, built customDef) (bool, error) {
+	if a.cfg.ProjectDefinition == nil {
+		return false, nil
+	}
+	def, doc, docker, err := a.cfg.ProjectDefinition(ctx, a.envSourceFor(name).Project)
+	if err != nil {
+		return false, nil
+	}
+	return def != envport.DefinitionCustom || doc != built.doc || docker != built.docker, nil
 }
 
 var _ envport.WorkspaceDirtyChecker = (*Adapter)(nil)

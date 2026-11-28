@@ -495,6 +495,8 @@ func TestRunChecksTheSandboxRuntime(t *testing.T) {
 	h := newFixture(t)
 	h.envp.ExecFunc = firewallAwareExec()
 	h.res.WorkspaceRuntime = envport.RuntimeSysbox
+	h.res.WorkspaceDefinition = envport.DefinitionCustom
+	h.res.WorkspaceCustom = envport.CustomWorkspace{OnSandboxStart: "true"}
 	var steps []CheckStep
 	Run(context.Background(), h.res, "envck-rt", Options{EngineURL: "http://127.0.0.1:9", Keep: true},
 		func(s CheckStep) { steps = append(steps, s) })
@@ -507,7 +509,8 @@ func TestRunChecksTheSandboxRuntime(t *testing.T) {
 			env = envport.EnvID(s.Detail)
 		}
 	}
-	if e := h.envp.Env(env); e == nil || e.Spec.Runtime != envport.RuntimeSysbox {
+	if e := h.envp.Env(env); e == nil || e.Spec.Runtime != envport.RuntimeSysbox ||
+		e.Spec.Definition != envport.DefinitionCustom || e.Spec.Custom.OnSandboxStart != "true" {
 		t.Errorf("provisioned %q under %+v", env, e)
 	}
 

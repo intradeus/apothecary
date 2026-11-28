@@ -58,6 +58,21 @@ func (h *k8sHost) probeRuntime(ctx context.Context, rt sandboxRuntime) error {
 		return fmt.Errorf("%s: the cluster refused a pod under it: %w", where, err)
 	}
 	defer func() { _ = k.Delete(context.WithoutCancel(ctx), "pod", name, false) }()
+	st, err := h.awaitProbe(ctx, name, where)
+	if err != nil {
+		return err
+	}
+	if st.Phase == "Failed" {
+		return fmt.Errorf("%s: its probe pod failed%s", where, h.why(ctx, name))
+	}
+	return nil
+}
+
+// awaitProbe waits for a throwaway pod to end, within the probe timeout, and
+// hands back its status (Succeeded or Failed: what an ending means is the
+// caller's). where names the probe in every error.
+func (h *k8sHost) awaitProbe(ctx context.Context, name, where string) (kube.PodStatus, error) {
+	k := h.cfg.Kube
 	limit := h.probeTimeout
 	if limit == 0 {
 		limit = runtimeProbeTimeout
@@ -75,17 +90,15 @@ func (h *k8sHost) probeRuntime(ctx context.Context, rt sandboxRuntime) error {
 		found, err := k.Get(ctx, "pod", name, &pod)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			return fmt.Errorf("%s: reading its probe pod: %w", where, err)
+			return kube.PodStatus{}, fmt.Errorf("%s: reading its probe pod: %w", where, err)
 		case err == nil && !found:
-			return fmt.Errorf("%s: its probe pod vanished", where)
-		case err == nil && pod.Status.Phase == "Succeeded":
-			return nil
-		case err == nil && pod.Status.Phase == "Failed":
-			return fmt.Errorf("%s: its probe pod failed%s", where, h.why(ctx, name))
+			return kube.PodStatus{}, fmt.Errorf("%s: its probe pod vanished", where)
+		case err == nil && (pod.Status.Phase == "Succeeded" || pod.Status.Phase == "Failed"):
+			return pod.Status, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%s: its probe pod did not run within %s%s", where, limit, h.why(context.WithoutCancel(ctx), name))
+			return kube.PodStatus{}, fmt.Errorf("%s: its probe pod did not run within %s%s", where, limit, h.why(context.WithoutCancel(ctx), name))
 		case <-time.After(every):
 		}
 	}

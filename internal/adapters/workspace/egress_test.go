@@ -144,7 +144,7 @@ func TestPushBuildCacheIsBestEffort(t *testing.T) {
 			r := &ruleRunner{rules: c.rules}
 			a := newTestAdapter(t, r)
 			var log strings.Builder
-			a.pushBuildCache(ctx, "w", ip, proj, "cid", &log)
+			devDef(a).pushBuildCache(ctx, envOf(a, "w"), ip, proj, "cid", &log)
 			if !strings.Contains(log.String(), c.log) {
 				t.Errorf("log = %q, want %q", log.String(), c.log)
 			}
@@ -157,14 +157,15 @@ func TestPushBuildCacheIsBestEffort(t *testing.T) {
 	r := &ruleRunner{}
 	a := newTestAdapter(t, r)
 	for _, args := range [][3]string{{"", proj, "c"}, {ip, "", "c"}, {ip, proj, ""}} {
-		a.pushBuildCache(ctx, "w", args[0], args[1], args[2], nil)
+		devDef(a).pushBuildCache(ctx, envOf(a, "w"), args[0], args[1], args[2], nil)
 	}
 	if len(r.snapshot()) != 0 {
 		t.Errorf("calls = %v", r.lines())
 	}
 	// A nil log is fine on the failure path too.
 	r = &ruleRunner{rules: []rule{fail("inspect", 1, "")}}
-	newTestAdapter(t, r).pushBuildCache(ctx, "w", ip, proj, "c", nil)
+	na := newTestAdapter(t, r)
+	devDef(na).pushBuildCache(ctx, envOf(na, "w"), ip, proj, "c", nil)
 }
 
 func TestEgressReadsAreScopedToTheRun(t *testing.T) {

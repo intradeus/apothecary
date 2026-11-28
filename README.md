@@ -32,8 +32,9 @@
 Apothecary runs **flows** on your repositories. A flow is a graph you write:
 agent stages, shell commands, human gates, waits on a merge request, and
 watchers that react to what happens after it opens. Each run gets its own
-sandboxed workspace, built from the repository's own devcontainer, with its
-egress filtered outside it.
+sandboxed workspace, built from the repository's own devcontainer or set up
+by the workshop itself ([custom](docs/custom-workspace.md)), with its egress
+filtered outside it.
 
 A run can start from a ticket, a merge request, a schedule or a tracker
 query. Between the start and the end, it does whatever your flow says.
@@ -103,6 +104,12 @@ per-run sandbox pod (its own docker daemon) ── egress only via the workshop'
           file and git views, terminals, the ask_human and journal_read tools, port discovery
 ```
 
+A workshop that sets its workspace up itself (`custom`,
+[docs/custom-workspace.md](docs/custom-workspace.md)) has no devcontainer:
+the workspace is the sandbox pod's own container, set up by the
+workshop's two scripts, with a docker daemon only when the workshop turns
+Docker on.
+
 - **The engine drives every step.** Command stages are execs. Agent stages
   prompt one long-lived agent session through the sidecar, and its messages,
   tool calls and diffs stream into the run's transcript.
@@ -123,6 +130,13 @@ assumed). The agent runs with its harness's approvals off, because the
 sandbox is the boundary, not the agent's permission prompts.
 
 - **One sandbox pod per run**, unprivileged under sysbox by default.
+- **A custom workspace** ([custom](docs/custom-workspace.md)) runs only
+  under sysbox, kata or userns. Its agent never runs as root; root runs only the
+  workshop's own setup script, at sandbox start. With Docker off, nothing
+  in it can change the pod's network.
+- **The workspace image** is Apothecary's sandbox image, or one the
+  instance's admin names; a workshop never names one, so the node pulls
+  nothing a workshop chose.
 - **Egress:** a network policy lets the pod send only a WireGuard tunnel to
   its workshop's gateway, plus HTTP to the engine. The gateway filters by
   hostname (TLS SNI / HTTP Host, no MITM) against an allowlist or denylist,
@@ -292,7 +306,9 @@ Everything is configured in the UI and stored encrypted in the database.
    - **Workspace:** egress, Docker in workspaces.
    - **Services**, **Browser** and **Secrets**.
 
-   The repository needs an `AGENTS.md` and a `.devcontainer/`.
+   The repository needs an `AGENTS.md`, and a `.devcontainer/` unless the
+   workshop sets its workspace up itself (Workspace → Workspace definition:
+   [set up here](docs/custom-workspace.md)).
 4. **Workshop → Flows:** *Configure* a built-in flow (bind its harness and
    model), or copy one to edit. `builder` and `hands-on` also bind the
    statuses they move a ticket to, each your source's own name:

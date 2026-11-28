@@ -189,6 +189,8 @@ func fullProject() confstore.Project {
 			Runtime:     envport.RuntimeSysbox,
 			IdleMinutes: 45,
 			Env:         map[string]string{"JEST_MAX_WORKERS": "2", "NX_PARALLEL": "${APO_CPUS}"},
+			Definition:  envport.DefinitionCustom,
+			Custom:      "version: 1\n# kept as written\non_sandbox_start:\n  as_root: apt-get install -y jq\n",
 		},
 		DefaultFlow: template(), CreatedAt: at(1), UpdatedAt: at(2)}
 }

@@ -236,3 +236,44 @@ func TestProvisionerFor(t *testing.T) {
 		t.Errorf("unreadable = %q, %v, %d", id, ok, rec.Code)
 	}
 }
+
+// Saving a workshop on the custom definition reads its document: a bad one
+// is a 400 naming the key and the line, a good one is kept as written.
+func TestWorkshopCustomDefinitionIsChecked(t *testing.T) {
+	x := newConfEnv(t)
+	x.srv.Runtimes = &fakeOffers{choice: sysboxOnly, ok: true}
+	id := x.makeProject(t, "custom", nil)
+	p, err := x.conf.GetProject(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := projectBody{Name: p.Name, RepoAccountID: p.RepoAccountID, HarnessIDs: p.HarnessIDs,
+		Repo: p.Repo, DefaultFlow: p.DefaultFlow, Workspace: p.Workspace}
+	body.Workspace.Definition = envport.DefinitionCustom
+	body.Workspace.Custom = "version: 1\non_workspace_create:\n  as_root: apt-get install -y jq\n"
+	res, data := x.do(t, "PUT", "/api/projects/"+id, body, nil)
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "workspace.custom: line 3: on_workspace_create takes as_user only") {
+		t.Errorf("bad document: %d %s", res.StatusCode, data)
+	}
+	doc := "version: 1\n# a comment, kept\non_sandbox_start:\n  as_root: apt-get install -y jq\n"
+	body.Workspace.Custom = doc
+	if res, data := x.do(t, "PUT", "/api/projects/"+id, body, nil); res.StatusCode != http.StatusOK || !strings.Contains(string(data), `"definition":"custom"`) {
+		t.Errorf("good document: %d %s", res.StatusCode, data)
+	}
+	if p, err := x.conf.GetProject(t.Context(), id); err != nil || p.Workspace.Custom != doc {
+		t.Errorf("stored %q %v", p.Workspace.Custom, err)
+	}
+}
+
+// The form's as-you-type check is the save's: an error names the line.
+func TestValidateCustomWorkspace(t *testing.T) {
+	x := newConfEnv(t)
+	res, data := x.do(t, "POST", "/api/workspace/custom/validate", ValidateCustomWorkspaceRequest{Document: "version: 1\nsetup: x\n"}, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(data), `line 2: unknown key \"setup\"`) || strings.Contains(string(data), `"ok":true`) {
+		t.Errorf("bad: %d %s", res.StatusCode, data)
+	}
+	res, data = x.do(t, "POST", "/api/workspace/custom/validate", ValidateCustomWorkspaceRequest{Document: "version: 1\n"}, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(data), `"ok":true`) {
+		t.Errorf("good: %d %s", res.StatusCode, data)
+	}
+}

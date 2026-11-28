@@ -888,6 +888,17 @@ tasks:
         APOTHECARY_LIVE_VM_STORAGE_CLASS=apo-block
         APOTHECARY_LIVE_NESTED_K8S=$K3S_IMAGE
         go test -tags live -count=1 -timeout 40m -run 'TestLiveSandboxLifecycle$|TestLiveK8sRuntimeProbe|TestLiveKataDiskLimit' -v {{.CLI_ARGS}} ./internal/adapters/workspace/
+      # The same life for a custom workspace (the workshop's definition, the
+      # sandbox container itself), on its raw-block claim.
+      - >-
+        APOTHECARY_LIVE_KUBECONFIG=$PWD/deploy/.kata-kubeconfig
+        APOTHECARY_LIVE_K8S_NAMESPACE=apothecary-live
+        APOTHECARY_LIVE_IMAGE_PREFIX={{.K3D_REGISTRY}}/apothecary
+        APOTHECARY_LIVE_PULL_POLICY=IfNotPresent
+        APOTHECARY_LIVE_RUNTIME=kata
+        APOTHECARY_LIVE_VM_STORAGE_CLASS=apo-block
+        APOTHECARY_LIVE_DEFINITION=custom
+        go test -tags live -count=1 -timeout 40m -run 'TestLiveSandboxLifecycle$' -v {{.CLI_ARGS}} ./internal/adapters/workspace/
 
   # The workspace provisioner under sysbox, on a throwaway k3s node in one
   # privileged container with sysbox's daemons beside it (deploy/sysbox/rig.sh:
@@ -917,6 +928,16 @@ tasks:
         APOTHECARY_LIVE_PULL_POLICY=IfNotPresent
         APOTHECARY_LIVE_RUNTIME=sysbox
         go test -tags live -count=1 -timeout 40m -run 'TestLiveSandboxLifecycle$|TestLiveK8sRuntimeProbe' -v {{.CLI_ARGS}} ./internal/adapters/workspace/
+      # The same life for a custom workspace (the workshop's definition, the
+      # sandbox container itself).
+      - >-
+        APOTHECARY_LIVE_KUBECONFIG=$PWD/deploy/.sysbox-kubeconfig
+        APOTHECARY_LIVE_K8S_NAMESPACE=apothecary-live
+        APOTHECARY_LIVE_IMAGE_PREFIX={{.K3D_REGISTRY}}/apothecary
+        APOTHECARY_LIVE_PULL_POLICY=IfNotPresent
+        APOTHECARY_LIVE_RUNTIME=sysbox
+        APOTHECARY_LIVE_DEFINITION=custom
+        go test -tags live -count=1 -timeout 40m -run 'TestLiveSandboxLifecycle$' -v {{.CLI_ARGS}} ./internal/adapters/workspace/
 
   # The workspace provisioner under userns (plain runc in the pod's own user
   # namespace), on a throwaway k3s node under systemd in one privileged
@@ -949,6 +970,16 @@ tasks:
         APOTHECARY_LIVE_NESTED_K8S=$K3S_IMAGE
         APOTHECARY_LIVE_NESTED_USERNS=1
         go test -tags live -count=1 -timeout 40m -run 'TestLiveSandboxLifecycle$|TestLiveK8sRuntimeProbe' -v {{.CLI_ARGS}} ./internal/adapters/workspace/
+      # The same life for a custom workspace (the workshop's definition, the
+      # sandbox container itself).
+      - >-
+        APOTHECARY_LIVE_KUBECONFIG=$PWD/deploy/.userns-kubeconfig
+        APOTHECARY_LIVE_K8S_NAMESPACE=apothecary-live
+        APOTHECARY_LIVE_IMAGE_PREFIX={{.K3D_REGISTRY}}/apothecary
+        APOTHECARY_LIVE_PULL_POLICY=IfNotPresent
+        APOTHECARY_LIVE_RUNTIME=userns
+        APOTHECARY_LIVE_DEFINITION=custom
+        go test -tags live -count=1 -timeout 40m -run 'TestLiveSandboxLifecycle$' -v {{.CLI_ARGS}} ./internal/adapters/workspace/
 
   k8s:import:
     internal: true

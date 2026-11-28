@@ -134,7 +134,8 @@ describe('sandbox runtimes', () => {
 		default: 'sysbox',
 		approved: [
 			{ name: 'sysbox', capabilities: caps(true) },
-			{ name: 'plain', capabilities: caps(false) }
+			{ name: 'plain', capabilities: caps(false) },
+			{ name: 'privileged', capabilities: { ...caps(true), contained: false } }
 		]
 	};
 
@@ -148,6 +149,10 @@ describe('sandbox runtimes', () => {
 		expect(runtimeProblem(offer, 'plain', false)).toBeNull();
 		expect(runtimeProblem(offer, 'plain', true)).toBe('noDocker');
 		expect(runtimeProblem(offer, 'kata', false)).toBe('notApproved');
+		// A custom workspace needs a contained sandbox, whatever else it asks.
+		expect(runtimeProblem(offer, 'plain', false, 'custom')).toBeNull();
+		expect(runtimeProblem(offer, 'privileged', false, 'custom')).toBe('noCustom');
+		expect(runtimeProblem(offer, 'privileged', true, 'custom')).toBe('noCustom');
 	});
 
 	it("says why idle sandboxes cannot be kept: the provisioner's storage, else the pick's runtime", () => {

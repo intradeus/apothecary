@@ -16,12 +16,15 @@
 
 	let {
 		runtime = $bindable(),
-		docker
+		docker,
+		definition = ''
 	}: {
 		/** '' is the provisioner's default. */
 		runtime: string;
 		/** The workshop asks for Docker in its workspaces. */
 		docker: boolean;
+		/** The workshop's workspace definition: 'custom' needs a contained sandbox. */
+		definition?: string;
 	} = $props();
 
 	let offer = $state<RuntimeOffer | null>(null);
@@ -81,7 +84,14 @@
 		}
 		return out;
 	});
-	const problem = $derived(offer?.offered ? runtimeProblem(offer, runtime, docker) : null);
+	const problem = $derived(
+		offer?.offered ? runtimeProblem(offer, runtime, docker, definition) : null
+	);
+	const problemKey = {
+		noDocker: 'form.project.rt_noDocker',
+		noCustom: 'form.project.rt_noCustom',
+		notApproved: 'form.project.rt_notApproved'
+	} as const;
 </script>
 
 {#if offer?.offered && (offer.approved.length > 1 || runtime)}
@@ -90,9 +100,7 @@
 		<RadioGroup bind:value={runtime} {options} label={t('form.project.runtime')} />
 		{#if problem}
 			<div class="error small">
-				{problem === 'noDocker'
-					? t('form.project.rt_noDocker', { name: effectiveRuntime(offer, runtime) })
-					: t('form.project.rt_notApproved', { name: effectiveRuntime(offer, runtime) })}
+				{t(problemKey[problem], { name: effectiveRuntime(offer, runtime) })}
 			</div>
 		{/if}
 		<div class="help">{t('form.project.runtimeHelp')}</div>

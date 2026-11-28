@@ -36,7 +36,7 @@ func TestDefinitionUpFailureModes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := &ruleRunner{rules: []rule{{match: "up", resp: c.resp}}}
-			ws, err := d.Up(ctx, devEnv(t, "/src", r), envport.EnvSpec{}, o) // nil plog must be fine
+			ws, err := d.upOnce(ctx, devEnv(t, "/src", r), envport.EnvSpec{}, o) // nil plog must be fine
 			if err == nil || !strings.Contains(err.Error(), c.want) || ws.ContainerID != "" {
 				t.Errorf("ws=%+v err=%v", ws, err)
 			}
@@ -50,7 +50,7 @@ func TestDefinitionUpFlags(t *testing.T) {
 	r := &ruleRunner{rules: []rule{{match: "up", resp: response{stdout: "log line\n" + ok}}}}
 	var said []string
 	o := upOptions{shimDir: "/s", toolsDir: "/t", removeExisting: true, noCache: true, plog: func(f string, _ ...any) { said = append(said, f) }}
-	ws, err := d.Up(context.Background(), devEnv(t, "/src", r), envport.EnvSpec{Project: "P1"}, o)
+	ws, err := d.upOnce(context.Background(), devEnv(t, "/src", r), envport.EnvSpec{Project: "P1"}, o)
 	if err != nil || ws != (Workspace{ContainerID: "c", RemoteUser: "u", WorkspaceFolder: "/wf"}) {
 		t.Fatalf("ws=%+v err=%v", ws, err)
 	}
@@ -366,7 +366,7 @@ func TestBuildCacheOnlyWhereSomethingIsBuilt(t *testing.T) {
 			o := upOptions{shimDir: "/s", toolsDir: "/t", gwIP: "10.90.0.1", project: "P1",
 				plog: func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) }}
 			d := devcontainerDef{bin: "devcontainer", docker: "dockr"}
-			if _, err := d.Up(context.Background(), devEnv(t, src, r), envport.EnvSpec{Project: "P1"}, o); err != nil {
+			if _, err := d.upOnce(context.Background(), devEnv(t, src, r), envport.EnvSpec{Project: "P1"}, o); err != nil {
 				t.Fatal(err)
 			}
 			var up string
@@ -403,5 +403,26 @@ func TestDockerBinDefaultsForCompose(t *testing.T) {
 	}
 	if composeService([]byte("not json")) != "" {
 		t.Error("an unparseable devcontainer.json named a service")
+	}
+}
+
+// A devcontainer is entered with docker exec: detached with -d, as root
+// with -u root, else as the image's default user; docker unless named.
+func TestDevcontainerEnterArgs(t *testing.T) {
+	for _, c := range []struct {
+		root, detach bool
+		want         string
+	}{
+		{false, false, "docker exec c"},
+		{true, false, "docker exec -u root c"},
+		{false, true, "docker exec -d c"},
+		{true, true, "docker exec -d -u root c"},
+	} {
+		if got := strings.Join(devcontainerDef{}.EnterArgs("c", c.root, c.detach), " "); got != c.want {
+			t.Errorf("root %v detach %v = %q", c.root, c.detach, got)
+		}
+	}
+	if got := (devcontainerDef{docker: "/x/docker"}).EnterArgs("c", false, false)[0]; got != "/x/docker" {
+		t.Errorf("named docker = %q", got)
 	}
 }
