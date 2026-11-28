@@ -86,4 +86,21 @@ describe('Outline', () => {
 		render(Outline, { blocks: blocks('## Moving to C#\n'), commentBlocks: [], onjump: vi.fn() });
 		expect(entries()).toEqual(['Moving to C#']);
 	});
+
+	it('lists an HTML page’s headings as its frame reports them, counted and jumped to by index', async () => {
+		const onjump = vi.fn();
+		const headings = [
+			{ level: 2, text: 'Plan' },
+			{ level: 3, text: 'Step <b>one</b>' },
+			{ level: 2, text: 'Risks' }
+		];
+		render(Outline, { blocks: [], headings, commentBlocks: [1, 1, 2, -1], onjump });
+		expect(entries()).toEqual(['Plan', 'Step <b>one</b>', 'Risks']);
+		expect(screen.getByTitle('Step <b>one</b>')).toHaveTextContent(/^Step <b>one<\/b>2$/);
+		expect(screen.getByTitle('Risks')).toHaveTextContent(/^Risks1$/);
+		expect(screen.getByTitle('Plan')).toHaveTextContent(/^Plan$/);
+		expect(screen.getByTitle('Step <b>one</b>')).toHaveStyle({ paddingLeft: '22px' });
+		await userEvent.click(screen.getByTitle('Risks'));
+		expect(onjump).toHaveBeenCalledExactlyOnceWith(2);
+	});
 });

@@ -95,6 +95,7 @@ A component earns its place with behaviour or structure. A wrapper that only ren
 
 - **User-facing text** comes from `t()`. Keys are typed against the English catalogue.
 - **`{@html}`** takes `th()` or `mdToHtml()` directly, nothing else. `th()` escapes its params, `mdToHtml()` sanitizes. `ConfirmHost` is the one marked exception.
+- **Untrusted HTML** (an agent's page under review) is shown only in `HtmlFrame`'s sandboxed iframe (`allow-scripts`, never `allow-same-origin`), never through `{@html}`. What the frame posts back passes `parseFrameMessage` (`review/frameBridge.ts`) and is rendered as text; nothing posted into it carries a comment's body.
 - **URLs** come from `to.*` in `$lib/core/urls`. Never hand-write a path.
 - **Engine access** goes through `$lib/api`. The generated client is never imported outside it.
 - **Types:** no `any`. Type-only imports use `import type`.

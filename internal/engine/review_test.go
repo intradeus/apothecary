@@ -312,6 +312,20 @@ func TestAnAnswerCarriesItsReview(t *testing.T) {
 	}
 }
 
+// A comment on a passage of a file with no source lines (an HTML page) is
+// placed by its heading and quote, never as on the whole file.
+func TestAPassageWithoutLinesIsPlacedByItsQuote(t *testing.T) {
+	var b strings.Builder
+	renderReview(&b, []string{"artifacts/plan.html"}, []event.ReviewComment{
+		{Path: "artifacts/plan.html", Heading: "Plan", Quote: "Step one.", Body: "too big"},
+		{Path: "artifacts/plan.html", Quote: "A loose line.", Body: "drop it"},
+	}, nil)
+	want := "2 comments, on 1 file:\n\nartifacts/plan.html\n1. [§ Plan]\n   > Step one.\n   too big\n2.\n   > A loose line.\n   drop it\n"
+	if got := b.String(); got != want {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+}
+
 // A verdict's comments are remarks or comments on a file — the shape a
 // person's review has — and render the same way.
 func TestARichVerdict(t *testing.T) {

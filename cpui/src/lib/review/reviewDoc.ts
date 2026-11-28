@@ -28,8 +28,10 @@ export interface CommentAnchor {
 	endOffset: number;
 }
 
-/** One comment as the review page holds it: on one file, on the stretch of
- *  text selected (startLine 0, no quote: the whole file). */
+/** One comment as the review page holds it, on one file: on a stretch of
+ *  its lines, quoting the text selected (startLine ≥ 1); on a passage of a
+ *  file with no source lines, an HTML page (startLine 0, a quote, its
+ *  heading); or on the whole file (startLine 0, no quote). */
 export interface DraftComment {
 	/** Stable identity for the list (edits keep it); never sent. */
 	id: string;
@@ -45,20 +47,21 @@ export interface DraftComment {
 	attachmentIds?: string[];
 }
 
-export const isWholeFile = (c: Pick<DraftComment, 'startLine'>) => !c.startLine;
+export const isWholeFile = (c: Pick<DraftComment, 'startLine' | 'quote'>) =>
+	!c.startLine && !c.quote;
 
 /** A fresh comment id (list identity only; never sent). */
 export const commentId = () => Math.random().toString(36).slice(2, 10);
 
-/** A draft comment as the answer carries it, its attachments by id. */
+/** A draft comment as the answer carries it, its attachments by id: its
+ *  lines when it has them, its quote when it is not on the whole file. */
 export function commentToSend(c: DraftComment, attachmentIds: string[] = []): ReviewComment {
-	const whole = isWholeFile(c);
 	return {
 		path: c.path,
-		startLine: whole ? undefined : c.startLine,
-		endLine: whole ? undefined : c.endLine,
+		startLine: c.startLine || undefined,
+		endLine: c.startLine ? c.endLine : undefined,
 		heading: c.heading || undefined,
-		quote: whole ? undefined : c.quote || undefined,
+		quote: c.quote || undefined,
 		body: c.text.trim(),
 		attachmentIds
 	};
@@ -130,14 +133,21 @@ export function isMarkdown(path: string): boolean {
 	return !base.includes('.') || /\.(md|markdown|mdx)$/i.test(base);
 }
 
+/** An HTML page: shown as the page itself, in a sandboxed frame. */
+export const isHtml = (path: string) => /\.html?$/i.test(path.split('/').pop() ?? '');
+
 /** A read file's blocks, and whether they are rendered — markdown, or a
  *  structured type's view of its own (structured.ts) — rather than shown as
  *  written: what styles the page and offers an outline. A structured file
- *  that does not hold its type's shape is shown as written. */
-export function readDoc(src: string, path: string, type?: string) {
+ *  that does not hold its type's shape is shown as written. An HTML page
+ *  (by its name, or its snapshot's media type) has no blocks: it is its
+ *  source, shown in a frame (HtmlFrame). */
+export function readDoc(src: string, path: string, type?: string, mime?: string) {
 	const view = type ? structuredBlocks(src, type) : null;
-	if (view) return { blocks: view, rendered: true };
-	return { blocks: docBlocks(src, path), rendered: isMarkdown(path) };
+	if (view) return { blocks: view, rendered: true, format: 'markdown' as const };
+	if (isHtml(path) || mime?.split(';')[0].trim().toLowerCase() === 'text/html')
+		return { blocks: [], rendered: true, format: 'html' as const, src };
+	return { blocks: docBlocks(src, path), rendered: isMarkdown(path), format: 'markdown' as const };
 }
 
 /** A non-markdown text as a fenced listing, its fence longer than any run of

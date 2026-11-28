@@ -23,10 +23,14 @@ export interface ShownFile extends PingFile {
 }
 
 /** A read text file: its blocks, or why there are none, and whether they
- *  are rendered (markdown, a structured type's view) rather than a listing. */
+ *  are rendered (markdown, a structured type's view) rather than a listing.
+ *  An HTML page (format 'html') has no blocks: its source is shown in a
+ *  sandboxed frame. */
 export interface LoadedDoc {
 	blocks: DocBlock[];
 	rendered?: boolean;
+	format?: 'markdown' | 'html';
+	src?: string;
 	error?: string;
 }
 
@@ -118,7 +122,7 @@ export class ReviewFiles {
 				);
 				return;
 			}
-			this.docs.set(f.path, readDoc(new TextDecoder().decode(bytes), f.path, f.type));
+			this.docs.set(f.path, readDoc(new TextDecoder().decode(bytes), f.path, f.type, f.mime));
 		} catch (e) {
 			this.docs.set(f.path, { blocks: [], error: errorMessage(e) });
 		}

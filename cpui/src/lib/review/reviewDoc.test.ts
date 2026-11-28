@@ -8,7 +8,9 @@ import {
 	docBlocks,
 	fileKind,
 	isImagePath,
+	isHtml,
 	isMarkdown,
+	readDoc,
 	isWholeFile,
 	listing,
 	loadDraft,
@@ -47,10 +49,31 @@ describe('commentToSend', () => {
 	});
 
 	it('sends a whole-file comment without lines or a quote', () => {
-		const sent = commentToSend(aComment({ startLine: 0, endLine: 0, quote: 'left over' }));
+		const sent = commentToSend(aComment({ startLine: 0, endLine: 0, quote: '' }));
+		expect(isWholeFile(aComment({ startLine: 0, quote: '' }))).toBe(true);
 		expect(sent.startLine).toBeUndefined();
 		expect(sent.endLine).toBeUndefined();
 		expect(sent.quote).toBeUndefined();
+	});
+
+	it('sends a passage of a page without lines with its quote and heading', () => {
+		const passage = aComment({
+			path: 'plan.html',
+			startLine: 0,
+			endLine: 0,
+			quote: 'Step one.',
+			heading: 'Plan'
+		});
+		expect(isWholeFile(passage)).toBe(false);
+		expect(commentToSend(passage)).toEqual({
+			path: 'plan.html',
+			startLine: undefined,
+			endLine: undefined,
+			heading: 'Plan',
+			quote: 'Step one.',
+			body: 'Say why',
+			attachmentIds: []
+		});
 	});
 
 	it('leaves an empty heading and quote out, and attaches nothing by default', () => {
@@ -94,6 +117,12 @@ describe('commentAsShown', () => {
 
 	it('ends a comment that names only its first line on that line', () => {
 		expect(commentAsShown(aReviewComment({ startLine: 8 }), 0).endLine).toBe(8);
+	});
+
+	it('keeps the quote of a passage without lines', () => {
+		const shown = commentAsShown(aReviewComment({ path: 'plan.html', quote: 'Step one.' }), 0);
+		expect(isWholeFile(shown)).toBe(false);
+		expect(shown).toMatchObject({ quote: 'Step one.', startLine: 0, endLine: 0 });
 	});
 });
 
@@ -211,6 +240,53 @@ describe('isMarkdown', () => {
 		['docs.md/main.ts', false]
 	])('%s → %s', (path, want) => {
 		expect(isMarkdown(path)).toBe(want);
+	});
+});
+
+describe('isHtml', () => {
+	it.each([
+		['plan.html', true],
+		['artifacts/PLAN.HTM', true],
+		['a.html.md', false],
+		['dir.html/x.ts', false],
+		['html', false]
+	])('%s → %s', (path, want) => {
+		expect(isHtml(path)).toBe(want);
+	});
+});
+
+describe('readDoc', () => {
+	const page = '<!doctype html><h1>Plan</h1>';
+
+	it('keeps an HTML page as its source, to be framed', () => {
+		expect(readDoc(page, 'artifacts/plan.html')).toEqual({
+			blocks: [],
+			rendered: true,
+			format: 'html',
+			src: page
+		});
+	});
+
+	it('reads a file served as HTML as a page, whatever its name', () => {
+		expect(readDoc(page, 'report', undefined, 'text/html; charset=utf-8')).toMatchObject({
+			format: 'html',
+			src: page
+		});
+	});
+
+	it('lets a structured type’s view win over the page', () => {
+		const doc = readDoc('{"verdict": "APPROVE"}', 'verdict.html', 'verdict', 'text/html');
+		expect(doc.format).toBe('markdown');
+		expect(doc.blocks[0].raw).toBe('## Approved');
+	});
+
+	it('reads markdown into its blocks, as before', () => {
+		const src = '# Plan\n\nShip it.\n';
+		expect(readDoc(src, 'plan.md')).toEqual({
+			blocks: docBlocks(src, 'plan.md'),
+			rendered: true,
+			format: 'markdown'
+		});
 	});
 });
 

@@ -8,6 +8,10 @@
 	//
 	// A comment sent without its anchor (a submitted review) is found again by
 	// its quote within its lines; failing that its lines carry it.
+	//
+	// An HTML page is shown as itself, in a sandboxed frame (HtmlFrame): there
+	// it is the frame that turns a selection into an anchor, finds quotes again
+	// and paints, and the outline is the headings it reports.
 	import { tick, type Snippet } from 'svelte';
 	import { api } from '$lib/api';
 	import { fmtBytes } from '$lib/core/format';
@@ -20,7 +24,9 @@
 		type DraftComment
 	} from '$lib/review/reviewDoc';
 	import type { LoadedDoc, ShownFile } from './files.svelte';
+	import type { FrameHeading, FrameLocated, FrameSelection } from './frameBridge';
 	import DocHead from './DocHead.svelte';
+	import HtmlFrame from './HtmlFrame.svelte';
 	import Markdown from '$lib/ui/Markdown.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
@@ -37,7 +43,8 @@
 		reviewed = false,
 		scrolls,
 		picker,
-		actions
+		actions,
+		onselect
 	}: {
 		file: ShownFile;
 		/** The read text, once it is (text files). */
@@ -55,6 +62,8 @@
 		picker?: Snippet;
 		/** In the head: what can be done with the file. */
 		actions?: Snippet;
+		/** A selection on an HTML page, placed on the review page. */
+		onselect?: (s: FrameSelection) => void;
 	} = $props();
 
 	const blocks = $derived(doc?.blocks ?? []);
@@ -73,7 +82,7 @@
 	// Back where this file was left, once its content is there.
 	let restored = false;
 	$effect(() => {
-		if (restored || !scrollEl || (file.kind === 'text' && !doc)) return;
+		if (restored || !scrollEl || (file.kind === 'text' && !doc) || doc?.format === 'html') return;
 		restored = true;
 		const top = scrolls?.get(file.path) ?? 0;
 		void tick().then(() => scrollEl && (scrollEl.scrollTop = top));
@@ -110,6 +119,28 @@
 
 	const activeComment = $derived(comments.find((c) => c.id === active));
 	const wholeActive = $derived(!!activeComment && isWholeFile(activeComment));
+
+	// ---- an HTML page ---------------------------------------------------------
+
+	const framed = $derived(doc?.format === 'html');
+	let frame = $state<HtmlFrame | null>(null);
+	let headings = $state.raw<FrameHeading[]>([]);
+	// What the frame found for each comment: its anchor now, and the heading
+	// it sits under.
+	let found = $state.raw(new Map<string, FrameLocated>());
+	const framePassages = $derived(comments.filter((c) => !isWholeFile(c)));
+	const frameAnchor = (c: DraftComment) => {
+		const f = found.get(c.id);
+		return f ? f.anchor : (c.anchor ?? null);
+	};
+	const frameCommented = $derived(
+		framePassages.map(frameAnchor).filter((a): a is CommentAnchor => !!a)
+	);
+
+	/** The page's headings, as the frame reports them (the outline). */
+	export const outline = () => headings;
+	/** Drop an HTML page's selection (the composer closed). */
+	export const clear = () => frame?.clear();
 
 	// ---- selection → anchor (the page asks) ------------------------------------
 
@@ -148,7 +179,7 @@
 
 	/** Where a comment sits on screen (to open its composer by it). */
 	export function rectOf(c: DraftComment): DOMRect | null {
-		if (isWholeFile(c)) return paperEl?.getBoundingClientRect() ?? null;
+		if (isWholeFile(c) || framed) return paperEl?.getBoundingClientRect() ?? null;
 		const a = anchorOf(c);
 		return (
 			(a ? rangesFor(a)[0]?.getBoundingClientRect() : null) ??
@@ -159,17 +190,26 @@
 
 	/** Scroll a comment into view: its text, or the file's head. */
 	export function reveal(c: DraftComment) {
-		if (isWholeFile(c)) scrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
-		else blockEls[blockOf(c)]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		const a = framed && !isWholeFile(c) ? frameAnchor(c) : null;
+		if (a) frame?.reveal(a);
+		else if (isWholeFile(c)) {
+			scrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
+			frame?.scrollTo(0);
+		} else blockEls[blockOf(c)]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 	}
 
-	/** Scroll to a block (the outline). */
+	/** Scroll to a block (the outline) — on an HTML page, to its i-th heading. */
 	export function jump(i: number) {
-		blockEls[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		if (framed) frame?.jump(i);
+		else blockEls[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
 
-	/** The block each line comment starts in (the outline's counts). */
-	export const commentBlocks = () => comments.filter((c) => !isWholeFile(c)).map((c) => blockOf(c));
+	/** The block each line comment starts in (the outline's counts) — on an
+	 *  HTML page, the heading each passage sits under. */
+	export const commentBlocks = () =>
+		framed
+			? framePassages.map((c) => found.get(c.id)?.under ?? -1)
+			: comments.filter((c) => !isWholeFile(c)).map((c) => blockOf(c));
 
 	// ---- highlighting -------------------------------------------------------
 
@@ -258,6 +298,23 @@
 		<div class="paper"><Skeleton lines={10} /></div>
 	{:else if doc.error}
 		<div class="paper"><ErrorCard cause={doc.error} /></div>
+	{:else if framed}
+		<div class="paper framed" class:flash={wholeActive} bind:this={paperEl}>
+			<HtmlFrame
+				bind:this={frame}
+				src={doc.src ?? ''}
+				title={file.path}
+				comments={framePassages.map((c) => ({ id: c.id, quote: c.quote, anchor: c.anchor }))}
+				{pending}
+				active={activeComment && !isWholeFile(activeComment) ? frameAnchor(activeComment) : null}
+				commented={frameCommented}
+				scrollY={scrolls?.get(file.path) ?? 0}
+				{onselect}
+				onoutline={(h) => (headings = h)}
+				onlocated={(list) => (found = new Map(list.map((l) => [l.id, l])))}
+				onscroll={(y) => scrolls?.set(file.path, y)}
+			/>
+		</div>
 	{:else if blocks.length === 0}
 		<div class="paper faint" class:flash={wholeActive}>{t('doc.empty')}</div>
 	{:else}
@@ -286,6 +343,13 @@
 	/* A whole-file comment, hovered or jumped to: the file itself is lit. */
 	.flash {
 		box-shadow: 0 0 0 2px var(--brand-line);
+	}
+	/* An HTML page: its frame fills the scroll area, at the page's own width. */
+	.framed {
+		max-width: none;
+		height: 100%;
+		display: flex;
+		border-radius: var(--r-card);
 	}
 	.block {
 		position: relative;

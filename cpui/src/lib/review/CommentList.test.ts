@@ -78,7 +78,9 @@ describe('CommentList', () => {
 		['a single line', { startLine: 4, endLine: 4 }, 'L4'],
 		['a stretch of lines', { startLine: 4, endLine: 9 }, 'L4–9'],
 		['a section', { startLine: 4, endLine: 9, heading: 'Risks' }, '§ Risks · L4–9'],
-		['the whole file', {}, 'whole file']
+		['the whole file', {}, 'whole file'],
+		['a passage of a page, in a section', { quote: 'Step one.', heading: 'Plan' }, '§ Plan'],
+		['a passage of a page, before any heading', { quote: 'Step one.' }, 'selected text']
 	])('says where a comment on %s sits', (_, over, want) => {
 		render(CommentList, { ...props, comments: [aComment(over)] });
 		expect(screen.getByRole('button', { name: want })).toBeInTheDocument();

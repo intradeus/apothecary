@@ -142,10 +142,15 @@ func renderReview(b *strings.Builder, shown []string, review []event.ReviewComme
 			where = fmt.Sprintf("line %d", c.StartLine)
 		case isImagePath(c.Path):
 			where = "the whole image"
+		case strings.TrimSpace(c.Quote) != "":
+			// A passage of a file with no source lines (an HTML page): its
+			// heading and its quote place it.
 		default:
 			where = "the whole file"
 		}
-		if c.Heading != "" {
+		if c.Heading != "" && where == "" {
+			where = "§ " + c.Heading
+		} else if c.Heading != "" {
 			where = "§ " + c.Heading + ", " + where
 		}
 		body := strings.Join(strings.Split(strings.TrimSpace(c.Body), "\n"), "\n   ")

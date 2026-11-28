@@ -341,6 +341,100 @@ describe('DocReview', () => {
 		});
 	});
 
+	describe('commenting on an HTML page', () => {
+		const PAGE = '<h1>Plan</h1><p>Step one.</p>';
+		const page = aPingFile({ path: 'artifacts/plan.html', snapshotId: 'page', mime: 'text/html' });
+		const anchor = { startBlock: 0, startOffset: 4, endBlock: 0, endOffset: 13 };
+		const selection = {
+			apo: 'select',
+			quote: 'Step one.',
+			heading: 'Plan',
+			anchor,
+			rect: { left: 1, top: 2, right: 3, bottom: 4 }
+		};
+
+		/** The review of one page, its frame's window listened to. */
+		async function mountPage() {
+			vi.mocked(api.pings.payload).mockResolvedValue({ files: [page] });
+			serveSnapshots({ page: PAGE });
+			const onanswered = vi.fn();
+			const view = render(DocReview, { ping: aGate(), onanswered });
+			const iframe = await waitFor(
+				() => view.container.querySelector('iframe') ?? Promise.reject()
+			);
+			const win = iframe.contentWindow!;
+			const posts = vi.spyOn(win, 'postMessage');
+			const say = async (data: unknown) => {
+				window.dispatchEvent(new MessageEvent('message', { data, source: win, origin: 'null' }));
+				await tick();
+			};
+			return { ...view, onanswered, posts, say };
+		}
+
+		it('opens the composer on the passage selected, by its section, without lines', async () => {
+			const { say } = await mountPage();
+			await say(selection);
+			const dialog = await composer();
+			expect(within(dialog).getByText('§ Plan')).toBeInTheDocument();
+			expect(within(dialog).queryByText(/^L\d/)).not.toBeInTheDocument();
+			expect(within(dialog).getByText('Step one.')).toBeInTheDocument();
+		});
+
+		it('keeps the passage and sends its quote and section, with no lines', async () => {
+			const { say, onanswered } = await mountPage();
+			await say(selection);
+			await comment('Too vague');
+
+			expect(button('§ Plan')).toBeInTheDocument();
+			expect(stored().comments).toEqual([
+				expect.objectContaining({ quote: 'Step one.', heading: 'Plan', startLine: 0, anchor })
+			]);
+			await userEvent.click(approve());
+			await waitFor(() => expect(onanswered).toHaveBeenCalled());
+			expect(sent().review).toEqual([
+				{
+					path: 'artifacts/plan.html',
+					heading: 'Plan',
+					quote: 'Step one.',
+					body: 'Too vague',
+					attachmentIds: []
+				}
+			]);
+		});
+
+		it('never tells the frame what a comment says', async () => {
+			const { say, posts } = await mountPage();
+			await say({ apo: 'ready' });
+			await say(selection);
+			await comment('Too vague');
+			await say({ apo: 'ready' });
+			expect(posts).toHaveBeenCalled();
+			expect(posts.mock.calls.map((c) => JSON.stringify(c[0])).join()).not.toContain('Too vague');
+		});
+
+		it('drops the page’s selection when the composer closes, and keeps work over a new one', async () => {
+			const { say, posts } = await mountPage();
+			await say(selection);
+			await userEvent.type(await commentBox(), 'Half a thought');
+			await say({ ...selection, quote: 'Plan', heading: '' });
+			expect(await commentBox()).toHaveValue('Half a thought');
+
+			await userEvent.click(button('Close'));
+			expect(posts.mock.calls.map((c) => c[0])).toContainEqual({ apo: 'clear' });
+		});
+
+		it('outlines the page by the headings its frame reports', async () => {
+			const { say, posts } = await mountPage();
+			await say({ apo: 'outline', headings: [{ level: 1, text: 'Plan' }] });
+			await userEvent.click(
+				within(screen.getByRole('navigation', { name: /outline/i })).getByRole('button', {
+					name: 'Plan'
+				})
+			);
+			expect(posts.mock.calls.map((c) => c[0])).toContainEqual({ apo: 'jump', heading: 0 });
+		});
+	});
+
 	describe('commenting on a whole file', () => {
 		it('comments on the file with no lines or quote', async () => {
 			await mount();

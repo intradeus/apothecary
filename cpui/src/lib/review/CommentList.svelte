@@ -62,6 +62,9 @@
 	const where = (c: DraftComment) => {
 		if (isWholeFile(c))
 			return kindOf(c.path) === 'image' ? t('doc.wholeImage') : t('doc.wholeFile');
+		// A passage of a page without source lines: its section, or just that
+		// it is on selected text.
+		if (!c.startLine) return c.heading ? `§ ${c.heading}` : t('doc.onText');
 		const lines = c.endLine > c.startLine ? `L${c.startLine}–${c.endLine}` : `L${c.startLine}`;
 		return c.heading ? `§ ${c.heading} · ${lines}` : lines;
 	};
@@ -111,7 +114,7 @@
 						title={c.path === current ? t('doc.scrollTo') : t('doc.openAt', { path: c.path })}
 						onclick={() => onopen(c)}
 					>
-						<span class="truncate" class:mono={!c.heading && !isWholeFile(c)}>{where(c)}</span>
+						<span class="truncate" class:mono={!c.heading && c.startLine > 0}>{where(c)}</span>
 					</button>
 					{#if onedit}
 						<button class="btn-ghost btn-sm" onclick={() => onedit(c)}>{t('doc.edit')}</button>

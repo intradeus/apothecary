@@ -878,7 +878,8 @@ type PingAnswered struct {
 
 // ReviewComment is one comment of a review: on a file the ping showed, on a
 // stretch of its lines (StartLine 0: the whole file — always, on an image),
-// quoting the text selected.
+// quoting the text selected. StartLine 0 with a Quote is a passage of a file
+// that has no source lines (an HTML page), placed by its Heading and Quote.
 type ReviewComment struct {
 	Path      string `json:"path"`
 	StartLine int    `json:"start_line,omitempty"`

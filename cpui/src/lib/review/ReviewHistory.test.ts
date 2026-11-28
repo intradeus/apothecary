@@ -145,6 +145,46 @@ describe('ReviewHistory', () => {
 		expect(screen.getByRole('navigation', { name: 'Document outline' })).toBeInTheDocument();
 	});
 
+	it('finds an HTML page’s passage again in its frame, and outlines it by the frame’s headings', async () => {
+		const page = aPingFile({ path: 'plan.html', snapshotId: 'page', mime: 'text/html' });
+		vi.mocked(api.pings.payload).mockResolvedValue({ files: [page] });
+		serveSnapshots({ page: '<h1>Plan</h1><p>Step one.</p>' });
+		const passage = aReviewComment({
+			path: 'plan.html',
+			heading: 'Plan',
+			quote: 'Step one.',
+			body: 'Too vague'
+		});
+		const { container } = render(ReviewHistory, { ...base, review: [passage] });
+		const iframe = await waitFor(() => container.querySelector('iframe') ?? Promise.reject());
+		const win = iframe.contentWindow!;
+		const posts = vi.spyOn(win, 'postMessage');
+		const say = (data: unknown) =>
+			window.dispatchEvent(new MessageEvent('message', { data, source: win, origin: 'null' }));
+
+		expect(screen.getByRole('button', { name: '§ Plan' })).toBeInTheDocument();
+		say({ apo: 'ready' });
+		await waitFor(() =>
+			expect(posts.mock.calls.map((c) => c[0])).toContainEqual({
+				apo: 'locate',
+				comments: [{ id: 'r0', quote: 'Step one.' }]
+			})
+		);
+		say({ apo: 'outline', headings: [{ level: 1, text: 'Plan' }] });
+		say({
+			apo: 'located',
+			comments: [
+				{
+					id: 'r0',
+					anchor: { startBlock: 0, startOffset: 4, endBlock: 0, endOffset: 13 },
+					under: 0
+				}
+			]
+		});
+		const outline = await screen.findByRole('navigation', { name: 'Document outline' });
+		await waitFor(() => expect(within(outline).getByTitle('Plan')).toHaveTextContent(/^Plan1$/));
+	});
+
 	describe('moving with keys', () => {
 		it('moves between files with j', async () => {
 			await mount();
