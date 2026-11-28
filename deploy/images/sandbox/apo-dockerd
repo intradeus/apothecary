@@ -8,10 +8,8 @@
 #     without one, the pod interface's MTU (docker's 1500 default is more
 #     than an overlay network's 1450, and inner traffic would be dropped);
 #   - under a VM runtime (APO_DEV_PRELUDE=1, Kata), a full /dev first;
-#   - on a VM's raw-block claim (APO_DATA_DEVICE), that disk formatted once
-#     and mounted: the run folder (APO_RUN_DIR) and docker's data on it, and
-#     the shim and tools the init containers seeded into the run volume
-#     (mounted at APO_SEED_DIR) bound over the folder's;
+#   - on a VM's raw-block claim (APO_DATA_DEVICE), that disk mounted, and
+#     the run folder and docker's data on it (apo-data-disk);
 #   - under the userns runtime (APO_USERNS_NESTING=1, plain runc in a user
 #     namespace of the pod's own), a refusal when the cluster did not give
 #     the pod that namespace and a writable cgroup, then apo-runc as the
@@ -48,36 +46,9 @@ if [ "${APO_DEV_PRELUDE:-}" = 1 ]; then
   rmdir /run/apo/devt
 fi
 if [ -n "${APO_DATA_DEVICE:-}" ]; then
-  # A claim is formatted once: only when it carries no filesystem signature
-  # at all (blkid prints nothing). Anything else is never formatted over: a
-  # filesystem other than ext4 stops the sandbox here, and a failed mount
-  # below too, rather than wipe the run.
-  disk=/var/lib/apo-data
-  sig=$(blkid "$APO_DATA_DEVICE" || true)
-  case "$sig" in
-    "")
-      echo "apo-dockerd: formatting $APO_DATA_DEVICE (a new claim)" >&2
-      mkfs.ext4 -q -L apo-data "$APO_DATA_DEVICE"
-      ;;
-    *'TYPE="ext4"'*) ;;
-    *)
-      echo "apo-dockerd: $APO_DATA_DEVICE holds something other than ext4 ($sig): not formatting over it" >&2
-      exit 1
-      ;;
-  esac
-  mkdir -p "$disk"
-  mountpoint -q "$disk" || mount -t ext4 "$APO_DATA_DEVICE" "$disk"
-  # bind src dst, unless dst already is src: by identity, not by "is a
-  # mount point" (an image's VOLUME can make /var/lib/docker one already).
-  bind() {
-    mkdir -p "$1" "$2"
-    [ "$(stat -c %d:%i "$1")" = "$(stat -c %d:%i "$2")" ] || mount --bind "$1" "$2"
-  }
-  bind "$disk/docker" /var/lib/docker
-  bind "$disk/run" "$APO_RUN_DIR"
-  for d in shim tools; do
-    bind "$APO_SEED_DIR/$d" "$APO_RUN_DIR/$d"
-  done
+  # The run's disk, mounted (once: apo-sandbox may have done it already),
+  # and docker's data on it.
+  apo-data-disk docker
 fi
 set -- dockerd --host=unix:///var/run/docker.sock --default-address-pool base=100.64.0.0/10,size=24
 if [ "${APO_USERNS_NESTING:-}" = 1 ]; then

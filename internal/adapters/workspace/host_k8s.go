@@ -414,11 +414,21 @@ func (h *k8sHost) ensurePod(ctx context.Context, name string, spec envport.EnvSp
 		}
 		want = &p
 		replace, note := shapeChange(pod, p, name)
+		why := "the workshop's sandbox size or runtime changed"
+		if !replace && note == "" && spec.Definition == envport.DefinitionCustom {
+			// A custom workspace is its sandbox container: a rebuild is a
+			// new one, without what the root script installed in the last.
+			if usesClaim(pod, name) {
+				replace, why = true, "a custom workspace's rebuild starts a fresh sandbox"
+			} else {
+				note = "its disks go with it (emptydir storage), so the rebuild runs the scripts again in this one"
+			}
+		}
 		if note != "" {
 			plog("→ keeping the sandbox pod: %s\n", note)
 		}
 		if replace {
-			plog("→ replacing the sandbox pod: the workshop's sandbox size or runtime changed; its volume and checkout are kept\n")
+			plog("→ replacing the sandbox pod: %s; its volume and checkout are kept\n", why)
 			if err := k.Delete(ctx, "pod", name, true); err != nil {
 				return envport.SandboxSize{}, err
 			}
@@ -664,6 +674,13 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 			return kube.Pod{}, fmt.Errorf("kubernetes: a %s sandbox needs a size, CPU and memory (they size its VM; a ceiling alone does not): set the workshop's, or the instance's default in System → Limits", rt.name)
 		}
 	}
+	// A custom workspace is the sandbox container itself (def_custom.go):
+	// a docker daemon beside it only when the workshop's Docker is on.
+	custom := spec.Definition == envport.DefinitionCustom
+	if custom && !rt.caps().Contained {
+		return kube.Pod{}, fmt.Errorf("kubernetes: a custom workspace runs its root script in the sandbox itself, and sandbox runtime %s does not contain it from its node: choose sysbox or kata", rt.name)
+	}
+	daemon := !custom || spec.Docker
 	runMount := kube.VolumeMount{Name: "data", SubPath: "run", MountPath: folder}
 	dockerMount := kube.VolumeMount{Name: "data", SubPath: "docker", MountPath: "/var/lib/docker"}
 	// The sandbox container's own mounts: the run folder and docker's data,
@@ -676,6 +693,9 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		dockerMount = kube.VolumeMount{Name: "docker", MountPath: "/var/lib/docker"}
 		sandboxMounts = []kube.VolumeMount{dockerMount, runMount}
 	}
+	if !daemon {
+		sandboxMounts = []kube.VolumeMount{runMount}
+	}
 	if vmClaim {
 		// The claim is a device the sandbox formats and mounts: the run folder
 		// and docker's data on it, and the shim and tools the init containers
@@ -683,6 +703,10 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		// init containers and the relay keep the run volume at the folder.
 		sandboxMounts = []kube.VolumeMount{{Name: "run", MountPath: vmSeedDir}}
 	}
+	// A custom workspace with no daemon is privileged only where it must
+	// mount its own disk (a VM's raw-block claim), and drops NET_ADMIN from
+	// every process the engine starts there (customDef.netDrop).
+	sandboxPrivileged := rt.privileged && (daemon || vmClaim)
 	sandbox := kube.Container{
 		Name: sandboxContainer, Image: h.cfg.SandboxImage, ImagePullPolicy: h.cfg.PullPolicy,
 		// apo-dockerd wraps the dind entrypoint: dockerd on the default socket,
@@ -696,7 +720,26 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 			PeriodSeconds: 3, TimeoutSeconds: 5, FailureThreshold: 100},
 		VolumeMounts: append(sandboxMounts, kube.VolumeMount{Name: "apo", MountPath: "/run/apo"}),
 	}
-	if rt.vm {
+	if custom {
+		// apo-sandbox links the home, the run's state and the shim into the
+		// run folder, then waits (or starts the daemon), under tini, which
+		// reaps what the workspace leaves.
+		sandbox.Command = []string{"tini", "--", "apo-sandbox"}
+		sandbox.Env = []kube.EnvVar{{Name: "APO_RUN_DIR", Value: folder}}
+		if daemon {
+			sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_DOCKER", Value: "1"}, kube.EnvVar{Name: "DOCKER_TLS_CERTDIR", Value: ""})
+		} else {
+			// sysbox hands root every capability unless told to honour the
+			// pod's: the ordinary container set, no NET_ADMIN.
+			sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "SYSBOX_HONOR_CAPS", Value: "TRUE"})
+			sandbox.ReadinessProbe = &kube.Probe{Exec: &kube.ExecAction{Command: []string{"test", "-e", customReady}},
+				PeriodSeconds: 2, TimeoutSeconds: 5, FailureThreshold: 150}
+			if !sandboxPrivileged {
+				sandbox.SecurityContext = nil
+			}
+		}
+	}
+	if rt.vm && daemon {
 		sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_DEV_PRELUDE", Value: "1"})
 	}
 	if rt.usernsNesting {
@@ -704,10 +747,11 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 	}
 	if vmClaim {
 		sandbox.VolumeDevices = []kube.VolumeDevice{{Name: "data", DevicePath: vmDataDevice}}
-		sandbox.Env = append(sandbox.Env,
-			kube.EnvVar{Name: "APO_DATA_DEVICE", Value: vmDataDevice},
-			kube.EnvVar{Name: "APO_RUN_DIR", Value: folder},
-			kube.EnvVar{Name: "APO_SEED_DIR", Value: vmSeedDir})
+		sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_DATA_DEVICE", Value: vmDataDevice})
+		if !custom {
+			sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_RUN_DIR", Value: folder})
+		}
+		sandbox.Env = append(sandbox.Env, kube.EnvVar{Name: "APO_SEED_DIR", Value: vmSeedDir})
 	}
 	seed := kube.Container{Name: "shim-seed", Image: h.cfg.ShimImage, ImagePullPolicy: h.cfg.PullPolicy,
 		Args: []string{"seed", filepath.Join(folder, "shim")}, VolumeMounts: []kube.VolumeMount{runMount}}
@@ -752,8 +796,11 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 			kube.Volume{Name: "data", PersistentVolumeClaim: &kube.PersistentVolumeClaimVolumeSource{ClaimName: dataClaimName(name)}})
 	} else if rt.vm {
 		pod.Spec.Volumes = append(pod.Spec.Volumes,
-			kube.Volume{Name: "run", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}},
-			kube.Volume{Name: "docker", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}})
+			kube.Volume{Name: "run", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}})
+		if daemon {
+			pod.Spec.Volumes = append(pod.Spec.Volumes,
+				kube.Volume{Name: "docker", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: h.cfg.StorageSize}})
+		}
 	} else if h.cfg.Storage == "pvc" {
 		pod.Spec.Volumes = append(pod.Spec.Volumes, kube.Volume{Name: "data",
 			PersistentVolumeClaim: &kube.PersistentVolumeClaimVolumeSource{ClaimName: dataClaimName(name)}})
@@ -810,6 +857,12 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		pod.Spec.Containers[0].Env = append(pod.Spec.Containers[0].Env, kube.EnvVar{Name: "APO_GATEWAY_IP", Value: att.GatewayIP})
 	}
 	pod.Spec.InitContainers = append(pod.Spec.InitContainers, relay)
+	if custom {
+		annotations[definitionAnnotation] = envport.DefinitionCustom
+		if spec.Docker {
+			annotations[definitionAnnotation] += "+docker"
+		}
+	}
 	annotations[shapeAnnotation] = podShape(rt, pod)
 	return pod, nil
 }

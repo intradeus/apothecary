@@ -19,6 +19,12 @@ import (
 // shapeAnnotation holds the digest of the pod's shape.
 const shapeAnnotation = "apothecary.io/shape"
 
+// definitionAnnotation marks a pod whose sandbox container is a custom
+// workspace ("custom", or "custom+docker" with its daemon beside it): part
+// of its shape, since the two run different containers. A devcontainer's
+// pod carries none.
+const definitionAnnotation = "apothecary.io/definition"
+
 // podShape is the digest of pod's shape under rt.
 func podShape(rt sandboxRuntime, pod kube.Pod) string {
 	var res *kube.ResourceRequirements
@@ -28,11 +34,12 @@ func podShape(rt sandboxRuntime, pod kube.Pod) string {
 		}
 	}
 	b, _ := json.Marshal(struct {
-		Runtime   string                     `json:"runtime"`
-		Class     string                     `json:"class,omitempty"`
-		HostUsers *bool                      `json:"hostUsers,omitempty"`
-		Resources *kube.ResourceRequirements `json:"resources,omitempty"`
-	}{string(rt.name), pod.Spec.RuntimeClassName, pod.Spec.HostUsers, res})
+		Runtime    string                     `json:"runtime"`
+		Class      string                     `json:"class,omitempty"`
+		HostUsers  *bool                      `json:"hostUsers,omitempty"`
+		Resources  *kube.ResourceRequirements `json:"resources,omitempty"`
+		Definition string                     `json:"definition,omitempty"`
+	}{string(rt.name), pod.Spec.RuntimeClassName, pod.Spec.HostUsers, res, pod.Metadata.Annotations[definitionAnnotation]})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }

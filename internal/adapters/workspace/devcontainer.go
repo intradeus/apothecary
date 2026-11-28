@@ -424,11 +424,20 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	// The host opens the run's egress as soon as it is attached to the
 	// gateway; whatever way provisioning ends, it closes here.
 	defer a.closeProvisionEgress(ctx, spec.Project, name, plog)
+	// A run keeps the definition it was built with until a rebuild: a wake
+	// or a recovery runs the document it started with, whatever the
+	// workshop says now.
+	spec = a.keepDefinition(name, spec, rebuild)
 	p, err := a.host.prepare(ctx, name, spec, rebuild, plog, func(ctx context.Context, src string) (Definition, error) {
 		fsys := a.host.fs(name)
-		def, err := a.detect(ctx, fsys, src)
-		if err != nil {
-			return nil, err
+		var def Definition
+		if spec.Definition == envport.DefinitionCustom {
+			def = customDef{doc: spec.Custom, docker: spec.Docker, src: src}
+		} else {
+			var err error
+			if def, err = a.detect(ctx, fsys, src); err != nil {
+				return nil, err
+			}
 		}
 		asks := def.SandboxDaemonUse(ctx, fsys, src)
 		if asks == "" && spec.Docker {
@@ -466,6 +475,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		removeExisting: removeExisting,
 		noCache:        spec.NoCache,
 		docker:         injectDocker,
+		env:            a.workspaceEnv(ctx, name),
 		log:            logW,
 		plog:           plog,
 	}
@@ -572,7 +582,32 @@ func (a *Adapter) recordDefinition(name string, d Definition) {
 	a.defMu.Lock()
 	a.defByEnv[name] = d
 	a.defMu.Unlock()
+	if c, ok := d.(customDef); ok {
+		_ = a.recordCustom(name, c)
+	}
 	_ = os.WriteFile(filepath.Join(a.folderFor(name), definitionFile), []byte(d.Name()+"\n"), 0o644)
+}
+
+// keepDefinition is spec with the definition env name was built with, when
+// it was built and this is not a rebuild: a custom one's document and
+// Docker switch too.
+func (a *Adapter) keepDefinition(name string, spec envport.EnvSpec, rebuild bool) envport.EnvSpec {
+	if rebuild {
+		return spec
+	}
+	b, err := os.ReadFile(filepath.Join(a.folderFor(name), definitionFile))
+	if err != nil {
+		return spec
+	}
+	switch strings.TrimSpace(string(b)) {
+	case envport.DefinitionCustom:
+		if c, ok := a.recordedCustom(name); ok {
+			spec.Definition, spec.Custom, spec.Docker = envport.DefinitionCustom, c.doc, c.docker
+		}
+	case envport.DefinitionDevcontainer:
+		spec.Definition = envport.DefinitionDevcontainer
+	}
+	return spec
 }
 
 // defFor is the definition an env was built with: remembered, recorded, or —
@@ -591,6 +626,9 @@ func (a *Adapter) defFor(name string) Definition {
 				d = c
 				break
 			}
+		}
+		if c, ok := a.recordedCustom(name); ok && want == envport.DefinitionCustom {
+			d = c
 		}
 	}
 	a.defByEnv[name] = d

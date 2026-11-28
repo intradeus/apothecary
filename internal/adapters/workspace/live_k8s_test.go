@@ -179,6 +179,12 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	}
 	vm := runtime == envport.RuntimeKata
 	nestedUserns := os.Getenv("APOTHECARY_LIVE_NESTED_USERNS") == "1"
+	// APOTHECARY_LIVE_DEFINITION=custom: the workshop's own definition, the
+	// workspace the sandbox container itself (a contained runtime only).
+	custom := os.Getenv("APOTHECARY_LIVE_DEFINITION") == envport.DefinitionCustom
+	if custom && !runtime.Capabilities().Contained {
+		livetest.Skip(t, "APOTHECARY_LIVE_DEFINITION=custom under %s: a custom workspace needs a contained runtime", runtime)
+	}
 	if _, err := os.Stat("/dev/kvm"); vm && err != nil {
 		livetest.Skip(t, "APOTHECARY_LIVE_RUNTIME=kata without /dev/kvm here: the Kata rig runs on this host's KVM")
 	}
@@ -247,6 +253,17 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		// (liveUsernsNesting).
 		spec.Size = envport.SandboxSize{MilliCPU: 2000}
 	}
+	if custom {
+		// What the devcontainer fixture's containerEnv and postCreate prove,
+		// by the two scripts: the root one leaves a file only root can
+		// write and counts its runs on the claim, the user one leaves the
+		// hook's marker.
+		spec.Definition = envport.DefinitionCustom
+		spec.Custom = envport.CustomWorkspace{
+			OnSandboxStart:    "echo live-42 > /etc/apo-smoke; echo run >> /apothecary/root-runs",
+			OnWorkspaceCreate: `touch /tmp/pc-ran; echo created > "$HOME/created"`,
+		}
+	}
 	start := time.Now()
 	env, err := a.Provision(ctx, spec)
 	if err != nil {
@@ -307,10 +324,18 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 			t.Logf("gateway: %s WireGuard", gwMode)
 		}
 	}
-	res, err := a.Exec(ctx, env, envport.Command{Script: `echo "$SMOKE"; cat "$HOME/repo/file.txt"; test -f /tmp/pc-ran && echo hooks-ran`})
+	smoke := `echo "$SMOKE"`
+	if custom {
+		smoke = `cat /etc/apo-smoke; id -un`
+	}
+	res, err := a.Exec(ctx, env, envport.Command{Script: smoke + `; cat "$HOME/repo/file.txt"; test -f /tmp/pc-ran && echo hooks-ran`})
 	if err != nil || res.ExitCode != 0 || !strings.Contains(res.Output, "live-42") ||
-		!strings.Contains(res.Output, "from-the-repo") || !strings.Contains(res.Output, "hooks-ran") {
+		!strings.Contains(res.Output, "from-the-repo") || !strings.Contains(res.Output, "hooks-ran") ||
+		(custom && !strings.Contains(res.Output, "dev")) {
 		t.Fatalf("exec = %+v %v", res, err)
+	}
+	if custom {
+		liveCustomCannotTouchTheNetwork(ctx, t, a, env)
 	}
 	if res, err := a.Exec(ctx, env, envport.Command{Script: "exit 7"}); err != nil || res.ExitCode != 7 {
 		t.Fatalf("exit code = %+v %v", res, err)
@@ -322,7 +347,9 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	if got, err := a.ReadFile(ctx, env, "/apothecary/rt.bin"); err != nil || string(got) != string(blob) {
 		t.Fatalf("read back %q %v", got, err)
 	}
-	if got := a.AppPorts(ctx, env); len(got) != 1 || got[0] != 3000 {
+	if got := a.AppPorts(ctx, env); custom && len(got) != 0 {
+		t.Errorf("AppPorts = %v: a custom workspace declares none", got)
+	} else if !custom && (len(got) != 1 || got[0] != 3000) {
 		t.Errorf("AppPorts = %v", got)
 	}
 	// The tools bundle, seeded onto the run volume and linked into
@@ -492,12 +519,12 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	// What userns is chosen for, then nested Kubernetes, before a sleep
 	// replaces the pod. The user-namespaced pod is asked of a runtime whose
 	// capabilities on this cluster (the integration's flag included) say so.
-	if runtime == envport.RuntimeUserns {
+	if runtime == envport.RuntimeUserns && !custom {
 		liveUsernsNesting(ctx, t, a.host.(*k8sHost), name)
 	}
 	nestedImage := os.Getenv("APOTHECARY_LIVE_NESTED_K8S")
 	caps := envport.RuntimeChoice{Adds: NestedUserNamespaceAdds(nestedUserns)}.Capabilities(runtime)
-	if nestedImage != "" && caps.NestedKubernetes {
+	if nestedImage != "" && caps.NestedKubernetes && !custom {
 		liveNestedKubernetes(ctx, t, a.host.(*k8sHost), name, nestedImage, caps.UserNamespaces)
 	}
 	// Stop-on-idle: a sandbox on a claim (a VM's raw-block one included)
@@ -512,12 +539,14 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		}
 	} else if err != nil {
 		t.Errorf("a sandbox on a claim cannot sleep: %v", err)
+	} else if custom {
+		liveCustomSleepWake(ctx, t, a, c, env, spec)
 	} else {
 		liveSleepWake(ctx, t, a, c, env, spec)
 	}
 	// Last, so a skip cuts nothing else short: under kata the nested check
 	// is the point of the suite (what the runtime is chosen for).
-	if vm && nestedImage == "" {
+	if vm && nestedImage == "" && !custom {
 		livetest.Skip(t, "APOTHECARY_LIVE_NESTED_K8S unset: a kata sandbox's nested Kubernetes went unchecked (task sandbox:test:kata sets it)")
 	}
 }
@@ -785,3 +814,72 @@ func liveNoCrossRun(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, n
 	t.Log("cross-run: a second run of the project is unreachable from the first through their gateway")
 }
 
+// liveCustomCannotTouchTheNetwork: with the workshop's Docker off, nothing
+// in a custom workspace changes the pod's network: not the user, not root
+// as the engine runs the workshop's root script, not root in a user
+// namespace of its own.
+func liveCustomCannotTouchTheNetwork(ctx context.Context, t *testing.T, a *Adapter, env envport.EnvID) {
+	t.Helper()
+	name := string(env)
+	h := a.host.(*k8sHost)
+	if res, err := a.Exec(ctx, env, envport.Command{Script: "ip route del default", NoLog: true}); err != nil || res.ExitCode == 0 {
+		t.Errorf("the user deleted the default route: %+v %v", res, err)
+	}
+	root := a.defFor(name).EnterArgs(name, true, false)
+	for _, script := range []string{"ip route del default", "ip link add apo-d0 type dummy", "unshare -U -r ip link add apo-d1 type dummy"} {
+		argv := append(append([]string(nil), root...), "sh", "-c", script)
+		out, stderr, code, err := h.runInner(ctx, name, argv[0], argv[1:], nil, nil)
+		if err != nil || code == 0 {
+			t.Errorf("root ran %q: exit %d %v %s%s", script, code, err, out, stderr)
+		}
+	}
+	if out, _, code, _ := h.runInner(ctx, name, "ip", []string{"-4", "route", "show", "default"}, nil, nil); code != 0 || !strings.Contains(string(out), "default") {
+		t.Errorf("the default route is gone: %s", out)
+	}
+	t.Log("custom: neither the user nor the root script can change the pod's network")
+}
+
+// liveCustomSleepWake: a custom workspace stops and wakes on its claim. The
+// checkout, the home and the run's state are kept; what the root script
+// installed outside them is not, and the root script runs again; the user
+// script does not.
+func liveCustomSleepWake(ctx context.Context, t *testing.T, a *Adapter, c *kube.Client, env envport.EnvID, spec envport.EnvSpec) {
+	t.Helper()
+	if res, err := a.Exec(ctx, env, envport.Command{Script: `echo kept > .apo-live-sleep; echo home > "$HOME/.apo-live-home"; cat "$HOME/created"`}); err != nil || !strings.Contains(res.Output, "created") {
+		t.Fatalf("before sleep: %+v %v", res, err)
+	}
+	// Outside the claim, as an install would be: gone with the container.
+	h := a.host.(*k8sHost)
+	if _, _, code, err := h.runInner(ctx, string(env), "touch", []string{"/usr/local/apo-not-kept"}, nil, nil); err != nil || code != 0 {
+		t.Fatalf("write outside the claim: exit %d %v", code, err)
+	}
+	if err := a.Sleep(ctx, env); err != nil {
+		t.Fatalf("sleep: %v", err)
+	}
+	var pod kube.Pod
+	if found, _ := c.Get(ctx, "pod", string(env), &pod); found {
+		t.Fatal("the pod survived Sleep")
+	}
+	start := time.Now()
+	if _, err := a.Provision(ctx, spec); err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	t.Logf("woke in %s", time.Since(start).Truncate(time.Second))
+	if st, err := a.Status(ctx, env); err != nil || st != envport.EnvRunning {
+		t.Fatalf("awake: status = %s %v", st, err)
+	}
+	res, err := a.Exec(ctx, env, envport.Command{Script: `cat .apo-live-sleep "$HOME/.apo-live-home" /etc/apo-smoke; wc -l < /apothecary/root-runs; test -e /tmp/pc-ran && echo user-script-again; test -e /usr/local/apo-not-kept && echo leftover; true`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.Output
+	if !strings.Contains(out, "kept") || !strings.Contains(out, "home") || !strings.Contains(out, "live-42") || strings.Contains(out, "leftover") {
+		t.Errorf("after waking: %q", out)
+	}
+	if !strings.Contains(out, "\n2\n") {
+		t.Errorf("the root script ran %q times across a sleep, want 2", out)
+	}
+	if strings.Contains(out, "user-script-again") {
+		t.Errorf("the user script ran again on a wake: %q", out)
+	}
+}

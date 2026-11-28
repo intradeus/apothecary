@@ -1,0 +1,56 @@
+#!/bin/sh
+# The sandbox container of a `custom` workspace, which IS the workspace: the
+# agent, terminals and the workshop's scripts run in it, as the image's
+# `dev` user (the root script alone runs as root). Run under tini, which
+# reaps what the workspace leaves behind.
+#
+#   APO_RUN_DIR      the run folder (the run's claim, or a VM's disk on it)
+#   APO_DOCKER=1     the workshop's Docker is on: the daemon beside the
+#                    workspace (apo-dockerd), its socket the docker group's
+#   APO_DATA_DEVICE  a VM's raw-block claim (apo-data-disk)
+#
+# Everything a stop must keep lives in the run folder, and the paths the
+# workspace knows are links into it: the home (/home/dev), the run's state
+# (/apothecary), and the shim and tools (/opt/apothecary). Links, not mounts:
+# they need no privilege, and work on every runtime alike.
+set -eu
+: "${APO_RUN_DIR:?apo-sandbox: APO_RUN_DIR unset}"
+if [ -n "${APO_DATA_DEVICE:-}" ]; then
+  if [ "${APO_DOCKER:-}" = 1 ]; then apo-data-disk docker; else apo-data-disk; fi
+fi
+# link target path: path becomes a link to target, whatever was there
+# (the image's own /home/dev the first time).
+link() {
+  [ "$(readlink "$2" 2>/dev/null || true)" = "$1" ] && return 0
+  rm -rf "$2"
+  ln -s "$1" "$2"
+}
+run=$APO_RUN_DIR
+home=$run/home
+# The home, seeded once from the image's (its dotfiles), kept across stops.
+if [ ! -e "$home/.apo-seeded" ]; then
+  mkdir -p "$home"
+  if [ -d /home/dev ] && [ ! -L /home/dev ]; then
+    cp -a /home/dev/. "$home/"
+  fi
+  touch "$home/.apo-seeded"
+  chown -R dev:dev "$home"
+fi
+link "$home" /home/dev
+mkdir -p "$run/state"
+link "$run/state" /apothecary
+# /opt/apothecary is the shim dir, with the tools under it as in a
+# devcontainer (whose /opt/apothecary/tools is a mount).
+mkdir -p "$run/shim"
+link "$run/tools" "$run/shim/tools"
+link "$run/shim" /opt/apothecary
+if [ "${APO_DOCKER:-}" = 1 ]; then
+  getent group docker >/dev/null || groupadd docker
+  id -nG dev | grep -qw docker || usermod -aG docker dev
+fi
+mkdir -p /var/lib/apo-sandbox
+touch /var/lib/apo-sandbox/ready
+if [ "${APO_DOCKER:-}" = 1 ]; then
+  exec apo-dockerd
+fi
+exec sleep infinity

@@ -376,3 +376,7 @@ func (d devcontainerDef) pushBuildCache(ctx context.Context, e defEnv, gwIP, pro
 			strings.TrimSpace(shell.Tail(string(stderr), 200)))
 	}
 }
+
+// SharesPodNetwork: a devcontainer has the network namespace of its own
+// container, on the sandbox's docker network.
+func (devcontainerDef) SharesPodNetwork() bool { return false }

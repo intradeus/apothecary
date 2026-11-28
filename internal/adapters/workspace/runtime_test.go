@@ -84,6 +84,9 @@ func TestDevcontainerNeedsNestedContainers(t *testing.T) {
 			t.Errorf("%s lacks %v", r, m)
 		}
 	}
+	if (customDef{}).Needs() != envport.DefinitionNeeds(envport.DefinitionCustom) {
+		t.Error("a custom workspace needs what the port says")
+	}
 }
 
 // Memory is requested at its limit, CPU at a quarter of it (overcommitted),

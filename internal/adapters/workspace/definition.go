@@ -78,6 +78,9 @@ type Definition interface {
 	// the definition does that nothing after it depends on (a
 	// devcontainer: its build cache saved, its container named).
 	Finish(ctx context.Context, e defEnv, ws Workspace, o upOptions)
+	// SharesPodNetwork: the workspace is in the sandbox pod's own network
+	// namespace (beside the relay sidecar), not in one of its own.
+	SharesPodNetwork() bool
 }
 
 // defEnv is what a definition gets from the adapter: the env, its checkout,
@@ -101,8 +104,11 @@ type upOptions struct {
 	// the project's "Docker in workspaces" toggle for a repo that does not
 	// declare the feature itself (never both: the CLI would install it twice).
 	docker bool
-	log    io.Writer
-	plog   func(string, ...any)
+	// env is the workspace's environment (the workshop's variables, the
+	// size hints), for scripts the definition runs itself.
+	env  []string
+	log  io.Writer
+	plog func(string, ...any)
 }
 
 // Workspace is the started workspace container.

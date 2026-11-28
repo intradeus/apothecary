@@ -46,6 +46,16 @@ func TestSandboxPodGolden(t *testing.T) {
 			c.Runtime, c.VMStorageClass = envport.RuntimeKata, "block"
 		}, true},
 		{"userns-pvc-gateway", func(c *KubeConfig) { c.Runtime = envport.RuntimeUserns }, true},
+		// A custom workspace (def_custom.go): the sandbox container is the
+		// workspace, its daemon there only with the workshop's Docker on.
+		{"custom-sysbox-pvc-gateway", func(c *KubeConfig) { c.Runtime = envport.RuntimeSysbox }, true},
+		{"custom-docker-sysbox-pvc", func(c *KubeConfig) { c.Runtime = envport.RuntimeSysbox }, false},
+		{"sized-custom-kata-block-claim-gateway", func(c *KubeConfig) {
+			c.Runtime, c.VMStorageClass = envport.RuntimeKata, "block"
+		}, true},
+		{"sized-custom-kata-emptydir", func(c *KubeConfig) {
+			c.Runtime, c.Storage = envport.RuntimeKata, "emptydir"
+		}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			k := &kubeFake{secrets: map[string]string{}}
@@ -61,6 +71,10 @@ func TestSandboxPodGolden(t *testing.T) {
 			}
 			if strings.HasPrefix(c.name, "capped-") {
 				spec.SizeCap = envport.SandboxSize{MilliCPU: 16000, MemoryMiB: 65536}
+			}
+			if strings.Contains(c.name, "custom-") {
+				spec.Definition = envport.DefinitionCustom
+				spec.Docker = strings.Contains(c.name, "-docker-")
 			}
 			pod, err := h.podManifest(context.Background(), "apo-x", spec, a2)
 			if err != nil {

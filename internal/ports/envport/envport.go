@@ -128,6 +128,13 @@ type EnvSpec struct {
 	// provisioner's offer (RuntimeChoice.Choose); "" is its default. Like
 	// Size, it applies when the sandbox is created.
 	Runtime Runtime
+	// Definition is how the workspace is set up: DefinitionDevcontainer (or
+	// "") the repository's own devcontainer, DefinitionCustom the
+	// workshop's document, Custom.
+	Definition string
+	// Custom is the workshop's custom definition, parsed; read only under
+	// DefinitionCustom.
+	Custom CustomWorkspace
 	// GitUser/GitPass are the repository host git credential (see type
 	// comment). Empty for public repos.
 	GitUser string

@@ -105,8 +105,12 @@ func (a *Adapter) startPortScan(ctx context.Context, name string, def Definition
 		excl = append(excl, strconv.Itoa(port))
 	}
 	// code-server has its own "Open editor" affordance — don't also surface it
-	// as a discovered app port.
+	// as a discovered app port. A workspace in the pod's network namespace
+	// also sees the relay sidecar's dial-in port, which is no app of its.
 	excl = append(excl, strconv.Itoa(envport.CodeServerPort))
+	if def.SharesPodNetwork() {
+		excl = append(excl, strconv.Itoa(relayPort))
+	}
 	argv := append(def.EnterArgs(id, false, true), "/opt/apothecary/shim", "portscan", "--exclude", strings.Join(excl, ","))
 	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil || code != 0 {
