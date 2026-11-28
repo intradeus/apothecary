@@ -102,3 +102,50 @@ func TestLiveK8sRuntimeProbe(t *testing.T) {
 		t.Errorf("probe pods left: %s", left)
 	}
 }
+
+// The integration's Test asks whether the cluster's network enforces
+// NetworkPolicy (policy_probe.go). k3s enforces it by default, so on the
+// live cluster a pod under a sandbox's egress rule reaches the engine stub,
+// one under a policy that allows no egress does not, and nothing of either
+// probe is left.
+func TestLiveK8sPolicyProbe(t *testing.T) {
+	c, ns := liveKube(t)
+	prefix := os.Getenv("APOTHECARY_LIVE_IMAGE_PREFIX")
+	if prefix == "" {
+		livetest.Skip(t, "APOTHECARY_LIVE_IMAGE_PREFIX unset: where this tree's images were pushed")
+	}
+	ns += "-np"
+	c = &kube.Client{Kubeconfig: c.Kubeconfig, Namespace: ns}
+	admin := &kube.Client{Kubeconfig: c.Kubeconfig}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	_ = exec.Command("kubectl", "--kubeconfig", c.Kubeconfig, "delete", "namespace", ns, "--wait=true").Run()
+	kubectl(t, admin, "", "create", "namespace", ns)
+	defer exec.Command("kubectl", "--kubeconfig", c.Kubeconfig, "delete", "namespace", ns, "--wait=false").Run()
+	stub := liveFixtures[:strings.Index(liveFixtures, "---\napiVersion: v1\nkind: Pod\nmetadata:\n  name: git")]
+	kubectl(t, c, stub, "apply", "-f", "-")
+	kubectl(t, c, "", "wait", "--for=condition=Ready", "pod/engine-stub", "--timeout=180s")
+	engineIP := kubectl(t, c, "", "get", "svc", "engine-stub", "-o", "jsonpath={.spec.clusterIP}")
+
+	a := New(Config{RunsDir: t.TempDir(), Kube: &KubeConfig{
+		Kube: c, SandboxImage: prefix + "/sandbox:local", PullPolicy: livePullPolicy(),
+		EngineURL: "http://" + engineIP + ":8080", EngineNamespace: ns,
+	}})
+	t.Cleanup(a.Close)
+	h := a.host.(*k8sHost)
+	if err := h.probePolicies(ctx); err != nil {
+		t.Fatalf("policies: %v", err)
+	}
+
+	deadline := time.Now().Add(time.Minute)
+	left := func() string {
+		return kubectl(t, c, "", "get", "pods,networkpolicies", "-l", k8sLabelPolicyProbe, "-o", "name")
+	}
+	for left() != "" && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Second)
+	}
+	if l := left(); l != "" {
+		t.Errorf("probe objects left: %s", l)
+	}
+}

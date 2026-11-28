@@ -594,13 +594,7 @@ func (h *k8sHost) networkPolicy(name, project string) (kube.NetworkPolicy, error
 	if err != nil {
 		return kube.NetworkPolicy{}, err
 	}
-	engine := kube.NetworkPolicyPeer{PodSelector: &kube.LabelSelector{MatchLabels: map[string]string{egressgw.EngineAppLabel: egressgw.EngineAppValue}}}
-	if h.cfg.EngineNamespace != "" {
-		engine.NamespaceSelector = kube.NamespaceSelector(h.cfg.EngineNamespace)
-	}
-	if h.cfg.EngineCIDR != "" {
-		engine = kube.NetworkPolicyPeer{IPBlock: &kube.IPBlock{CIDR: h.cfg.EngineCIDR}}
-	}
+	engine := h.enginePeer()
 	spec := kube.NetworkPolicySpec{
 		PodSelector: kube.LabelSelector{MatchLabels: map[string]string{k8sLabelRun: name}},
 		PolicyTypes: []string{"Ingress"},
@@ -619,6 +613,19 @@ func (h *k8sHost) networkPolicy(name, project string) (kube.NetworkPolicy, error
 	return kube.NetworkPolicy{TypeMeta: kube.NetworkPolicyType(),
 		Metadata: kube.ObjectMeta{Name: runSecretName(name), Labels: h.labels(name, project)},
 		Spec:     spec}, nil
+}
+
+// enginePeer is the engine as a policy names it: its pods (in its
+// namespace), or, for an engine outside the cluster, its address.
+func (h *k8sHost) enginePeer() kube.NetworkPolicyPeer {
+	if h.cfg.EngineCIDR != "" {
+		return kube.NetworkPolicyPeer{IPBlock: &kube.IPBlock{CIDR: h.cfg.EngineCIDR}}
+	}
+	engine := kube.NetworkPolicyPeer{PodSelector: &kube.LabelSelector{MatchLabels: map[string]string{egressgw.EngineAppLabel: egressgw.EngineAppValue}}}
+	if h.cfg.EngineNamespace != "" {
+		engine.NamespaceSelector = kube.NamespaceSelector(h.cfg.EngineNamespace)
+	}
+	return engine
 }
 
 // engineIP is the engine Service's address for the sandbox's /32 route: the
@@ -1489,8 +1496,12 @@ func (h *k8sHost) test(ctx context.Context) error {
 		return err
 	}
 	// Last: a pod under each runtime the integration builds, so a cluster
-	// without one fails here rather than at a run.
-	return h.probeRuntimes(ctx)
+	// without one fails here rather than at a run; then whether its network
+	// enforces the policies sandboxes rest on (policy_probe.go).
+	if err := h.probeRuntimes(ctx); err != nil {
+		return err
+	}
+	return h.probePolicies(ctx)
 }
 
 func (h *k8sHost) close() {

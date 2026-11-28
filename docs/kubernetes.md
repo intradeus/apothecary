@@ -24,8 +24,11 @@ itself, in a namespace of its own:
 
 ## Cluster requirements
 
-- **NetworkPolicy enforcement** (k3s has it built in; most CNIs do). Without
-  it the sandbox could route around its gateway.
+- **NetworkPolicy enforcement** (k3s has it built in; most CNIs do; on EKS,
+  the VPC CNI's network policy support). Without it the sandbox could route
+  around its gateway, and any pod could dial a sandbox. The provisioner's
+  Test checks it: a pod under a sandbox's egress rule must reach the
+  engine, and one under a policy that allows no egress must not.
 - The **`wireguard` kernel module** on the nodes (in-tree since Linux 5.6;
   loaded on demand). Where a kernel has none (a Kata guest's, or the nodes
   of a k3d cluster inside a Kata workspace), the sandbox and the gateway
