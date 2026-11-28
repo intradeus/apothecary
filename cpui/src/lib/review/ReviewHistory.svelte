@@ -104,6 +104,7 @@
 			<div class="pane-head sub"><h2>{t('doc.outline')}</h2></div>
 			<Outline
 				blocks={doc.blocks}
+				headings={doc.format === 'html' ? (view?.outline() ?? []) : undefined}
 				commentBlocks={view?.commentBlocks() ?? []}
 				onjump={(i) => view?.jump(i)}
 			/>

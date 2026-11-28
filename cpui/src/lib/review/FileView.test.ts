@@ -450,4 +450,123 @@ describe('FileView', () => {
 			expect(scrolls.size).toBe(0);
 		});
 	});
+
+	describe('an HTML page', () => {
+		const PAGE = '<h1>Plan</h1><p>Step one.</p><h2>Risks</h2><p>Double charge.</p>';
+		const file = aShownFile({ path: 'artifacts/plan.html', mime: 'text/html' });
+		const page = { ...base, file, doc: readDoc(PAGE, file.path) };
+		const found = anchor({ startBlock: 0, startOffset: 30, endBlock: 0, endOffset: 43 });
+		const passage = aComment({
+			id: 'p',
+			path: file.path,
+			quote: 'Double charge.',
+			heading: 'Risks'
+		});
+		const whole = aComment({ id: 'w', path: file.path });
+		const mount = (over = {}) => {
+			const r = render(FileView, { ...page, ...over });
+			const iframe = r.container.querySelector('iframe')!;
+			const win = iframe.contentWindow!;
+			const posts = vi.spyOn(win, 'postMessage');
+			const say = async (data: unknown) => {
+				window.dispatchEvent(new MessageEvent('message', { data, source: win, origin: 'null' }));
+				await tick();
+			};
+			const told = () => posts.mock.calls.map((c) => c[0]);
+			return { ...r, iframe, say, told, posts };
+		};
+
+		it('shows the page in its frame, not as blocks or a listing', () => {
+			const { container, iframe } = mount();
+			expect(iframe).toHaveAttribute('title', 'artifacts/plan.html');
+			expect(iframe.getAttribute('srcdoc')).toContain(PAGE);
+			expect(container.querySelector('.block')).toBeNull();
+			expect(container.querySelector('pre')).toBeNull();
+			expect(screen.queryByRole('heading', { name: 'Plan' })).not.toBeInTheDocument();
+		});
+
+		it('passes a selection on, placed on the review page', async () => {
+			const onselect = vi.fn();
+			const { iframe, say } = mount({ onselect });
+			iframe.getBoundingClientRect = () => rect(300, 100, 600, 800);
+			const sel = { quote: 'Step one.', heading: 'Plan', anchor: found };
+			await say({ apo: 'select', ...sel, rect: { left: 10, top: 20, right: 60, bottom: 40 } });
+			expect(onselect).toHaveBeenCalledExactlyOnceWith({
+				...sel,
+				rect: { left: 310, top: 120, right: 360, bottom: 140 }
+			});
+		});
+
+		it('has the frame find its comments, and outlines and counts by what it reports', async () => {
+			const { component, say, told } = mount({ comments: [passage, whole] });
+			expect(component.outline()).toEqual([]);
+			await say({ apo: 'ready' });
+			expect(told()).toContainEqual({
+				apo: 'locate',
+				comments: [{ id: 'p', quote: 'Double charge.' }]
+			});
+			await say({
+				apo: 'outline',
+				headings: [
+					{ level: 1, text: 'Plan' },
+					{ level: 2, text: 'Risks' }
+				]
+			});
+			await say({ apo: 'located', comments: [{ id: 'p', anchor: found, under: 1 }] });
+			expect(component.outline()).toEqual([
+				{ level: 1, text: 'Plan' },
+				{ level: 2, text: 'Risks' }
+			]);
+			expect(component.commentBlocks()).toEqual([1]);
+		});
+
+		it('paints the comments the frame found, the active one lit', async () => {
+			const { say, told, posts } = mount({ comments: [passage], active: 'p' });
+			await say({ apo: 'ready' });
+			await say({ apo: 'located', comments: [{ id: 'p', anchor: found, under: 1 }] });
+			expect(told().at(-1)).toEqual({
+				apo: 'paint',
+				pending: null,
+				active: found,
+				commented: [found]
+			});
+			posts.mockClear();
+			await say({ apo: 'located', comments: [{ id: 'p', anchor: null, under: -1 }] });
+			expect(told().at(-1)).toEqual({ apo: 'paint', pending: null, active: null, commented: [] });
+		});
+
+		it('counts a passage not found yet under no heading', () => {
+			const { component } = mount({ comments: [passage] });
+			expect(component.commentBlocks()).toEqual([-1]);
+		});
+
+		it('reveals, jumps and clears through the frame, and places a passage by the page', async () => {
+			const { component, container, say, told, posts } = mount({ comments: [passage, whole] });
+			await say({ apo: 'ready' });
+			await say({ apo: 'located', comments: [{ id: 'p', anchor: found, under: 1 }] });
+			posts.mockClear();
+			component.reveal(passage);
+			component.reveal(whole);
+			component.jump(1);
+			component.clear();
+			expect(told()).toEqual([
+				{ apo: 'reveal', anchor: found },
+				{ apo: 'scrollTo', y: 0 },
+				{ apo: 'jump', heading: 1 },
+				{ apo: 'clear' }
+			]);
+			const at = rect(5, 6, 7, 8);
+			vi.spyOn(container.querySelector('.paper')!, 'getBoundingClientRect').mockReturnValue(at);
+			expect(component.rectOf(passage)).toBe(at);
+		});
+
+		it('keeps where the page was scrolled, and takes it back there', async () => {
+			const scrolls = new Map([['artifacts/plan.html', 240]]);
+			const { say, told } = mount({ scrolls });
+			await say({ apo: 'ready' });
+			expect(told()[0]).toEqual({ apo: 'scrollTo', y: 240 });
+			await say({ apo: 'scroll', y: 400 });
+			expect(scrolls.get('artifacts/plan.html')).toBe(400);
+		});
+	});
 });

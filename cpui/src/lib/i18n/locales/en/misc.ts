@@ -1483,6 +1483,9 @@ export default {
 	'doc.commentImage': 'Comment on this image',
 	'doc.wholeFile': 'whole file',
 	'doc.wholeImage': 'whole image',
+	'doc.onText': 'selected text',
+	'doc.frameLeft': 'This page navigated away from the document.',
+	'doc.frameReload': 'Reload the document',
 	// The views of a structured file: a verdict, a merge request's threads
 	'doc.view.approved': 'Approved',
 	'doc.view.rejected': 'Rejected',

@@ -28,6 +28,7 @@
 		type DraftComment
 	} from '$lib/review/reviewDoc';
 	import { ReviewFiles } from '$lib/review/files.svelte';
+	import type { FrameSelection } from '$lib/review/frameBridge';
 	import ReviewLayout from '$lib/review/ReviewLayout.svelte';
 	import FileList from '$lib/review/FileList.svelte';
 	import FileLayoutSwitch from '$lib/app/FileLayoutSwitch.svelte';
@@ -106,7 +107,7 @@
 		anchor: CommentAnchor | null;
 		quote: string;
 		heading: string;
-		startLine: number; // 0: the whole file
+		startLine: number; // 0: the whole file, or a passage of a page without lines
 		endLine: number;
 		text: string;
 		files: File[];
@@ -149,6 +150,24 @@
 			files: [],
 			editing: null,
 			...place(range.getBoundingClientRect())
+		};
+	}
+
+	/** A selection on an HTML page, reported by its frame: a passage, placed
+	 *  by its quote and heading — the page has no source lines. */
+	function frameSelection(s: FrameSelection) {
+		if (holdsWork(composer)) return;
+		composer = {
+			path: set.current,
+			anchor: s.anchor,
+			quote: s.quote,
+			heading: s.heading,
+			startLine: 0,
+			endLine: 0,
+			text: '',
+			files: [],
+			editing: null,
+			...place(s.rect)
 		};
 	}
 
@@ -216,6 +235,7 @@
 	function closeComposer() {
 		composer = null;
 		window.getSelection()?.removeAllRanges();
+		view?.clear();
 	}
 
 	async function editComment(c: DraftComment) {
@@ -368,6 +388,7 @@
 			<div class="pane-head sub"><h2>{t('doc.outline')}</h2></div>
 			<Outline
 				blocks={doc.blocks}
+				headings={doc.format === 'html' ? (view?.outline() ?? []) : undefined}
 				commentBlocks={view?.commentBlocks() ?? []}
 				onjump={(i) => view?.jump(i)}
 			/>
@@ -390,6 +411,7 @@
 					pending={composer?.path === file.path ? composer.anchor : null}
 					raisedAt={ping.raisedAt}
 					scrolls={set.scrolls}
+					onselect={frameSelection}
 				>
 					{#snippet picker()}
 						<FileList
@@ -564,9 +586,13 @@
 				{#if isWholeFile(composer)}
 					<span class="truncate mono" title={composer.path}>{composer.path.split('/').pop()}</span>
 					<span class="faint">{t('doc.wholeFile')}</span>
-				{:else}
+				{:else if composer.startLine}
 					<span class="truncate">{composer.heading ? `§ ${composer.heading}` : ''}</span>
 					<span class="mono faint">L{composer.startLine}–{composer.endLine}</span>
+				{:else}
+					<span class="truncate"
+						>{composer.heading ? `§ ${composer.heading}` : t('doc.onText')}</span
+					>
 				{/if}
 			</div>
 			{#if composer.quote}<blockquote class="mono">{trunc(composer.quote, 180)}</blockquote>{/if}

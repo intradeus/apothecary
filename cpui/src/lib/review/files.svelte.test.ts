@@ -189,6 +189,27 @@ describe('ReviewFiles', () => {
 	});
 
 	it.each([
+		['by its name', aPingFile({ path: 'artifacts/plan.html', snapshotId: 'h', mime: 'text/html' })],
+		[
+			'by its type',
+			aPingFile({ path: 'report', snapshotId: 'h', mime: 'text/html; charset=utf-8' })
+		]
+	])('reads an HTML page %s as its source, to be framed', async (_, f) => {
+		payload(f);
+		serveSnapshots({ h: '<h1>Plan</h1>' });
+		const set = new ReviewFiles('p1');
+
+		await set.init();
+
+		expect(set.docs.get(f.path)).toEqual({
+			blocks: [],
+			rendered: true,
+			format: 'html',
+			src: '<h1>Plan</h1>'
+		});
+	});
+
+	it.each([
 		['an image', shot],
 		['a file the capture missed', aPingFile({ captured: false })],
 		['a file with no snapshot', aPingFile({ snapshotId: undefined })],

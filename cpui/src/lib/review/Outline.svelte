@@ -1,6 +1,7 @@
 <script lang="ts">
-	// The open markdown file's headings, each with the comments under it;
-	// a click scrolls the file there.
+	// The open document's headings, each with the comments under it; a click
+	// scrolls the file there. A markdown file's are read from its blocks; an
+	// HTML page's are the ones its frame reports.
 	import type { Token, Tokens } from 'marked';
 	import { marked } from '$lib/core/markdown';
 	import type { DocBlock } from '$lib/review/reviewDoc';
@@ -8,12 +9,18 @@
 
 	let {
 		blocks,
+		headings,
 		commentBlocks,
 		onjump
 	}: {
 		blocks: DocBlock[];
-		/** The block each of the file's line comments starts in. */
+		/** An HTML page's headings, in order: the outline is these, each
+		 *  numbered by its index. */
+		headings?: { level: number; text: string }[];
+		/** The block each of the file's line comments starts in — on an HTML
+		 *  page, the heading each passage sits under. */
 		commentBlocks: number[];
+		/** Scroll to a block — on an HTML page, to a heading by its index. */
 		onjump: (block: number) => void;
 	} = $props();
 
@@ -25,12 +32,16 @@
 
 	// Read as docBlocks reads the file, so whatever is a heading there is one here.
 	const outline = $derived(
-		blocks
-			.map((b, i) => {
-				const h = marked.lexer(b.raw)[0];
-				return h?.type === 'heading' ? { i, level: h.depth, text: words(h.tokens ?? []) } : null;
-			})
-			.filter((x): x is { i: number; level: number; text: string } => !!x)
+		headings
+			? headings.map((h, i) => ({ i, level: h.level, text: h.text }))
+			: blocks
+					.map((b, i) => {
+						const h = marked.lexer(b.raw)[0];
+						return h?.type === 'heading'
+							? { i, level: h.depth, text: words(h.tokens ?? []) }
+							: null;
+					})
+					.filter((x): x is { i: number; level: number; text: string } => !!x)
 	);
 	const minLevel = $derived(Math.min(...outline.map((o) => o.level), 6));
 	const commentsUnder = (blockIdx: number) => {
