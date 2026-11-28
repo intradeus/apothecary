@@ -32,7 +32,7 @@ type KubeConfig struct {
 	// Kube is kubectl aimed at the namespace sandboxes, gateways and their
 	// secrets live in.
 	Kube *kube.Client
-	// Images (cluster-pullable): the sandbox (docker:dind + git + node +
+	// Images (cluster-pullable): the sandbox (Ubuntu + docker + git + node +
 	// @devcontainers/cli + WireGuard), the shim, the tools bundle (harness
 	// CLIs + code-server, seeded onto the run volume) and the egress gateway.
 	SandboxImage, ShimImage, ToolsImage, GatewayImage string

@@ -138,9 +138,10 @@ func (d devcontainerDef) Up(ctx context.Context, e defEnv, spec envport.EnvSpec,
 	//     flags are simply absent and the build behaves as it always did.
 	//
 	// Cache EXPORT needs a buildkit driver that supports it; the sandbox's
-	// docker:29-dind runs the containerd image store, which is exactly what
-	// makes the default docker driver able to (docker's own error message
-	// names it as the alternative to switching drivers).
+	// docker (29, from the docker:29-dind image) runs the containerd image
+	// store, which is exactly what makes the default docker driver able to
+	// (docker's own error message names it as the alternative to switching
+	// drivers).
 	if o.gwIP != "" && o.project != "" && d.cacheBuilds(ctx, e, plog) {
 		cacheRef := egressgw.BuildCacheRef(o.gwIP, o.project)
 		imageRef := egressgw.BuildCacheImageRef(o.gwIP, o.project)
@@ -607,8 +608,8 @@ func mountSource(spec string) string {
 	return ""
 }
 
-// isDaemonSocket reports a path naming dockerd's default socket (Alpine's
-// /var/run is /run, so both spellings).
+// isDaemonSocket reports a path naming dockerd's default socket (/var/run
+// is /run on most images, so both spellings).
 func isDaemonSocket(p string) bool {
 	p = strings.Trim(strings.TrimSpace(p), `"'`)
 	if p == "" {

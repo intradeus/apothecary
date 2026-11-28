@@ -141,7 +141,6 @@ spec:
       args:
         - |
           set -e
-          apk add --no-cache git-daemon >/dev/null
           mkdir -p /srv/repo/.devcontainer && cd /srv/repo
           cat > .devcontainer/devcontainer.json <<'J'
           {"image": "debian:bookworm-slim", "containerEnv": {"SMOKE": "live-42"},
@@ -152,8 +151,7 @@ spec:
           git config daemon.uploadpack true
           exec git daemon --reuseaddr --export-all --base-path=/srv --listen=0.0.0.0 /srv
       ports: [{containerPort: 9418}]
-      # Ready once the daemon listens, not when the container starts: it
-      # installs git-daemon first.
+      # Ready once the daemon listens, not when the container starts.
       readinessProbe: {tcpSocket: {port: 9418}, periodSeconds: 2}
 ---
 apiVersion: v1

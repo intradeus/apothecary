@@ -8,8 +8,8 @@ chart in `charts/apothecary`. The chart deploys the engine (and,
 optionally, a Postgres). The engine then creates every workspace object
 itself, in a namespace of its own:
 
-- **one sandbox pod per run**: `docker:dind` plus git and the devcontainer
-  CLI, unprivileged under a sysbox `RuntimeClass` (in a user namespace of
+- **one sandbox pod per run**: Ubuntu LTS with docker, git and the
+  devcontainer CLI, unprivileged under a sysbox `RuntimeClass` (in a user namespace of
   its own) by default, with the run's checkout and inner docker state on a
   volume. Compose devcontainers run verbatim inside it;
 - **one egress gateway per project** (a Deployment). Each sandbox pod's
