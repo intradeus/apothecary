@@ -678,7 +678,7 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 	// a docker daemon beside it only when the workshop's Docker is on.
 	custom := spec.Definition == envport.DefinitionCustom
 	if custom && !rt.caps().Contained {
-		return kube.Pod{}, fmt.Errorf("kubernetes: a custom workspace runs its root script in the sandbox itself, and sandbox runtime %s does not contain it from its node: choose sysbox or kata", rt.name)
+		return kube.Pod{}, fmt.Errorf("kubernetes: a custom workspace runs its root script in the sandbox itself, and sandbox runtime %s does not contain it from its node: choose %s", rt.name, containedRuntimes())
 	}
 	daemon := !custom || spec.Docker
 	runMount := kube.VolumeMount{Name: "data", SubPath: "run", MountPath: folder}
@@ -1547,3 +1547,18 @@ func (h *k8sHost) close() {
 }
 
 var _ Host = (*k8sHost)(nil)
+
+// containedRuntimes names, sorted, every runtime that contains its sandbox
+// from its node: those a custom workspace runs under.
+func containedRuntimes() string {
+	var out []string
+	for _, r := range envport.Runtimes() {
+		if r.Capabilities().Contained {
+			out = append(out, string(r))
+		}
+	}
+	if len(out) > 1 {
+		return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
+	}
+	return strings.Join(out, "")
+}

@@ -272,7 +272,7 @@ func TestCustomPod(t *testing.T) {
 	k := &kubeFake{secrets: map[string]string{}}
 	a := New(Config{RunsDir: testRunsDir, Kube: goldenKubeConfig(k, func(*KubeConfig) {})})
 	spec := envport.EnvSpec{Definition: envport.DefinitionCustom}
-	if _, err := a.host.(*k8sHost).podManifest(ctx, "apo-x", spec, egressgw.Attachment{}); err == nil || !strings.Contains(err.Error(), "choose sysbox or kata") {
+	if _, err := a.host.(*k8sHost).podManifest(ctx, "apo-x", spec, egressgw.Attachment{}); err == nil || !strings.Contains(err.Error(), "choose kata, sysbox or userns") {
 		t.Errorf("privileged: %v", err)
 	}
 	// The shape tells a custom pod from a devcontainer's, and Docker on from off.

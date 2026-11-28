@@ -535,7 +535,7 @@ export default {
 	'form.project.rt_noDocker':
 		'{name} cannot run docker inside the sandbox, which Docker in workspaces needs: pick another runtime, or the save will be refused.',
 	'form.project.rt_noCustom':
-		'{name} does not contain its sandbox from its node, which a workspace set up here needs (its root script runs in the sandbox): pick sysbox or kata, or the save will be refused.',
+		'{name} does not contain its sandbox from its node, which a workspace set up here needs (its root script runs in the sandbox): pick sysbox, kata or userns, or the save will be refused.',
 	'form.project.size': 'Sandbox size',
 	'form.project.sizeHelp':
 		'What each run’s sandbox may use. Memory is reserved at its limit, so a sandbox that needs more than it is given has processes killed (the run’s workspace log says so); CPU is a limit. Empty fields take the instance’s default, else the ceiling as a limit only. Applies to the next run’s sandbox, or a rebuild — never to one already running. A rebuild cannot apply it to a sandbox whose disks go with its pod (emptydir storage, kata without a VM storage class), or between kata and another runtime: there it waits for the next run.',

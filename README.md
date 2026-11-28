@@ -131,7 +131,7 @@ sandbox is the boundary, not the agent's permission prompts.
 
 - **One sandbox pod per run**, unprivileged under sysbox by default.
 - **A custom workspace** ([custom](docs/custom-workspace.md)) runs only
-  under sysbox or kata. Its agent never runs as root; root runs only the
+  under sysbox, kata or userns. Its agent never runs as root; root runs only the
   workshop's own setup script, at sandbox start. With Docker off, nothing
   in it can change the pod's network.
 - **The workspace image** is Apothecary's sandbox image, or one the

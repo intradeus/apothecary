@@ -12,7 +12,7 @@ A workshop sets its runs' workspaces up in one of two ways
 
 `custom` is the model of a hosted CI runner: Apothecary's machine, the
 workshop's setup steps. It needs a sandbox runtime that contains the
-sandbox from its node, `sysbox` or `kata`: its root script runs in the
+sandbox from its node, `sysbox`, `kata` or `userns`: its root script runs in the
 sandbox itself, and under `privileged` that is root on the node. A
 `custom` workshop on `privileged` is refused when it is saved.
 

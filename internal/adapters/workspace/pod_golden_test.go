@@ -56,6 +56,8 @@ func TestSandboxPodGolden(t *testing.T) {
 		{"sized-custom-kata-emptydir", func(c *KubeConfig) {
 			c.Runtime, c.Storage = envport.RuntimeKata, "emptydir"
 		}, false},
+		{"custom-userns-pvc-gateway", func(c *KubeConfig) { c.Runtime = envport.RuntimeUserns }, true},
+		{"custom-docker-userns-pvc", func(c *KubeConfig) { c.Runtime = envport.RuntimeUserns }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			k := &kubeFake{secrets: map[string]string{}}
