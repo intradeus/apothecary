@@ -129,6 +129,14 @@ func TestBuildCacheConfigIsWritableAndRooted(t *testing.T) {
 	}
 }
 
+// A proxy's TTL expiry deletes a layer shared by several repositories while
+// a descriptor cache still lists it: the mirror then serves the layer empty.
+func TestMirrorConfigHasNoDescriptorCache(t *testing.T) {
+	if strings.Contains(mirrorRegistryConfig, "blobdescriptor") {
+		t.Errorf("the mirror must not cache blob descriptors:\n%s", mirrorRegistryConfig)
+	}
+}
+
 func TestRunRegistryReportsAStartFailure(t *testing.T) {
 	old := registryBin
 	registryBin = filepath.Join(t.TempDir(), "no-such-binary")
