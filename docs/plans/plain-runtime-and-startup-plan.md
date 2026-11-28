@@ -1,6 +1,13 @@
 # Plan: the `plain` runtime and the `startup` definition
 
-Status: proposed (2026-11-27). Nothing is built. The work item is
+Status: parked (2026-11-28). The owner chose to build `custom` first, on
+today's runtimes and set on the workshop:
+`docs/plans/custom-definition-plan.md`. That plan replaces this one's
+file format, its phases 2 to 4 and its decisions 5 and 7. What stays
+valid here is the `plain` runtime itself: findings 6, 8, 9 and 10, the
+spikes, and phases 5 and 6.
+
+Proposed 2026-11-27. Nothing is built. The work item is
 `docs/plain-runtime-and-startup-ticket.md` plus what its ticket settled
 since (the 2026-11-26 spike on the k3s host). This plan turns it into
 phases. It rests on nine decisions that are the owner's (below, each with
