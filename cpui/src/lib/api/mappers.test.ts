@@ -1207,6 +1207,8 @@ describe('projects', () => {
 				docker: false,
 				size: { cpus: null, memoryGiB: null },
 				runtime: '',
+				definition: '',
+				custom: '',
 				idleMinutes: 0,
 				env: {},
 				editor: undefined

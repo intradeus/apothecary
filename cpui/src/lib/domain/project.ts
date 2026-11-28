@@ -146,6 +146,13 @@ export interface WorkspacePolicy {
 	/** The sandbox runtime, one an admin approved; '' or absent is the
 	 *  provisioner's default. Applies to the next provision or rebuild. */
 	runtime?: string;
+	/** How the workshop's workspaces are set up: '' or absent the
+	 *  repository's devcontainer, 'custom' the workshop's own document.
+	 *  Applies to the next provision or rebuild. */
+	definition?: string;
+	/** The custom definition's YAML document, as written; kept under the
+	 *  devcontainer too, so switching back loses nothing. */
+	custom?: string;
 	/** Minutes a sandbox may sit unused before it is stopped and kept: 0 or
 	 *  absent the instance's default, IDLE_NEVER never. */
 	idleMinutes?: number;

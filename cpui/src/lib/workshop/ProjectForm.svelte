@@ -170,6 +170,10 @@
 	let size = $state<SandboxSize>({ ...(init?.workspace.size ?? unsetSize()) });
 	// The sandbox runtime; '' is the provisioner's default.
 	let runtime = $state(init?.workspace.runtime ?? '');
+	// The workspace definition ('' the repository's devcontainer) and a
+	// custom one's document, kept as written.
+	let definition = $state(init?.workspace.definition ?? '');
+	let custom = $state(init?.workspace.custom ?? '');
 	// Stop-on-idle; 0 is the instance's default.
 	let idleMinutes = $state(init?.workspace.idleMinutes ?? 0);
 	// The workspace's environment variables, one row each.
@@ -281,6 +285,8 @@
 				docker,
 				size: { ...size },
 				runtime,
+				definition: definition || undefined,
+				custom: custom || undefined,
 				idleMinutes,
 				env: envFromRows(envVars)
 			},
@@ -438,6 +444,8 @@
 			bind:docker
 			bind:size
 			bind:runtime
+			bind:definition
+			bind:custom
 			bind:idleMinutes
 			bind:envVars
 			projectId={existing?.id}

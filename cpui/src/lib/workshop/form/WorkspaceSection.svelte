@@ -12,6 +12,7 @@
 	import SandboxRuntimeField from './SandboxRuntimeField.svelte';
 	import SandboxIdleField from './SandboxIdleField.svelte';
 	import WorkspaceEnvField from './WorkspaceEnvField.svelte';
+	import WorkspaceDefinitionField from './WorkspaceDefinitionField.svelte';
 	import type { EnvVarRow, SandboxSize } from '$lib/domain';
 
 	let {
@@ -22,6 +23,8 @@
 		docker = $bindable(),
 		size = $bindable(),
 		runtime = $bindable(),
+		definition = $bindable(''),
+		custom = $bindable(''),
 		idleMinutes = $bindable(),
 		envVars = $bindable([]),
 		projectId,
@@ -37,6 +40,10 @@
 		size: SandboxSize;
 		/** The sandbox runtime, '' the provisioner's default. */
 		runtime: string;
+		/** The workspace definition: '' the repository's devcontainer, 'custom'. */
+		definition?: string;
+		/** The custom definition's document. */
+		custom?: string;
 		/** Stop-on-idle: 0 the instance's default, -1 never, else minutes. */
 		idleMinutes: number;
 		/** The workspace's environment variables, as edited. */
@@ -52,6 +59,10 @@
 <FormPane id="workspace" step={4} title={t('form.project.workspaceHead')}>
 	{#snippet lead()}{@html th('form.project.workspaceSub')}{/snippet}
 
+	<FormSub>
+		<WorkspaceDefinitionField bind:definition bind:custom />
+	</FormSub>
+
 	<EgressPolicy {blockedDomains} bind:egressMode bind:allowDomains bind:denyDomains {onerror} />
 
 	<FormSub>
@@ -63,7 +74,7 @@
 		<SandboxSizeField bind:size {projectId} />
 	</FormSub>
 
-	<SandboxRuntimeField bind:runtime {docker} />
+	<SandboxRuntimeField bind:runtime {docker} {definition} />
 
 	<FormSub>
 		<SandboxIdleField bind:idleMinutes {runtime} />

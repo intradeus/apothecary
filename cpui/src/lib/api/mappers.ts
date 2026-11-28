@@ -925,6 +925,8 @@ function toWorkspacePolicy(w: Wire.ProjectView['workspace']): WorkspacePolicy {
 		docker: w?.docker ?? false,
 		size: toSandboxSize(w?.size),
 		runtime: w?.runtime ?? '',
+		definition: w?.definition ?? '',
+		custom: w?.custom ?? '',
 		idleMinutes: w?.idle_minutes ?? 0,
 		env: { ...(w?.env ?? {}) },
 		editor: w?.editor

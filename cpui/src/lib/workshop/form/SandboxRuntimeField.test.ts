@@ -147,6 +147,14 @@ describe('SandboxRuntimeField', () => {
 		).toBeInTheDocument();
 	});
 
+	it('says a runtime that does not contain its sandbox cannot serve a workspace set up here', async () => {
+		vi.mocked(api.system.runtimeOffer).mockResolvedValue(offer());
+		render(SandboxRuntimeField, { runtime: 'privileged', docker: false, definition: 'custom' });
+		expect(
+			await screen.findByText(/privileged does not contain its sandbox from its node/)
+		).toBeInTheDocument();
+	});
+
 	it('labels a default the offer does not describe', async () => {
 		vi.mocked(api.system.runtimeOffer).mockResolvedValue(offer({ default: 'kata' }));
 		render(SandboxRuntimeField, { runtime: '', docker: false });

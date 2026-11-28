@@ -271,6 +271,8 @@ const projectBody = (p: ProjectDraft): Wire.ProjectRequest => ({
 		docker: p.workspace.docker,
 		size: map.fromSandboxSize(p.workspace.size),
 		runtime: p.workspace.runtime || undefined,
+		definition: p.workspace.definition || undefined,
+		custom: p.workspace.custom || undefined,
 		idle_minutes: p.workspace.idleMinutes || undefined,
 		env: p.workspace.env,
 		...(p.workspace.egressMode ? { egress_mode: p.workspace.egressMode } : {}),
@@ -1664,6 +1666,11 @@ export const system = {
 	/** The sandbox runtimes a workshop may choose on it. */
 	runtimeOffer: async (): Promise<RuntimeOffer> =>
 		map.toRuntimeOffer(await unwrap(gen.getRuntimeOffer())),
+
+	/** What saving a custom workspace document would say of it: its errors,
+	 *  each naming the key and its line; none when it reads. Stores nothing. */
+	checkCustomWorkspace: async (document: string): Promise<string[]> =>
+		(await unwrap(gen.validateCustomWorkspace({ body: { document } }))).errors ?? [],
 
 	/** Check it reaches its cluster (admin). */
 	testProvisioner: async (): Promise<TestOutcome> =>

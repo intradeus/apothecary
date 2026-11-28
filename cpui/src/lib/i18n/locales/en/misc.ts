@@ -483,8 +483,21 @@ export default {
 	'form.project.forceBlocked': 'Force-blocked ({count}):',
 	'form.project.docker': 'Docker in workspaces',
 	'form.project.dockerHelp':
-		'Give this workshop’s workspaces their run’s own docker daemon — testcontainers, docker compose, docker run — by adding the standard docker-outside-of-docker feature to the build. A repo that declares the feature itself needs nothing here. The instance’s daemon door decides whether it is allowed: open by itself under an unprivileged sandbox, by the operator’s setting otherwise.',
+		'Give this workshop’s workspaces their run’s own docker daemon — testcontainers, docker compose, docker run — by adding the standard docker-outside-of-docker feature to the build. A repo that declares the feature itself needs nothing here. A workspace set up here gets the sandbox’s daemon beside it instead, its socket the dev user’s. The instance’s daemon door decides whether it is allowed: open by itself under an unprivileged sandbox, by the operator’s setting otherwise.',
 	'form.project.runtime': 'Sandbox runtime',
+	'form.project.definition': 'Workspace definition',
+	'form.project.defDevcontainer': 'The repository’s devcontainer',
+	'form.project.defDevcontainerDetail':
+		'Built from the repository’s .devcontainer/devcontainer.json, on the sandbox’s own docker. Each branch brings its own.',
+	'form.project.defCustom': 'Set up here',
+	'form.project.defCustomDetail':
+		'The repository needs no devcontainer: the workspace is Apothecary’s Ubuntu sandbox, set up by the two scripts below. Sysbox or kata only.',
+	'form.project.definitionHelp':
+		'Applies to the next run’s sandbox, or a rebuild — never to one already running: a workspace keeps the definition it was built with.',
+	'form.project.customLabel': 'Workspace document',
+	'form.project.customEditorFailed': 'The document editor could not load',
+	'form.project.customHelp':
+		'The root script runs each time the sandbox starts, before anything of the agent’s; the user script once per run, as <code>dev</code> in the checkout. A stop keeps the checkout, the home and <code>/apothecary</code>, and nothing else: put toolchains in the home, and system packages in the root script. The agent and terminals never run as root. Variables, services and editor extensions are the workshop’s own settings.',
 	'form.project.idle': 'Stop when idle',
 	'form.project.idleDefault': "The instance's default",
 	'form.project.idleAfterN': 'after {m} min',
@@ -521,6 +534,8 @@ export default {
 		'{name} is not approved on this instance: pick one that is, or the save will be refused.',
 	'form.project.rt_noDocker':
 		'{name} cannot run docker inside the sandbox, which Docker in workspaces needs: pick another runtime, or the save will be refused.',
+	'form.project.rt_noCustom':
+		'{name} does not contain its sandbox from its node, which a workspace set up here needs (its root script runs in the sandbox): pick sysbox or kata, or the save will be refused.',
 	'form.project.size': 'Sandbox size',
 	'form.project.sizeHelp':
 		'What each run’s sandbox may use. Memory is reserved at its limit, so a sandbox that needs more than it is given has processes killed (the run’s workspace log says so); CPU is a limit. Empty fields take the instance’s default, else the ceiling as a limit only. Applies to the next run’s sandbox, or a rebuild — never to one already running. A rebuild cannot apply it to a sandbox whose disks go with its pod (emptydir storage, kata without a VM storage class), or between kata and another runtime: there it waits for the next run.',

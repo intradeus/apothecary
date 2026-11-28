@@ -10,6 +10,7 @@ import { deferred } from '$test/helpers';
 import { aViewerProject } from '$test/fixtures';
 import ProjectForm from './ProjectForm.svelte';
 
+vi.mock('$lib/flow/YamlEditor.svelte', () => import('$test/fixtures/YamlEditorStub.svelte'));
 vi.mock('$lib/api', () => ({
 	api: {
 		projects: {
@@ -134,6 +135,8 @@ describe('ProjectForm, draft()', () => {
 				docker: true,
 				size: { cpus: 2.5, memoryGiB: null },
 				runtime: 'sysbox',
+				definition: 'custom',
+				custom: 'version: 1\n# as written\n',
 				idleMinutes: 45,
 				env: { NX_PARALLEL: '${APO_CPUS}', JEST_MAX_WORKERS: '2' }
 			}
@@ -185,6 +188,8 @@ describe('ProjectForm, draft()', () => {
 				docker: true,
 				size: { cpus: 2.5, memoryGiB: null },
 				runtime: 'sysbox',
+				definition: 'custom',
+				custom: 'version: 1\n# as written\n',
 				idleMinutes: 45,
 				env: { JEST_MAX_WORKERS: '2', NX_PARALLEL: '${APO_CPUS}' }
 			},
