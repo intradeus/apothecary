@@ -80,3 +80,11 @@ wires.
   root in a user namespace of its own); a sleep keeps the checkout, the home
   and the run's state, loses what was outside them, and runs the root
   script again but not the user one (`liveCustomSleepWake`).
+- Run on this branch, strict (`APOTHECARY_LIVE_STRICT=1`), on the sysbox
+  rig and the kata rig with its raw-block storage class: both definitions
+  pass, the kata suite's nested cluster and disk limit too. Under kata on
+  its claim the sandbox is privileged (it mounts its disk), and the
+  bounding-set drop alone keeps the network from the user and the root
+  script, also through a new user namespace. The plan's Kata items
+  ("Kata with Docker off", "Kata's paths": links, not subPath mounts) are
+  settled by that run.

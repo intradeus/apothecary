@@ -2,9 +2,8 @@
 
 Status: built (2026-11-28), phases 0 to 6, with the deviations recorded in
 the 2026-11-28 notes in `docs/notes/`. Every decision below is the
-owner's, taken on 2026-11-27 and 28. Of "To verify", sysbox in a
-Kubernetes pod is settled (the sysbox suite, strict); the Kata items are
-for the kata suite.
+owner's, taken on 2026-11-27 and 28. "To verify" is settled: the sysbox
+and kata suites pass, strict, under both definitions.
 
 `custom` is a second workspace definition a workshop can use in place of a
 devcontainer. The person who owns the workshop decides how the workspace
