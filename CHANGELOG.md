@@ -2,6 +2,47 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v5.5.0 (2026-11-28)
+
+### Features
+
+- **workspace**: run a custom workspace under userns too
+- **ui**: set a workshop's workspace up in its form
+- **workshop**: a workshop names its workspace definition
+- **workspace**: run a custom workspace in the sandbox container
+- **k8s**: the provisioner's Test checks that policies are enforced
+- **sandbox**: add plain plan
+- **ui**: render HTML artifacts in a sandboxed, commentable frame
+- **sandbox**: add new runc-userns runtime sandbox
+- **ui**: say when to pick each sandbox runtime
+- **ui**: say what each sandbox runtime is for
+
+### Fixes
+
+- **gateway**: keep no blob descriptor cache in the image mirror
+- **ci**: fix kata ci sandbox
+
+### Refactors
+
+- **workspace**: reach the workspace through its definition
+
+### Build
+
+- **sandbox**: run the sandbox image on Ubuntu LTS
+
+### Chores
+
+- **sandbox**: remove the compiled apo-runc binary from the tree
+
+### Docs
+
+- **notes**: the custom workspace passes the sysbox and kata suites
+- **workspace**: document the custom workspace definition
+- **plans**: plan the custom workspace definition
+- **plans**: add plan about eks
+- **notes**: revert a wider kubelet idsPerPod only after its pods are gone
+- **notes**: sysbox cannot run nested user-namespaced pods
+
 ## v5.4.2 (2026-11-25)
 
 ### Fixes
