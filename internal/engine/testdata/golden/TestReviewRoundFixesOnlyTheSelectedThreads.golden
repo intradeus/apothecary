@@ -73,3 +73,6 @@ ping_raised stage=load ping=select
 run_paused stage=load reason=waiting_on_human
 ping_answered
 run_unpaused
+review_comments_loaded stage=load
+stage_completed stage=load
+phase_completed phase=review_fixes

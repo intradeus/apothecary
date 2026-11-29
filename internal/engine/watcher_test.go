@@ -657,6 +657,9 @@ func TestReviewRoundFixesOnlyTheSelectedThreads(t *testing.T) {
 	if len(offered) != 1 || !strings.HasPrefix(offered[0], "d2 — ") {
 		t.Errorf("third round offered %q, want d2 again", offered)
 	}
+	// The empty answer ends the round: let it finish before the test ends,
+	// or Shutdown cuts the log at a load-dependent point (golden_test.go).
+	rh.waitPhaseRuns(t, runID, "review_fixes", 3)
 }
 
 // Selecting nothing ends the round at once: no agent turn is spent.
