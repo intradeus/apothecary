@@ -141,11 +141,16 @@ func askHuman(args askArgs, done <-chan struct{}, tick func()) (humanAnswer, err
 	backoff := backoffBase
 
 	// Progress keeps flowing for the whole wait, including long-polls and
-	// retries, so the harness never decides the tool hung.
+	// retries, so the harness never decides the tool hung. It stops before
+	// askHuman returns: no progress follows the call's reply.
 	stopTick := make(chan struct{})
-	defer close(stopTick)
-	if tick != nil {
+	ticking := make(chan struct{})
+	defer func() { close(stopTick); <-ticking }()
+	if tick == nil {
+		close(ticking)
+	} else {
 		go func() {
+			defer close(ticking)
 			t := time.NewTicker(progressInterval)
 			defer t.Stop()
 			for {
@@ -455,6 +460,19 @@ func (f *inflight) cancel(id string) {
 	}
 }
 
+// unlessCancelled runs fn unless done (the call's channel) is closed. It
+// holds the lock cancel closes done under, so once a cancellation has been
+// handled fn never runs for that call.
+func (f *inflight) unlessCancelled(done chan struct{}, fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	select {
+	case <-done:
+	default:
+		fn()
+	}
+}
+
 // serveMCP handles line-delimited JSON-RPC from in until EOF; replies go
 // through send() (mcpOut). offered=false (not below an agent, underAgent)
 // serves a toolless server: the human's harness starts it without error and
@@ -542,10 +560,13 @@ func serveMCP(in io.Reader, offered bool) {
 				if len(token) > 0 && string(token) != "null" {
 					n := 0
 					tick = func() {
-						n++
-						send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
-							"params": map[string]any{"progressToken": token, "progress": n,
-								"message": "waiting for the human to answer"}})
+						// No progress for a call the client has cancelled.
+						calls.unlessCancelled(done, func() {
+							n++
+							send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
+								"params": map[string]any{"progressToken": token, "progress": n,
+									"message": "waiting for the human to answer"}})
+						})
 					}
 				}
 				ans, err := askHuman(args, done, tick)
