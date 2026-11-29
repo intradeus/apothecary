@@ -19,15 +19,17 @@
 	import { fmtClockDuration } from '$lib/core/format';
 	import { t } from '$lib/i18n/index.svelte';
 	import { session } from '$lib/app/session.svelte';
-	import type { RunHold } from '$lib/domain';
+	import type { Attachable, RunHold } from '$lib/domain';
 	import Checkbox from '$lib/ui/Checkbox.svelte';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import AnnotationChip from './AnnotationChip.svelte';
 	import { annotationText, type Annotation } from './annotation';
 	import type { ComposerRegistry } from './composerTarget.svelte';
 
 	let {
 		runId,
+		projectId,
 		composers,
 		onsent,
 		onfailed,
@@ -38,6 +40,8 @@
 		onrelease
 	}: {
 		runId: string;
+		/** The run's workshop: the picker's artifacts start scoped to it. */
+		projectId?: string;
 		/** Where the Files viewer sends annotations: this composer is its hold
 		 *  target while the run is in the signed-in user's hands. */
 		composers: ComposerRegistry;
@@ -65,7 +69,7 @@
 	let force = $state(true);
 	let error = $state('');
 	let ta = $state<HTMLTextAreaElement | null>(null);
-	let files = $state<File[]>([]);
+	let files = $state<Attachable[]>([]);
 	let picker = $state<ReturnType<typeof AttachFiles> | null>(null);
 	/** Annotations from the Files viewer, waiting for the next message. */
 	let chips = $state<Annotation[]>([]);
@@ -117,7 +121,7 @@
 		if (files.length) {
 			uploading = true;
 			try {
-				ids = (await api.files.upload(files)).map((a) => a.id);
+				ids = await attachmentIds(files);
 			} catch (e) {
 				error = errorMessage(e);
 				sending = false;
@@ -211,6 +215,7 @@
 					compact
 					disabled={uploading}
 					label={t('run.composer.attach')}
+					workshop={projectId}
 				/>
 			</span>
 			<span class="keys">

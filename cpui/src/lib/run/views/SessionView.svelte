@@ -210,6 +210,7 @@
 		{#if rs.canAnswer && (rs.run.hold || canTakeOver)}
 			<Composer
 				runId={rs.runId}
+				projectId={rs.run.projectId}
 				composers={rs.composers}
 				onsent={(text) => {
 					// Sends still unechoed count too: two of the same (two

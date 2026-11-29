@@ -13,7 +13,8 @@
 	import { to } from '$lib/core/urls';
 	import { api } from '$lib/api';
 	import { ago, fmtAbs } from '$lib/core/format';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import PingFormFields from '$lib/pings/PingFormFields.svelte';
 	import { pingMeta } from '$lib/ui/PingPill.svelte';
 	import Markdown from '$lib/ui/Markdown.svelte';
@@ -41,7 +42,7 @@
 		isPhaseConfirm,
 		type PingLike
 	} from '$lib/core/ping';
-	import type { FormContent } from '$lib/domain';
+	import type { Attachable, FormContent } from '$lib/domain';
 
 	let {
 		ping,
@@ -84,7 +85,7 @@
 	// Owned here (not a bindable prop): each card keeps its own draft, keyed by
 	// ping identity in the parent's {#each}, so a bind:{undefined} can't crash.
 	let note = $state('');
-	let files = $state<File[]>([]);
+	let files = $state<Attachable[]>([]);
 	let uploading = $state(false);
 	let uploadErr = $state('');
 	let showAttach = $state(false);
@@ -106,7 +107,7 @@
 		uploading = true;
 		uploadErr = '';
 		try {
-			const ids = files.length ? (await api.files.upload(files)).map((a) => a.id) : undefined;
+			const ids = files.length ? await attachmentIds(files) : undefined;
 			onanswer(answer, note, ids, content);
 		} catch (e) {
 			uploadErr = errorMessage(e);
@@ -538,7 +539,7 @@
 			{/if}
 
 			{#if showAttach || files.length}
-				<AttachFiles bind:files label={t('ping.attachToAnswer')} compact />
+				<AttachFiles bind:files label={t('ping.attachToAnswer')} compact workshop={projectId} />
 			{/if}
 			{#if uploadErr}<div class="error">{t('ping.uploadFailed', { error: uploadErr })}</div>{/if}
 		</div>

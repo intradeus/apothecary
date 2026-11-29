@@ -48,7 +48,7 @@
 	} = $props();
 
 	// One ping per mount: its callers key it on the ping.
-	const set = new ReviewFiles(untrack(() => pingId));
+	const set = new ReviewFiles({ ping: untrack(() => pingId) });
 	let fetched = $state<Attachment[] | null>(null);
 	let showAll = $state(false);
 	let hovered = $state<string | null>(null);

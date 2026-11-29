@@ -10,6 +10,8 @@ import { toasts } from '$lib/ui/toast.svelte';
 import { aRun, aTicketDetail, aViewerProject } from '$test/fixtures';
 import { aFlow, aWorkshop, confirmed } from '$test/fixtures/app.svelte';
 import { deferred } from '$test/helpers';
+import { pickArtifact } from '$test/fixtures/artifacts';
+import { aFile } from '$test/fixtures/run.svelte';
 import TicketPage from './TicketPage.svelte';
 
 vi.mock('$lib/api', () => ({
@@ -36,7 +38,13 @@ vi.mock('$lib/api', () => ({
 			restore: vi.fn()
 		},
 		runs: { abort: vi.fn() },
-		files: { upload: vi.fn(), attachmentUrl: vi.fn(), limits: vi.fn() },
+		files: {
+			upload: vi.fn(),
+			fromSnapshots: vi.fn(),
+			attachmentUrl: vi.fn(),
+			snapshotUrl: vi.fn(),
+			limits: vi.fn()
+		},
 		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
 		integrations: { list: vi.fn(), models: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
@@ -44,6 +52,10 @@ vi.mock('$lib/api', () => ({
 	busyRunOf: (e: unknown) =>
 		e && typeof e === 'object' && 'busy' in e && typeof e.busy === 'string' ? e.busy : undefined
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const TICKET_ID = '01TESTTICK000000000000ABCD';
 
@@ -304,6 +316,29 @@ describe('TicketPage, starting a run', () => {
 		expect(api.files.upload).not.toHaveBeenCalled();
 		expect(fleet.refresh).toHaveBeenCalled();
 		expect(toasts.list.at(-1)?.text).toMatch(/started/);
+	});
+
+	it('sends the files for this run: uploads and picked artifacts, in the order chosen', async () => {
+		vi.mocked(api.tickets.startRun).mockResolvedValue('01NEWRUN00000000000000ZZZZ');
+		vi.mocked(api.files.upload).mockResolvedValue([{ id: 'f1' }] as never);
+		vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' }] as never);
+		const { container } = setup();
+		await screen.findByRole('combobox', { name: 'Source branch' });
+		await pickArtifact(/files for this run only/i, 'p1');
+		await userEvent.upload(
+			container.querySelector('input[type="file"]') as HTMLInputElement,
+			aFile('notes.txt')
+		);
+		await userEvent.click(await startBtn());
+
+		await waitFor(() =>
+			expect(api.tickets.startRun).toHaveBeenCalledWith(
+				'p1',
+				'PROJ-7',
+				expect.objectContaining({ attachmentIds: ['from-snap', 'f1'] })
+			)
+		);
+		expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
 	});
 
 	it('holds the button while the start is on its way', async () => {

@@ -16,7 +16,7 @@
 	import Markdown from '$lib/ui/Markdown.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import AskComposer from '../AskComposer.svelte';
-	import FileChips, { type StoredFile } from '$lib/artifacts/FileChips.svelte';
+	import FileChips, { type StoredFile } from '$lib/artifacts-ui/FileChips.svelte';
 	import type { RunStore } from '../store.svelte';
 	import { pathClick, type PathRef } from '$lib/core/paths';
 

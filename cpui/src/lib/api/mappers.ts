@@ -153,6 +153,8 @@ import type {
 	Settings,
 	Snapshot,
 	SnapshotKind,
+	SnapshotPage,
+	SnapshotRow,
 	Ticket,
 	TicketAttachments,
 	TicketComment,
@@ -1087,6 +1089,7 @@ export function toSnapshot(w: Wire.Snapshot): Snapshot {
 		attempt: w.attempt,
 		pingId: w.ping_id,
 		name: w.name,
+		...(w.type ? { type: w.type } : {}),
 		path: w.path,
 		filename: w.filename ?? '',
 		mime: w.mime ?? '',
@@ -1102,6 +1105,36 @@ export function toRunFiles(w: Wire.RunFiles): RunFiles {
 		attachments: list(w.attachments).map(toAttachment),
 		snapshots: list(w.snapshots).map(toSnapshot)
 	};
+}
+
+export function toSnapshotRow(w: Wire.SnapshotRow): SnapshotRow {
+	return {
+		id: w.id ?? '',
+		runId: w.run_id ?? '',
+		kind: oneOf(SNAPSHOT_KINDS, w.kind, 'output'),
+		stageId: w.stage_id ?? '',
+		attempt: w.attempt ?? 0,
+		...(w.ping_id ? { pingId: w.ping_id } : {}),
+		name: w.name ?? '',
+		type: w.type ?? '',
+		path: w.path ?? '',
+		filename: w.filename ?? '',
+		ext: w.ext ?? '',
+		mime: w.mime ?? '',
+		size: w.size ?? 0,
+		truncated: w.truncated ?? false,
+		createdAt: w.created_at ?? '',
+		stored: w.stored ?? false,
+		projectId: w.project_id ?? '',
+		ticketId: w.ticket_id ?? '',
+		ticketKey: w.ticket_key ?? '',
+		ticketTitle: w.ticket_title ?? '',
+		flowName: w.flow_name ?? ''
+	};
+}
+
+export function toSnapshotPage(w: Wire.SnapshotPage): SnapshotPage {
+	return { snapshots: list(w.snapshots).map(toSnapshotRow), next: w.next ?? '' };
 }
 
 export function toUploadLimits(w: Wire.UploadLimits): UploadLimits {

@@ -9,13 +9,14 @@
 	import { shortId } from '$lib/core/format';
 	import Modal from '$lib/ui/Modal.svelte';
 	import { I } from '$lib/design/icons';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import FlowSelect from '$lib/flow/FlowSelect.svelte';
 	import StartRunOptions from './StartRunOptions.svelte';
 	import type { RunStore } from './store.svelte';
 	import { t, th } from '$lib/i18n/index.svelte';
 	import { untrack } from 'svelte';
-	import type { SkillsetRef } from '$lib/domain';
+	import type { Attachable, SkillsetRef } from '$lib/domain';
 
 	let {
 		rs,
@@ -29,7 +30,7 @@
 	// The original's skillsets, re-pinned to their latest; clearing them all
 	// sends an empty list, which the engine reads as none.
 	let skillsets = $state<SkillsetRef[]>([]);
-	let files = $state<File[]>([]);
+	let files = $state<Attachable[]>([]);
 	let busy = $state(false);
 	let error = $state('');
 
@@ -49,12 +50,11 @@
 		error = '';
 		busy = true;
 		try {
-			let attachmentIds: string[] | undefined;
-			if (files.length) attachmentIds = (await api.files.upload(files)).map((a) => a.id);
+			const ids = files.length ? await attachmentIds(files) : undefined;
 			const id = await api.runs.rerun(rs.runId, {
 				flow: flow.trim() || undefined,
 				goal: goal.trim() || undefined,
-				attachmentIds,
+				attachmentIds: ids,
 				params: Object.keys(params).length ? params : undefined,
 				skillsets
 			});
@@ -82,7 +82,7 @@
 			></textarea>
 			<span class="help">{t('run.rerun.directionHelp')}</span>
 		</div>
-		<AttachFiles bind:files label={t('run.rerun.attach')} compact />
+		<AttachFiles bind:files label={t('run.rerun.attach')} compact workshop={rs.run?.projectId} />
 		<div class="field">
 			<label for="nr-flow">{t('run.rerun.flow')}</label>
 			{#if rs.run?.projectId}

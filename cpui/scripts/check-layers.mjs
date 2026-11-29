@@ -29,7 +29,7 @@ const LAYERS = [
 	// and guard feature pages host.
 	['assistant'],
 	// Features, in dependency order.
-	['artifacts', 'desk', 'flow', 'skills', 'system', 'analytics', 'notices'],
+	['artifacts-ui', 'desk', 'flow', 'skills', 'system', 'analytics', 'notices'],
 	['pings'],
 	['review'],
 	['curation'],

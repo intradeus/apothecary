@@ -6,9 +6,10 @@ import { fleet } from '$lib/app/fleet.svelte';
 import { api } from '$lib/api';
 import type { Ping, PingField } from '$lib/domain';
 import { confirmState } from '$lib/ui/confirm.svelte';
-import { aPing, aRun, aViewerProject } from '$test/fixtures';
+import { aPing, aProject, aRun, aViewerProject } from '$test/fixtures';
 import { aComment, aPingFile, select, serveSnapshots, stubGeometry } from '$test/fixtures/review';
 import { deferred } from '$test/helpers';
+import { pickArtifact } from '$test/fixtures/artifacts';
 import DocReview from './DocReview.svelte';
 
 vi.mock('$lib/api', () => ({
@@ -16,12 +17,17 @@ vi.mock('$lib/api', () => ({
 		pings: { payload: vi.fn(), answer: vi.fn() },
 		files: {
 			upload: vi.fn(),
+			fromSnapshots: vi.fn(),
 			limits: vi.fn(),
 			snapshotUrl: (id: string, download = false) =>
 				`/api/snapshots/${id}${download ? '?download=1' : ''}`
 		}
 	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const PLAN = '# Plan\n\nShip the webhook first.\n\n## Risks\n\nRetries may double charge.\n';
 const SHIP = 'Ship the webhook first.';
@@ -824,6 +830,72 @@ describe('DocReview', () => {
 
 			expect(screen.getByRole('listitem')).toHaveTextContent('first.txt');
 			expect(stored().comments[0].files).toBeUndefined();
+		});
+
+		describe('picked from the artifacts of the run’s workshop', () => {
+			beforeEach(() => {
+				fleet.projects = [aProject({ id: 'wp' })];
+				fleet.runs = [aRun({ id: 'rw', projectId: 'wp' })];
+				vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' }] as never);
+			});
+			afterEach(() => {
+				fleet.projects = [];
+				fleet.runs = [];
+			});
+
+			it('sends the review’s picked artifact beside its uploads', async () => {
+				uploaded('up-1');
+				const { container } = await mount(aGate({ runId: 'rw' }));
+				await userEvent.upload(pick(container), review);
+				await pickArtifact(/attach files to your review/i, 'wp');
+
+				await userEvent.click(approve());
+
+				await waitFor(() => expect(api.pings.answer).toHaveBeenCalled());
+				expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+				expect(sent().attachmentIds).toEqual(['up-1', 'from-snap']);
+			});
+
+			// The picker's dialog opens over the composer's popover, which stays.
+			it('gives a comment the artifact picked in its composer', async () => {
+				await mount(aGate({ runId: 'rw' }));
+				await userEvent.click(button(/Comment on this file/));
+				await pickArtifact(/attach$/i, 'wp');
+				await waitFor(() =>
+					expect(screen.queryByRole('dialog', { name: 'Attach files' })).not.toBeInTheDocument()
+				);
+				expect(within(await composer()).getByText('r_0001 · plan')).toBeInTheDocument();
+				await comment('See the plan');
+
+				await userEvent.click(approve());
+
+				await waitFor(() => expect(api.pings.answer).toHaveBeenCalled());
+				expect(api.files.upload).not.toHaveBeenCalled();
+				expect(sent().attachmentIds).toEqual(['from-snap']);
+				expect(sent().review?.map((c) => [c.body, c.attachmentIds])).toEqual([
+					['See the plan', ['from-snap']]
+				]);
+			});
+
+			it('makes one attachment of an artifact picked by a comment and the review', async () => {
+				await mount(aGate({ runId: 'rw' }));
+				await userEvent.click(button(/Comment on this file/));
+				await pickArtifact(/attach$/i, 'wp');
+				await waitFor(() =>
+					expect(screen.queryByRole('dialog', { name: 'Attach files' })).not.toBeInTheDocument()
+				);
+				await comment('See the plan');
+				await pickArtifact(/attach files to your review/i, 'wp');
+
+				await userEvent.click(approve());
+
+				await waitFor(() => expect(api.pings.answer).toHaveBeenCalled());
+				expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+				expect(sent().attachmentIds).toEqual(['from-snap']);
+				expect(sent().review?.map((c) => [c.body, c.attachmentIds])).toEqual([
+					['See the plan', ['from-snap']]
+				]);
+			});
 		});
 	});
 

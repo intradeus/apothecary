@@ -65,6 +65,9 @@ export default {
 	// --- tickets tab
 	'workshop.tickets.new': 'New ticket',
 
+	// --- artifacts tab
+	'workshop.artifacts.tab': 'Artifacts',
+
 	// --- runs tab
 	'workshop.runs.active': 'Active',
 	'workshop.runs.finished': 'Finished',

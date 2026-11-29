@@ -14,15 +14,22 @@
 	import { api, busyRunOf } from '$lib/api';
 	import { fleet } from '$lib/app/fleet.svelte';
 	import { shortId } from '$lib/core/format';
-	import type { Branch, SkillsetRef, TicketAttachments, TicketDetail } from '$lib/domain';
+	import type {
+		Attachable,
+		Branch,
+		SkillsetRef,
+		TicketAttachments,
+		TicketDetail
+	} from '$lib/domain';
 	import { t, th } from '$lib/i18n/index.svelte';
 	import TicketForm from '$lib/tickets/TicketForm.svelte';
 	import ChangeTypeTag from '$lib/tickets/ChangeTypeTag.svelte';
 	import TicketStatusChip from '$lib/tickets/TicketStatusChip.svelte';
 	import TicketTracker from '$lib/tickets/TicketTracker.svelte';
 	import TicketComments from '$lib/tickets/TicketComments.svelte';
-	import FileChips from '$lib/artifacts/FileChips.svelte';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import FileChips from '$lib/artifacts-ui/FileChips.svelte';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import FileChip from '$lib/ui/FileChip.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import SectionHeader from '$lib/ui/SectionHeader.svelte';
@@ -62,7 +69,7 @@
 	);
 	let branchesErr = $state(''); // repository host unreachable ⇒ fall back to project default
 	let runGoal = $state(''); // direction for THIS attempt (additive to the ticket goal)
-	let runFiles = $state<File[]>([]);
+	let runFiles = $state<Attachable[]>([]);
 	let starting = $state(false);
 	/** The run in the way when a start was refused: one active run per ticket
 	 *  across every workshop. */
@@ -127,13 +134,12 @@
 		error = '';
 		busyRun = '';
 		try {
-			let attachmentIds: string[] | undefined;
-			if (runFiles.length) attachmentIds = (await api.files.upload(runFiles)).map((a) => a.id);
+			const ids = runFiles.length ? await attachmentIds(runFiles) : undefined;
 			const runId = await api.tickets.startRun(projectId, key, {
 				flow: flow.trim() || undefined,
 				goal: runGoal.trim() || undefined,
 				sourceBranch: sourceBranch.trim() || undefined,
-				attachmentIds,
+				attachmentIds: ids,
 				params: Object.keys(runParams).length ? runParams : undefined,
 				mr: runMR ? { iid: runMR } : undefined,
 				skillsets: runSkillsets.length ? runSkillsets : undefined
@@ -335,7 +341,12 @@
 								placeholder={t('page.ticket.directionPlaceholder')}></textarea>
 							<span class="help">{t('page.ticket.directionHelp')}</span>
 						</div>
-						<AttachFiles bind:files={runFiles} label={t('page.ticket.runFiles')} compact />
+						<AttachFiles
+							bind:files={runFiles}
+							label={t('page.ticket.runFiles')}
+							compact
+							workshop={projectId}
+						/>
 					{/snippet}
 					{#snippet after()}
 						<div class="field">

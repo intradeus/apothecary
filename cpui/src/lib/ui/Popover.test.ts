@@ -4,6 +4,7 @@ import { tick, type ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { rect, text } from '$test/helpers';
 import Popover from './Popover.svelte';
+import { trap } from './trap';
 
 // jsdom: the viewport is 1024×768 and nothing has a size of its own.
 const anchors: HTMLElement[] = [];
@@ -268,6 +269,25 @@ describe('Popover', () => {
 
 			await userEvent.pointer({ target: document.body, keys: '[MouseLeft]' });
 
+			await gone();
+			expect(onclose).toHaveBeenCalledOnce();
+		});
+
+		// The attachment picker's dialog, opened from a comment composer.
+		it('leaves presses in a dialog opened over it to the dialog, until it closes', async () => {
+			const onclose = vi.fn();
+			show({ anchor: anAnchor(), onclose });
+			const over = document.body.appendChild(document.createElement('section'));
+			over.innerHTML = '<button>In the dialog</button>';
+			const dialog = trap(over, { onescape: vi.fn() }) as { destroy: () => void };
+
+			await userEvent.click(screen.getByRole('button', { name: 'In the dialog' }));
+			expect(pop()).toBeInTheDocument();
+			expect(onclose).not.toHaveBeenCalled();
+
+			dialog.destroy();
+			over.remove();
+			await userEvent.pointer({ target: document.body, keys: '[MouseLeft]' });
 			await gone();
 			expect(onclose).toHaveBeenCalledOnce();
 		});

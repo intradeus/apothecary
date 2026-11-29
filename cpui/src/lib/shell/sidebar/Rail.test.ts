@@ -54,7 +54,11 @@ describe('Rail', () => {
 		setup({ path: '/tickets/1' });
 		expect(nav().getByRole('link', { name: 'Tickets' })).toHaveAttribute('aria-current', 'page');
 		expect(nav().getByRole('link', { name: 'Desk' })).not.toHaveAttribute('aria-current');
-		expect(nav().getAllByRole('link')).toHaveLength(10);
+		expect(nav().getAllByRole('link')).toHaveLength(11);
+		expect(nav().getByRole('link', { name: 'Artifacts' })).toHaveAttribute(
+			'href',
+			'/artifacts-library'
+		);
 		expect(nav().getByRole('link', { name: 'War room' })).toHaveAttribute('href', '/war-room');
 		expect(nav().getByRole('link', { name: 'Merge requests' })).toHaveAttribute(
 			'href',

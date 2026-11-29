@@ -179,6 +179,28 @@ func (s *Attachments) save(ctx context.Context, userID, remoteID, filename, decl
 	return a, nil
 }
 
+// FromSnapshot records an unclaimed attachment of userID's whose bytes are a
+// snapshot's: the blob is content-addressed, so the new row points at the
+// same sha and nothing is copied. Retain checks the bytes are still there
+// and intact (ErrContentGone, ErrContentCorrupt) and keeps the sweep off
+// them until the row lands; from then the row itself keeps them live.
+// Neither the MIME allowlist nor the size cap applies: the engine captured
+// this content under its own cap, and a verdict or a review is as fit an
+// input as an upload. The caller has checked userID may see the snapshot.
+func (s *Attachments) FromSnapshot(ctx context.Context, userID string, snap Snapshot) (Attachment, error) {
+	if err := s.blobs.Retain(snap.SHA256); err != nil {
+		return Attachment{}, err
+	}
+	a := Attachment{
+		ID: newID(), UserID: userID, Filename: SafeName(snap.Filename), Mime: snap.Mime,
+		Size: snap.Size, SHA256: snap.SHA256, CreatedAt: s.now().UTC(),
+	}
+	if err := s.db.InsertAttachment(ctx, a); err != nil {
+		return Attachment{}, err
+	}
+	return a, nil
+}
+
 // ClaimForTicket binds userID's still-unclaimed uploads to a ticket.
 // Already-claimed ids are a no-op, so re-sending a full list on update is
 // safe; so is someone else's id, which stays theirs.

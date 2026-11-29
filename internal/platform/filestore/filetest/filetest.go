@@ -797,11 +797,13 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 	t.Run("snapshot roundtrip, each kind", func(t *testing.T) {
 		db := open(t)
 		output := filestore.Snapshot{ID: "s1", RunID: "r1", Kind: filestore.KindOutput, StageID: "plan", Attempt: 3,
-			Name: "plan", Path: "artifacts/plan.md", Filename: "plan.md", Mime: "text/markdown", Size: 1 << 40, SHA256: "ab", Truncated: true, CreatedAt: t0}
+			Name: "plan", Type: "file", Path: "artifacts/plan.md", Filename: "plan.md", Mime: "text/markdown", Size: 1 << 40, SHA256: "ab", Truncated: true, CreatedAt: t0}
+		untyped := filestore.Snapshot{ID: "s4", RunID: "r1", Kind: filestore.KindOutput, StageID: "plan", Attempt: 1,
+			Name: "plan", Path: "artifacts/plan.md", Filename: "plan.md", Mime: "text/markdown", Size: 1, SHA256: "ab", CreatedAt: t0}
 		log := logOf("s2", "r1", "_provision", 0, t0)
 		ping := pingFile("s3", "r1", "p1", t0)
-		captureAll(t, db, output, log, ping)
-		for _, want := range []filestore.Snapshot{output, log, ping} {
+		captureAll(t, db, output, untyped, log, ping)
+		for _, want := range []filestore.Snapshot{output, untyped, log, ping} {
 			got, err := db.GetSnapshot(ctx, want.ID)
 			want.CreatedAt = asRead(want.CreatedAt)
 			if err != nil || !reflect.DeepEqual(got, want) {
@@ -844,6 +846,10 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 			"log with name":       func(s *filestore.Snapshot) { s.Kind, s.Name = filestore.KindLog, "n" },
 			"log with path":       func(s *filestore.Snapshot) { s.Kind, s.Path = filestore.KindLog, "p" },
 			"log with ping":       func(s *filestore.Snapshot) { s.Kind, s.PingID = filestore.KindLog, "x" },
+			"log with type":       func(s *filestore.Snapshot) { s.Kind, s.Type = filestore.KindLog, "file" },
+			"ping file with type": func(s *filestore.Snapshot) {
+				s.Kind, s.PingID, s.Path, s.Type = filestore.KindPingFile, "x", "p", "file"
+			},
 			"ping file, no ping":  func(s *filestore.Snapshot) { s.Kind, s.Path = filestore.KindPingFile, "p" },
 			"ping file, no path":  func(s *filestore.Snapshot) { s.Kind, s.PingID = filestore.KindPingFile, "x" },
 			"ping file with name": func(s *filestore.Snapshot) { s.Kind, s.PingID, s.Path, s.Name = filestore.KindPingFile, "x", "p", "n" },
@@ -929,6 +935,100 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 		// Rows without a ping are nobody's: "" finds none of them.
 		if rows, err := db.SnapshotsForPing(ctx, ""); rows != nil || err != nil {
 			t.Errorf(`for ping "" = %#v, %v`, rows, err)
+		}
+	})
+
+	// The artifacts library's query: every filter alone and combined, every
+	// order both ways with its id tiebreak, and keyset paging over ties.
+	t.Run("snapshot list", func(t *testing.T) {
+		db := open(t)
+		out := func(id, run, stage, name, typ, path, filename, mime string, size int64, at time.Duration) filestore.Snapshot {
+			return filestore.Snapshot{ID: id, RunID: run, Kind: filestore.KindOutput, StageID: stage, Attempt: 1, Name: name, Type: typ,
+				Path: path, Filename: filename, Mime: mime, Size: size, SHA256: "sha-" + id, CreatedAt: t0.Add(at)}
+		}
+		review := out("o3", "r1", "review", "review", "", "artifacts/Review.YAML", "Review.YAML", "application/yaml", 20, 2*time.Minute)
+		review.Attempt = 2
+		lg := logOf("l1", "r1", "build", 1, t0.Add(4*time.Minute))
+		lg.Filename = "build.log"
+		captureAll(t, db,
+			out("o1", "r1", "plan", "plan", "file", "artifacts/plan.md", "plan.md", "text/markdown", 30, 0),
+			out("o2", "r1", "review", "verdict", "verdict", "artifacts/verdict.json", "verdict.json", "application/json", 10, time.Minute),
+			review,
+			out("o4", "r2", "build", "shot", "files", "artifacts/shots/Shot.PNG", "Shot.PNG", "image/png", 30, 2*time.Minute),
+			out("o5", "r2", "build", "notes", "journal_notes", "a/notes", "notes", "text/plain", 5, 3*time.Minute),
+			out("o6", "r3", "plan", "plan", "file", "artifacts/plan.md", "plan.md", "text/markdown", 30, 0),
+			out("o7", "r2", "build", "env", "file", "a/.env", ".env", "text/plain", 1, 6*time.Minute),
+			lg,
+			pingFile("p1", "r1", "q1", t0.Add(5*time.Minute)),
+		)
+		both := []string{"r1", "r2"}
+		list := func(q filestore.SnapshotQuery) []string {
+			return snapshotIDs(db.ListSnapshots(ctx, q))
+		}
+		for name, c := range map[string]struct {
+			q    filestore.SnapshotQuery
+			want []string
+		}{
+			"outputs of the runs, oldest first": {filestore.SnapshotQuery{RunIDs: both}, []string{"o1", "o2", "o3", "o4", "o5", "o7"}},
+			"no runs, no rows":                  {filestore.SnapshotQuery{}, []string{}},
+			"one run":                           {filestore.SnapshotQuery{RunIDs: []string{"r1"}}, []string{"o1", "o2", "o3"}},
+			"logs":                              {filestore.SnapshotQuery{RunIDs: both, Kinds: []filestore.SnapshotKind{filestore.KindLog}}, []string{"l1"}},
+			"outputs and ping files": {filestore.SnapshotQuery{RunIDs: both, Kinds: []filestore.SnapshotKind{filestore.KindOutput, filestore.KindPingFile}},
+				[]string{"o1", "o2", "o3", "o4", "o5", "p1", "o7"}},
+			"stage":                          {filestore.SnapshotQuery{RunIDs: both, StageID: "review"}, []string{"o2", "o3"}},
+			"type":                           {filestore.SnapshotQuery{RunIDs: both, Types: []string{"verdict"}}, []string{"o2"}},
+			"unknown type":                   {filestore.SnapshotQuery{RunIDs: both, Types: []string{filestore.TypeUnknown}}, []string{"o3"}},
+			"types":                          {filestore.SnapshotQuery{RunIDs: both, Types: []string{"verdict", filestore.TypeUnknown}}, []string{"o2", "o3"}},
+			"ext":                            {filestore.SnapshotQuery{RunIDs: both, Exts: []string{"md"}}, []string{"o1"}},
+			"ext, case-insensitive":          {filestore.SnapshotQuery{RunIDs: both, Exts: []string{"YAML"}}, []string{"o3"}},
+			"exts":                           {filestore.SnapshotQuery{RunIDs: both, Exts: []string{"png", "json"}}, []string{"o2", "o4"}},
+			"a dotfile has no extension":     {filestore.SnapshotQuery{RunIDs: both, Exts: []string{"env"}}, []string{}},
+			"mime prefix":                    {filestore.SnapshotQuery{RunIDs: both, MimePrefix: "application/"}, []string{"o2", "o3"}},
+			"text in the filename":           {filestore.SnapshotQuery{RunIDs: both, Text: "SHOT"}, []string{"o4"}},
+			"text in the path":               {filestore.SnapshotQuery{RunIDs: both, Text: "shots/"}, []string{"o4"}},
+			"text in the name":               {filestore.SnapshotQuery{RunIDs: both, Text: "verd"}, []string{"o2"}},
+			"from is inclusive":              {filestore.SnapshotQuery{RunIDs: both, From: t0.Add(2 * time.Minute)}, []string{"o3", "o4", "o5", "o7"}},
+			"to is exclusive":                {filestore.SnapshotQuery{RunIDs: both, To: t0.Add(2 * time.Minute)}, []string{"o1", "o2"}},
+			"from and to":                    {filestore.SnapshotQuery{RunIDs: both, From: t0.Add(time.Minute), To: t0.Add(3 * time.Minute)}, []string{"o2", "o3", "o4"}},
+			"filters combine":                {filestore.SnapshotQuery{RunIDs: both, StageID: "build", MimePrefix: "text/"}, []string{"o5", "o7"}},
+			"limit":                          {filestore.SnapshotQuery{RunIDs: both, Limit: 2}, []string{"o1", "o2"}},
+			"newest first, ties by id":       {filestore.SnapshotQuery{RunIDs: both, Desc: true}, []string{"o7", "o5", "o4", "o3", "o2", "o1"}},
+			"filename, lowercased":           {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortFilename}, []string{"o7", "o5", "o1", "o3", "o4", "o2"}},
+			"filename, descending":           {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortFilename, Desc: true}, []string{"o2", "o4", "o3", "o1", "o5", "o7"}},
+			"size, ties by id":               {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortSize}, []string{"o7", "o5", "o2", "o3", "o1", "o4"}},
+			"size, descending":               {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortSize, Desc: true}, []string{"o4", "o1", "o3", "o2", "o5", "o7"}},
+			"run, then time":                 {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortRun}, []string{"o1", "o2", "o3", "o4", "o5", "o7"}},
+			"run, descending":                {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortRun, Desc: true}, []string{"o7", "o5", "o4", "o3", "o2", "o1"}},
+			"a page past a row, in its sort": {filestore.SnapshotQuery{RunIDs: both, Sort: filestore.SortSize, After: &filestore.Snapshot{ID: "o1", Size: 30}}, []string{"o4"}},
+		} {
+			if got := list(c.q); !slices.Equal(got, c.want) {
+				t.Errorf("%s = %v, want %v", name, got, c.want)
+			}
+		}
+		// Paging two at a time past each page's last row returns every row
+		// exactly once, in order, ties included.
+		for _, sort := range []filestore.SnapshotSort{filestore.SortCreated, filestore.SortFilename, filestore.SortSize, filestore.SortRun} {
+			for _, desc := range []bool{false, true} {
+				q := filestore.SnapshotQuery{RunIDs: both, Sort: sort, Desc: desc}
+				whole := list(q)
+				var paged []string
+				q.Limit = 2
+				for range 10 {
+					rows, err := db.ListSnapshots(ctx, q)
+					if err != nil {
+						t.Fatal(err)
+					}
+					paged = append(paged, snapshotIDs(rows, nil)...)
+					if len(rows) < q.Limit {
+						break
+					}
+					last := rows[len(rows)-1]
+					q.After = &last
+				}
+				if !slices.Equal(paged, whole) {
+					t.Errorf("%s desc=%v paged = %v, want %v", sort, desc, paged, whole)
+				}
+			}
 		}
 	})
 }

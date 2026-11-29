@@ -5,7 +5,7 @@
 // into what the agent reads; nothing here writes the agent's prompt.
 import type { Token } from 'marked';
 import { marked } from '$lib/core/markdown';
-import type { PingFile, ReviewComment } from '$lib/domain';
+import type { Attachable, PingFile, ReviewComment } from '$lib/domain';
 import { structuredBlocks } from '$lib/review/structured';
 
 export interface DocBlock {
@@ -42,7 +42,7 @@ export interface DraftComment {
 	endLine: number;
 	text: string;
 	anchor?: CommentAnchor;
-	files?: File[]; // per-comment attachments — live only, never persisted
+	files?: Attachable[]; // per-comment attachments — live only, never persisted
 	/** A submitted comment's attachments (history). */
 	attachmentIds?: string[];
 }

@@ -9,6 +9,7 @@ import { choose } from '$test/fixtures/app.svelte';
 import { deferred } from '$test/helpers';
 import TicketForm from './TicketForm.svelte';
 import AssistantStub from '$test/fixtures/AssistantStub.svelte';
+import { pickArtifact } from '$test/fixtures/artifacts';
 
 // The assistant's page mode, as the shell would hold it beside the page.
 beforeEach(() => void render(AssistantStub));
@@ -17,9 +18,19 @@ vi.mock('$lib/api', () => ({
 	api: {
 		tickets: { create: vi.fn(), update: vi.fn(), attachments: vi.fn() },
 		projects: { ticketTypes: vi.fn() },
-		files: { upload: vi.fn(), limits: vi.fn(), attachmentUrl: vi.fn() }
+		files: {
+			upload: vi.fn(),
+			fromSnapshots: vi.fn(),
+			limits: vi.fn(),
+			attachmentUrl: vi.fn(),
+			snapshotUrl: vi.fn()
+		}
 	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const project = aProject({ id: 'p1', ticketSourceId: 'own' });
 const title = () => screen.getByLabelText('Title');
@@ -110,6 +121,24 @@ describe('TicketForm, creating', () => {
 
 		expect(api.files.upload).toHaveBeenCalledOnce();
 		expect(lastBody().attachmentIds).toEqual(['f1']);
+	});
+
+	it('attaches a picked artifact beside the uploads, in the order chosen', async () => {
+		created();
+		vi.mocked(api.files.upload).mockResolvedValue([{ id: 'f1' }] as never);
+		vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' }] as never);
+		const { container } = setup();
+		await userEvent.type(title(), 'A');
+		await userEvent.type(goal(), 'B');
+		await userEvent.upload(
+			container.querySelector('input[type=file]') as HTMLInputElement,
+			new File(['x'], 'spec.md')
+		);
+		await pickArtifact(/drop documents/i, 'p1');
+		await userEvent.click(create());
+
+		expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+		expect(lastBody().attachmentIds).toEqual(['f1', 'from-snap']);
 	});
 
 	it('does not create when an upload fails', async () => {

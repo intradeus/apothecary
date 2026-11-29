@@ -14,7 +14,9 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,6 +116,12 @@ func activeContent(mime string) bool {
 	return false
 }
 
+// The two ways a file's bytes can be unservable while its record stands.
+const (
+	contentGone    = "this file's content is no longer stored (expired or lost); its record remains"
+	contentCorrupt = "this file's stored content failed its integrity check and will not be served"
+)
+
 // serveFile is the ONE byte-serving helper: verified blob content, streamed
 // with ranges, nosniff + a no-script CSP, active types forced to download. A
 // reference whose bytes are gone answers 410 with the reason — the metadata
@@ -127,10 +135,10 @@ func serveFile(w http.ResponseWriter, r *http.Request, f interface {
 		writeErr(w, http.StatusNotFound, "file not found")
 		return
 	case errors.Is(err, filestore.ErrContentGone):
-		writeErr(w, http.StatusGone, "this file's content is no longer stored (expired or lost); its record remains")
+		writeErr(w, http.StatusGone, contentGone)
 		return
 	case errors.Is(err, filestore.ErrContentCorrupt):
-		writeErr(w, http.StatusGone, "this file's stored content failed its integrity check and will not be served")
+		writeErr(w, http.StatusGone, contentCorrupt)
 		return
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -167,6 +175,226 @@ func (s *Server) getSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	f, sn, err := s.Snapshots.Open(r.Context(), r.PathValue("id"))
 	serveFile(w, r, f, sn.Filename, sn.Mime, err)
+}
+
+// getSnapshots is the artifacts library: the snapshots of every run the
+// caller's run list holds (narrowed by project, ticket, run and flow there),
+// then filtered, sorted and paged by the store. Each row carries its run's
+// ticket, workshop and flow, and whether its bytes are still stored.
+func (s *Server) getSnapshots(w http.ResponseWriter, r *http.Request) {
+	out := SnapshotPage{Snapshots: []SnapshotRow{}}
+	q, err := snapshotQuery(r.URL.Query())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.Snapshots == nil {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	seen, err := s.runsSeen(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	params := r.URL.Query()
+	views, err := (&run.Reader{Store: s.Store}).List(r.Context(),
+		run.ListFilter{Seen: seen, ProjectID: params.Get("project"), TicketID: params.Get("ticket")})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	runs := map[string]run.View{}
+	for _, v := range views {
+		if (params.Get("run") == "" || v.RunID == params.Get("run")) && (params.Get("flow") == "" || v.FlowName == params.Get("flow")) {
+			runs[v.RunID] = v
+			q.RunIDs = append(q.RunIDs, v.RunID)
+		}
+	}
+	if len(q.RunIDs) == 0 {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	page, err := s.Snapshots.List(r.Context(), q, params.Get("cursor"))
+	switch {
+	case errors.Is(err, filestore.ErrBadCursor):
+		writeErr(w, http.StatusBadRequest, "cursor: not one this list handed out for this sort")
+		return
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, sn := range page.Snapshots {
+		v := runs[sn.RunID]
+		out.Snapshots = append(out.Snapshots, SnapshotRow{
+			ID: sn.ID, RunID: sn.RunID, Kind: sn.Kind, StageID: sn.StageID, Attempt: sn.Attempt,
+			PingID: sn.PingID, Name: sn.Name, Type: sn.Type, Path: sn.Path, Filename: sn.Filename,
+			Ext: filestore.Ext(sn.Filename), Mime: sn.Mime, Size: sn.Size, Truncated: sn.Truncated,
+			CreatedAt: sn.CreatedAt, Stored: sn.Stored, ProjectID: v.ProjectID, TicketID: v.TicketID,
+			TicketKey: v.TicketKey, TicketTitle: v.TicketTitle, FlowName: v.FlowName,
+		})
+	}
+	out.Next = page.Next
+	writeJSON(w, http.StatusOK, out)
+}
+
+// snapshotQuery reads the list's filters, sort and page size; anything it
+// does not know is an error, never a silently wider list. Lists are
+// comma-separated. A date-only to runs through the end of that day (UTC).
+func snapshotQuery(p url.Values) (filestore.SnapshotQuery, error) {
+	q := filestore.SnapshotQuery{
+		StageID:    p.Get("stage"),
+		Types:      commaList(p.Get("type")),
+		MimePrefix: strings.ToLower(strings.TrimSpace(p.Get("mime"))),
+		Text:       strings.TrimSpace(p.Get("q")),
+		Sort:       filestore.SnapshotSort(p.Get("sort")),
+	}
+	if !filestore.ValidSort(q.SortOrDefault()) {
+		return q, fmt.Errorf("sort: one of created_at, filename, size, run")
+	}
+	switch p.Get("order") {
+	case "":
+		q.Desc = q.SortOrDefault() == filestore.SortCreated
+	case "asc":
+	case "desc":
+		q.Desc = true
+	default:
+		return q, fmt.Errorf("order: asc or desc")
+	}
+	for _, k := range commaList(p.Get("kind")) {
+		kind := filestore.SnapshotKind(k)
+		if kind != filestore.KindOutput && kind != filestore.KindLog && kind != filestore.KindPingFile {
+			return q, fmt.Errorf("kind: one of output, log, ping_file")
+		}
+		q.Kinds = append(q.Kinds, kind)
+	}
+	for _, e := range commaList(p.Get("ext")) {
+		e = strings.ToLower(strings.TrimPrefix(e, "."))
+		if e == "" || strings.Contains(e, ".") {
+			return q, fmt.Errorf("ext: an extension without dots, as md or json")
+		}
+		q.Exts = append(q.Exts, e)
+	}
+	var err error
+	if q.From, err = listDate(p.Get("from"), false); err != nil {
+		return q, fmt.Errorf("from: %w", err)
+	}
+	if q.To, err = listDate(p.Get("to"), true); err != nil {
+		return q, fmt.Errorf("to: %w", err)
+	}
+	if l := p.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > filestore.MaxListLimit {
+			return q, fmt.Errorf("limit: 1 to %d", filestore.MaxListLimit)
+		}
+		q.Limit = n
+	}
+	return q, nil
+}
+
+// commaList is a comma-separated parameter's items, trimmed, empties dropped.
+func commaList(s string) []string {
+	var out []string
+	for item := range strings.SplitSeq(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// listDate reads a date (2026-11-29) or a time (RFC 3339); "" is no bound.
+// A date as an upper bound means the end of that day: the next midnight.
+func listDate(s string, upper bool) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	if d, err := time.Parse(time.DateOnly, s); err == nil {
+		if upper {
+			d = d.AddDate(0, 0, 1)
+		}
+		return d, nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, errors.New("a date (2006-01-02) or an RFC 3339 time")
+	}
+	return t, nil
+}
+
+// postAttachmentsFromSnapshots makes unclaimed attachments of snapshots, to
+// claim by id like uploads: the attachment points at the snapshot's blob,
+// nothing is copied. Every id is checked before any row is made: one the
+// caller may not read is 404, like one that does not exist, so an id
+// confirms nothing; one whose bytes are gone is 410.
+func (s *Server) postAttachmentsFromSnapshots(w http.ResponseWriter, r *http.Request) {
+	if s.Attachments == nil || s.Snapshots == nil {
+		writeErr(w, http.StatusServiceUnavailable, "file uploads are not configured")
+		return
+	}
+	var body FromSnapshotsRequest
+	if !readJSON(w, r, &body) {
+		return
+	}
+	badCount := fmt.Sprintf("name 1 to %d snapshots", filestore.MaxUploadFiles)
+	ids := make([]string, 0, filestore.MaxUploadFiles)
+	seen := make(map[string]bool, filestore.MaxUploadFiles)
+	for _, id := range body.SnapshotIDs {
+		if seen[id] {
+			continue
+		}
+		if len(ids) == filestore.MaxUploadFiles {
+			writeErr(w, http.StatusBadRequest, badCount)
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		writeErr(w, http.StatusBadRequest, badCount)
+		return
+	}
+	ctx := r.Context()
+	p, _ := auth.PrincipalFrom(ctx)
+	snaps := make([]filestore.Snapshot, 0, len(ids))
+	for _, id := range ids {
+		res, err := s.resourceOf(ctx, ScopeSnapshot, id)
+		var sn filestore.Snapshot
+		if err == nil {
+			sn, err = s.Snapshots.Get(ctx, id)
+		}
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "snapshot not found")
+			return
+		}
+		d, err := s.Authz.Decide(ctx, p, authz.RunRead, res)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !d.Allowed() {
+			writeErr(w, http.StatusNotFound, "snapshot not found")
+			return
+		}
+		snaps = append(snaps, sn)
+	}
+	out := make([]filestore.Attachment, 0, len(snaps))
+	for _, sn := range snaps {
+		a, err := s.Attachments.FromSnapshot(ctx, auth.UserID(ctx), sn)
+		switch {
+		case errors.Is(err, filestore.ErrContentGone):
+			writeErr(w, http.StatusGone, sn.Filename+": "+contentGone)
+			return
+		case errors.Is(err, filestore.ErrContentCorrupt):
+			writeErr(w, http.StatusGone, sn.Filename+": "+contentCorrupt)
+			return
+		case err != nil:
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out = append(out, a)
+	}
+	writeJSON(w, http.StatusCreated, Uploaded{Attachments: out})
 }
 
 // getRunFiles is the run page's ONE fetch: the run's attachments (goal +
@@ -446,6 +674,36 @@ func (s *Server) fileRoutes() []Route {
 		{Method: "GET", Path: "/api/attachments/limits", ID: "getAttachmentLimits", Tag: tagFiles,
 			Summary: "Upload policy: size cap and accepted types",
 			Handler: s.getAttachmentLimits, Returns: filestore.UploadLimits{}, Action: authz.RunRead},
+		{Method: "POST", Path: "/api/attachments/from-snapshots", ID: "attachSnapshots", Tag: tagFiles,
+			Summary: "Make attachments of engine-captured records, to claim by id like uploads",
+			Doc: "Each attachment shares its snapshot's stored bytes (nothing is copied) and is the caller's, unclaimed, until a ticket, " +
+				"run or answer claims it. 1 to 8 distinct ids; every id is checked first: one that does not exist or that the caller " +
+				"may not read is 404, one whose content is no longer stored is 410. Answers in request order.",
+			Handler: s.postAttachmentsFromSnapshots, Body: FromSnapshotsRequest{}, Returns: Uploaded{}, Status: http.StatusCreated,
+			Action: authz.RunOperate},
+		{Method: "GET", Path: "/api/snapshots", ID: "listSnapshots", Tag: tagFiles,
+			Summary: "The artifacts library: engine-captured records of every run one sees, newest first",
+			Doc: "Lists are comma-separated; filters combine. Each row carries its run's ticket, workshop and flow, and whether its " +
+				"bytes are still stored. An unknown sort, order, kind, date, limit or a cursor from another sort is 400.",
+			Query: []Param{
+				{Name: "project", Doc: "only this workshop's runs"},
+				{Name: "run", Doc: "only this run"},
+				{Name: "ticket", Doc: "only runs of this ticket"},
+				{Name: "flow", Doc: "only runs of this flow (by name)"},
+				{Name: "stage", Doc: "only this stage"},
+				{Name: "kind", Doc: "output (default), log, ping_file; comma-separated"},
+				{Name: "type", Doc: "output port types (file, verdict...), unknown for none recorded; comma-separated"},
+				{Name: "ext", Doc: "filename extensions (md, json); comma-separated"},
+				{Name: "mime", Doc: "a MIME type prefix (image/, text/markdown)"},
+				{Name: "q", Doc: "text in the filename, the workspace path or the output name"},
+				{Name: "from", Doc: "captured at or after: a date (2026-11-29) or an RFC 3339 time"},
+				{Name: "to", Doc: "captured before: an RFC 3339 time, or a date (through the end of that day, UTC)"},
+				{Name: "sort", Doc: "created_at (default), filename, size or run", Enum: []string{"created_at", "filename", "size", "run"}},
+				{Name: "order", Doc: "asc or desc (default: desc for created_at, asc otherwise)", Enum: []string{"asc", "desc"}},
+				{Name: "cursor", Doc: "the previous page's next"},
+				{Name: "limit", Doc: "page size (default 50, at most 200)", Type: "integer"},
+			},
+			Handler: s.getSnapshots, Returns: SnapshotPage{}, Action: authz.RunRead},
 		{Method: "GET", Path: "/api/attachments/{id}", ID: "downloadAttachment", Tag: tagFiles,
 			Summary: "Download one uploaded file",
 			Handler: s.getAttachment, Produces: "application/octet-stream", Scope: ScopeAttachment, Action: authz.RunRead},

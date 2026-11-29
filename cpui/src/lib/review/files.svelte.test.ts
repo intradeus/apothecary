@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { prefs } from '$lib/app/prefs.svelte';
 import { api } from '$lib/api';
 import { aPingFile, serveSnapshots } from '$test/fixtures/review';
+import { aSnapshot } from '$test/fixtures/run-views';
+import type { SnapshotRow } from '$lib/domain';
 import { deferred } from '$test/helpers';
-import { ReviewFiles } from './files.svelte';
+import { ReviewFiles, type DocCache } from './files.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
 		pings: { payload: vi.fn() },
+		runs: { files: vi.fn() },
 		files: { snapshotUrl: (id: string) => `/api/snapshots/${id}` }
 	}
 }));
@@ -17,6 +20,29 @@ const notes = aPingFile({ path: 'notes.md', snapshotId: 'notes' });
 const shot = aPingFile({ path: 'shot.png', snapshotId: 'shot', mime: 'image/png' });
 const payload = (...files: ReturnType<typeof aPingFile>[]) =>
 	vi.mocked(api.pings.payload).mockResolvedValue({ files });
+const aRow = (over: Partial<SnapshotRow> = {}): SnapshotRow => ({
+	id: 'r1',
+	runId: 'run-1',
+	kind: 'output',
+	stageId: 'build',
+	attempt: 1,
+	name: 'plan',
+	type: '',
+	path: 'artifacts/plan.md',
+	filename: 'plan.md',
+	ext: 'md',
+	mime: 'text/markdown',
+	size: 12,
+	truncated: false,
+	createdAt: '2026-11-01T10:00:00Z',
+	stored: true,
+	projectId: 'w1',
+	ticketId: 't1',
+	ticketKey: 'T-1',
+	ticketTitle: 'Ticket',
+	flowName: 'flow',
+	...over
+});
 
 describe('ReviewFiles', () => {
 	beforeEach(() => {
@@ -25,7 +51,7 @@ describe('ReviewFiles', () => {
 	});
 
 	it('starts out loading, with nothing open', () => {
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 		expect(set.loading).toBe(true);
 		expect(set.file).toBeUndefined();
 		expect(set.primary).toBe('');
@@ -37,7 +63,7 @@ describe('ReviewFiles', () => {
 			link: 'https://mr.test/1'
 		});
 		serveSnapshots({ plan: '# Plan\n' });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -53,7 +79,7 @@ describe('ReviewFiles', () => {
 	it('opens the first file, read and marked viewed, the rest left unviewed', async () => {
 		payload(plan, notes);
 		serveSnapshots({ plan: '# Plan\n', notes: 'n\n' });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -66,7 +92,7 @@ describe('ReviewFiles', () => {
 	it('reads the rest in the background, each file once', async () => {
 		payload(plan, notes);
 		const fetched = serveSnapshots({ plan: 'p\n', notes: 'n\n' });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 		await vi.waitFor(() => expect(set.docs.has('notes.md')).toBe(true));
@@ -83,7 +109,7 @@ describe('ReviewFiles', () => {
 		payload(plan);
 		const body = deferred<string>();
 		const fetched = serveSnapshots({ plan: body.promise });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 		const init = set.init();
 		await vi.waitFor(() => expect(set.current).toBe('plan.md'));
 
@@ -97,7 +123,7 @@ describe('ReviewFiles', () => {
 	it('says so when the ping shows no files, and reads nothing', async () => {
 		payload();
 		const fetched = serveSnapshots({});
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -109,7 +135,7 @@ describe('ReviewFiles', () => {
 
 	it('carries a failed list as the error', async () => {
 		vi.mocked(api.pings.payload).mockRejectedValue(new Error('engine down'));
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -124,7 +150,7 @@ describe('ReviewFiles', () => {
 	])('holds %s as that file’s error', async (_, served, want) => {
 		payload(plan);
 		serveSnapshots({ plan: served });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -135,7 +161,7 @@ describe('ReviewFiles', () => {
 	it('does not read a failed file again', async () => {
 		payload(plan);
 		const fetched = serveSnapshots({ plan: 500 });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 		await set.init();
 
 		await set.read('plan.md');
@@ -146,7 +172,7 @@ describe('ReviewFiles', () => {
 	it('turns a text file whose head holds a NUL into a download', async () => {
 		payload(plan);
 		const fetched = serveSnapshots({ plan: new Uint8Array([72, 0, 73]) });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 		await set.read('plan.md');
@@ -160,7 +186,7 @@ describe('ReviewFiles', () => {
 		const cfg = aPingFile({ path: 'cfg.yaml', snapshotId: 'cfg', mime: 'text/yaml' });
 		payload(cfg);
 		serveSnapshots({ cfg: 'a: 1\n\nb: 2\n' });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -179,7 +205,7 @@ describe('ReviewFiles', () => {
 		const v = aPingFile({ path: 'artifacts/verdict.yaml', snapshotId: 'v', type: 'verdict' });
 		payload(v);
 		serveSnapshots({ v: body });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -197,7 +223,7 @@ describe('ReviewFiles', () => {
 	])('reads an HTML page %s as its source, to be framed', async (_, f) => {
 		payload(f);
 		serveSnapshots({ h: '<h1>Plan</h1>' });
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -217,7 +243,7 @@ describe('ReviewFiles', () => {
 	])('never fetches %s', async (_, file) => {
 		payload(file);
 		const fetched = serveSnapshots({});
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 
 		await set.init();
 
@@ -228,7 +254,7 @@ describe('ReviewFiles', () => {
 	it('reads nothing for a path it does not show', async () => {
 		payload();
 		const fetched = serveSnapshots({});
-		const set = new ReviewFiles('p1');
+		const set = new ReviewFiles({ ping: 'p1' });
 		await set.init();
 
 		await set.read('stray.md');
@@ -243,7 +269,7 @@ describe('ReviewFiles', () => {
 				aPingFile({ path: 'b.png', mime: 'image/png' }),
 				aPingFile({ path: 'c.png', mime: 'image/png' })
 			);
-			const set = new ReviewFiles('p1');
+			const set = new ReviewFiles({ ping: 'p1' });
 			await set.init();
 			await set.open(at);
 			set.viewed.clear();
@@ -277,7 +303,7 @@ describe('ReviewFiles', () => {
 
 		it('does nothing with no files', async () => {
 			payload();
-			const set = new ReviewFiles('p1');
+			const set = new ReviewFiles({ ping: 'p1' });
 			await set.init();
 			set.step(1);
 			expect(set.current).toBe('');
@@ -290,7 +316,7 @@ describe('ReviewFiles', () => {
 					aPingFile({ path: 'docs/b.png', mime: 'image/png' }),
 					aPingFile({ path: 'docs/a.png', mime: 'image/png' })
 				);
-				const set = new ReviewFiles('p1');
+				const set = new ReviewFiles({ ping: 'p1' });
 				await set.init();
 				return set;
 			};
@@ -309,6 +335,169 @@ describe('ReviewFiles', () => {
 				set.step(-1);
 				expect(set.current).toBe('docs/a.png');
 			});
+		});
+	});
+
+	describe('from artifacts', () => {
+		it('shows each row at its path, typed, captured while stored, never asking a ping', async () => {
+			const fetched = serveSnapshots({ r1: '# Plan\n' });
+			const set = new ReviewFiles({
+				snapshots: [
+					aRow(),
+					aRow({ id: 'r2', path: '', filename: 'v.yaml', type: 'verdict', mime: 'text/yaml' }),
+					aRow({ id: 'r3', path: 'gone.md', stored: false })
+				]
+			});
+
+			await set.init();
+
+			expect(api.pings.payload).not.toHaveBeenCalled();
+			expect(set.link).toBeUndefined();
+			expect(set.files).toEqual([
+				{
+					path: 'artifacts/plan.md',
+					captured: true,
+					snapshotId: 'r1',
+					mime: 'text/markdown',
+					size: 12,
+					kind: 'text',
+					createdAt: '2026-11-01T10:00:00Z'
+				},
+				expect.objectContaining({ path: 'v.yaml', type: 'verdict', snapshotId: 'r2' }),
+				expect.objectContaining({ path: 'gone.md', captured: false })
+			]);
+			expect(set.current).toBe('artifacts/plan.md');
+			expect(set.docs.get('artifacts/plan.md')?.blocks[0].heading).toBe('Plan');
+			expect(fetched.mock.calls[0][0]).toBe('/api/snapshots/r1');
+		});
+
+		it('tells a path shown twice apart by its snapshot', async () => {
+			const set = new ReviewFiles({
+				snapshots: [aRow({ mime: 'image/png' }), aRow({ id: 'r2', mime: 'image/png' })]
+			});
+
+			await set.init();
+
+			expect(set.paths).toEqual(['artifacts/plan.md', 'r2/artifacts/plan.md']);
+			expect(set.pathOf('r2')).toBe('r2/artifacts/plan.md');
+			expect(set.pathOf('nope')).toBe('');
+		});
+
+		it.each([
+			['the snapshot it names', 'r2', 'b.png'],
+			['the first file when that one is not shown', 'nope', 'a.png']
+		])('opens on %s', async (_, open, want) => {
+			const set = new ReviewFiles({
+				snapshots: [
+					aRow({ path: 'a.png', mime: 'image/png' }),
+					aRow({ id: 'r2', path: 'b.png', mime: 'image/png' })
+				],
+				open
+			});
+
+			await set.init();
+
+			expect(set.current).toBe(want);
+		});
+
+		it('says so when there are none', async () => {
+			const set = new ReviewFiles({ snapshots: [] });
+			await set.init();
+			expect(set.error).toBe('no files to show');
+		});
+
+		const many = Array.from({ length: 50 }, (_, i) =>
+			aRow({ id: `r${i}`, path: `out/${i}.md`, filename: `${i}.md` })
+		);
+		const bodies = Object.fromEntries(many.map((r) => [r.id, `# ${r.id}\n`]));
+
+		it('reads only the file it opens, then each one as it is opened', async () => {
+			const fetched = serveSnapshots(bodies);
+			const set = new ReviewFiles({ snapshots: many, open: 'r7' });
+
+			await set.init();
+			expect(fetched.mock.calls.map(([u]) => String(u))).toEqual(['/api/snapshots/r7']);
+
+			await set.open('out/8.md');
+			await set.open('out/7.md');
+			expect(fetched.mock.calls.map(([u]) => String(u))).toEqual([
+				'/api/snapshots/r7',
+				'/api/snapshots/r8'
+			]);
+		});
+
+		it('reads nothing again through a store sharing its cache', async () => {
+			const fetched = serveSnapshots(bodies);
+			const docs: DocCache = new Map();
+			const before = new ReviewFiles({ snapshots: many.slice(0, 10), open: 'r3' }, docs);
+			await before.init();
+
+			// The next page loaded: a store over more rows, same cache.
+			const after = new ReviewFiles({ snapshots: many, open: 'r3' }, docs);
+			await after.init();
+
+			expect(after.docs.get('out/3.md')?.blocks[0].heading).toBe('r3');
+			expect(fetched.mock.calls.map(([u]) => String(u))).toEqual(['/api/snapshots/r3']);
+		});
+
+		it('remembers a binary artifact through the cache, read once', async () => {
+			const fetched = serveSnapshots({ r1: new Uint8Array([72, 0, 73]) });
+			const docs: DocCache = new Map();
+			await new ReviewFiles({ snapshots: [aRow()] }, docs).init();
+
+			const again = new ReviewFiles({ snapshots: [aRow()] }, docs);
+			await again.init();
+
+			expect(again.file?.kind).toBe('other');
+			expect(fetched).toHaveBeenCalledOnce();
+		});
+
+		it('tries a failed read again in the next store sharing its cache', async () => {
+			const fetched = serveSnapshots({ r1: 500 });
+			const docs: DocCache = new Map();
+			const failed = new ReviewFiles({ snapshots: [aRow()] }, docs);
+			await failed.init();
+			expect(failed.docs.get('artifacts/plan.md')?.error).toBe('document unavailable (500)');
+
+			fetched.mockResolvedValue(new Response('# Plan\n'));
+			const again = new ReviewFiles({ snapshots: [aRow()] }, docs);
+			await again.init();
+
+			expect(again.docs.get('artifacts/plan.md')?.blocks[0].heading).toBe('Plan');
+			expect(fetched).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	describe('from a run', () => {
+		it('shows its outputs only, each read from its snapshot as it is opened', async () => {
+			vi.mocked(api.runs.files).mockResolvedValue({
+				attachments: [],
+				snapshots: [
+					aSnapshot({ id: 's1', path: 'out/plan.md', type: 'file' }),
+					aSnapshot({ id: 's2', kind: 'log', filename: 'build.log' }),
+					aSnapshot({ id: 's3', filename: 'notes.md' })
+				]
+			});
+			const fetched = serveSnapshots({ s1: 'p\n', s3: 'n\n' });
+			const set = new ReviewFiles({ run: 'run-1' });
+
+			await set.init();
+
+			expect(api.runs.files).toHaveBeenCalledWith('run-1');
+			expect(set.paths).toEqual(['out/plan.md', 'notes.md']);
+			expect(set.files[0]).toMatchObject({ captured: true, snapshotId: 's1', type: 'file' });
+			expect(set.current).toBe('out/plan.md');
+			expect(set.docs.has('notes.md')).toBe(false);
+			await set.open('notes.md');
+			expect(set.docs.has('notes.md')).toBe(true);
+			expect(fetched).toHaveBeenCalledTimes(2);
+		});
+
+		it('carries a failed list as the error', async () => {
+			vi.mocked(api.runs.files).mockRejectedValue(new Error('gone'));
+			const set = new ReviewFiles({ run: 'run-1' });
+			await set.init();
+			expect(set.error).toBe('gone');
 		});
 	});
 });

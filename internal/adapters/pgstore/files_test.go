@@ -172,6 +172,42 @@ func TestLiveBlobSHAsRetentionIsPerOwner(t *testing.T) {
 	}
 }
 
+// An attachment made from a snapshot shares its sha: once the snapshot is
+// past its owner's retention its row stops pinning the bytes, and the
+// attachment keeps them alive (attachments have no retention window).
+func TestLiveBlobSHAsAttachmentFromSnapshotKeepsTheBlob(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if _, err := s.Append(ctx, "r1", &event.RunCreated{UserID: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertSnapshot(ctx, filestore.Snapshot{ID: "s1", RunID: "r1", Kind: filestore.KindOutput, StageID: "b",
+		Name: "plan", Type: "file", Path: "plan.md", Filename: "plan.md", Mime: "text/markdown", SHA256: "shared", CreatedAt: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	keep := map[string]time.Time{"u1": testNow.Add(time.Hour)}
+	if live, _ := s.LiveBlobSHAs(ctx, keep); live["shared"] {
+		t.Fatal("an expired snapshot pins its bytes")
+	}
+	att := mkAttachment("a1", "u2", testNow.Add(2*time.Hour))
+	att.SHA256 = "shared"
+	if err := s.InsertAttachment(ctx, att); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := s.LiveBlobSHAs(ctx, keep); err != nil || !live["shared"] {
+		t.Errorf("the attachment does not keep the shared bytes: %v, %v", live, err)
+	}
+}
+
+// An order the list does not know is an error, never a silent default: the
+// API refuses one first, so only a caller past it can reach this.
+func TestListSnapshotsRefusesAnUnknownSort(t *testing.T) {
+	s := open(t)
+	if _, err := s.ListSnapshots(context.Background(), filestore.SnapshotQuery{RunIDs: []string{"r"}, Sort: "bogus"}); err == nil {
+		t.Error("an unknown sort listed")
+	}
+}
+
 // A skillset pinned by a live run cannot be deleted: the pin is in the JSON
 // view, so the check is a containment query. A finished run lets go.
 func TestDeleteSkillsetRefusesLivePin(t *testing.T) {

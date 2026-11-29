@@ -4,17 +4,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import type { PingLike } from '$lib/core/ping';
-import { aPing, aRun, aViewerProject } from '$test/fixtures';
+import { aPing, aProject, aRun, aViewerProject } from '$test/fixtures';
 import { aFile, aForm, options } from '$test/fixtures/run.svelte';
 import { deferred } from '$test/helpers';
+import { pickArtifact } from '$test/fixtures/artifacts';
 import PingCard from './PingCard.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
-		files: { upload: vi.fn(), limits: vi.fn(async () => null) },
+		files: {
+			upload: vi.fn(),
+			fromSnapshots: vi.fn(),
+			limits: vi.fn(async () => null),
+			snapshotUrl: vi.fn()
+		},
 		runs: { ssh: vi.fn(async () => ({ enabled: false })), openEditor: vi.fn() }
 	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const NOW = Date.parse('2026-10-31T12:00:00Z');
 const FIVE_MIN_AGO = '2026-10-31T11:55:00Z';
@@ -862,6 +872,31 @@ describe('attachments', () => {
 		await waitFor(() => expect(onanswer).toHaveBeenCalledOnce());
 		expect(api.files.upload).toHaveBeenCalledExactlyOnceWith(files);
 		expect(onanswer).toHaveBeenCalledWith('approve', '', ['f1', 'f2'], undefined);
+	});
+
+	describe('in a workshop the card knows', () => {
+		beforeEach(() => {
+			fleet.projects = [aProject({ id: 'p1' })];
+			fleet.runs = [aRun({ id: 'r1', projectId: 'p1' })];
+		});
+		afterEach(() => {
+			fleet.projects = [];
+			fleet.runs = [];
+		});
+
+		it('answers with a picked artifact beside the uploads, scoped to the workshop', async () => {
+			vi.mocked(api.files.upload).mockResolvedValue([{ id: 'f1' }] as never);
+			vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' }] as never);
+			const { container, onanswer } = setup({ runId: 'r1' } as Partial<PingLike>);
+			await attach(container, aFile('a.txt'));
+			await pickArtifact(/attach files to your answer/i, 'p1');
+
+			await userEvent.click(btn('Approve'));
+
+			await waitFor(() => expect(onanswer).toHaveBeenCalledOnce());
+			expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+			expect(onanswer).toHaveBeenCalledWith('approve', '', ['f1', 'from-snap'], undefined);
+		});
 	});
 
 	it('carries files on a form answer too', async () => {

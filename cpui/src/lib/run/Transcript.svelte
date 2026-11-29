@@ -30,7 +30,7 @@
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import StatusMark, { type MarkTone } from '$lib/ui/StatusMark.svelte';
 	import ToolCalls from './ToolCalls.svelte';
-	import FileChips, { type StoredFile } from '$lib/artifacts/FileChips.svelte';
+	import FileChips, { type StoredFile } from '$lib/artifacts-ui/FileChips.svelte';
 	import type { Attachment } from '$lib/domain';
 	import { pathClick, type PathRef } from '$lib/core/paths';
 

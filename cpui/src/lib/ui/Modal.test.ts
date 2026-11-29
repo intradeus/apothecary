@@ -61,6 +61,77 @@ describe('Modal', () => {
 		expect(dialog().querySelector('.ic')).not.toBeInTheDocument();
 	});
 
+	describe('size', () => {
+		it('is the narrow island by default', () => {
+			setup({ width: 600 });
+			expect(dialog()).not.toHaveClass('large');
+		});
+
+		// The attachment picker: near the full viewport, sized by its class.
+		it('is near the full viewport when large', () => {
+			setup({ size: 'large' });
+			expect(dialog()).toHaveClass('large');
+		});
+	});
+
+	// The attachment picker opens from inside the rerun dialog, on a click.
+	describe('nested', () => {
+		async function setupNested() {
+			const inner = bound('open', false, {
+				title: 'Attach files',
+				children: html('<div><button>Inner one</button><button>Inner two</button></div>')
+			});
+			const outer = setup({
+				title: 'Rerun',
+				children: nested(Modal, inner.props),
+				footer: buttons
+			});
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toHaveFocus());
+			inner.props.open = true;
+			await tick();
+			return { inner, outer };
+		}
+		const innerDialog = () => screen.getByRole('dialog', { name: 'Attach files' });
+		const outerDialog = () => screen.getByRole('dialog', { name: 'Rerun' });
+
+		it('stacks the inner one over the outer: its scrim comes later under <body>', async () => {
+			await setupNested();
+			const scrims = [...document.body.children].filter((e) => e.classList.contains('scrim'));
+			expect(scrims).toEqual([outerDialog().parentElement, innerDialog().parentElement]);
+		});
+
+		it('closes only the top one on Escape, then the one under it', async () => {
+			const { inner, outer } = await setupNested();
+
+			await userEvent.keyboard('{Escape}');
+			expect(inner.current()).toBe(false);
+			expect(outer.current()).toBe(true);
+			await waitFor(() =>
+				expect(screen.queryByRole('dialog', { name: 'Attach files' })).not.toBeInTheDocument()
+			);
+
+			await userEvent.keyboard('{Escape}');
+			expect(outer.current()).toBe(false);
+		});
+
+		it('closes only the inner one on a press on its scrim', async () => {
+			const { inner, outer } = await setupNested();
+			await fireEvent.pointerDown(innerDialog().parentElement!);
+			expect(inner.current()).toBe(false);
+			expect(outer.current()).toBe(true);
+		});
+
+		it('keeps Tab in the inner one', async () => {
+			await setupNested();
+			const two = within(innerDialog()).getByRole('button', { name: 'Inner two' });
+			await waitFor(() => expect(two).toHaveFocus());
+			await userEvent.tab();
+			expect(within(innerDialog()).getByRole('button', { name: 'Inner one' })).toHaveFocus();
+			await userEvent.tab();
+			expect(two).toHaveFocus();
+		});
+	});
+
 	describe('focus', () => {
 		it('moves to the first field', async () => {
 			setup({ children: fields, footer: buttons });

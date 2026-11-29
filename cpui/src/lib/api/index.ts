@@ -128,6 +128,8 @@ import type {
 	ServiceStatus,
 	Settings,
 	SignalSpec,
+	SnapshotPage,
+	SnapshotQuery,
 	TicketAttachments,
 	TicketComment,
 	TicketVersion,
@@ -1623,6 +1625,19 @@ export const files = {
 	limits: async (): Promise<UploadLimits> =>
 		map.toUploadLimits(await unwrap(gen.getAttachmentLimits())),
 
+	/** The artifacts library: one page of the snapshots of every run the
+	 *  caller sees, filtered and sorted by query (empties omitted); pass the
+	 *  last page's next as cursor for the one after it. */
+	snapshots: async (query: SnapshotQuery = {}): Promise<SnapshotPage> =>
+		map.toSnapshotPage(await unwrap(gen.listSnapshots({ query: snapshotParams(query) }))),
+
+	/** Attachments made of snapshots (sharing their bytes), unclaimed and the
+	 *  caller's, in the order given: claimed by id like uploads. */
+	fromSnapshots: async (ids: string[]): Promise<Attachment[]> => {
+		const r = await unwrap(gen.attachSnapshots({ body: { snapshot_ids: ids } }));
+		return many(r.attachments, map.toAttachment);
+	},
+
 	/** Direct links: the browser fetches these itself (img src, download). */
 	attachmentUrl: (id: string, download = false) =>
 		`/api/attachments/${id}${download ? '?download=1' : ''}`,
@@ -1631,6 +1646,17 @@ export const files = {
 	/** Everything on a run's Record, in one zip. */
 	runZipUrl: (runId: string) => `/api/runs/${runId}/files.zip`
 };
+
+/** A library query as the wire's query string: lists comma-joined, empty
+ *  values left out. */
+function snapshotParams(q: SnapshotQuery): Wire.ListSnapshotsData['query'] {
+	const out: Record<string, string | number> = {};
+	for (const [k, v] of Object.entries(q) as [string, unknown][]) {
+		const value = Array.isArray(v) ? v.join(',') : v;
+		if (value !== undefined && value !== '' && value !== 0) out[k] = value as string | number;
+	}
+	return out;
+}
 
 // --- system ------------------------------------------------------------------
 

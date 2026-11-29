@@ -650,11 +650,18 @@ func TestServeMCPProgressAndCancel(t *testing.T) {
 	if got := s.reply(6); got["result"] == nil {
 		t.Errorf("ping = %v", got)
 	}
+	// The ping's reply means the cancellation was handled: from here on the
+	// call says nothing more, progress included.
+	handled := len(s.frames())
 	waitFor(t, func() bool {
 		before := polls.Load()
 		time.Sleep(5 * time.Millisecond)
 		return polls.Load() == before
 	})
+	time.Sleep(3 * progressInterval)
+	if frames := s.frames(); len(frames) != handled {
+		t.Errorf("frames after the cancellation: %v", frames[handled:])
+	}
 	for _, f := range s.frames() {
 		if f["id"] == 5.0 {
 			t.Errorf("a cancelled call was answered: %v", f)

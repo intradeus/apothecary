@@ -8,13 +8,21 @@ import type { Me } from '$lib/domain';
 import { aHold, settled } from '$test/fixtures/run-components';
 import { aFile } from '$test/fixtures/run.svelte';
 import { deferred } from '$test/helpers';
+import { pickArtifact } from '$test/fixtures/artifacts';
 import { makeAnnotation } from './annotation';
 import { ComposerRegistry } from './composerTarget.svelte';
 import Composer from './Composer.svelte';
 
 vi.mock('$lib/api', () => ({
-	api: { runs: { sendMessage: vi.fn() }, files: { upload: vi.fn(), limits: vi.fn() } }
+	api: {
+		runs: { sendMessage: vi.fn() },
+		files: { upload: vi.fn(), fromSnapshots: vi.fn(), limits: vi.fn(), snapshotUrl: vi.fn() }
+	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const LIMITS = { maxBytes: 1024, maxFiles: 8, mimeAllow: ['image/*', 'text/plain'] };
 const shot = () => aFile('shot.png', 'image/png');
@@ -355,6 +363,23 @@ describe('Composer', () => {
 				expect(api.runs.sendMessage).toHaveBeenCalledExactlyOnceWith('r1', '', ['att-1'])
 			);
 			expect(onsent).toHaveBeenCalledExactlyOnceWith('');
+		});
+
+		it('sends a picked artifact beside the pasted files, scoped to the run’s workshop', async () => {
+			vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' }] as never);
+			held({ projectId: 'p1' });
+			await settled();
+			paste(shot());
+			await pickArtifact(/attach$/i, 'p1');
+			await vi.waitFor(() => expect(sendBtn()).toBeEnabled());
+			await userEvent.click(sendBtn());
+			await vi.waitFor(() =>
+				expect(api.runs.sendMessage).toHaveBeenCalledExactlyOnceWith('r1', '', [
+					'att-1',
+					'from-snap'
+				])
+			);
+			expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
 		});
 
 		it('refuses an oversized paste, which never goes up', async () => {

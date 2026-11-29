@@ -1,6 +1,9 @@
 <script lang="ts">
 	// Modal (DESIGN 4.9): scrim + a 440px opaque island. Esc and the
-	// scrim close it; focus is trapped inside while open.
+	// scrim close it; focus is trapped inside while open. size="large" is a
+	// workspace of a dialog (the attachment picker): near the full viewport,
+	// its body scrolling between a fixed head and foot. A modal opened from
+	// inside another stacks over it (portalled after it); Esc closes the top.
 	import type { Snippet } from 'svelte';
 	import { portal } from './portal';
 	import { trap } from './trap';
@@ -12,6 +15,7 @@
 		icon,
 		tone = 'neutral',
 		width = 440,
+		size,
 		children,
 		footer,
 		onclose
@@ -22,6 +26,8 @@
 		icon?: string;
 		tone?: 'neutral' | 'danger' | 'warn';
 		width?: number;
+		/** large: near the full viewport (min(90vw, 1200px) × 85vh); width is ignored. */
+		size?: 'large';
 		children: Snippet;
 		footer?: Snippet;
 		onclose?: () => void;
@@ -45,10 +51,11 @@
 			use:trap={{ onescape: close }}
 			transition:materialize={{ y: 10 }}
 			class="dlg island"
+			class:large={size === 'large'}
 			role="dialog"
 			aria-modal="true"
 			aria-label={title}
-			style:width="min({width}px, calc(100vw - 32px))"
+			style:width={size === 'large' ? undefined : `min(${width}px, calc(100vw - 32px))`}
 		>
 			<div class="head">
 				{#if icon}<span class="ic {tone}">{icon}</span>{/if}
@@ -76,6 +83,21 @@
 		flex-direction: column;
 		gap: 14px;
 		max-height: calc(100vh - 32px);
+		overflow: auto;
+	}
+	/* Head and foot stay put; the body scrolls. */
+	.dlg.large {
+		width: min(1200px, 90vw);
+		height: 85vh;
+		overflow: hidden;
+	}
+	.large .head,
+	.large .foot {
+		flex: none;
+	}
+	.large .body {
+		flex: 1;
+		min-height: 0;
 		overflow: auto;
 	}
 	.head {

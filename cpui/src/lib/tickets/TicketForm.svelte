@@ -8,6 +8,7 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import { api } from '$lib/api';
 	import type {
+		Attachable,
 		Attachment,
 		ChangeType,
 		Project,
@@ -25,8 +26,9 @@
 	import { offerPage } from '$lib/assistant/assistant.svelte';
 	import FillMark from '$lib/assistant/FillMark.svelte';
 	import { FillGuard } from '$lib/assistant/fillGuard.svelte';
-	import FileChips from '$lib/artifacts/FileChips.svelte';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import FileChips from '$lib/artifacts-ui/FileChips.svelte';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import Select, { type SelectOption } from '$lib/ui/Select.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 
@@ -55,7 +57,7 @@
 	let branch = $state(init?.baseBranch ?? '');
 	let changeType = $state<ChangeType>(init?.changeType ?? 'feat');
 	let typeId = $state(init?.typeId ?? '');
-	let files = $state<File[]>([]);
+	let files = $state<Attachable[]>([]);
 	let types = $state<TrackerType[]>([]);
 
 	// The assistant's page mode: its fill sets the fields through the guard
@@ -135,11 +137,8 @@
 		submitting = true;
 		error = '';
 		try {
-			let attachmentIds = init?.attachmentIds ?? [];
-			if (files.length) {
-				const uploaded = (await api.files.upload(files)).map((a) => a.id);
-				attachmentIds = [...attachmentIds, ...uploaded];
-			}
+			let ids = init?.attachmentIds ?? [];
+			if (files.length) ids = [...ids, ...(await attachmentIds(files))];
 			// An empty base branch is named by the workshop's format when the
 			// first run needs one.
 			const draft: TicketDraft = {
@@ -148,7 +147,7 @@
 				baseBranch: branch.trim(),
 				changeType,
 				typeId: typeId || undefined,
-				attachmentIds,
+				attachmentIds: ids,
 				// An assistant's fill still on the form makes this its version.
 				assisted: guard.changed.length > 0
 			};
@@ -233,7 +232,7 @@
 				label={t('form.ticket.alreadyAttached')}
 			/>
 		{/if}
-		<AttachFiles bind:files label={t('form.ticket.dropLabel')} />
+		<AttachFiles bind:files label={t('form.ticket.dropLabel')} workshop={project.id} />
 	</div>
 
 	{#if error}<div class="error">{error}</div>{/if}

@@ -491,11 +491,11 @@ func (s *Store) projectTx(ctx context.Context, tx pgx.Tx, runID string, evs []ev
 			// disappears on rebuild, which is the correct reading of a crash
 			// between capture and append).
 			b.Queue(`
-				INSERT INTO snapshots (id, run_id, kind, stage_id, attempt, ping_id, name, path, filename, mime, size, sha256, truncated, created_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				INSERT INTO snapshots (id, run_id, kind, stage_id, attempt, ping_id, name, type, path, filename, mime, size, sha256, truncated, created_at)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 				ON CONFLICT (id) DO NOTHING`,
 				p.SnapshotID, runID, p.Kind, p.StageID, p.Attempt,
-				nullStr(p.PingID), nullStr(p.Name), nullStr(p.Path),
+				nullStr(p.PingID), nullStr(p.Name), nullStr(p.PortType), nullStr(p.Path),
 				p.Filename, p.Mime, p.Size, p.SHA256, p.Truncated, evs[i].TS)
 		case *event.RunAbandoned, *event.RunFailed, *event.RunArchived, *event.RunCompleted:
 			// Terminal run ⇒ withdraw any still-open ping: its live handler is

@@ -394,6 +394,46 @@ type RunFiles struct {
 	Snapshots   []filestore.Snapshot   `json:"snapshots"`
 }
 
+// SnapshotRow is one row of the artifacts library: a snapshot, the run it
+// belongs to (its ticket, workshop and flow) and whether its bytes are still
+// stored. Type is the output's port type, "" when unknown (captured before
+// types were stored); Ext is the filename's extension, lowercased.
+type SnapshotRow struct {
+	ID          string                 `json:"id"`
+	RunID       string                 `json:"run_id"`
+	Kind        filestore.SnapshotKind `json:"kind"`
+	StageID     string                 `json:"stage_id"`
+	Attempt     int                    `json:"attempt"`
+	PingID      string                 `json:"ping_id"`
+	Name        string                 `json:"name"`
+	Type        string                 `json:"type"`
+	Path        string                 `json:"path"`
+	Filename    string                 `json:"filename"`
+	Ext         string                 `json:"ext"`
+	Mime        string                 `json:"mime"`
+	Size        int64                  `json:"size"`
+	Truncated   bool                   `json:"truncated"`
+	CreatedAt   time.Time              `json:"created_at"`
+	Stored      bool                   `json:"stored"`
+	ProjectID   string                 `json:"project_id"`
+	TicketID    string                 `json:"ticket_id"`
+	TicketKey   string                 `json:"ticket_key"`
+	TicketTitle string                 `json:"ticket_title"`
+	FlowName    string                 `json:"flow_name"`
+}
+
+// SnapshotPage is one page of the artifacts library; Next is the following
+// page's cursor, "" on the last one.
+type SnapshotPage struct {
+	Snapshots []SnapshotRow `json:"snapshots"`
+	Next      string        `json:"next"`
+}
+
+// FromSnapshotsRequest names the snapshots to make attachments of.
+type FromSnapshotsRequest struct {
+	SnapshotIDs []string `json:"snapshot_ids"`
+}
+
 // --- config plane -----------------------------------------------------------
 
 // IntegrationRequest creates an integration (a configured instance of a kind).

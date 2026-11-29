@@ -9,6 +9,7 @@ import { settled } from '$test/fixtures/run-components';
 import { aFile } from '$test/fixtures/run.svelte';
 import { anAskMessage, anAttachment, aViewStore } from '$test/fixtures/run-views';
 import { deferred } from '$test/helpers';
+import { pickArtifact } from '$test/fixtures/artifacts';
 import { makeAnnotation } from './annotation';
 import type { RunStore } from './store.svelte';
 import AskComposer from './AskComposer.svelte';
@@ -16,9 +17,13 @@ import AskComposer from './AskComposer.svelte';
 vi.mock('$lib/api', () => ({
 	api: {
 		ask: { send: vi.fn() },
-		files: { upload: vi.fn(), limits: vi.fn() }
+		files: { upload: vi.fn(), fromSnapshots: vi.fn(), limits: vi.fn(), snapshotUrl: vi.fn() }
 	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const RUN = '01TESTRUN0000000000000ABCD';
 const box = () => screen.getByRole('textbox', { name: 'Ask' });
@@ -209,6 +214,22 @@ describe('AskComposer', () => {
 			await vi.waitFor(() =>
 				expect(api.ask.send).toHaveBeenCalledExactlyOnceWith(RUN, '', 's1', ['att-1'])
 			);
+		});
+
+		it('asks with a picked artifact beside the pasted files, scoped to the run’s workshop', async () => {
+			vi.mocked(api.files.upload).mockResolvedValue([anAttachment({ id: 'att-1' })]);
+			vi.mocked(api.files.fromSnapshots).mockResolvedValue([anAttachment({ id: 'from-snap' })]);
+			const { rs } = setup();
+			rs.run = { ...rs.run!, projectId: 'p1' };
+			await settled();
+			paste(shot());
+			await pickArtifact(/attach$/i, 'p1');
+			await vi.waitFor(() => expect(askBtn()).toBeEnabled());
+			await userEvent.click(askBtn());
+			await vi.waitFor(() =>
+				expect(api.ask.send).toHaveBeenCalledExactlyOnceWith(RUN, '', 's1', ['att-1', 'from-snap'])
+			);
+			expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
 		});
 
 		it('refuses an oversized paste, which never goes up', async () => {

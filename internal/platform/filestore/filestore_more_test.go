@@ -285,6 +285,9 @@ func (b brokenDB) UnclaimedAttachmentIDsBefore(context.Context, string, time.Tim
 	return nil, b.err
 }
 func (b brokenDB) DeleteAttachments(context.Context, []string) error { return b.err }
+func (b brokenDB) ListSnapshots(context.Context, SnapshotQuery) ([]Snapshot, error) {
+	return nil, b.err
+}
 
 func TestStoreFailuresPropagate(t *testing.T) {
 	boom := errors.New("db down")

@@ -22,10 +22,11 @@ import (
 	"apothecary/internal/run/event"
 )
 
-// capture is the one funnel: scrub → store → snapshot_captured. portType is
-// an output's port type, recorded on the event ("" for a log or a ping
-// file). Both failure modes are warn-only.
-func (x *exec) capture(snap filestore.Snapshot, portType string, data []byte) {
+// capture is the one funnel: scrub → store → snapshot_captured. The caller
+// sets an output's port type on snap (Type; "" for a log or a ping file),
+// and the event copies it from the stored row, so the two cannot disagree.
+// Both failure modes are warn-only.
+func (x *exec) capture(snap filestore.Snapshot, data []byte) {
 	if x.e.snapshots == nil {
 		return
 	}
@@ -40,7 +41,7 @@ func (x *exec) capture(snap filestore.Snapshot, portType string, data []byte) {
 		Attempt:    stored.Attempt,
 		Kind:       string(stored.Kind),
 		Name:       stored.Name,
-		PortType:   portType,
+		PortType:   stored.Type,
 		Path:       stored.Path,
 		PingID:     stored.PingID,
 		SnapshotID: stored.ID,
@@ -76,8 +77,8 @@ func (x *exec) publishOutputs(st *flow.Stage, iter int, bindings []flow.Port) {
 		}
 		x.capture(filestore.Snapshot{
 			Kind: filestore.KindOutput, StageID: st.ID, Attempt: iter,
-			Name: b.Name, Path: b.Value, Filename: path.Base(b.Value),
-		}, b.Type, data)
+			Name: b.Name, Type: b.Type, Path: b.Value, Filename: path.Base(b.Value),
+		}, data)
 	}
 }
 
@@ -107,8 +108,8 @@ func (x *exec) publishDir(st *flow.Stage, iter int, b flow.Port) {
 		}
 		x.capture(filestore.Snapshot{
 			Kind: filestore.KindOutput, StageID: st.ID, Attempt: iter,
-			Name: b.Name, Path: f.Path, Filename: path.Base(f.Path),
-		}, b.Type, data)
+			Name: b.Name, Type: b.Type, Path: f.Path, Filename: path.Base(f.Path),
+		}, data)
 	}
 }
 
@@ -126,7 +127,7 @@ func (x *exec) publishLog(stageID string, attempt int, output string) {
 	x.capture(filestore.Snapshot{
 		Kind: filestore.KindLog, StageID: stageID, Attempt: attempt,
 		Filename: stageID + ".log",
-	}, "", []byte(output))
+	}, []byte(output))
 }
 
 // provisionLogStage is the pseudo-stage id the provisioning log is filed
@@ -186,6 +187,6 @@ func (x *exec) publishPingFiles(p *Ping, stageID string) {
 		x.capture(filestore.Snapshot{
 			Kind: filestore.KindPingFile, StageID: stageID, PingID: p.ID,
 			Path: ref, Filename: path.Base(ref),
-		}, "", data)
+		}, data)
 	}
 }

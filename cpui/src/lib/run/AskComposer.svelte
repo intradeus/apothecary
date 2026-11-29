@@ -9,9 +9,10 @@
 	// the words.
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
-	import type { AskMessage } from '$lib/domain';
+	import type { AskMessage, Attachable } from '$lib/domain';
 	import { t } from '$lib/i18n/index.svelte';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import PromptBox from '$lib/ui/PromptBox.svelte';
 	import AnnotationChip from './AnnotationChip.svelte';
 	import { annotationText, type Annotation } from './annotation';
@@ -41,7 +42,7 @@
 	/** The question's files are going up: the box and its files are locked,
 	 *  so what is asked is what was on screen at Enter. */
 	let uploading = $state(false);
-	let files = $state<File[]>([]);
+	let files = $state<Attachable[]>([]);
 	let picker = $state<ReturnType<typeof AttachFiles> | null>(null);
 	/** Annotations from the Files viewer, waiting for the next question. */
 	let chips = $state<Annotation[]>([]);
@@ -63,7 +64,7 @@
 		if (sentFiles.length) {
 			uploading = true;
 			try {
-				ids = (await api.files.upload(sentFiles)).map((a) => a.id);
+				ids = await attachmentIds(sentFiles);
 			} catch (e) {
 				error = errorMessage(e);
 				sending = false;
@@ -135,6 +136,7 @@
 				compact
 				disabled={uploading}
 				label={t('runview.ask.attach')}
+				workshop={rs.run?.projectId}
 			/>
 		{/snippet}
 		{#snippet actions()}

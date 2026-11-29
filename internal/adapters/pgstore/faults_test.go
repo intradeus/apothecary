@@ -113,15 +113,19 @@ func TestDeadDatabaseIsAnErrorEverywhere(t *testing.T) {
 		"ClaimAttachmentsForChat": func() error {
 			return s.ClaimAttachmentsForChat(ctx, "", []string{"a"}, "r", filestore.ChatTakeOver)
 		},
-		"AdoptRemoteAttachment":  func() error { _, err := s.AdoptRemoteAttachment(ctx, "t", "a", "r"); return err },
-		"AttachmentsForRun":      func() error { _, err := s.AttachmentsForRun(ctx, "r"); return err },
-		"DeleteForRun":           func() error { return s.DeleteAttachmentsForRun(ctx, "r") },
-		"DeleteForTicket":        func() error { return s.DeleteAttachmentsForTicket(ctx, "t") },
-		"Unclaimed":              func() error { _, err := s.UnclaimedAttachmentIDsBefore(ctx, "", now); return err },
-		"DeleteAttachments":      func() error { return s.DeleteAttachments(ctx, []string{"a"}) },
-		"InsertSnapshot":         func() error { return s.InsertSnapshot(ctx, filestore.Snapshot{ID: "s"}) },
-		"GetSnapshot":            func() error { _, err := s.GetSnapshot(ctx, "s"); return err },
-		"SnapshotsForRun":        func() error { _, err := s.SnapshotsForRun(ctx, "r"); return err },
+		"AdoptRemoteAttachment": func() error { _, err := s.AdoptRemoteAttachment(ctx, "t", "a", "r"); return err },
+		"AttachmentsForRun":     func() error { _, err := s.AttachmentsForRun(ctx, "r"); return err },
+		"DeleteForRun":          func() error { return s.DeleteAttachmentsForRun(ctx, "r") },
+		"DeleteForTicket":       func() error { return s.DeleteAttachmentsForTicket(ctx, "t") },
+		"Unclaimed":             func() error { _, err := s.UnclaimedAttachmentIDsBefore(ctx, "", now); return err },
+		"DeleteAttachments":     func() error { return s.DeleteAttachments(ctx, []string{"a"}) },
+		"InsertSnapshot":        func() error { return s.InsertSnapshot(ctx, filestore.Snapshot{ID: "s"}) },
+		"GetSnapshot":           func() error { _, err := s.GetSnapshot(ctx, "s"); return err },
+		"SnapshotsForRun":       func() error { _, err := s.SnapshotsForRun(ctx, "r"); return err },
+		"ListSnapshots": func() error {
+			_, err := s.ListSnapshots(ctx, filestore.SnapshotQuery{RunIDs: []string{"r"}})
+			return err
+		},
 		"LiveBlobSHAs":           func() error { _, err := s.LiveBlobSHAs(ctx, nil); return err },
 		"UpsertSkill":            func() error { return s.UpsertSkill(ctx, skillstore.Skill{ID: "s"}) },
 		"GetSkill":               func() error { _, err := s.GetSkill(ctx, "s"); return err },

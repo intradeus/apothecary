@@ -13,7 +13,7 @@
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { materialize, type MaterializeParams } from './motion';
 	import { portal as toBody } from './portal';
-	import { layers } from './trap';
+	import { dialogOver, layers } from './trap';
 
 	let {
 		anchor,
@@ -133,11 +133,6 @@
 		place();
 		// Measured once rendered: flip needs the list's own height.
 		if (flip) void tick().then(place);
-		const down = (e: PointerEvent) => {
-			const t = e.target as Node;
-			if (el?.contains(t) || anchor?.contains(t)) return;
-			close();
-		};
 		// Esc closes only the top layer, so a menu inside a composer
 		// doesn't take the composer with it. A dialog under it may call this
 		// once per open dialog for the same key, hence the guard.
@@ -149,6 +144,12 @@
 			}
 		};
 		layers.push(me);
+		// A dialog opened from inside (the attachment picker) is not outside.
+		const down = (e: PointerEvent) => {
+			const t = e.target as Node;
+			if (el?.contains(t) || anchor?.contains(t) || dialogOver(me)) return;
+			close();
+		};
 		const key = (e: KeyboardEvent) => {
 			if (e.key === 'Escape' && layers.at(-1) === me && !e.defaultPrevented) {
 				e.preventDefault();
