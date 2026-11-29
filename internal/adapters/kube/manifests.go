@@ -187,6 +187,14 @@ type Volume struct {
 	EmptyDir              *EmptyDirVolumeSource              `json:"emptyDir,omitempty"`
 	PersistentVolumeClaim *PersistentVolumeClaimVolumeSource `json:"persistentVolumeClaim,omitempty"`
 	Secret                *SecretVolumeSource                `json:"secret,omitempty"`
+	HostPath              *HostPathVolumeSource              `json:"hostPath,omitempty"`
+}
+
+// HostPathVolumeSource is a path of the node's; Type is the kubelet's check
+// of what is there (CharDevice: a character device, else the pod fails).
+type HostPathVolumeSource struct {
+	Path string `json:"path"`
+	Type string `json:"type,omitempty"`
 }
 
 type EmptyDirVolumeSource struct {

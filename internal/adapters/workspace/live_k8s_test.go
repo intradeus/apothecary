@@ -293,12 +293,20 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	}
 	if gateway {
 		// The tunnel is the WireGuard asked for: the wg container records it
-		// on the pod's shared /run/apo.
+		// on the pod's shared /run/apo. Kernel, unless asked for userspace
+		// or in a VM; or userspace after a logged fallback, on a node without
+		// the module (this suite inside a Kata workspace), as the gateway's.
 		want := "kernel"
 		if os.Getenv("APOTHECARY_LIVE_WG_USERSPACE") == "1" || vm {
 			want = "userspace"
 		}
-		if mode := kubectl(t, c, "", "exec", name, "-c", "sandbox", "--", "cat", "/run/apo/wg-mode"); mode != want {
+		mode := kubectl(t, c, "", "exec", name, "-c", "sandbox", "--", "cat", "/run/apo/wg-mode")
+		switch {
+		case mode == want:
+		case want == "kernel" && mode == "userspace" &&
+			strings.Contains(kubectl(t, c, "", "logs", name, "-c", "wg"), "falling back to wireguard-go"):
+			t.Logf("tunnel: userspace WireGuard, fallen back to (no WireGuard module on the node)")
+		default:
 			t.Errorf("tunnel = %q WireGuard, want %q", mode, want)
 		}
 		// The gateway's end: wireguard-go when asked for; else the kernel's,

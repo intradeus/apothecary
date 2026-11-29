@@ -232,8 +232,8 @@ Any Kubernetes cluster, k3s included, with:
   engine only builds userns pods with `hostUsers: false`, and the sandbox
   refuses to start otherwise.
 - **NetworkPolicy enforcement**, and the **`wireguard`** kernel module
-  (without it, sandboxes and gateways fall back to the slower
-  `wireguard-go`).
+  (without it, sandboxes, gateways and assistant pods fall back to the
+  slower `wireguard-go`).
 - A **local or block storage class**, not NFS.
 - For the assistant, nodes on **Linux ≥ 6.12** with Landlock enabled.
 

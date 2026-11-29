@@ -4,6 +4,7 @@ package workspace
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +23,9 @@ import (
 //   - userspace (APO_WG_USERSPACE=1, the path a Kata guest's kernel takes):
 //     wg0 is wireguard-go, traffic crosses to the peer, and a killed
 //     wireguard-go is restarted by the watchdog with the link put back;
-//   - kernel: wg0 is the kernel's, as on every runtime with the module.
+//   - kernel: wg0 is the kernel's, as on every runtime with the module. A
+//     docker host without the module (a Kata workspace's guest kernel) skips
+//     it, saying so: there the peer is wireguard-go too, as the gateway is.
 //
 // The pod's other parts (the gateway's firewall, routes into the cluster)
 // are TestLiveSandboxLifecycle's; this is the tunnel alone, both ways up.
@@ -60,28 +63,52 @@ func TestLiveK8sWireGuardFallback(t *testing.T) {
 	}
 
 	tag := fmt.Sprint(time.Now().UnixNano() % 1000000)
-	net := "apo-live-wg-" + tag
+	netName := "apo-live-wg-" + tag
 	// The network's range is docker's pick from its own pools, and every
 	// address is read back from it: a fixed subnet fails the test on a
 	// docker that already holds it (another run's network, a VPN route).
-	run("network", "create", net)
-	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", net).Run() })
+	run("network", "create", netName)
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", netName).Run() })
 	gwPriv, gwPub := key()
 	sbPriv, sbPub := key()
 
-	// The peer: kernel WireGuard, as the gateway runs it.
+	// Whether this docker host's kernel makes WireGuard links at all.
+	_, noKernel := try("run", "--rm", "--privileged", "--network", "none", "--entrypoint", "ip", img,
+		"link", "add", "apo-wgprobe", "type", "wireguard")
+	kernelWG := noKernel == nil
+
+	// The peer: kernel WireGuard, as the gateway runs it; else wireguard-go,
+	// as the gateway falls back to (its socket where the host's wg AppArmor
+	// profile lets wg reach, as apo-wg-up keeps it).
 	gw := "apo-live-wg-gw-" + tag
-	run("run", "-d", "--name", gw, "--privileged", "--network", net, "--entrypoint", "sh", img, "-c",
-		"set -e; ip link add wg0 type wireguard; mkdir -p /etc/wireguard; echo "+gwPriv+" > /etc/wireguard/gw.key; "+
+	run("run", "-d", "--name", gw, "--privileged", "--network", netName, "--entrypoint", "sh", img, "-c",
+		"set -e; mkdir -p /etc/wireguard/run; echo "+gwPriv+" > /etc/wireguard/gw.key; "+
+			"if ! ip link add wg0 type wireguard; then "+
+			"mkdir -p /dev/net; [ -c /dev/net/tun ] || mknod /dev/net/tun c 10 200; "+
+			"rm -rf /var/run/wireguard; ln -s /etc/wireguard/run /var/run/wireguard; "+
+			"WG_PROCESS_FOREGROUND=1 wireguard-go -f wg0 & "+
+			"until ip link show wg0 >/dev/null 2>&1; do sleep 0.1; done; fi; "+
 			"wg set wg0 listen-port 51820 private-key /etc/wireguard/gw.key peer "+sbPub+
-			" allowed-ips 10.99.0.2/32; ip address add 10.99.0.1/24 dev wg0; ip link set wg0 up; exec sleep infinity")
+			" allowed-ips 10.99.0.2/32; ip address add 10.99.0.1/24 dev wg0; ip link set wg0 up; "+
+			"touch /run/gw-ready; exec sleep infinity")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", gw).Run() })
-	gwIP := run("inspect", "-f", "{{(index .NetworkSettings.Networks \""+net+"\").IPAddress}}", gw)
+	// Up before its address is read: a container that exited has none
+	// (docker prints "invalid IP" for it).
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		if _, err := try("exec", gw, "test", "-f", "/run/gw-ready"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			logs, _ := try("logs", gw)
+			t.Fatalf("the peer %s has no wg0 within 30s (kernel WireGuard here: %v):\n%s", gw, kernelWG, logs)
+		}
+	}
+	gwIP := run("inspect", "-f", "{{(index .NetworkSettings.Networks \""+netName+"\").IPAddress}}", gw)
 	// The engine's /32 route only needs an address on the network: its
 	// bridge's own.
-	engineIP := run("network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", net)
-	if gwIP == "" || engineIP == "" {
-		t.Fatalf("network %s: gateway at %q, bridge at %q", net, gwIP, engineIP)
+	engineIP := run("network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", netName)
+	if net.ParseIP(gwIP) == nil || net.ParseIP(engineIP) == nil {
+		t.Fatalf("network %s: gateway at %q, bridge at %q", netName, gwIP, engineIP)
 	}
 
 	for _, c := range []struct {
@@ -92,6 +119,9 @@ func TestLiveK8sWireGuardFallback(t *testing.T) {
 		{"kernel", "kernel", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.mode == "kernel" && !kernelWG {
+				livetest.Skip(t, "this docker host's kernel has no WireGuard module (a Kata guest's): no kernel link to test; the userspace one ran against a wireguard-go peer")
+			}
 			run := func(args ...string) string { t.Helper(); return runT(t, args...) }
 			// /secrets/wg in a tree of its own, copied in whole.
 			root := t.TempDir()
@@ -105,7 +135,7 @@ func TestLiveK8sWireGuardFallback(t *testing.T) {
 				}
 			}
 			sb := "apo-live-wg-sb-" + c.name + "-" + tag
-			args := []string{"create", "--name", sb, "--privileged", "--network", net,
+			args := []string{"create", "--name", sb, "--privileged", "--network", netName,
 				"-e", "GW_ENDPOINT=" + gwIP + ":51820", "-e", "GW_SVC_IP=" + gwIP, "-e", "ENGINE_IP=" + engineIP,
 				"-e", "APO_WG_WATCH_EVERY=1"}
 			args = append(append(args, c.env...), "--entrypoint", "apo-wg-up", img)
