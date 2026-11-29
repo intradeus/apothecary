@@ -93,6 +93,9 @@ type Container struct {
 	LivenessProbe   *Probe                `json:"livenessProbe,omitempty"`
 	RestartPolicy   string                `json:"restartPolicy,omitempty"` // "Always" on an init container = native sidecar
 	Resources       *ResourceRequirements `json:"resources,omitempty"`
+	// TerminationMessagePolicy FallbackToLogsOnError puts the tail of a
+	// failed container's log in its status, where Stuck reads it.
+	TerminationMessagePolicy string `json:"terminationMessagePolicy,omitempty"`
 }
 
 type ResourceRequirements struct {
@@ -252,6 +255,9 @@ type ContainerStateRunning struct {
 type ContainerStateTerminated struct {
 	ExitCode int    `json:"exitCode"`
 	Reason   string `json:"reason,omitempty"`
+	// Message is the runtime's (a StartError's), or the log's tail under
+	// FallbackToLogsOnError.
+	Message string `json:"message,omitempty"`
 }
 
 // Ready reports the pod's Ready condition.

@@ -337,7 +337,8 @@ func TestAssistantFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Assistant.Enabled || b.Assistant.IdleAfter != 30*time.Minute || b.Assistant.VolumeAfter != 30*24*time.Hour || b.Assistant.VolumeSize != "10Gi" {
+	if b.Assistant.Enabled || b.Assistant.IdleAfter != 30*time.Minute || b.Assistant.VolumeAfter != 30*24*time.Hour || b.Assistant.VolumeSize != "10Gi" ||
+		b.Assistant.Tunnel != "auto" || b.Assistant.TunResource != "" {
 		t.Errorf("no namespace = %+v", b.Assistant)
 	}
 	t.Setenv("APOTHECARY_ASSISTANT", "on")
@@ -350,18 +351,22 @@ func TestAssistantFromEnv(t *testing.T) {
 	t.Setenv("APOTHECARY_ASSISTANT_VOLUME_SIZE", "20Gi")
 	t.Setenv("APOTHECARY_ASSISTANT_STORAGE_CLASS", "fast")
 	t.Setenv("APOTHECARY_ASSISTANT_IMAGE", "mirror/assistant:1")
+	t.Setenv("APOTHECARY_ASSISTANT_TUNNEL", "userspace")
+	t.Setenv("APOTHECARY_ASSISTANT_TUN_RESOURCE", "squat.ai/tun")
 	if b, err = FromEnv(); err != nil {
 		t.Fatal(err)
 	}
 	a := b.Assistant
-	if !a.Enabled || a.IdleAfter != 10*time.Minute || a.VolumeAfter != 0 || a.VolumeSize != "20Gi" || a.StorageClass != "fast" || a.Image != "mirror/assistant:1" {
+	if !a.Enabled || a.IdleAfter != 10*time.Minute || a.VolumeAfter != 0 || a.VolumeSize != "20Gi" || a.StorageClass != "fast" || a.Image != "mirror/assistant:1" ||
+		a.Tunnel != "userspace" || a.TunResource != "squat.ai/tun" {
 		t.Errorf("set = %+v", a)
 	}
 	t.Setenv("APOTHECARY_ASSISTANT", "off")
 	if b, _ = FromEnv(); b.Assistant.Enabled {
 		t.Error("off is on")
 	}
-	for key, bad := range map[string]string{"APOTHECARY_ASSISTANT": "maybe", "APOTHECARY_ASSISTANT_IDLE": "soon", "APOTHECARY_ASSISTANT_VOLUME_DAYS": "-1"} {
+	for key, bad := range map[string]string{"APOTHECARY_ASSISTANT": "maybe", "APOTHECARY_ASSISTANT_IDLE": "soon", "APOTHECARY_ASSISTANT_VOLUME_DAYS": "-1",
+		"APOTHECARY_ASSISTANT_TUNNEL": "wireguard-go", "APOTHECARY_ASSISTANT_TUN_RESOURCE": "tun"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, bad)
 			if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), key) {

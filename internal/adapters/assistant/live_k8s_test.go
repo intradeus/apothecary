@@ -97,6 +97,7 @@ func TestLiveK8sAssistantPod(t *testing.T) {
 		t.Fatalf("ensure: %v", err)
 	}
 	t.Logf("pod ready in %s", time.Since(start).Round(time.Second))
+	liveTunnelMode(ctx, t, c, host, person)
 
 	// Before a fetch the repository host is refused; during one it is not.
 	if _, _, code, _ := host.Exec(ctx, person, gitContainer, []string{gitBin, "ls-remote", liveRepoURL}, nil); code == 0 {
@@ -130,12 +131,14 @@ func TestLiveK8sAssistantPod(t *testing.T) {
 	// on the same clone.
 	m.IdleAfter = time.Nanosecond
 	m.Sweep(ctx)
-	if _, _, found, _ := host.Inspect(ctx, person); found {
+	if info, _ := host.Inspect(ctx, person); info.Found {
+		found := true
 		// Deletion is asynchronous: wait for it.
 		deadline := time.Now().Add(2 * time.Minute)
 		for found && time.Now().Before(deadline) {
 			time.Sleep(2 * time.Second)
-			_, _, found, _ = host.Inspect(ctx, person)
+			info, _ = host.Inspect(ctx, person)
+			found = info.Found
 		}
 		if found {
 			t.Fatal("the idle pod was not stopped")
@@ -345,4 +348,35 @@ func trim(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// liveTunnelMode: the probe chose the tunnel's mode (TunnelAuto), and the pod
+// is built for it: on a kernel with the module no TUN device is mounted and
+// the tunnel says kernel; without one the device is there and it says
+// userspace.
+func liveTunnelMode(ctx context.Context, t *testing.T, c *kube.Client, host *K8sHost, person string) {
+	t.Helper()
+	host.probeMu.Lock()
+	probed := host.kernelWG
+	host.probeMu.Unlock()
+	if probed == nil {
+		t.Fatal("the pod started with no WireGuard probe in auto mode")
+	}
+	var pod kube.Pod
+	if found, err := c.Get(ctx, "pod", podName(person), &pod); err != nil || !found {
+		t.Fatalf("read the pod: %v %v", found, err)
+	}
+	mounted := false
+	for _, v := range pod.Spec.Volumes {
+		mounted = mounted || (v.HostPath != nil && v.HostPath.Path == tunDevice)
+	}
+	if mounted == *probed {
+		t.Errorf("kernel WireGuard %v, TUN device mounted %v", *probed, mounted)
+	}
+	logs, _ := c.Kubectl(ctx, []string{"logs", podName(person), "-c", tunnelContainer}, nil)
+	want := map[bool]string{true: "wg0 (kernel WireGuard) up", false: "wg0 (userspace WireGuard) up"}[*probed]
+	if !strings.Contains(string(logs), want) {
+		t.Errorf("the tunnel's log has no %q:\n%s", want, logs)
+	}
+	t.Logf("tunnel: kernel WireGuard %v (probed)", *probed)
 }

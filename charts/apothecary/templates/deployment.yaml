@@ -152,6 +152,12 @@ spec:
             - name: APOTHECARY_ASSISTANT_STORAGE_CLASS
               value: {{ . | quote }}
             {{- end }}
+            - name: APOTHECARY_ASSISTANT_TUNNEL
+              value: {{ .Values.assistant.tunnel | quote }}
+            {{- with .Values.assistant.tunResource }}
+            - name: APOTHECARY_ASSISTANT_TUN_RESOURCE
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.image.overrides.browser }}
             - name: APOTHECARY_BROWSER_IMAGE
               value: {{ . | quote }}

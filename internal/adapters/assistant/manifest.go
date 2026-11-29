@@ -11,7 +11,8 @@
 //
 //   - tunnel (a native sidecar, the gateway image): brings up the WireGuard
 //     link to the person's gateway, the pod's only way out. The one holder of
-//     a capability, NET_ADMIN.
+//     a capability, NET_ADMIN. The kernel's WireGuard, or wireguard-go on a
+//     TUN device handed in only where the node has no module (TunnelMode).
 //   - relay (a native sidecar, the shim image): the engine's way in, to the
 //     agent host's socket, behind the pod's relay token.
 //   - agent (the assistant image): the shim's agent host. Each session runs
@@ -55,7 +56,8 @@ const (
 	stateRoot = "/state"
 	sockDir   = "/run/apo"
 	netDir    = "/run/apo-net"
-	// tunDevice is the node's TUN device, mounted into the tunnel.
+	// tunDevice is the TUN device wireguard-go needs, handed into the
+	// tunnel only in userspace mode.
 	tunDevice = "/dev/net/tun"
 	shimDir   = "/opt/apothecary/bin"
 	shimBin   = assistantport.ShimBin
@@ -82,6 +84,7 @@ const podUser = 1000
 const (
 	labelManaged   = "apothecary.io/managed"
 	labelAssistant = "apothecary.io/assistant"
+	labelWGProbe   = "apothecary.io/assistant-wg-probe"
 	annoPerson     = "apothecary.io/person"
 	annoLastUsed   = "apothecary.io/last-used"
 )
@@ -153,6 +156,34 @@ func slug(s string) string {
 	return out
 }
 
+// TunnelMode is how a pod's tunnel gets its WireGuard link.
+type TunnelMode string
+
+const (
+	// TunnelAuto probes the cluster once, with a throwaway pod shaped like
+	// the tunnel: kernel where the node's kernel makes a WireGuard link in
+	// a user-namespaced pod, else userspace.
+	TunnelAuto TunnelMode = "auto"
+	// TunnelKernel is the node's WireGuard module alone: no TUN device in
+	// the pod, so nothing of the node's is mounted.
+	TunnelKernel TunnelMode = "kernel"
+	// TunnelUserspace hands the tunnel a TUN device (Config.TunResource, else
+	// the node's /dev/net/tun as a hostPath) so wireguard-go can run where
+	// the module is missing. The kernel's link is still tried first.
+	TunnelUserspace TunnelMode = "userspace"
+)
+
+// ParseTunnelMode reads a mode; "" is TunnelAuto.
+func ParseTunnelMode(s string) (TunnelMode, error) {
+	switch m := TunnelMode(strings.TrimSpace(s)); m {
+	case "":
+		return TunnelAuto, nil
+	case TunnelAuto, TunnelKernel, TunnelUserspace:
+		return m, nil
+	}
+	return "", fmt.Errorf("assistant tunnel mode %q: want auto, kernel or userspace", s)
+}
+
 // Config is how persons' pods are made.
 type Config struct {
 	Kube *kube.Client
@@ -177,6 +208,13 @@ type Config struct {
 	// Forward reaches the relay through a port-forward (an engine outside
 	// the cluster) instead of the pod's IP.
 	Forward bool
+	// Tunnel is how the tunnel's WireGuard runs ("": TunnelAuto).
+	Tunnel TunnelMode
+	// TunResource, in userspace mode, is an extended resource (a device
+	// plugin's) that hands the tunnel /dev/net/tun as a device. "" mounts
+	// the node's device as a hostPath, which a runtime that ID-maps a
+	// user-namespaced pod's volumes refuses on a devtmpfs /dev.
+	TunResource string
 }
 
 // tunnel is the pod's link to the person's gateway.
@@ -197,8 +235,10 @@ func ptr[T any](v T) *T { return &v }
 //
 // The link is the kernel's WireGuard, else wireguard-go (the gateway image
 // carries it) on a node without the module, as the sandbox and the gateway
-// fall back. Its TUN device is the node's, mounted in: in the pod's user
-// namespace no device can be made. Its control socket goes under
+// fall back — but only with a TUN device handed in (userspace mode): in the
+// pod's user namespace none can be made. Without one, a kernel that makes
+// no link fails the tunnel, saying so, which its status carries
+// (FallbackToLogsOnError). wireguard-go's control socket goes under
 // /etc/wireguard, the one place a host's wg AppArmor profile lets wg reach,
 // through /run/wireguard (an emptyDir: the root is read-only).
 const tunnelScript = `set -eu
@@ -226,7 +266,12 @@ userspace_link() {
 link() {
   if [ "$MODE" = kernel ] && ! ip link show wg0 >/dev/null 2>&1; then
     if ! why=$(ip link add wg0 type wireguard 2>&1); then
-      echo "tunnel: no kernel WireGuard link ($(echo "$why" | tr '\n' ' ' | sed 's/ *$//')); falling back to wireguard-go" >&2
+      why=$(echo "$why" | tr '\n' ' ' | sed 's/ *$//')
+      if [ ! -c /dev/net/tun ]; then
+        echo "tunnel: no kernel WireGuard link ($why), and no TUN device for wireguard-go: the node needs the wireguard module, or the assistant's tunnel mode userspace" >&2
+        exit 1
+      fi
+      echo "tunnel: no kernel WireGuard link ($why); falling back to wireguard-go" >&2
       MODE=userspace
     fi
   fi
@@ -299,8 +344,22 @@ func (c Config) podLabels(person string) map[string]string {
 	return l
 }
 
-// podManifest is a person's pod.
-func (c Config) podManifest(person string, tn tunnel) kube.Pod {
+// tunnelSecurity is the tunnel's security context (its probe's too): root
+// inside the pod's user namespace, which owns the pod's network, so
+// NET_ADMIN there is the pod's network alone.
+func tunnelSecurity() *kube.SecurityContext {
+	return &kube.SecurityContext{
+		AllowPrivilegeEscalation: ptr(false),
+		Capabilities:             &kube.Capabilities{Drop: []string{"ALL"}, Add: []string{"NET_ADMIN"}},
+		RunAsNonRoot:             ptr(false),
+		RunAsUser:                ptr(int64(0)),
+		ReadOnlyRootFilesystem:   ptr(true),
+		SeccompProfile:           &kube.SeccompProfile{Type: "RuntimeDefault"},
+	}
+}
+
+// podManifest is a person's pod; userspace hands its tunnel a TUN device.
+func (c Config) podManifest(person string, tn tunnel, userspace bool) kube.Pod {
 	idle := c.SessionIdle
 	if idle <= 0 {
 		idle = 10 * time.Minute
@@ -311,22 +370,28 @@ func (c Config) podManifest(person string, tn tunnel) kube.Pod {
 	sock := kube.VolumeMount{Name: "sock", MountPath: sockDir}
 	shimRO := kube.VolumeMount{Name: "shim", MountPath: shimDir, ReadOnly: true}
 	toolsRO := kube.VolumeMount{Name: "data", SubPath: "seed/tools", MountPath: toolsDir, ReadOnly: true}
-	tunnelSec := &kube.SecurityContext{
-		// Root inside the pod's user namespace, which owns the pod's network:
-		// NET_ADMIN there is the pod's network alone.
-		AllowPrivilegeEscalation: ptr(false),
-		Capabilities:             &kube.Capabilities{Drop: []string{"ALL"}, Add: []string{"NET_ADMIN"}},
-		RunAsNonRoot:             ptr(false),
-		RunAsUser:                ptr(int64(0)),
-		ReadOnlyRootFilesystem:   ptr(true),
-		SeccompProfile:           &kube.SeccompProfile{Type: "RuntimeDefault"},
+	tunnelMounts := []kube.VolumeMount{
+		{Name: "wg-secret", MountPath: "/secrets/wg", ReadOnly: true},
+		{Name: "wg-keys", MountPath: "/etc/wireguard"},
+		{Name: "tunnel-run", MountPath: "/run"},
+		{Name: "net", MountPath: netDir},
+	}
+	var tunnelRes *kube.ResourceRequirements
+	var tunVolumes []kube.Volume
+	switch {
+	case userspace && c.TunResource != "":
+		// The device plugin's device: the runtime makes it, no volume.
+		tunnelRes = &kube.ResourceRequirements{Limits: map[string]string{c.TunResource: "1"}}
+	case userspace:
+		tunnelMounts = append(tunnelMounts, kube.VolumeMount{Name: "tun", MountPath: tunDevice})
+		tunVolumes = []kube.Volume{{Name: "tun", HostPath: &kube.HostPathVolumeSource{Path: tunDevice, Type: "CharDevice"}}}
 	}
 	secretMode := int32(0o440)
 	ns := ""
 	if c.Kube != nil {
 		ns = c.Kube.Namespace
 	}
-	return kube.Pod{TypeMeta: kube.PodType(),
+	pod := kube.Pod{TypeMeta: kube.PodType(),
 		Metadata: kube.ObjectMeta{Name: podName(person), Labels: c.podLabels(person),
 			Annotations: map[string]string{annoPerson: person}},
 		Spec: kube.PodSpec{
@@ -366,16 +431,11 @@ func (c Config) podManifest(person string, tn tunnel) kube.Pod {
 						{Name: "GW_SVC_IP", Value: tn.EndpointIP},
 						{Name: "ENGINE_IP", Value: tn.EngineIP},
 					},
-					SecurityContext: tunnelSec,
+					SecurityContext: tunnelSecurity(),
+					Resources:       tunnelRes,
 					StartupProbe: &kube.Probe{Exec: &kube.ExecAction{Command: []string{"test", "-f", netDir + "/ready"}},
 						PeriodSeconds: 1, FailureThreshold: 60},
-					VolumeMounts: []kube.VolumeMount{
-						{Name: "wg-secret", MountPath: "/secrets/wg", ReadOnly: true},
-						{Name: "wg-keys", MountPath: "/etc/wireguard"},
-						{Name: "tunnel-run", MountPath: "/run"},
-						{Name: "net", MountPath: netDir},
-						{Name: "tun", MountPath: tunDevice},
-					}},
+					VolumeMounts: tunnelMounts},
 				{Name: relayContainer, Image: c.ShimImage, ImagePullPolicy: c.PullPolicy,
 					RestartPolicy: "Always",
 					Args: []string{"relay", "--serve", fmt.Sprintf("0.0.0.0:%d", relayPort),
@@ -412,11 +472,44 @@ func (c Config) podManifest(person string, tn tunnel) kube.Pod {
 				{Name: "net", EmptyDir: &kube.EmptyDirVolumeSource{Medium: "Memory", SizeLimit: "1Mi"}},
 				{Name: "wg-keys", EmptyDir: &kube.EmptyDirVolumeSource{Medium: "Memory", SizeLimit: "1Mi"}},
 				{Name: "tunnel-run", EmptyDir: &kube.EmptyDirVolumeSource{Medium: "Memory", SizeLimit: "1Mi"}},
-				// wireguard-go's, on a node without the WireGuard module.
-				{Name: "tun", HostPath: &kube.HostPathVolumeSource{Path: tunDevice, Type: "CharDevice"}},
 				{Name: "wg-secret", Secret: &kube.SecretVolumeSource{SecretName: tn.Secret, DefaultMode: &secretMode}},
 				{Name: "relay-secret", Secret: &kube.SecretVolumeSource{SecretName: secretName(person), DefaultMode: &secretMode}},
 			},
+		}}
+	pod.Spec.Volumes = append(pod.Spec.Volumes, tunVolumes...)
+	// A container that fails says why in its status: the stuck report
+	// (kube.PodStatus.Stuck) quotes it.
+	for _, cs := range [][]kube.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
+		for i := range cs {
+			cs[i].TerminationMessagePolicy = "FallbackToLogsOnError"
+		}
+	}
+	return pod
+}
+
+// wgProbeNoKernel is the probe's exit code when the kernel makes no
+// WireGuard link: any other failure is the probe's own.
+const wgProbeNoKernel = 3
+
+// wgProbeScript asks the kernel for a WireGuard link, and takes it away.
+var wgProbeScript = fmt.Sprintf(`ip link add wg0 type wireguard || exit %d
+ip link del wg0`, wgProbeNoKernel)
+
+// wgProbePod is the tunnel's shape (its image, user namespace, security
+// context), no TUN device: whether the kernel's WireGuard works for it.
+func (c Config) wgProbePod(name string) kube.Pod {
+	return kube.Pod{TypeMeta: kube.PodType(),
+		Metadata: kube.ObjectMeta{Name: name, Labels: map[string]string{labelManaged: "true", labelWGProbe: "true"}},
+		Spec: kube.PodSpec{
+			RestartPolicy:                 "Never",
+			TerminationGracePeriodSeconds: ptr(int64(0)),
+			HostUsers:                     ptr(false),
+			AutomountServiceAccountToken:  ptr(false),
+			EnableServiceLinks:            ptr(false),
+			SecurityContext:               &kube.PodSecurityContext{SeccompProfile: &kube.SeccompProfile{Type: "RuntimeDefault"}},
+			Containers: []kube.Container{{Name: "probe", Image: c.TunnelImage, ImagePullPolicy: c.PullPolicy,
+				Command: []string{"/bin/sh", "-c", wgProbeScript}, SecurityContext: tunnelSecurity(),
+				TerminationMessagePolicy: "FallbackToLogsOnError"}},
 		}}
 }
 

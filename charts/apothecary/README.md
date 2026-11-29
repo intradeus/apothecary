@@ -110,6 +110,8 @@ Kubernetes: `>=1.29.0-0`
 | assistant.volumeDays | int | `30` | Delete a person's volume after this many days unused (0: never). |
 | assistant.volumeSize | string | `"10Gi"` | Each person's volume. |
 | assistant.storageClass | string | `""` | Storage class of those volumes; empty for the cluster default. |
+| assistant.tunnel | string | `"auto"` | How each pod's tunnel to its gateway gets WireGuard. `auto` probes the cluster once with a throwaway pod: the kernel's module when it makes a link in a user-namespaced pod, else `wireguard-go` on a TUN device. `kernel` never hands the pod a device; `userspace` always does (the kernel's link is still tried first). See docs/kubernetes.md, "The assistant's tunnel". |
+| assistant.tunResource | string | `""` | In userspace mode, an extended resource a device plugin serves that hands the tunnel `/dev/net/tun` as a device (e.g. `squat.ai/tun`). Empty mounts the node's device as a hostPath, which a runc node refuses for a user-namespaced pod when its `/dev` is devtmpfs. |
 | engine.runsDir.size | string | `"20Gi"` | The engine's runs volume: uploads, snapshots, exec logs, markers. |
 | engine.runsDir.storageClass | string | `""` | Storage class; empty for the cluster default. |
 | engine.portAutoExpose | bool | `false` | Publish ports the workspace starts listening on without a click (with an apps domain). |
