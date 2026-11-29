@@ -5536,7 +5536,7 @@ export const authBrokerDelete = <ThrowOnError extends boolean = false>(
 /**
  * omp's auth broker for a run: snapshot, health
  *
- * omp's auth-broker protocol, served per run (docs/model-providers-plan.md): access tokens only, the refresh sentinel in place of every refresh token.
+ * omp's auth-broker protocol, served per run (docs/plans/model-providers-plan.md): access tokens only, the refresh sentinel in place of every refresh token.
  */
 export const authBrokerGet = <ThrowOnError extends boolean = false>(
 	options: Options<AuthBrokerGetData, ThrowOnError>

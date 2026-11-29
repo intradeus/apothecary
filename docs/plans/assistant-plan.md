@@ -39,7 +39,7 @@ agents are the next item, not this one.
 ## Decisions
 
 1. **A harness, never a direct model call.** A subscription login exists
-   only as a harness's own credential (`docs/model-providers-plan.md`,
+   only as a harness's own credential (`docs/plans/model-providers-plan.md`,
    faces). The assistant uses the **caller's** harness integration, chosen
    once in their settings; the model is picked in the panel. No model id
    enters the tree.
@@ -501,7 +501,7 @@ permission per kind of action.
 
 - Provider credential → harness integration → workshop; workspaces hold
   access tokens only; the keeper pushes by credential id
-  (`docs/model-providers-plan.md`, `internal/engine/authsink`).
+  (`docs/plans/model-providers-plan.md`, `internal/engine/authsink`).
 - Every route declares an id, a summary, its body and return types and
   one action; the specification is reflected from that table
   (`internal/httpapi/routes.go`).

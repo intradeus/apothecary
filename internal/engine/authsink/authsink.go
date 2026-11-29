@@ -50,7 +50,7 @@ func (s *Sink) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Provider logins, workspace side (docs/model-providers-plan.md). The keeper
+// Provider logins, workspace side (docs/plans/model-providers-plan.md). The keeper
 // (internal/account/logins) refreshes a login before it expires; this package is
 // what reaches the live workspaces about it:
 //

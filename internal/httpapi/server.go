@@ -132,7 +132,7 @@ type Server struct {
 	// dashboards and scorecards (TODO 23); nil disables its routes.
 	Analytics *analytics.Service
 	// Assistant is the conversation beside the flow, ticket and skill
-	// pages (docs/assistant-plan.md); nil disables its routes.
+	// pages (docs/plans/assistant-plan.md); nil disables its routes.
 	Assistant *assistant.Service
 	// Notices is the feed of setup problems a person must act on (TODO 51);
 	// nil disables its routes.

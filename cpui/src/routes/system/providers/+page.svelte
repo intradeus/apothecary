@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Model providers (docs/model-providers-plan.md): one's API keys and
+	// Model providers (docs/plans/model-providers-plan.md): one's API keys and
 	// logins, which harness integrations reference. Add an API key, sign in
 	// from the engine, or import a file a CLI wrote; each card shows what the
 	// engine keeps: the account, how long the token is good for, when it was

@@ -1,7 +1,7 @@
 # Ticket: the `plain` runtime and `.apothecary/startup.json`
 
 Status: open, not started (2026-11-23). This is the write-up of a spike:
-the sandbox-runtimes work (`docs/sandbox-runtimes-plan.md`, built
+the sandbox-runtimes work (`docs/plans/sandbox-runtimes-plan.md`, built
 2026-11-22) designed for these two pieces and left them out. Nothing here
 is built. The design below is a starting point, and the open questions are
 the owner's to settle before building. Read `AGENTS.md` first.
@@ -238,7 +238,7 @@ record what you find in a note.
 
 ## Pointers
 
-- `docs/sandbox-runtimes-plan.md`: the layers table, decisions 3 and 6, and
+- `docs/plans/sandbox-runtimes-plan.md`: the layers table, decisions 3 and 6, and
   "Not in this plan".
 - `docs/notes/2026-11-22-the-sandbox-runtime-is-one-named-value.md` and
   `2026-11-22-a-workshop-picks-its-sandbox-runtime-from-the-provisioners-approved-list.md`:

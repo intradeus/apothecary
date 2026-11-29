@@ -15,7 +15,7 @@ import (
 	"apothecary/internal/platform/secrets"
 )
 
-// Provider credentials (docs/model-providers-plan.md): a user's API keys and
+// Provider credentials (docs/plans/model-providers-plan.md): a user's API keys and
 // logins, one row each, referenced by their harness integrations. The secret
 // half is sealed like an integration's; the API sees metadata only, and the
 // only paths that open one are the keeper (to refresh it) and a harness (to

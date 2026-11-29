@@ -884,7 +884,7 @@ func (r *Resolver) ListModels(ctx context.Context, id string) ([]kinds.ModelInfo
 }
 
 // PersonHarnesses are person's own harness integrations, by kind: what the
-// assistant may run on (docs/assistant-plan.md, decision 1: the caller's
+// assistant may run on (docs/plans/assistant-plan.md, decision 1: the caller's
 // own, never a workshop owner's).
 func (r *Resolver) PersonHarnesses(ctx context.Context, person string) ([]confstore.Integration, error) {
 	all, err := r.conf.ListIntegrations(ctx, person)

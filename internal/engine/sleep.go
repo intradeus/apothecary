@@ -15,7 +15,7 @@ import (
 	"apothecary/internal/workspace/idle"
 )
 
-// Stop-on-idle (docs/sandbox-runtimes-plan.md, phase 6). A run's sandbox
+// Stop-on-idle (docs/plans/sandbox-runtimes-plan.md, phase 6). A run's sandbox
 // that nothing has used for its project's idle period is stopped and kept
 // (envport.EnvSleeper): its storage, secrets and egress identity stay, its
 // processes go. The next use wakes it — a stage (ensureEnv), or a person

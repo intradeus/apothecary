@@ -31,7 +31,7 @@ main:
   - { id: mr, type: action, action: create_mr, input: { body: { from: artifacts/mr.md, type: file } } }
 `
 
-// The phase's done-when (docs/assistant-plan.md, phase 4): an agent with a
+// The phase's done-when (docs/plans/assistant-plan.md, phase 4): an agent with a
 // token that can do nothing else files a ticket, starts a run on it, waits
 // for its merge request and reads its link; what it did is on its token's
 // record.

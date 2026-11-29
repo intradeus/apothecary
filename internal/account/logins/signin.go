@@ -20,7 +20,7 @@ import (
 	"apothecary/internal/platform/telemetry"
 )
 
-// Signing in from the engine (docs/model-providers-plan.md): the engine runs
+// Signing in from the engine (docs/plans/model-providers-plan.md): the engine runs
 // the provider's own CLI login flow, the person approves on the provider's
 // page, and the engine — not a laptop CLI — receives the tokens. Two shapes,
 // both of which work with an engine the browser cannot reach:

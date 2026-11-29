@@ -1,5 +1,5 @@
 // Package logins keeps provider logins alive engine-side
-// (docs/model-providers-plan.md): it refreshes OAuth credentials before they
+// (docs/plans/model-providers-plan.md): it refreshes OAuth credentials before they
 // expire, single-flight per credential, persists what the provider returned,
 // and tells the engine so live workspaces get the new access token. It also
 // runs the sign-in flows that create logins in the first place.

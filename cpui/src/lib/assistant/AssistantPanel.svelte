@@ -1,6 +1,6 @@
 <script lang="ts">
 	// One of the assistant's conversations, as its panel shows it
-	// (docs/assistant-plan.md): a loader while it answers, the answer once it
+	// (docs/plans/assistant-plan.md): a loader while it answers, the answer once it
 	// is in (never its steps or tool calls), the presets, the model, the
 	// repositories. The panel's owner loads the conversation and follows its
 	// stream; this only shows it.

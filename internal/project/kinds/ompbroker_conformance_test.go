@@ -2,7 +2,7 @@
 
 package kinds
 
-// The broker face against the real pinned omp (docs/model-providers-plan.md:
+// The broker face against the real pinned omp (docs/plans/model-providers-plan.md:
 // omp's wire schemas are strict and unversioned, so only omp itself can say
 // the engine speaks them). How these tests run: conformance_test.go.
 

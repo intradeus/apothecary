@@ -17,7 +17,7 @@ import (
 	"apothecary/internal/project/kinds"
 )
 
-// Model provider credentials over the API (docs/model-providers-plan.md):
+// Model provider credentials over the API (docs/plans/model-providers-plan.md):
 // a person's API keys and logins, shown as metadata only — no route returns
 // a key or a token. A login is created by signing in from the engine (or by
 // importing a file a CLI wrote); the keeper refreshes it from then on.
@@ -306,7 +306,7 @@ func (s *Server) authBrokerRoutes() []Route {
 	return []Route{
 		{Method: "GET", Path: "/api/runs/{id}/auth-broker/{rest...}", ID: "authBrokerGet", Tag: tagPings,
 			Summary: "omp's auth broker for a run: snapshot, health",
-			Doc:     "omp's auth-broker protocol, served per run (docs/model-providers-plan.md): access tokens only, the refresh sentinel in place of every refresh token.",
+			Doc:     "omp's auth-broker protocol, served per run (docs/plans/model-providers-plan.md): access tokens only, the refresh sentinel in place of every refresh token.",
 			Handler: s.authBroker, Auth: AccessBrokerToken},
 		{Method: "POST", Path: "/api/runs/{id}/auth-broker/{rest...}", ID: "authBrokerPost", Tag: tagPings,
 			Summary: "omp's auth broker for a run: refresh, acknowledgements",

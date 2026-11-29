@@ -1,5 +1,5 @@
 <script lang="ts">
-	// One model provider credential (docs/model-providers-plan.md): its
+	// One model provider credential (docs/plans/model-providers-plan.md): its
 	// provider and kind, the account it belongs to, and — for a login — how
 	// long the engine-kept token is good for and when it was last refreshed.
 	// Never a key or a token: the API sends none.

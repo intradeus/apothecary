@@ -8,7 +8,7 @@ import (
 )
 
 // Credentials are the provider credentials a harness integration references,
-// opened engine-side (docs/model-providers-plan.md).
+// opened engine-side (docs/plans/model-providers-plan.md).
 type Credentials struct {
 	// Snapshot is what they were when the resolution was built: enough for
 	// the static parts of a harness (its egress domains, its env vars, its

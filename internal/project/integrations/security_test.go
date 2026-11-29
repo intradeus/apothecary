@@ -14,7 +14,7 @@ import (
 	"apothecary/internal/project/kinds"
 )
 
-// The model-providers security rules (docs/model-providers-plan.md), held as
+// The model-providers security rules (docs/plans/model-providers-plan.md), held as
 // tests over a real resolution with the real harness kinds:
 //
 //   - rule 3: no refresh token reaches a workspace, whatever the harness — not
