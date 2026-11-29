@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
@@ -173,19 +173,38 @@ describe('ArtifactsLibrary', () => {
 		expect(viewer()).not.toBeInTheDocument();
 	});
 
-	it('looks no further than ten extra pages, and stops when the link moves on', async () => {
+	it('loads on as far as the list holds the artifact ?open= names', async () => {
+		const deep = Array.from({ length: 30 }, (_, i) => img(`p${i}`));
+		let n = 0;
+		snapshots.mockImplementation(async () => page1([deep[n]], ++n < deep.length ? `c${n}` : ''));
+		await setup('/artifacts-library?open=p24');
+		await waitFor(() =>
+			expect(screen.getByRole('img')).toHaveAttribute('src', '/api/snapshots/p24')
+		);
+		expect(snapshots).toHaveBeenCalledTimes(25);
+	});
+
+	it('stops looking when the link moves on', async () => {
 		let n = 0;
 		snapshots.mockImplementation(async () => page1([img(`p${n}`)], `c${++n}`));
 		await setup('/artifacts-library?open=nowhere');
-		for (let i = 0; i < 5; i++) await settled();
-		expect(snapshots).toHaveBeenCalledTimes(11);
-
-		snapshots.mockClear();
-		at('/artifacts-library?open=elsewhere');
-		await Promise.resolve();
 		at('/artifacts-library');
+		await settled();
+		const calls = snapshots.mock.calls.length;
 		for (let i = 0; i < 5; i++) await settled();
-		expect(snapshots).toHaveBeenCalledTimes(1);
+		expect(snapshots).toHaveBeenCalledTimes(calls);
+	});
+
+	it('looks again through a list a filter loads anew', async () => {
+		snapshots
+			.mockResolvedValueOnce(page1([A], ''))
+			.mockResolvedValueOnce(page1([B], 'c2'))
+			.mockResolvedValueOnce(page1([C], ''));
+		await setup('/artifacts-library?open=c');
+		expect(viewer()).not.toBeInTheDocument();
+		await choose('Sort by', 'Name');
+		await waitFor(() => expect(screen.getByRole('img')).toHaveAttribute('src', '/api/snapshots/c'));
+		expect(snapshots).toHaveBeenLastCalledWith({ sort: 'filename', cursor: 'c2' });
 	});
 
 	it('moves the URL when the viewer steps by itself', async () => {

@@ -876,6 +876,26 @@ describe('DocReview', () => {
 					['See the plan', ['from-snap']]
 				]);
 			});
+
+			it('makes one attachment of an artifact picked by a comment and the review', async () => {
+				await mount(aGate({ runId: 'rw' }));
+				await userEvent.click(button(/Comment on this file/));
+				await pickArtifact(/attach$/i, 'wp');
+				await waitFor(() =>
+					expect(screen.queryByRole('dialog', { name: 'Attach files' })).not.toBeInTheDocument()
+				);
+				await comment('See the plan');
+				await pickArtifact(/attach files to your review/i, 'wp');
+
+				await userEvent.click(approve());
+
+				await waitFor(() => expect(api.pings.answer).toHaveBeenCalled());
+				expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+				expect(sent().attachmentIds).toEqual(['from-snap']);
+				expect(sent().review?.map((c) => [c.body, c.attachmentIds])).toEqual([
+					['See the plan', ['from-snap']]
+				]);
+			});
 		});
 	});
 

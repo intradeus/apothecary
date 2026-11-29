@@ -54,11 +54,21 @@ content-addressed.
   nothing. It then calls `Attachments.FromSnapshot` for each one, which
   inserts an unclaimed attachment of the caller's with the snapshot's sha.
   The ticket, run and answer requests claim it by id, like an upload.
-- `Blobs.Retain` checks the bytes before the row is inserted: gone bytes
-  are 410, and so are bytes that fail their hash. It also bumps the blob's
-  mtime. An expired snapshot's blob may already be marked dead by a sweep
+- `Blobs.Retain` bumps the blob's mtime, then checks the bytes before the
+  row is inserted: gone bytes are 410, and so are bytes that fail their
+  hash. An expired snapshot's blob may already be marked dead by a sweep
   in progress; the fresh mtime puts it inside `Sweep`'s one-hour grace
   window until the new row lands.
+- A sweep's age check alone would race that bump: old when read, fresh a
+  moment later, deleted anyway. So `Sweep` first claims an old,
+  unreferenced blob by renaming it to `<sha>.sweep`, and only then reads
+  its mtime again (`settle`): fresh or live, it goes back; still old, it
+  is removed. A Retain before the claim is seen; one after it finds no
+  blob and is refused. Rename is atomic on a shared volume too, so this
+  needs no lock between replicas, and a claim a crashed sweep left behind
+  is settled by the next one.
+- The route takes at most `MaxUploadFiles` distinct ids, and refuses the
+  request at the first one past it.
 - `pgstore.LiveBlobSHAs` already unions every `attachments.sha256` with no
   retention window. Once the snapshot expires, the attachment keeps the
   blob alive with no change to that query.
@@ -73,9 +83,9 @@ content-addressed.
 
 Tests: `TestAttachmentsFromSnapshots` (no new blob, claimed by a ticket and
 a run, delivered under `.apothecary/attachments/`),
-`TestAttachmentsFromSnapshotsRefusals` (httpapi), `TestRetain` and
-`TestAttachmentFromSnapshot` (filestore),
-`TestLiveBlobSHAsAttachmentFromSnapshotKeepsTheBlob` (pgstore).
+`TestAttachmentsFromSnapshotsRefusals` (httpapi), `TestRetain`,
+`TestSweepSettlesAClaimOnItsMtime` and `TestAttachmentFromSnapshot`
+(filestore), `TestLiveBlobSHAsAttachmentFromSnapshotKeepsTheBlob` (pgstore).
 
 ## The viewer comments only when asked
 
@@ -101,4 +111,4 @@ offering to comment on a file that belongs to no question.
 
 Tests: `FileViewer.test.ts`, `ArtifactsLibrary.test.ts`,
 `ArtifactsBrowser.test.ts`, `AttachModal.test.ts`, `AttachFiles.test.ts`,
-and `DocReview.test.ts` (unchanged).
+and `DocReview.test.ts` (its earlier cases unchanged).

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -340,6 +341,11 @@ func TestAttachmentsFromSnapshots(t *testing.T) {
 // Every id is checked before anything is made: one the caller may not read
 // is not found, like one that does not exist; bytes that are gone are 410.
 func TestAttachmentsFromSnapshotsRefusals(t *testing.T) {
+	many := make([]string, 50_000)
+	for i := range many {
+		many[i] = strconv.Itoa(i)
+	}
+	repeats := append(slices.Repeat([]string{"plan"}, 20), "nope")
 	x := newLibraryEnv(t)
 	carol := seedLibrary(t, x)
 	ctx := context.Background()
@@ -350,7 +356,9 @@ func TestAttachmentsFromSnapshotsRefusals(t *testing.T) {
 	}{
 		"none":                            {nil, nil, http.StatusBadRequest},
 		"too many":                        {nil, []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, http.StatusBadRequest},
+		"oversized":                       {nil, many, http.StatusBadRequest},
 		"unknown":                         {nil, []string{"plan", "nope"}, http.StatusNotFound},
+		"unknown, after repeats":          {nil, repeats, http.StatusNotFound},
 		"another workshop's":              {nil, []string{"secret"}, http.StatusNotFound},
 		"another workshop's, as a viewer": {carol, []string{"secret"}, http.StatusNotFound},
 	} {

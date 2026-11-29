@@ -77,20 +77,27 @@
 	}
 
 	// A link to an artifact past the loaded pages (a reload, a shared link):
-	// load on until it is listed or the list ends, a bounded number of pages,
-	// once per open id.
-	const MAX_SEEK_PAGES = 10;
-	let sought = '';
+	// load on until it is listed, the list ends, or the link moves on. A list
+	// loaded again (a filter changed) is looked through again.
+	let seeking = $state(false);
 	async function seek(id: string) {
-		for (let i = 0; i < MAX_SEEK_PAGES; i++) {
-			if (!(await browser?.loadMore())) return;
-			if (openId !== id || rows.some((r) => r.id === id)) return;
+		seeking = true;
+		try {
+			while (openId === id && !rows.some((r) => r.id === id)) {
+				const loaded = rows;
+				if (!(await browser?.loadMore())) {
+					exhausted = loaded;
+					return;
+				}
+			}
+		} finally {
+			seeking = false;
 		}
 	}
 	$effect(() => {
 		const id = openId;
-		if (!id || !rows.length || sought === id || rows.some((r) => r.id === id)) return;
-		sought = id;
+		if (!id || seeking || !rows.length || exhausted === rows || rows.some((r) => r.id === id))
+			return;
 		untrack(() => void seek(id));
 	});
 

@@ -70,8 +70,11 @@
 	let projects = $state<Project[]>([]);
 	let runs = $state<Run[]>([]);
 
+	/** The query as this component last wrote it (toParams). */
+	let wrote = untrack(() => toParams(query).toString());
 	function set(patch: Partial<SnapshotQuery>) {
 		query = { ...query, ...patch };
+		wrote = toParams(query).toString();
 	}
 
 	// --- loading -------------------------------------------------------------
@@ -194,6 +197,15 @@
 		}, DEBOUNCE_MS);
 	}
 	$effect(() => () => clearTimeout(timer));
+	// A query changed from outside (a link, the back button, Clear filters)
+	// drops what typing had not applied yet: it was typed over another list.
+	$effect(() => {
+		const k = toParams(query).toString();
+		if (k === wrote) return;
+		wrote = k;
+		clearTimeout(timer);
+		typed = {};
+	});
 
 	// --- choices ---------------------------------------------------------------
 

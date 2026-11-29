@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -337,14 +336,22 @@ func (s *Server) postAttachmentsFromSnapshots(w http.ResponseWriter, r *http.Req
 	if !readJSON(w, r, &body) {
 		return
 	}
-	var ids []string
+	badCount := fmt.Sprintf("name 1 to %d snapshots", filestore.MaxUploadFiles)
+	ids := make([]string, 0, filestore.MaxUploadFiles)
+	seen := make(map[string]bool, filestore.MaxUploadFiles)
 	for _, id := range body.SnapshotIDs {
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		if seen[id] {
+			continue
 		}
+		if len(ids) == filestore.MaxUploadFiles {
+			writeErr(w, http.StatusBadRequest, badCount)
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
 	}
-	if len(ids) == 0 || len(ids) > filestore.MaxUploadFiles {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("name 1 to %d snapshots", filestore.MaxUploadFiles))
+	if len(ids) == 0 {
+		writeErr(w, http.StatusBadRequest, badCount)
 		return
 	}
 	ctx := r.Context()

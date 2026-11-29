@@ -127,8 +127,10 @@ func TestRetain(t *testing.T) {
 	if !blobs.Has(sn.SHA256) || blobs.Has(strings.Repeat("0", 64)) || blobs.Has("bad") {
 		t.Error("Has does not tell stored bytes from missing or malformed ones")
 	}
-	if err := blobs.Retain(strings.Repeat("0", 64)); !errors.Is(err, ErrContentGone) {
-		t.Errorf("Retain(missing) = %v", err)
+	for _, sha := range []string{strings.Repeat("0", 64), "bad"} {
+		if err := blobs.Retain(sha); !errors.Is(err, ErrContentGone) {
+			t.Errorf("Retain(%q) = %v", sha, err)
+		}
 	}
 	ageBlobs(t, blobs)
 	if err := blobs.Retain(sn.SHA256); err != nil {
@@ -142,6 +144,58 @@ func TestRetain(t *testing.T) {
 	}
 	if err := blobs.Retain(sn.SHA256); !errors.Is(err, ErrContentCorrupt) {
 		t.Errorf("Retain(corrupt) = %v", err)
+	}
+}
+
+// A sweep decides on a blob's mtime only after it has claimed the blob, so a
+// Retain racing its age check is never undone: refreshed before the claim,
+// the blob goes back under its name; claimed first, Retain is refused and the
+// bytes go. A claim a crashed sweep left behind is settled by the next one.
+func TestSweepSettlesAClaimOnItsMtime(t *testing.T) {
+	_, snaps, _, blobs := newStores(t)
+	ctx := context.Background()
+	capture := func(body string) string {
+		t.Helper()
+		sn, err := snaps.Capture(ctx, Snapshot{RunID: "r1", Kind: KindLog, StageID: "b"}, ident, []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sn.SHA256
+	}
+	claim := func(sha string) {
+		t.Helper()
+		if err := os.Rename(blobs.path(sha), blobs.path(sha)+tombSuffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refreshed, claimed, liveClaim := capture("refreshed"), capture("claimed"), capture("live")
+	ageBlobs(t, blobs)
+
+	// The sweep saw it old; Retain refreshed it before the claim landed.
+	if err := blobs.Retain(refreshed); err != nil {
+		t.Fatal(err)
+	}
+	claim(refreshed)
+	// The claim landed first: Retain finds nothing to keep.
+	claim(claimed)
+	if err := blobs.Retain(claimed); !errors.Is(err, ErrContentGone) {
+		t.Errorf("Retain(claimed) = %v", err)
+	}
+	// Old, but referenced by the time the next sweep reads it.
+	claim(liveClaim)
+
+	removed, err := blobs.Sweep(map[string]bool{liveClaim: true})
+	if err != nil || removed != 1 {
+		t.Fatalf("sweep removed %d (%v), want 1", removed, err)
+	}
+	if !blobs.Has(refreshed) || !blobs.Has(liveClaim) {
+		t.Error("a refreshed or live blob was not put back")
+	}
+	if blobs.Has(claimed) {
+		t.Error("an old, unreferenced claimed blob was kept")
+	}
+	if _, err := os.Stat(blobs.path(refreshed) + tombSuffix); !os.IsNotExist(err) {
+		t.Errorf("a settled claim was left behind: %v", err)
 	}
 }
 

@@ -142,18 +142,26 @@ func (b *Blobs) exists(sha string) bool {
 func (b *Blobs) Has(sha string) bool { return validSHA(sha) && b.exists(sha) }
 
 // Retain readies a blob for a new reference to bytes already stored (an
-// attachment made from a snapshot): it checks they are there and still match
-// their name (ErrContentGone, ErrContentCorrupt), then makes them fresh, so
-// Sweep's grace window covers a blob that a sweep marked dead just before
-// the new row landed.
+// attachment made from a snapshot): it makes them fresh, so Sweep's grace
+// window covers a blob that a sweep marked dead just before the new row
+// lands, then checks they are there and still match their name
+// (ErrContentGone, ErrContentCorrupt). The refresh comes first because it is
+// what Sweep settles on: a sweep that claimed the blob before it leaves
+// nothing to refresh or open (ErrContentGone), and one that claims it after
+// reads the fresh mtime and puts the blob back.
 func (b *Blobs) Retain(sha string) error {
+	if !validSHA(sha) {
+		return fmt.Errorf("%w: invalid blob reference", ErrContentGone)
+	}
+	now := time.Now()
+	if os.Chtimes(b.path(sha), now, now) != nil {
+		return ErrContentGone
+	}
 	f, err := b.Open(sha)
 	if err != nil {
 		return err
 	}
-	f.Close()
-	now := time.Now()
-	return os.Chtimes(b.path(sha), now, now)
+	return f.Close()
 }
 
 // Open returns a verified handle on a blob, positioned at the start. The
@@ -202,11 +210,23 @@ func (b *Blobs) Bytes(sha string) ([]byte, error) {
 // any insert latency and delays reclamation by at most one sweep period.
 const sweepGrace = time.Hour
 
+// tombSuffix names a blob Sweep has claimed: moved aside, out of Open's and
+// Retain's reach, until its mtime is read again and settles it.
+const tombSuffix = ".sweep"
+
 // Sweep removes every blob whose sha is not in live and whose mtime is older
 // than the grace window — the ONE place blobs are deleted (orphaned uploads,
 // retention-expired snapshot content, and the garbage of crashed writes all
 // end here). Idempotent and crash-safe: a pass that dies mid-sweep leaves
-// strictly less garbage for the next one.
+// strictly less garbage for the next one, and a blob it had claimed is
+// settled by the next one.
+//
+// The age check is not the decision: a Retain may refresh the blob right
+// after it. So Sweep first claims the blob by renaming it (atomic, on a
+// shared volume too) and decides on the claimed file's mtime, read after the
+// rename (settle). Every Retain is then ordered against the claim: before
+// it, the mtime is fresh and the blob goes back; after it, Retain finds no
+// blob and fails, so no attachment is made over bytes about to go.
 func (b *Blobs) Sweep(live map[string]bool) (removed int, err error) {
 	cutoff := time.Now().Add(-sweepGrace)
 	shards, err := os.ReadDir(b.dir)
@@ -228,18 +248,46 @@ func (b *Blobs) Sweep(live map[string]bool) (removed int, err error) {
 			}
 			continue
 		}
-		entries, err := os.ReadDir(filepath.Join(b.dir, shard.Name()))
+		dir := filepath.Join(b.dir, shard.Name())
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
 		for _, e := range entries {
+			if sha, ok := strings.CutSuffix(e.Name(), tombSuffix); ok {
+				// A claim a crashed or concurrent sweep has not settled.
+				if settle(dir, sha, live[sha], cutoff) {
+					removed++
+				}
+				continue
+			}
 			if live[e.Name()] || !old(e) {
 				continue
 			}
-			if os.Remove(filepath.Join(b.dir, shard.Name(), e.Name())) == nil {
+			if os.Rename(filepath.Join(dir, e.Name()), filepath.Join(dir, e.Name()+tombSuffix)) != nil {
+				continue
+			}
+			if settle(dir, e.Name(), false, cutoff) {
 				removed++
 			}
 		}
 	}
 	return removed, nil
+}
+
+// settle decides a claimed blob on its mtime as it is now: still unreferenced
+// and old, it is removed; referenced, or refreshed by a Retain since the age
+// check, it goes back under its name. Reports whether it removed the blob.
+func settle(dir, sha string, live bool, cutoff time.Time) bool {
+	tomb := filepath.Join(dir, sha+tombSuffix)
+	info, err := os.Stat(tomb)
+	if err != nil {
+		return false // another sweep settled it
+	}
+	if live || !info.ModTime().Before(cutoff) {
+		// Identical bytes stored again meanwhile are overwritten by themselves.
+		os.Rename(tomb, filepath.Join(dir, sha))
+		return false
+	}
+	return os.Remove(tomb) == nil
 }

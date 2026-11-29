@@ -311,7 +311,8 @@
 		error = '';
 		try {
 			// Per-comment attachments go with the review's own, in one call;
-			// each comment then names its own among the answer's.
+			// each comment then names its own among the answer's. An artifact
+			// picked in two places is one attachment, named once in the answer.
 			const perComment = comments.map((c) => c.files ?? []);
 			const all = [...perComment.flat(), ...files];
 			const ids = all.length ? await attachmentIds(all) : [];
@@ -325,7 +326,7 @@
 			await api.pings.answer(ping.id, {
 				answer,
 				feedback: feedback || undefined,
-				attachmentIds: ids,
+				attachmentIds: [...new Set(ids)],
 				review,
 				content
 			});

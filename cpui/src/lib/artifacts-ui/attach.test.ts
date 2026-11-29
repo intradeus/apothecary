@@ -66,6 +66,15 @@ describe('attachmentIds', () => {
 		expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['s1', 's2']);
 	});
 
+	it('converts an artifact picked twice once, and gives each pick its attachment', async () => {
+		expect(await attachmentIds([pick('s1'), pick('s2'), pick('s1')])).toEqual([
+			'from-s1',
+			'from-s2',
+			'from-s1'
+		]);
+		expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['s1', 's2']);
+	});
+
 	it('calls nothing for nothing', async () => {
 		expect(await attachmentIds([])).toEqual([]);
 		expect(api.files.upload).not.toHaveBeenCalled();

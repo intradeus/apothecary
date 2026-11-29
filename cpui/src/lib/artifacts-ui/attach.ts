@@ -22,18 +22,20 @@ import { t } from '$lib/i18n/index.svelte';
 
 export async function attachmentIds(list: Attachable[]): Promise<string[]> {
 	const files: File[] = [];
-	const picks: PickedArtifact[] = [];
+	// The same artifact may be picked twice (a review's comment and the
+	// review itself): the server makes one attachment per distinct snapshot,
+	// in the order sent, and every pick of it gets that one.
+	const snaps: string[] = [];
 	for (const a of list) {
-		if (isPickedArtifact(a)) picks.push(a);
-		else files.push(a);
+		if (!isPickedArtifact(a)) files.push(a);
+		else if (!snaps.includes(a.snapshotId)) snaps.push(a.snapshotId);
 	}
 	const [up, from] = await Promise.all([
 		files.length ? api.files.upload(files) : [],
-		picks.length ? api.files.fromSnapshots(picks.map((p) => p.snapshotId)) : []
+		snaps.length ? api.files.fromSnapshots(snaps) : []
 	]);
 	let f = 0;
-	let p = 0;
-	return list.map((a) => (isPickedArtifact(a) ? from[p++] : up[f++]).id);
+	return list.map((a) => (isPickedArtifact(a) ? from[snaps.indexOf(a.snapshotId)].id : up[f++].id));
 }
 
 /** A library row as the picker holds it. */

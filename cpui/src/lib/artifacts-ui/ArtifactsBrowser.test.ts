@@ -349,6 +349,36 @@ describe('ArtifactsBrowser', () => {
 			expect(screen.getByLabelText('Extensions')).toHaveValue('');
 		});
 
+		it('drops typing not yet applied when the query changes from outside', async () => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			const { props } = await setup();
+			await fireEvent.input(screen.getByRole('searchbox', { name: 'Search artifacts' }), {
+				target: { value: 'stale' }
+			});
+			await fireEvent.input(screen.getByLabelText('Stage'), { target: { value: 'old' } });
+			await fireEvent.input(screen.getByLabelText('Extensions'), { target: { value: 'md' } });
+			props.query = { run: 'r1' };
+			await settled();
+			vi.advanceTimersByTime(300);
+			await settled();
+			expect(props.query).toEqual({ run: 'r1' });
+			expect(lastQuery()).toEqual({ run: 'r1' });
+			expect(screen.getByRole('searchbox', { name: 'Search artifacts' })).toHaveValue('');
+			expect(screen.getByLabelText('Stage')).toHaveValue('');
+		});
+
+		it('drops typing not yet applied when the filters are cleared', async () => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			snapshots.mockResolvedValue(page([]));
+			const { props } = await setup({ query: { q: 'x', sort: 'size' } });
+			await fireEvent.input(screen.getByLabelText('Stage'), { target: { value: 'old' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+			await settled();
+			vi.advanceTimersByTime(300);
+			await settled();
+			expect(props.query).toEqual({ sort: 'size', order: undefined });
+		});
+
 		it('keeps the choices empty when the runs or workshops fail to load', async () => {
 			runsList.mockRejectedValue(new Error('down'));
 			projectsList.mockRejectedValue(new Error('down'));
