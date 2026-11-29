@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SnapshotQuery } from '$lib/domain';
-import { defaultOrder, fromParams, toParams } from './query';
+import { defaultOrder, fromLocalInput, fromParams, isTime, toLocalInput, toParams } from './query';
 
 const params = (s: string) => new URLSearchParams(s);
 
@@ -46,6 +46,14 @@ describe('toParams / fromParams', () => {
 		expect(toParams({ project: 'p1', q: 'x' }, { omit: ['project'] }).toString()).toBe('q=x');
 	});
 
+	it.each([
+		['in UTC', '2026-11-01T08:30:00Z'],
+		['with an offset and a fraction', '2026-11-29T23:59:59.5+02:00']
+	])('keeps an RFC 3339 bound %s', (_, time) => {
+		const p = toParams({ from: time, to: time });
+		expect(fromParams(params(p.toString()))).toEqual({ from: time, to: time });
+	});
+
 	it('drops what the server would refuse', () => {
 		expect(
 			fromParams(
@@ -53,10 +61,26 @@ describe('toParams / fromParams', () => {
 			)
 		).toEqual({ kind: ['output'] });
 		expect(fromParams(params('kind=bogus'))).toEqual({});
+		// A time without seconds or a zone is no RFC 3339 time.
+		expect(fromParams(params('from=2026-11-01T08:30Z&to=2026-11-01T08:30:00'))).toEqual({});
 	});
 
 	it('trims list entries', () => {
 		expect(fromParams(params('ext= md , pdf'))).toEqual({ ext: ['md', 'pdf'] });
+	});
+});
+
+describe('isTime / toLocalInput / fromLocalInput', () => {
+	it('tells a time from a whole day', () => {
+		expect(isTime('2026-11-01T08:30:00Z')).toBe(true);
+		expect(isTime('2026-11-01')).toBe(false);
+		expect(isTime('2026-19-41T08:30:00Z')).toBe(false);
+	});
+
+	it('shows a time in local time to the second, and reads it back as the same instant', () => {
+		const local = toLocalInput('2026-11-01T08:30:15+02:00');
+		expect(local).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:15$/);
+		expect(fromLocalInput(local)).toBe('2026-11-01T06:30:15Z');
 	});
 });
 

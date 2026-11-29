@@ -25,12 +25,22 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import WorkshopName from '$lib/app/WorkshopName.svelte';
 	import Checkbox from '$lib/ui/Checkbox.svelte';
+	import CheckboxGroup from '$lib/ui/CheckboxGroup.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
+	import Popover from '$lib/ui/Popover.svelte';
 	import SearchInput from '$lib/ui/SearchInput.svelte';
 	import Select, { type SelectOption } from '$lib/ui/Select.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
-	import { defaultOrder, SNAPSHOT_KINDS, SNAPSHOT_SORTS, toParams } from './query';
+	import {
+		defaultOrder,
+		fromLocalInput,
+		isTime,
+		SNAPSHOT_KINDS,
+		SNAPSHOT_SORTS,
+		toLocalInput,
+		toParams
+	} from './query';
 
 	let {
 		query = $bindable({}),
@@ -276,16 +286,21 @@
 			query.flow
 		)
 	);
-	const typeOpts = $derived(
-		withCurrent(
-			[
-				{ value: '', label: t('artifacts.filter.anyType') },
-				...FILE_TYPES.map((f) => ({ value: f, label: f })),
-				{ value: 'unknown', label: t('artifacts.type.unknown') }
-			],
-			query.type?.[0]
-		)
-	);
+	// Any number of types at once (the API takes a list): the field names
+	// every one ticked, and ticking keeps the others.
+	const types = $derived(query.type ?? []);
+	const typeOpts = $derived.by(() => {
+		const opts = [
+			...FILE_TYPES.map((f) => ({ value: f, label: f })),
+			{ value: 'unknown', label: t('artifacts.type.unknown') }
+		];
+		return [
+			...opts,
+			...types.filter((v) => !opts.some((o) => o.value === v)).map((v) => ({ value: v, label: v }))
+		];
+	});
+	let typeAnchor = $state<HTMLButtonElement | null>(null);
+	let typeOpen = $state(false);
 	const sortOpts = $derived<SelectOption<SnapshotSort>[]>(
 		SNAPSHOT_SORTS.map((s) => ({ value: s, label: t(`artifacts.sort.${s}`) }))
 	);
@@ -308,6 +323,33 @@
 		picked = on ? [...picked, row] : picked.filter((p) => p.id !== row.id);
 	}
 </script>
+
+<!-- A date range's end: a whole day, or the exact time a link names (the
+     API takes either), shown in local time and kept to the second. -->
+{#snippet bound(key: 'from' | 'to')}
+	{@const v = query[key] ?? ''}
+	{#if v && isTime(v)}
+		<input
+			class="date"
+			type="datetime-local"
+			step="1"
+			aria-label={t(`artifacts.filter.${key}`)}
+			title={t(`artifacts.filter.${key}`)}
+			value={toLocalInput(v)}
+			onchange={(e) =>
+				set({ [key]: e.currentTarget.value ? fromLocalInput(e.currentTarget.value) : undefined })}
+		/>
+	{:else}
+		<input
+			class="date"
+			type="date"
+			aria-label={t(`artifacts.filter.${key}`)}
+			title={t(`artifacts.filter.${key}`)}
+			value={v}
+			onchange={(e) => set({ [key]: e.currentTarget.value || undefined })}
+		/>
+	{/if}
+{/snippet}
 
 <div class="ab">
 	<div class="filters">
@@ -370,14 +412,42 @@
 				}
 			}
 		/>
-		<Select
-			inline
-			size="sm"
-			label={t('artifacts.filter.type')}
-			options={typeOpts}
-			value={query.type?.[0] ?? ''}
-			onchange={(v) => set({ type: v ? [v] : undefined })}
-		/>
+		<button
+			bind:this={typeAnchor}
+			type="button"
+			class="btn-sm"
+			class:btn-sel={types.length > 0}
+			aria-haspopup="dialog"
+			aria-expanded={typeOpen}
+			onclick={() => (typeOpen = !typeOpen)}
+			><span class="muted">{t('artifacts.filter.type')}:</span>
+			{types.length
+				? types.map((v) => typeOpts.find((o) => o.value === v)?.label ?? v).join(', ')
+				: t('artifacts.filter.anyType')}</button
+		>
+		<Popover
+			anchor={typeAnchor}
+			bind:open={typeOpen}
+			placement="below-start"
+			width={240}
+			title={t('artifacts.filter.type')}
+			portal
+			flip
+		>
+			<div class="types">
+				<CheckboxGroup
+					label={t('artifacts.filter.type')}
+					options={typeOpts}
+					value={types}
+					onchange={(v) => set({ type: v.length ? v : undefined })}
+				/>
+				{#if types.length}
+					<button type="button" class="btn-ghost btn-sm" onclick={() => set({ type: undefined })}
+						>{t('artifacts.filter.anyType')}</button
+					>
+				{/if}
+			</div>
+		</Popover>
 		<input
 			class="txt mono"
 			type="text"
@@ -405,22 +475,8 @@
 				}
 			}
 		/>
-		<input
-			class="date"
-			type="date"
-			aria-label={t('artifacts.filter.from')}
-			title={t('artifacts.filter.from')}
-			value={query.from ?? ''}
-			onchange={(e) => set({ from: e.currentTarget.value || undefined })}
-		/>
-		<input
-			class="date"
-			type="date"
-			aria-label={t('artifacts.filter.to')}
-			title={t('artifacts.filter.to')}
-			value={query.to ?? ''}
-			onchange={(e) => set({ to: e.currentTarget.value || undefined })}
-		/>
+		{@render bound('from')}
+		{@render bound('to')}
 		<div class="kinds" role="group" aria-label={t('artifacts.filter.kind')}>
 			{#each SNAPSHOT_KINDS as k (k)}
 				<!-- The last kind ticked stays ticked: no kind would be the
@@ -558,6 +614,11 @@
 		display: flex;
 		gap: 10px;
 		align-items: center;
+	}
+	.types {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
 	}
 	.sort {
 		display: inline-flex;

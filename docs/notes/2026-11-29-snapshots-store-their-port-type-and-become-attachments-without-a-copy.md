@@ -99,6 +99,13 @@ offering to comment on a file that belongs to no question.
 - `review/FileViewer.svelte` is the file list, the outline and the file
   view, with j/k stepping. It reads files through `ReviewFiles`, whose
   source is `{ping}`, `{snapshots}` or `{run}`.
+- A ping's few files are still all read in the background once the first
+  is open. Artifacts and a run's outputs are read only as each is opened:
+  a library page holds 50 rows, each up to the capture cap (25 MiB by
+  default), and reading them all to show one could fetch over a gigabyte.
+  The library gives each viewer it builds (another page loaded, a filter
+  changed) one `DocCache`, keyed by snapshot id, so nothing it read is
+  fetched again; a failed read is not cached.
 - Commenting is opt-in (`commenting`, off by default). Only with it does
   the viewer render the side pane, the selection composer and the
   selection hook. `DocReview` turns it on and keeps its drafts and its
@@ -109,6 +116,7 @@ offering to comment on a file that belongs to no question.
   the current workshop preset, which the user can widen, and never
   touches the URL.
 
-Tests: `FileViewer.test.ts`, `ArtifactsLibrary.test.ts`,
-`ArtifactsBrowser.test.ts`, `AttachModal.test.ts`, `AttachFiles.test.ts`,
-and `DocReview.test.ts` (its earlier cases unchanged).
+Tests: `FileViewer.test.ts`, `files.svelte.test.ts`,
+`ArtifactsLibrary.test.ts`, `ArtifactsBrowser.test.ts`,
+`AttachModal.test.ts`, `AttachFiles.test.ts`, and `DocReview.test.ts`
+(its earlier cases unchanged).

@@ -216,16 +216,17 @@ describe('ArtifactsLibrary', () => {
 		expect(lastUrl()).toBe('/artifacts-library?open=b');
 	});
 
+	const md = (id: string) =>
+		aSnapshotRow({
+			id,
+			filename: `${id}.md`,
+			path: `out/${id}.md`,
+			mime: 'text/markdown',
+			ext: 'md',
+			runId: `run-${id}`
+		});
+
 	it('keeps the URL in step when an older viewer finishes loading after a newer one', async () => {
-		const md = (id: string) =>
-			aSnapshotRow({
-				id,
-				filename: `${id}.md`,
-				path: `out/${id}.md`,
-				mime: 'text/markdown',
-				ext: 'md',
-				runId: `run-${id}`
-			});
 		snapshots
 			.mockResolvedValueOnce(page1([md('t1'), md('t2')], 'c2'))
 			.mockResolvedValueOnce(page1([md('t3')], ''));
@@ -236,7 +237,10 @@ describe('ArtifactsLibrary', () => {
 			reads++ === 0 ? slow.promise : new Response(`# ${String(url).split('/').pop()}\n`)
 		);
 		await setup('/artifacts-library?open=t1');
-		// The next page lands while the first viewer still reads: a second viewer.
+		// The link moves on to t2, then the next page lands while the first
+		// viewer still reads t1: a second viewer, opened on t2, ready first.
+		at('/artifacts-library?open=t2');
+		await settled();
 		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
 		await settled();
 		await settled();
@@ -247,6 +251,25 @@ describe('ArtifactsLibrary', () => {
 		await userEvent.click(within(files).getByRole('button', { name: /t3\.md/ }));
 		await settled();
 		expect(lastUrl()).toBe('/artifacts-library?open=t3');
+	});
+
+	it('reads only the artifact opened, and nothing again when the next page loads', async () => {
+		const rows = Array.from({ length: 50 }, (_, i) => md(`t${i}`));
+		snapshots
+			.mockResolvedValueOnce(page1(rows, 'c2'))
+			.mockResolvedValueOnce(page1([md('t50')], ''));
+		const fetched = vi
+			.spyOn(globalThis, 'fetch')
+			.mockImplementation(async (url) => new Response(`# ${String(url).split('/').pop()}\n`));
+		await setup('/artifacts-library?open=t1');
+		await settled();
+		expect(fetched.mock.calls.map(([u]) => String(u))).toEqual(['/api/snapshots/t1']);
+
+		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		await settled();
+		await settled();
+		expect(screen.getByRole('heading', { name: 't1' })).toBeInTheDocument();
+		expect(fetched.mock.calls.map(([u]) => String(u))).toEqual(['/api/snapshots/t1']);
 	});
 
 	it('writes a changed filter into the URL, keeping the open artifact', async () => {
@@ -271,6 +294,32 @@ describe('ArtifactsLibrary', () => {
 		await choose('Sort by', 'Name');
 		await settled();
 		expect(lastUrl()).toBe('/artifacts-library?mime=image%2F&sort=filename&open=a');
+	});
+
+	it('keeps every type a link names, through an edit and back into the URL', async () => {
+		await setup('/artifacts-library?type=verdict,unknown');
+		expect(snapshots).toHaveBeenLastCalledWith({ type: ['verdict', 'unknown'] });
+		const field = screen.getByRole('button', { name: /^Type:/ });
+		expect(field).toHaveTextContent('Type: verdict, unknown');
+		await userEvent.click(field);
+		await userEvent.click(screen.getByRole('checkbox', { name: 'file' }));
+		await settled();
+		expect(lastUrl()).toBe('/artifacts-library?type=file,verdict,unknown');
+		expect(snapshots).toHaveBeenLastCalledWith({ type: ['file', 'verdict', 'unknown'] });
+	});
+
+	it('keeps a time range a link names, and writes it back', async () => {
+		await setup('/artifacts-library?from=2026-11-01T08%3A30%3A00%2B02%3A00&to=2026-11-29');
+		expect(snapshots).toHaveBeenLastCalledWith({
+			from: '2026-11-01T08:30:00+02:00',
+			to: '2026-11-29'
+		});
+		expect(screen.getByLabelText('From')).toHaveAttribute('type', 'datetime-local');
+		await choose('Sort by', 'Name');
+		await settled();
+		expect(lastUrl()).toBe(
+			'/artifacts-library?from=2026-11-01T08%3A30%3A00%2B02%3A00&to=2026-11-29&sort=filename'
+		);
 	});
 
 	describe('on a workshop tab', () => {

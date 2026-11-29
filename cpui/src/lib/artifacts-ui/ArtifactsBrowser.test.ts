@@ -10,6 +10,7 @@ import { choose } from '$test/fixtures/app.svelte';
 import { bound, settled } from '$test/fixtures/run-components';
 import { deferred } from '$test/helpers';
 import ArtifactsBrowser from './ArtifactsBrowser.svelte';
+import { fromLocalInput, toLocalInput } from './query';
 
 vi.mock('$lib/api', () => ({
 	api: {
@@ -254,16 +255,34 @@ describe('ArtifactsBrowser', () => {
 			expect(props.query).toEqual({ flow: undefined });
 		});
 
-		it('filters by type, unknown included', async () => {
+		const typeField = () => screen.getByRole('button', { name: /^Type:/ });
+
+		it('filters by any number of types, unknown included', async () => {
 			const { props } = await setup();
-			await choose('Type', 'verdict');
+			expect(typeField()).toHaveTextContent('Type: Any type');
+			await userEvent.click(typeField());
+			await userEvent.click(screen.getByRole('checkbox', { name: 'verdict' }));
 			expect(props.query).toEqual({ type: ['verdict'] });
-			await choose('Type', 'unknown');
-			expect(props.query).toEqual({ type: ['unknown'] });
+			await userEvent.click(screen.getByRole('checkbox', { name: 'unknown' }));
+			expect(props.query).toEqual({ type: ['verdict', 'unknown'] });
 			await settled();
-			expect(lastQuery()).toEqual({ type: ['unknown'] });
-			await choose('Type', 'Any type');
+			expect(lastQuery()).toEqual({ type: ['verdict', 'unknown'] });
+			expect(typeField()).toHaveTextContent('Type: verdict, unknown');
+			await userEvent.click(screen.getByRole('checkbox', { name: 'verdict' }));
+			expect(props.query).toEqual({ type: ['unknown'] });
+			await userEvent.click(screen.getByRole('button', { name: 'Any type' }));
 			expect(props.query).toEqual({ type: undefined });
+		});
+
+		it('shows every type the query names, and keeps the others on an edit', async () => {
+			const { props } = await setup({ query: { type: ['verdict', 'unknown', 'odd_type'] } });
+			expect(typeField()).toHaveTextContent('Type: verdict, unknown, odd_type');
+			await userEvent.click(typeField());
+			expect(screen.getByRole('checkbox', { name: 'verdict' })).toBeChecked();
+			expect(screen.getByRole('checkbox', { name: 'unknown' })).toBeChecked();
+			expect(screen.getByRole('checkbox', { name: 'odd_type' })).toBeChecked();
+			await userEvent.click(screen.getByRole('checkbox', { name: 'file' }));
+			expect(props.query).toEqual({ type: ['file', 'verdict', 'unknown', 'odd_type'] });
 		});
 
 		it('shows a value the choices lack as itself', async () => {
@@ -298,6 +317,25 @@ describe('ArtifactsBrowser', () => {
 			expect(lastQuery()).toEqual({ from: '2026-11-01', to: '2026-11-29' });
 			await fireEvent.change(screen.getByLabelText('From'), { target: { value: '' } });
 			expect(props.query?.from).toBeUndefined();
+		});
+
+		it('shows a time bound as a time, and edits it as one', async () => {
+			const time = '2026-11-01T08:30:15Z';
+			const { props } = await setup({ query: { from: time, to: '2026-11-29' } });
+			const from = screen.getByLabelText('From');
+			expect(from).toHaveAttribute('type', 'datetime-local');
+			// The field holds the same instant, in local time.
+			expect(fromLocalInput((from as HTMLInputElement).value)).toBe(time);
+			expect(screen.getByLabelText('To')).toHaveAttribute('type', 'date');
+			expect(lastQuery()).toEqual({ from: time, to: '2026-11-29' });
+
+			const later = toLocalInput('2026-11-02T09:00:00Z');
+			await fireEvent.change(from, { target: { value: later } });
+			expect(props.query?.from).toBe('2026-11-02T09:00:00Z');
+			await fireEvent.change(screen.getByLabelText('From'), { target: { value: '' } });
+			expect(props.query?.from).toBeUndefined();
+			await tick();
+			expect(screen.getByLabelText('From')).toHaveAttribute('type', 'date');
 		});
 
 		it('applies typed filters once typing settles', async () => {

@@ -17,7 +17,7 @@
 	import ArtifactsBrowser from '$lib/artifacts-ui/ArtifactsBrowser.svelte';
 	import { fromParams, toParams } from '$lib/artifacts-ui/query';
 	import FileViewer from './FileViewer.svelte';
-	import { ReviewFiles } from './files.svelte';
+	import { ReviewFiles, type DocCache } from './files.svelte';
 
 	let { project }: { project?: string } = $props();
 
@@ -102,10 +102,12 @@
 	});
 
 	// One viewer per row set, opened on the row the URL names; prev/next and
-	// the viewer's own steps move within it.
+	// the viewer's own steps move within it. Every set shares what was read
+	// (another page loaded, a filter changed: nothing is fetched twice).
 	const shown = $derived(!!row);
+	const docs: DocCache = new Map();
 	const set = $derived.by(() =>
-		shown ? new ReviewFiles({ snapshots: openable, open: untrack(() => openId) }) : null
+		shown ? new ReviewFiles({ snapshots: openable, open: untrack(() => openId) }, docs) : null
 	);
 	let ready = $state<ReviewFiles | null>(null);
 	// An older set's init can land after a newer one's: only the current set

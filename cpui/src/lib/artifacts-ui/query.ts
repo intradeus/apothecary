@@ -1,8 +1,9 @@
 // The artifacts library's filters and sort as a URL query, both ways, so a
 // filtered library is a link and survives a reload. Defaults are left out, so
 // an unfiltered library keeps a clean URL; what a hand-edited URL holds that
-// the server would refuse (an unknown sort, order or kind, a malformed date)
-// is dropped on the way in. The page (cursor, limit) is never in the URL.
+// the server would refuse (an unknown sort, order or kind, a bound that is
+// neither a date nor an RFC 3339 time) is dropped on the way in. The page
+// (cursor, limit) is never in the URL.
 import type { SnapshotKind, SnapshotQuery, SnapshotSort, SortOrder } from '$lib/domain';
 
 export const SNAPSHOT_SORTS: readonly SnapshotSort[] = ['created_at', 'filename', 'size', 'run'];
@@ -15,6 +16,23 @@ export const defaultOrder = (sort?: SnapshotSort): SortOrder =>
 
 const TEXT = ['project', 'run', 'ticket', 'flow', 'stage', 'mime', 'q', 'from', 'to'] as const;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** A from/to bound that is an RFC 3339 time (to the second, with its zone)
+ *  rather than a whole day. */
+export const isTime = (v: string) => TIME.test(v) && !Number.isNaN(Date.parse(v));
+
+/** An RFC 3339 time as a datetime-local field shows it: the same instant in
+ *  local time, to the second. */
+export function toLocalInput(time: string): string {
+	const d = new Date(time);
+	const p = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** A datetime-local field's value (local time) as an RFC 3339 time in UTC. */
+export const fromLocalInput = (local: string) =>
+	new Date(local).toISOString().replace('.000Z', 'Z');
 
 /** The query's filters and sort as URL params, defaults omitted; `omit`
  *  leaves fields out (a workshop's tab fixes `project`). */
@@ -40,7 +58,7 @@ export function fromParams(p: URLSearchParams): SnapshotQuery {
 	const q: SnapshotQuery = {};
 	for (const k of TEXT) {
 		const v = p.get(k);
-		if (v && ((k !== 'from' && k !== 'to') || DATE.test(v))) q[k] = v;
+		if (v && ((k !== 'from' && k !== 'to') || DATE.test(v) || isTime(v))) q[k] = v;
 	}
 	const list = (k: string) =>
 		(p.get(k) ?? '')

@@ -6,6 +6,8 @@
 //
 // The same store backs the read-only viewer: its files are then artifacts
 // (snapshot rows the library listed) or a run's outputs, never live files.
+// Those can be many and large, so each is read only when opened, never all
+// in the background as a ping's few are.
 import { errorMessage } from '$lib/core/errors';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { api } from '$lib/api';
@@ -65,6 +67,13 @@ export interface LoadedDoc {
 	error?: string;
 }
 
+/** Read documents by snapshot id; null when the content turned out to be
+ *  binary. A snapshot's content never changes, so the stores a page makes
+ *  over the same artifacts (another page loaded, a filter changed) can share
+ *  one cache and read each artifact once. A failed read is not kept: it is
+ *  tried again by the next store that opens it. */
+export type DocCache = Map<string, Promise<LoadedDoc | null>>;
+
 export class ReviewFiles {
 	files = $state.raw<ShownFile[]>([]);
 	/** The link the ping opens beside its files, if any. */
@@ -80,11 +89,12 @@ export class ReviewFiles {
 	/** Each file's scroll offset, so going back lands where you were. Read on
 	 *  demand, never rendered. */
 	readonly scrolls = new Map<string, number>();
-	readonly #reads = new Map<string, Promise<void>>();
 	readonly #source: FileSource;
+	readonly #cache: DocCache;
 
-	constructor(source: FileSource) {
+	constructor(source: FileSource, cache: DocCache = new Map()) {
 		this.#source = source;
+		this.#cache = cache;
 	}
 
 	readonly file = $derived(this.files.find((f) => f.path === this.current));
@@ -112,8 +122,9 @@ export class ReviewFiles {
 		return fromSnapshots(r.snapshots.filter((x) => x.kind === 'output'));
 	}
 
-	/** ONE fetch for the list; then the first file, then the rest in the
-	 *  background, so moving on is instant. */
+	/** ONE fetch for the list; then the first file. A ping's few files are
+	 *  then read in the background, so moving on is instant; anything else
+	 *  is read as it is opened. */
 	async init(): Promise<void> {
 		try {
 			this.files = await this.#list();
@@ -128,6 +139,7 @@ export class ReviewFiles {
 		const s = this.#source;
 		const first = 'snapshots' in s && s.open ? this.pathOf(s.open) : '';
 		await this.open(first || this.primary);
+		if (!('ping' in s)) return;
 		void (async () => {
 			for (const f of this.files) await this.read(f.path);
 		})();
@@ -152,28 +164,36 @@ export class ReviewFiles {
 		const f = this.files.find((x) => x.path === path);
 		if (!f || f.kind !== 'text' || !f.captured || !f.snapshotId || this.docs.has(path))
 			return Promise.resolve();
-		let r = this.#reads.get(path);
+		const id = f.snapshotId;
+		let r = this.#cache.get(id);
 		if (!r) {
-			r = this.#fetch(f);
-			this.#reads.set(path, r);
+			const fresh = fetchDoc(f);
+			this.#cache.set(id, fresh);
+			fresh.catch(() => {
+				if (this.#cache.get(id) === fresh) this.#cache.delete(id);
+			});
+			r = fresh;
 		}
-		return r;
-	}
-
-	async #fetch(f: ShownFile): Promise<void> {
-		try {
-			const res = await fetch(api.files.snapshotUrl(f.snapshotId!));
-			if (!res.ok) throw new Error(t('doc.docUnavailable', { status: res.status }));
-			const bytes = new Uint8Array(await res.arrayBuffer());
-			if (looksBinary(bytes)) {
-				this.files = this.files.map((x) =>
-					x.path === f.path ? { ...x, kind: 'other' as const } : x
-				);
-				return;
+		return r.then(
+			(doc) => {
+				if (doc) this.docs.set(f.path, doc);
+				else
+					this.files = this.files.map((x) =>
+						x.path === f.path ? { ...x, kind: 'other' as const } : x
+					);
+			},
+			(e) => {
+				this.docs.set(f.path, { blocks: [], error: errorMessage(e) });
 			}
-			this.docs.set(f.path, readDoc(new TextDecoder().decode(bytes), f.path, f.type, f.mime));
-		} catch (e) {
-			this.docs.set(f.path, { blocks: [], error: errorMessage(e) });
-		}
+		);
 	}
+}
+
+/** A text file's snapshot read: its document, or null when it is binary. */
+async function fetchDoc(f: ShownFile): Promise<LoadedDoc | null> {
+	const res = await fetch(api.files.snapshotUrl(f.snapshotId!));
+	if (!res.ok) throw new Error(t('doc.docUnavailable', { status: res.status }));
+	const bytes = new Uint8Array(await res.arrayBuffer());
+	if (looksBinary(bytes)) return null;
+	return readDoc(new TextDecoder().decode(bytes), f.path, f.type, f.mime);
 }

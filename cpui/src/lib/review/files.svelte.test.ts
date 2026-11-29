@@ -5,7 +5,7 @@ import { aPingFile, serveSnapshots } from '$test/fixtures/review';
 import { aSnapshot } from '$test/fixtures/run-views';
 import type { SnapshotRow } from '$lib/domain';
 import { deferred } from '$test/helpers';
-import { ReviewFiles } from './files.svelte';
+import { ReviewFiles, type DocCache } from './files.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
@@ -405,10 +405,71 @@ describe('ReviewFiles', () => {
 			await set.init();
 			expect(set.error).toBe('no files to show');
 		});
+
+		const many = Array.from({ length: 50 }, (_, i) =>
+			aRow({ id: `r${i}`, path: `out/${i}.md`, filename: `${i}.md` })
+		);
+		const bodies = Object.fromEntries(many.map((r) => [r.id, `# ${r.id}\n`]));
+
+		it('reads only the file it opens, then each one as it is opened', async () => {
+			const fetched = serveSnapshots(bodies);
+			const set = new ReviewFiles({ snapshots: many, open: 'r7' });
+
+			await set.init();
+			expect(fetched.mock.calls.map(([u]) => String(u))).toEqual(['/api/snapshots/r7']);
+
+			await set.open('out/8.md');
+			await set.open('out/7.md');
+			expect(fetched.mock.calls.map(([u]) => String(u))).toEqual([
+				'/api/snapshots/r7',
+				'/api/snapshots/r8'
+			]);
+		});
+
+		it('reads nothing again through a store sharing its cache', async () => {
+			const fetched = serveSnapshots(bodies);
+			const docs: DocCache = new Map();
+			const before = new ReviewFiles({ snapshots: many.slice(0, 10), open: 'r3' }, docs);
+			await before.init();
+
+			// The next page loaded: a store over more rows, same cache.
+			const after = new ReviewFiles({ snapshots: many, open: 'r3' }, docs);
+			await after.init();
+
+			expect(after.docs.get('out/3.md')?.blocks[0].heading).toBe('r3');
+			expect(fetched.mock.calls.map(([u]) => String(u))).toEqual(['/api/snapshots/r3']);
+		});
+
+		it('remembers a binary artifact through the cache, read once', async () => {
+			const fetched = serveSnapshots({ r1: new Uint8Array([72, 0, 73]) });
+			const docs: DocCache = new Map();
+			await new ReviewFiles({ snapshots: [aRow()] }, docs).init();
+
+			const again = new ReviewFiles({ snapshots: [aRow()] }, docs);
+			await again.init();
+
+			expect(again.file?.kind).toBe('other');
+			expect(fetched).toHaveBeenCalledOnce();
+		});
+
+		it('tries a failed read again in the next store sharing its cache', async () => {
+			const fetched = serveSnapshots({ r1: 500 });
+			const docs: DocCache = new Map();
+			const failed = new ReviewFiles({ snapshots: [aRow()] }, docs);
+			await failed.init();
+			expect(failed.docs.get('artifacts/plan.md')?.error).toBe('document unavailable (500)');
+
+			fetched.mockResolvedValue(new Response('# Plan\n'));
+			const again = new ReviewFiles({ snapshots: [aRow()] }, docs);
+			await again.init();
+
+			expect(again.docs.get('artifacts/plan.md')?.blocks[0].heading).toBe('Plan');
+			expect(fetched).toHaveBeenCalledTimes(2);
+		});
 	});
 
 	describe('from a run', () => {
-		it('shows its outputs only, each read from its snapshot', async () => {
+		it('shows its outputs only, each read from its snapshot as it is opened', async () => {
 			vi.mocked(api.runs.files).mockResolvedValue({
 				attachments: [],
 				snapshots: [
@@ -417,7 +478,7 @@ describe('ReviewFiles', () => {
 					aSnapshot({ id: 's3', filename: 'notes.md' })
 				]
 			});
-			serveSnapshots({ s1: 'p\n', s3: 'n\n' });
+			const fetched = serveSnapshots({ s1: 'p\n', s3: 'n\n' });
 			const set = new ReviewFiles({ run: 'run-1' });
 
 			await set.init();
@@ -426,7 +487,10 @@ describe('ReviewFiles', () => {
 			expect(set.paths).toEqual(['out/plan.md', 'notes.md']);
 			expect(set.files[0]).toMatchObject({ captured: true, snapshotId: 's1', type: 'file' });
 			expect(set.current).toBe('out/plan.md');
-			await vi.waitFor(() => expect(set.docs.has('notes.md')).toBe(true));
+			expect(set.docs.has('notes.md')).toBe(false);
+			await set.open('notes.md');
+			expect(set.docs.has('notes.md')).toBe(true);
+			expect(fetched).toHaveBeenCalledTimes(2);
 		});
 
 		it('carries a failed list as the error', async () => {
