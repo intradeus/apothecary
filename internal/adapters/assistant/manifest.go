@@ -1,5 +1,5 @@
 // Package assistant runs each person's assistant pod on Kubernetes
-// (docs/assistant-plan.md, phase 2): one light pod per person, a volume of
+// (docs/plans/assistant-plan.md, phase 2): one light pod per person, a volume of
 // theirs that outlives it, a gateway of theirs, and a manager that starts,
 // reuses and stops it. The conversation reaches it through
 // assistantport.Pods.

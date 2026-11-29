@@ -443,7 +443,7 @@ wants `nproc` too, at the cost of the cpuset.
 - `userns` as the default runtime, or retiring sysbox.
 - containerd's `slow_chown` for nested layers on disk instead of tmpfs.
   Revisit if phase 5's memory figure hurts.
-- The `plain` runtime (`docs/plain-runtime-and-startup-ticket.md`).
+- The `plain` runtime (`docs/plans/plain-runtime-and-startup-ticket.md`).
 - `deploy/k3s/install.sh --userns`. The rig's handler template and kubelet
   drop-in are written so the installer can take them later, as it does
   Kata's.

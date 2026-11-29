@@ -274,7 +274,7 @@ func (s *Service) validateIntegration(ctx context.Context, in *Integration) erro
 	}
 	if in.Port == PortHarness {
 		// A harness holds no credential of its own: it references the
-		// owner's provider credentials (docs/model-providers-plan.md).
+		// owner's provider credentials (docs/plans/model-providers-plan.md).
 		if len(in.Secrets) > 0 {
 			return invalidf("integration: a harness holds no secrets — reference provider credentials (credential_ids) instead")
 		}

@@ -1,6 +1,6 @@
 package main
 
-// The assistant's wiring (docs/assistant-plan.md): its service always, so
+// The assistant's wiring (docs/plans/assistant-plan.md): its service always, so
 // the panel can say why it does not run; its pods on Kubernetes when it
 // is on. The adapters below give the service what it declares: the
 // person's own harness integrations, a workshop's repositories as the

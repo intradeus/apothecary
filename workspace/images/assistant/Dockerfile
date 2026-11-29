@@ -1,4 +1,4 @@
-# The assistant pod's image (docs/assistant-plan.md): what a person's
+# The assistant pod's image (docs/plans/assistant-plan.md): what a person's
 # assistant sessions run on, and nothing more. git and ripgrep for the
 # sessions and their git tool; libstdc++ for the bun-built harnesses; the musl
 # loader's link, which a session's Landlock rules name. The harnesses arrive

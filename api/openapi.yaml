@@ -14240,7 +14240,7 @@ paths:
       tags:
         - pings
     get:
-      description: 'omp''s auth-broker protocol, served per run (docs/model-providers-plan.md): access tokens only, the refresh sentinel in place of every refresh token.'
+      description: 'omp''s auth-broker protocol, served per run (docs/plans/model-providers-plan.md): access tokens only, the refresh sentinel in place of every refresh token.'
       operationId: authBrokerGet
       parameters:
         - in: path

@@ -1,6 +1,6 @@
 package main
 
-// confine: launch a program under a Landlock rule set (docs/assistant-plan.md,
+// confine: launch a program under a Landlock rule set (docs/plans/assistant-plan.md,
 // "A session"). The assistant pod runs every session's agent process this
 // way: it may read its own repositories, write its own state folder and
 // execute a short list of programs — its harness, git, ripgrep, the shim —

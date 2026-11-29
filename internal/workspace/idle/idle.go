@@ -1,6 +1,6 @@
 // Package idle keeps track of what uses a run's sandbox, and decides which
 // sandboxes have sat unused long enough to stop (stop-on-idle,
-// docs/sandbox-runtimes-plan.md phase 6).
+// docs/plans/sandbox-runtimes-plan.md phase 6).
 //
 // Use is whatever holds the sandbox: an agent turn, an ask thread's turn, a
 // terminal, an SSH session, a connection to an exposed port (the editor is

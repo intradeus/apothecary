@@ -16,7 +16,7 @@
 # KATA_TARBALL names a local copy of the release; otherwise it is downloaded
 # (about 1 GB). Either way its sha256 must be the one pinned in kata.env.
 #
-# What the node adds to k3s (docs/sandbox-runtimes-plan.md, phase 5):
+# What the node adds to k3s (docs/plans/sandbox-runtimes-plan.md, phase 5):
 #   - containerd: a `kata` runtime, Kata's Rust shim with Cloud Hypervisor,
 #     privileged_without_host_devices (a privileged sandbox gets its VM's
 #     devices, never the node's), no io.katacontainers.* annotations;

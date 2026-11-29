@@ -8,7 +8,7 @@ valid here is the `plain` runtime itself: findings 6, 8, 9 and 10, the
 spikes, and phases 5 and 6.
 
 Proposed 2026-11-27. Nothing is built. The work item is
-`docs/plain-runtime-and-startup-ticket.md` plus what its ticket settled
+`docs/plans/plain-runtime-and-startup-ticket.md` plus what its ticket settled
 since (the 2026-11-26 spike on the k3s host). This plan turns it into
 phases. It rests on nine decisions that are the owner's (below, each with
 a recommendation): confirm or change them before phase 1 starts.
@@ -483,8 +483,8 @@ Done when: the `plain` entry passes in CI, strict.
 - `docs/startup.md` gains the ticket doc's capability tables and "which
   definition runs where".
 - The chart's README and `NOTES.txt`.
-- The status lines of `docs/plain-runtime-and-startup-ticket.md` and
-  `docs/sandbox-runtimes-plan.md`.
+- The status lines of `docs/plans/plain-runtime-and-startup-ticket.md` and
+  `docs/plans/sandbox-runtimes-plan.md`.
 
 ## Phase 8, optional: the first pod right the first time
 

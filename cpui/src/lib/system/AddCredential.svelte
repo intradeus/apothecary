@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Adding a model provider credential, three ways
-	// (docs/model-providers-plan.md):
+	// (docs/plans/model-providers-plan.md):
 	//   - an API key for a provider that takes one;
 	//   - signing in from the engine: the provider's own page, then either a
 	//     code typed there (device sign-in, polled here until approved) or a

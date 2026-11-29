@@ -1,7 +1,7 @@
 package main
 
 // git-mcp: the assistant session's one way to read history
-// (docs/assistant-plan.md, "The git tool"). An MCP server on stdio with one
+// (docs/plans/assistant-plan.md, "The git tool"). An MCP server on stdio with one
 // tool, git(repo, args), that the session's harness starts below itself —
 // so it runs under the session's Landlock rules — and that executes git
 // itself, never a shell:

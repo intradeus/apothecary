@@ -188,7 +188,7 @@ func TestMCPCatalog(t *testing.T) {
 	}
 }
 
-// What is never a tool (docs/assistant-plan.md, phase 4): credentials,
+// What is never a tool (docs/plans/assistant-plan.md, phase 4): credentials,
 // secrets, tokens, members, the account, the shell, the terminal and the
 // tunnels, an egress rule, an answer to a gate, a take-over, a deletion.
 // An agent holding a token acts within it; these stay a person's.

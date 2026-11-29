@@ -202,7 +202,7 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 		log.Warn("APOTHECARY_WORKSPACE_DOCKER=on with "+string(rt)+" sandboxes: a workspace whose devcontainer takes the sandbox's docker daemon (docker-outside-of-docker) runs as root on its node", "runtime", rt)
 	}
 	// The keeper is the one party that redeems provider refresh tokens
-	// (docs/model-providers-plan.md): harness credentials are opened through
+	// (docs/plans/model-providers-plan.md): harness credentials are opened through
 	// it, so what a workspace is seeded with is always fresh.
 	keeper := logins.New(conf, log)
 	resolver.SetLogins(keeper)
@@ -405,7 +405,7 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 	api.EnvCheck = checks
 	api.Egress = egressSvc
 	api.Ask = askSvc
-	// The assistant (docs/assistant-plan.md): its service always, its pods
+	// The assistant (docs/plans/assistant-plan.md): its service always, its pods
 	// when it runs here.
 	analyticsSvc := &analytics.Service{Store: store}
 	assistantSvc, stopAssistant, err := wireAssistant(ctx, boot, store, conf, resolver, live, authsvc, az, analyticsSvc, log)

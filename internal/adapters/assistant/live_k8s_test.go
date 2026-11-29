@@ -3,7 +3,7 @@
 package assistant
 
 // Live test of a person's assistant pod against a real cluster (k3d): phase
-// 2's "done when" (docs/assistant-plan.md). The pod comes up beside the
+// 2's "done when" (docs/plans/assistant-plan.md). The pod comes up beside the
 // person's gateway; a fetch clones a public repository through the gateway,
 // the repository host open for its length only; a confined session on each
 // harness reads a file of it with its own read tool and its history with

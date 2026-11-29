@@ -1,4 +1,4 @@
-// What a page keeps around an assistant's fill (docs/assistant-plan.md,
+// What a page keeps around an assistant's fill (docs/plans/assistant-plan.md,
 // decision 10): the values it replaced (Undo), the fields it changed (the
 // changed marker), and the click it waits for when the page changed after
 // the question was asked — never overwriting newer edits on its own.

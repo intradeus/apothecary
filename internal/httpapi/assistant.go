@@ -1,6 +1,6 @@
 package httpapi
 
-// The assistant's routes (docs/assistant-plan.md): a person's sessions (a
+// The assistant's routes (docs/plans/assistant-plan.md): a person's sessions (a
 // page's, which fills it, and the general one, which acts by requests),
 // their stream, the pod warmed ahead of a question, and the fill and
 // request a session's agent calls through the MCP face.

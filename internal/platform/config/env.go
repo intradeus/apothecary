@@ -80,7 +80,7 @@ type Boot struct {
 	K8s K8s
 
 	// Assistant is the conversation beside the flow, ticket and skill pages
-	// (docs/assistant-plan.md): each person's assistant pod on the
+	// (docs/plans/assistant-plan.md): each person's assistant pod on the
 	// Kubernetes namespace above.
 	Assistant Assistant
 

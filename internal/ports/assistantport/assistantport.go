@@ -1,5 +1,5 @@
 // Package assistantport is how the assistant (internal/assistant) reaches a
-// person's assistant pod (docs/assistant-plan.md): bring it up, reach the
+// person's assistant pod (docs/plans/assistant-plan.md): bring it up, reach the
 // agent host in it, start a confined session, and bring that person's
 // repositories up to date. The pod's host is an adapter's
 // (internal/adapters/assistant); this is all the conversation sees of it.

@@ -71,7 +71,7 @@ Outcome: a modular monolith — engine reduced to run lifecycle + interpreter sh
 
 ## Phase 0 — Safety net
 
-**0.1 Plan doc.** Copy this file to `docs/clean-architecture-plan.md` (shape of `docs/model-providers-plan.md`: Status line, sections). Add empty "Deviations" and "Baselines" sections.
+**0.1 Plan doc.** Copy this file to `docs/plans/clean-architecture-plan.md` (shape of `docs/plans/model-providers-plan.md`: Status line, sections). Add empty "Deviations" and "Baselines" sections.
 
 **0.2 Baselines.** `go test ./... -count=1` three times, `go test -race ./internal/... -count=1` once; record pass/fail and flaky tests under "Baselines".
 
@@ -256,7 +256,7 @@ i. From `awaitAgent`, only the pure tables: the hold request switch (:1477-1498)
 - `docs/notes/`: a note, `Clean architecture refactor (TODO 7, <date>)` — package map, decisions, D1–D10 outcomes, residuals R1–R3, deviations.
 - README "Development": a short package-map paragraph.
 - `TODO.md`: remove item 7.
-- `docs/clean-architecture-plan.md`: Status → done, with the commit range.
+- `docs/plans/clean-architecture-plan.md`: Status → done, with the commit range.
 
 ## Out of scope, on purpose
 

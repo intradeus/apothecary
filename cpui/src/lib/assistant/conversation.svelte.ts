@@ -1,4 +1,4 @@
-// One conversation with the person's assistant (docs/assistant-plan.md):
+// One conversation with the person's assistant (docs/plans/assistant-plan.md):
 // its status, its session, its messages (an answer once it is in: never
 // its steps or tool calls), the requests it asks the person to confirm, and the person's side — ask,
 // stop, confirm or decline, pick a model, refetch the repositories. The

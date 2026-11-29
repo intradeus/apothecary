@@ -1,4 +1,4 @@
-// Model provider credentials (docs/model-providers-plan.md): a person's API
+// Model provider credentials (docs/plans/model-providers-plan.md): a person's API
 // keys and logins, which their harness integrations reference. The UI only
 // ever sees metadata — no key or token crosses the API.
 

@@ -1,5 +1,5 @@
 // Package analytics is the run analytics a person reads about their own runs
-// (TODO 23, docs/observability-analytics-plan.md): where a run's time went,
+// (TODO 23, docs/plans/observability-analytics-plan.md): where a run's time went,
 // what it spent, how often it retried, asked and was held — compared across
 // flows, flow versions, skillsets, stages and models.
 //

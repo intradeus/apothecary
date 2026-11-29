@@ -6,7 +6,7 @@ package kinds
 // against exactly what the engine hands them — the native config and auth
 // files the kinds generate, the env, the engine endpoints they call. Only the
 // harness itself can say it accepts them: its config schemas, auth files and
-// wire protocols are its own, versioned with it (docs/model-providers-plan.md).
+// wire protocols are its own, versioned with it (docs/plans/model-providers-plan.md).
 //
 // Not part of `go test ./...`: they need the bundle, which holds Linux
 // binaries whose wrappers name its mount point. `task sandbox:test:harness`

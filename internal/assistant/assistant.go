@@ -1,4 +1,4 @@
-// Package assistant is a person's assistant (docs/assistant-plan.md): a
+// Package assistant is a person's assistant (docs/plans/assistant-plan.md): a
 // person asks, an agent in their own assistant pod answers. A session on
 // a page (a flow, a ticket, a skill, a run, a dashboard) fills the page's
 // inputs: the engine checks a fill and the page writes it into its form or
@@ -109,7 +109,7 @@ const (
 // or being decided, meanwhile.
 var ErrStale = errors.New("assistant: the request changed meanwhile")
 
-// Request is acts an answer asks the person to confirm (docs/assistant-plan.md,
+// Request is acts an answer asks the person to confirm (docs/plans/assistant-plan.md,
 // phase 5): the assistant's token changes nothing, so each act is one of the
 // MCP face's write tools that the person's click runs, as the person.
 type Request struct {

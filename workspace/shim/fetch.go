@@ -1,7 +1,7 @@
 package main
 
 // fetch: bring a person's repositories up to date in the assistant pod's
-// `git` container (docs/assistant-plan.md, "A fetch"). The engine runs
+// `git` container (docs/plans/assistant-plan.md, "A fetch"). The engine runs
 //
 //	shim fetch [--protocols https]   < {"repos": [{dir, url, user, pass}…]}
 //
