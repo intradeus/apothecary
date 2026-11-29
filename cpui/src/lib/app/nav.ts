@@ -13,6 +13,7 @@ export interface NavItem {
 		| 'inbox'
 		| 'notices'
 		| 'runs'
+		| 'artifacts'
 		| 'warRoom'
 		| 'tickets'
 		| 'mrs'
@@ -74,6 +75,16 @@ export const NAV: readonly NavItem[] = [
 		chord: 'r',
 		mobile: true,
 		match: (p) => p.startsWith('/runs')
+	},
+	{
+		id: 'artifacts',
+		get label() {
+			return t('nav.artifacts');
+		},
+		icon: 'artifacts',
+		href: () => to.artifacts(),
+		mobile: false,
+		match: (p) => p.startsWith('/artifacts-library')
 	},
 	{
 		id: 'warRoom',

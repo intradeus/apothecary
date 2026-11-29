@@ -986,6 +986,10 @@ export type FlowVersion = {
 	yaml: string;
 };
 
+export type FromSnapshotsRequest = {
+	snapshot_ids: Array<string> | null;
+};
+
 export type Harness = {
 	kind: string;
 	options: Array<Option> | null;
@@ -2098,6 +2102,36 @@ export type Snapshot = {
 	size: number;
 	stage_id: string;
 	truncated?: boolean;
+	type?: string;
+};
+
+export type SnapshotPage = {
+	next: string;
+	snapshots: Array<SnapshotRow> | null;
+};
+
+export type SnapshotRow = {
+	attempt: number;
+	created_at: string;
+	ext: string;
+	filename: string;
+	flow_name: string;
+	id: string;
+	kind: string;
+	mime: string;
+	name: string;
+	path: string;
+	ping_id: string;
+	project_id: string;
+	run_id: string;
+	size: number;
+	stage_id: string;
+	stored: boolean;
+	ticket_id: string;
+	ticket_key: string;
+	ticket_title: string;
+	truncated: boolean;
+	type: string;
 };
 
 export type Source = {
@@ -4239,6 +4273,45 @@ export type DownloadAttachmentResponses = {
 
 export type DownloadAttachmentResponse =
 	DownloadAttachmentResponses[keyof DownloadAttachmentResponses];
+
+export type AttachSnapshotsData = {
+	body: FromSnapshotsRequest;
+	path?: never;
+	query?: never;
+	url: '/api/attachments/from-snapshots';
+};
+
+export type AttachSnapshotsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type AttachSnapshotsResponses = {
+	/**
+	 * Created
+	 */
+	201: Uploaded;
+};
+
+export type AttachSnapshotsResponse = AttachSnapshotsResponses[keyof AttachSnapshotsResponses];
 
 export type GetAttachmentLimitsData = {
 	body?: never;
@@ -13193,6 +13266,106 @@ export type GetSkillsetVersionResponses = {
 
 export type GetSkillsetVersionResponse =
 	GetSkillsetVersionResponses[keyof GetSkillsetVersionResponses];
+
+export type ListSnapshotsData = {
+	body?: never;
+	path?: never;
+	query?: {
+		/**
+		 * only this workshop's runs
+		 */
+		project?: string;
+		/**
+		 * only this run
+		 */
+		run?: string;
+		/**
+		 * only runs of this ticket
+		 */
+		ticket?: string;
+		/**
+		 * only runs of this flow (by name)
+		 */
+		flow?: string;
+		/**
+		 * only this stage
+		 */
+		stage?: string;
+		/**
+		 * output (default), log, ping_file; comma-separated
+		 */
+		kind?: string;
+		/**
+		 * output port types (file, verdict...), unknown for none recorded; comma-separated
+		 */
+		type?: string;
+		/**
+		 * filename extensions (md, json); comma-separated
+		 */
+		ext?: string;
+		/**
+		 * a MIME type prefix (image/, text/markdown)
+		 */
+		mime?: string;
+		/**
+		 * text in the filename, the workspace path or the output name
+		 */
+		q?: string;
+		/**
+		 * captured at or after: a date (2026-11-29) or an RFC 3339 time
+		 */
+		from?: string;
+		/**
+		 * captured before: an RFC 3339 time, or a date (through the end of that day, UTC)
+		 */
+		to?: string;
+		/**
+		 * created_at (default), filename, size or run
+		 */
+		sort?: 'created_at' | 'filename' | 'size' | 'run';
+		/**
+		 * asc or desc (default: desc for created_at, asc otherwise)
+		 */
+		order?: 'asc' | 'desc';
+		/**
+		 * the previous page's next
+		 */
+		cursor?: string;
+		/**
+		 * page size (default 50, at most 200)
+		 */
+		limit?: number;
+	};
+	url: '/api/snapshots';
+};
+
+export type ListSnapshotsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListSnapshotsResponses = {
+	/**
+	 * OK
+	 */
+	200: SnapshotPage;
+};
+
+export type ListSnapshotsResponse = ListSnapshotsResponses[keyof ListSnapshotsResponses];
 
 export type DownloadSnapshotData = {
 	body?: never;

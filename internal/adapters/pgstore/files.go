@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -241,20 +242,20 @@ func (s *Store) DeleteAttachments(ctx context.Context, ids []string) error {
 
 // --- snapshots --------------------------------------------------------------
 
-const snapshotCols = `id, run_id, kind, stage_id, attempt, ping_id, name, path, filename, mime, size, sha256, truncated, created_at`
+const snapshotCols = `id, run_id, kind, stage_id, attempt, ping_id, name, type, path, filename, mime, size, sha256, truncated, created_at`
 
 func scanSnapshot(row pgx.Row) (filestore.Snapshot, error) {
 	var sn filestore.Snapshot
 	var kind string
-	var ping, name, path sql.NullString
+	var ping, name, typ, path sql.NullString
 	err := row.Scan(&sn.ID, &sn.RunID, &kind, &sn.StageID, &sn.Attempt,
-		&ping, &name, &path, &sn.Filename, &sn.Mime, &sn.Size, &sn.SHA256,
+		&ping, &name, &typ, &path, &sn.Filename, &sn.Mime, &sn.Size, &sn.SHA256,
 		&sn.Truncated, &sn.CreatedAt)
 	if err != nil {
 		return sn, err
 	}
 	sn.Kind = filestore.SnapshotKind(kind)
-	sn.PingID, sn.Name, sn.Path = ping.String, name.String, path.String
+	sn.PingID, sn.Name, sn.Type, sn.Path = ping.String, name.String, typ.String, path.String
 	return sn, nil
 }
 
@@ -278,9 +279,9 @@ func (s *Store) querySnapshots(ctx context.Context, q string, args ...any) ([]fi
 func (s *Store) InsertSnapshot(ctx context.Context, sn filestore.Snapshot) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO snapshots (`+snapshotCols+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		sn.ID, sn.RunID, string(sn.Kind), sn.StageID, sn.Attempt,
-		nullStr(sn.PingID), nullStr(sn.Name), nullStr(sn.Path),
+		nullStr(sn.PingID), nullStr(sn.Name), nullStr(sn.Type), nullStr(sn.Path),
 		sn.Filename, sn.Mime, sn.Size, sn.SHA256, sn.Truncated, sn.CreatedAt)
 	return err
 }
@@ -302,6 +303,92 @@ func (s *Store) SnapshotsForRun(ctx context.Context, runID string) ([]filestore.
 func (s *Store) SnapshotsForPing(ctx context.Context, pingID string) ([]filestore.Snapshot, error) {
 	return s.querySnapshots(ctx,
 		`SELECT `+snapshotCols+` FROM snapshots WHERE ping_id=$1 ORDER BY created_at, id`, pingID)
+}
+
+// listOrder is each list sort's key, in SQL: ids and run ids compare
+// bytewise (COLLATE "C"), as Mem does, and the filename lowercased.
+var listOrder = map[filestore.SnapshotSort][]string{
+	filestore.SortCreated:  {`created_at`, `id COLLATE "C"`},
+	filestore.SortFilename: {`lower(filename) COLLATE "C"`, `id COLLATE "C"`},
+	filestore.SortSize:     {`size`, `id COLLATE "C"`},
+	filestore.SortRun:      {`run_id COLLATE "C"`, `created_at`, `id COLLATE "C"`},
+}
+
+// ListSnapshots is one page of the list: parameterised filters over the
+// caller's visible runs, then a keyset predicate on the sort's row value.
+func (s *Store) ListSnapshots(ctx context.Context, q filestore.SnapshotQuery) ([]filestore.Snapshot, error) {
+	if len(q.RunIDs) == 0 {
+		return nil, nil
+	}
+	kinds := make([]string, 0, len(q.KindsOrDefault()))
+	for _, k := range q.KindsOrDefault() {
+		kinds = append(kinds, string(k))
+	}
+	args := []any{q.RunIDs, kinds}
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	where := []string{`run_id = ANY($1)`, `kind = ANY($2)`}
+	if q.StageID != "" {
+		where = append(where, `stage_id = `+arg(q.StageID))
+	}
+	if len(q.Types) > 0 {
+		where = append(where, `(type = ANY(`+arg(q.Types)+`) OR (type IS NULL AND `+arg(slices.Contains(q.Types, filestore.TypeUnknown))+`::boolean))`)
+	}
+	if len(q.Exts) > 0 {
+		where = append(where, `EXISTS (SELECT 1 FROM unnest(`+arg(q.Exts)+`::text[]) e
+			WHERE length(filename) > length(e) + 1 AND right(lower(filename), length(e) + 1) = '.' || lower(e))`)
+	}
+	if q.MimePrefix != "" {
+		p := arg(q.MimePrefix)
+		where = append(where, `left(mime, length(`+p+`)) = `+p)
+	}
+	if q.Text != "" {
+		t := arg(q.Text)
+		where = append(where, `(strpos(lower(filename), lower(`+t+`)) > 0 OR strpos(lower(COALESCE(path, '')), lower(`+t+`)) > 0
+			OR strpos(lower(COALESCE(name, '')), lower(`+t+`)) > 0)`)
+	}
+	if !q.From.IsZero() {
+		where = append(where, `created_at >= `+arg(q.From))
+	}
+	if !q.To.IsZero() {
+		where = append(where, `created_at < `+arg(q.To))
+	}
+	sort := q.SortOrDefault()
+	keys, ok := listOrder[sort]
+	if !ok {
+		return nil, fmt.Errorf("snapshot list: unknown sort %q", sort)
+	}
+	dir, cmp := "ASC", ">"
+	if q.Desc {
+		dir, cmp = "DESC", "<"
+	}
+	if a := q.After; a != nil {
+		var vals []string
+		switch sort {
+		case filestore.SortFilename:
+			vals = []string{`lower(` + arg(a.Filename) + `::text) COLLATE "C"`}
+		case filestore.SortSize:
+			vals = []string{arg(a.Size) + `::bigint`}
+		case filestore.SortRun:
+			vals = []string{arg(a.RunID) + `::text COLLATE "C"`, arg(a.CreatedAt) + `::timestamptz`}
+		default:
+			vals = []string{arg(a.CreatedAt) + `::timestamptz`}
+		}
+		vals = append(vals, arg(a.ID)+`::text COLLATE "C"`)
+		where = append(where, `(`+strings.Join(keys, ", ")+`) `+cmp+` (`+strings.Join(vals, ", ")+`)`)
+	}
+	order := make([]string, len(keys))
+	for i, k := range keys {
+		order[i] = k + " " + dir
+	}
+	query := `SELECT ` + snapshotCols + ` FROM snapshots WHERE ` + strings.Join(where, " AND ") +
+		` ORDER BY ` + strings.Join(order, ", ")
+	if q.Limit > 0 {
+		query += ` LIMIT ` + arg(q.Limit)
+	}
+	return s.querySnapshots(ctx, query, args...)
 }
 
 // LiveBlobSHAs is the blob sweep's mark set: every sha a row still

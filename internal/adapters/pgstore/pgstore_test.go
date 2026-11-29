@@ -337,6 +337,43 @@ func TestRebuildProjections(t *testing.T) {
 	}
 }
 
+// An output's port type is a projected column: the rebuild restores it from
+// snapshot_captured, and an event from before types were stored (none
+// carried) comes back with none, the list's "unknown".
+func TestRebuildRestoresSnapshotTypes(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if _, err := s.Append(ctx, "r1",
+		&event.RunCreated{TicketTitle: "r1"},
+		&event.SnapshotCaptured{StageID: "review", Attempt: 1, Kind: "output", Name: "verdict", Path: "artifacts/verdict.json",
+			SnapshotID: "typed", Filename: "verdict.json", Mime: "application/json", SHA256: "aa", Size: 2, PortType: "verdict"},
+		&event.SnapshotCaptured{StageID: "plan", Attempt: 1, Kind: "output", Name: "plan", Path: "artifacts/plan.md",
+			SnapshotID: "untyped", Filename: "plan.md", Mime: "text/markdown", SHA256: "bb", Size: 2},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `TRUNCATE snapshots`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RebuildProjections(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"typed": "verdict", "untyped": ""} {
+		if got, err := s.GetSnapshot(ctx, id); err != nil || got.Type != want {
+			t.Errorf("%s after rebuild: type %q (%v), want %q", id, got.Type, err, want)
+		}
+	}
+	page, err := s.ListSnapshots(ctx, filestore.SnapshotQuery{RunIDs: []string{"r1"}, Types: []string{"verdict"}})
+	if err != nil || len(page) != 1 || page[0].ID != "typed" {
+		t.Errorf("type=verdict lists %+v (%v), want the typed row", page, err)
+	}
+	// The schema refuses a type on anything but an output.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO snapshots (id, run_id, kind, stage_id, filename, mime, size, sha256, type)
+		VALUES ('bad', 'r1', 'log', 'build', 'b.log', 'text/plain', 1, 'cc', 'file')`); err == nil {
+		t.Error("schema accepted a typed log")
+	}
+}
+
 func TestChannelsCRUD(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()

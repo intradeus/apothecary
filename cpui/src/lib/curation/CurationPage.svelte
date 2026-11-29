@@ -14,8 +14,9 @@
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount, untrack } from 'svelte';
 	import { api } from '$lib/api';
-	import type { CurationView, Ping } from '$lib/domain';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import type { Attachable, CurationView, Ping } from '$lib/domain';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import { curatable } from '$lib/core/ping';
 	import { ReviewFiles } from '$lib/review/files.svelte';
 	import ReviewLayout from '$lib/review/ReviewLayout.svelte';
@@ -51,7 +52,8 @@
 	let { ping, onanswered }: { ping: Ping; onanswered: () => void } = $props();
 
 	// Answering is run:answer in the run's workshop; the draft stays editable.
-	const canAnswer = $derived(fleet.can(fleet.runById.get(ping.runId)?.projectId, 'run:answer'));
+	const projectId = $derived(fleet.runById.get(ping.runId)?.projectId);
+	const canAnswer = $derived(fleet.can(projectId, 'run:answer'));
 
 	// The route mounts this only for a curatable ping; the document is the
 	// first shown file of a review type.
@@ -59,12 +61,12 @@
 	const isReply = target.type === 'review_replies';
 
 	// One ping per mount: the page remounts this for another.
-	const set = new ReviewFiles(untrack(() => ping.id));
+	const set = new ReviewFiles({ ping: untrack(() => ping.id) });
 	let view = $state<CurationView | null>(null);
 	let loadError = $state('');
 	let loaded = $state(false);
 	let cur = $state<CurationState>({ summary: '', items: {}, feedback: '' });
-	let files = $state<File[]>([]);
+	let files = $state<Attachable[]>([]);
 	let busy = $state(false);
 	let sending = $state('');
 	let error = $state('');
@@ -131,11 +133,11 @@
 		busy = true;
 		error = '';
 		try {
-			const up = files.length ? await api.files.upload(files) : [];
+			const ids = files.length ? await attachmentIds(files) : [];
 			await api.pings.answer(ping.id, {
 				answer,
 				feedback: feedback || undefined,
-				attachmentIds: up.map((a) => a.id),
+				attachmentIds: ids,
 				curated: curation ? { [target.path]: curation } : undefined
 			});
 			clearDraft(ping.id);
@@ -331,7 +333,7 @@
 					disabled={busy}
 					placeholder={t('cur.feedbackPlaceholder')}></textarea>
 			</label>
-			<AttachFiles bind:files label={t('doc.attachReview')} compact />
+			<AttachFiles bind:files label={t('doc.attachReview')} compact workshop={projectId} />
 			{#if blanks.length}<div class="error">{t('cur.blanksWarn')}</div>{/if}
 			{#if error}<div class="error">{error}</div>{/if}
 			{#if !canAnswer}<p class="help">{t('common.needsPermission')}</p>{/if}

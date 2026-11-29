@@ -13,12 +13,22 @@ const q = (params: Record<string, string | undefined>) => {
 	return str ? `?${str}` : '';
 };
 
+/** A query string's text, given as params or as text with or without its
+ *  `?`, less the keys in `drop`. Commas stay readable: a list filter is
+ *  comma-joined, and a literal comma parses back the same. */
+const qs = (query: URLSearchParams | string | undefined, drop: string[] = []) => {
+	const s = new URLSearchParams(typeof query === 'string' ? query.replace(/^\?/, '') : query);
+	for (const k of drop) s.delete(k);
+	return s.toString().replace(/%2C/gi, ',');
+};
+
 export type WorkshopTab =
 	| 'overview'
 	| 'runs'
 	| 'tickets'
 	| 'mrs'
 	| 'flows'
+	| 'artifacts'
 	| 'automations'
 	| 'health'
 	| 'members'
@@ -71,6 +81,17 @@ export const to = {
 	workshop: (projectId: string, tab?: WorkshopTab) =>
 		`/w/${projectId}${tab && tab !== 'overview' ? `?tab=${tab}` : ''}`,
 	workshopSettings: (projectId: string) => `/w/${projectId}?tab=settings`,
+	/** The artifacts library across workshops; `query` holds its filters
+	 *  (`$lib/artifacts-ui/query`). */
+	artifacts: (query?: URLSearchParams | string) => {
+		const s = qs(query);
+		return `/artifacts-library${s ? `?${s}` : ''}`;
+	},
+	/** One workshop's artifacts tab: its filters, never a `project`. */
+	workshopArtifacts: (projectId: string, query?: URLSearchParams | string) => {
+		const s = qs(query, ['project', 'tab']);
+		return `/w/${projectId}?tab=artifacts${s ? `&${s}` : ''}`;
+	},
 	flow: (projectId: string, name: string) => `/w/${projectId}/flows/${encodeURIComponent(name)}`,
 	system: (section: SystemSection = 'integrations') => `/system/${section}`,
 	integrations: (port: IntegrationPort) => `/system/integrations/${port}`,

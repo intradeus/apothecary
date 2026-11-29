@@ -28,20 +28,24 @@ const (
 // content. It arrives owned (RunID + a coherent attribution) — there is no
 // unclaimed state and no delivery path back into a workspace.
 type Snapshot struct {
-	ID        string       `json:"id"`
-	RunID     string       `json:"run_id"`
-	Kind      SnapshotKind `json:"kind"`
-	StageID   string       `json:"stage_id"`
-	Attempt   int          `json:"attempt,omitempty"`
-	PingID    string       `json:"ping_id,omitempty"` // KindPingFile only
-	Name      string       `json:"name,omitempty"`    // output role; "" otherwise
-	Path      string       `json:"path,omitempty"`    // workspace path; "" for logs
-	Filename  string       `json:"filename"`
-	Mime      string       `json:"mime"`
-	Size      int64        `json:"size"`
-	SHA256    string       `json:"sha256"`
-	Truncated bool         `json:"truncated,omitempty"`
-	CreatedAt time.Time    `json:"created_at"`
+	ID      string       `json:"id"`
+	RunID   string       `json:"run_id"`
+	Kind    SnapshotKind `json:"kind"`
+	StageID string       `json:"stage_id"`
+	Attempt int          `json:"attempt,omitempty"`
+	PingID  string       `json:"ping_id,omitempty"` // KindPingFile only
+	Name    string       `json:"name,omitempty"`    // output role; "" otherwise
+	// Type is an output's port type as the flow declared it ('file',
+	// 'verdict'); "" for a log or a ping file, and for an output captured
+	// before the type was stored ("unknown").
+	Type      string    `json:"type,omitempty"`
+	Path      string    `json:"path,omitempty"` // workspace path; "" for logs
+	Filename  string    `json:"filename"`
+	Mime      string    `json:"mime"`
+	Size      int64     `json:"size"`
+	SHA256    string    `json:"sha256"`
+	Truncated bool      `json:"truncated,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // validate mirrors the DB CHECKs so an incoherent attribution fails loudly at
@@ -56,12 +60,12 @@ func (s Snapshot) validate() error {
 			return fmt.Errorf("snapshot: an output carries name+path and no ping")
 		}
 	case KindLog:
-		if s.Name != "" || s.Path != "" || s.PingID != "" {
-			return fmt.Errorf("snapshot: a log carries no name/path/ping")
+		if s.Name != "" || s.Path != "" || s.PingID != "" || s.Type != "" {
+			return fmt.Errorf("snapshot: a log carries no name/path/ping/type")
 		}
 	case KindPingFile:
-		if s.PingID == "" || s.Path == "" || s.Name != "" {
-			return fmt.Errorf("snapshot: a ping file carries ping_id+path and no role name")
+		if s.PingID == "" || s.Path == "" || s.Name != "" || s.Type != "" {
+			return fmt.Errorf("snapshot: a ping file carries ping_id+path and no role name or type")
 		}
 	default:
 		return fmt.Errorf("snapshot: unknown kind %q", s.Kind)
@@ -77,6 +81,10 @@ type SnapshotDB interface {
 	GetSnapshot(ctx context.Context, id string) (Snapshot, error)
 	SnapshotsForRun(ctx context.Context, runID string) ([]Snapshot, error)
 	SnapshotsForPing(ctx context.Context, pingID string) ([]Snapshot, error)
+	// ListSnapshots is one page of the list (SnapshotQuery): at most
+	// q.Limit rows of q.RunIDs past q.After, in q's order, every order
+	// ending in the id. No run ids, no rows.
+	ListSnapshots(ctx context.Context, q SnapshotQuery) ([]Snapshot, error)
 }
 
 // truncationMarker prefixes tail-truncated capture content; the Truncated

@@ -14,6 +14,12 @@ describe('ReviewLayout', () => {
 		expect(screen.getByText('the comments').closest('aside')).toBeInTheDocument();
 	});
 
+	it('leaves the comment column out without a side', () => {
+		render(ReviewLayout, { nav: panes.nav, main: panes.main });
+		expect(screen.getByText('the file').closest('section')).toBeInTheDocument();
+		expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+	});
+
 	it.each([
 		['j', 1],
 		['k', -1],

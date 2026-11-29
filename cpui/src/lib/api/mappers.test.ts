@@ -1451,6 +1451,71 @@ describe('files', () => {
 		});
 	});
 
+	it('reads a snapshot’s port type, none when unknown', () => {
+		expect(map.toSnapshot(wire<Wire.Snapshot>({ type: 'verdict' })).type).toBe('verdict');
+		expect(map.toSnapshot(wire<Wire.Snapshot>({}))).not.toHaveProperty('type');
+	});
+
+	it('reads a library page, null rows as none and defaults filled', () => {
+		expect(map.toSnapshotPage(wire<Wire.SnapshotPage>({ snapshots: null }))).toEqual({
+			snapshots: [],
+			next: ''
+		});
+		const page = map.toSnapshotPage(
+			wire<Wire.SnapshotPage>({
+				next: 'c2',
+				snapshots: [
+					wire<Wire.SnapshotRow>({
+						id: 's1',
+						run_id: 'r1',
+						kind: 'ping_file',
+						ping_id: 'p1',
+						type: 'verdict',
+						ext: 'json',
+						stored: true,
+						ticket_key: 'T-1',
+						flow_name: 'build'
+					}),
+					wire<Wire.SnapshotRow>({ kind: 'mystery' })
+				]
+			})
+		);
+		expect(page.next).toBe('c2');
+		expect(page.snapshots[0]).toMatchObject({
+			id: 's1',
+			runId: 'r1',
+			kind: 'ping_file',
+			pingId: 'p1',
+			type: 'verdict',
+			ext: 'json',
+			stored: true,
+			ticketKey: 'T-1',
+			flowName: 'build'
+		});
+		expect(page.snapshots[1]).toEqual({
+			id: '',
+			runId: '',
+			kind: 'output',
+			stageId: '',
+			attempt: 0,
+			name: '',
+			type: '',
+			path: '',
+			filename: '',
+			ext: '',
+			mime: '',
+			size: 0,
+			truncated: false,
+			createdAt: '',
+			stored: false,
+			projectId: '',
+			ticketId: '',
+			ticketKey: '',
+			ticketTitle: '',
+			flowName: ''
+		});
+	});
+
 	it('reads the upload limits', () => {
 		expect(
 			map.toUploadLimits(wire<Wire.UploadLimits>({ max_bytes: 1, max_files: 2, mime_allow: ['x'] }))

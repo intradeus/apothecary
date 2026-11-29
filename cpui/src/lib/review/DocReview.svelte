@@ -11,15 +11,15 @@
 	import { errorMessage } from '$lib/core/errors';
 	import { tick, untrack } from 'svelte';
 	import { api } from '$lib/api';
-	import type { FormContent, Ping } from '$lib/domain';
-	import AttachFiles from '$lib/artifacts/AttachFiles.svelte';
+	import type { Attachable, FormContent, Ping } from '$lib/domain';
+	import AttachFiles from '$lib/artifacts-ui/AttachFiles.svelte';
+	import { attachmentIds } from '$lib/artifacts-ui/attach';
 	import PingFormFields from '$lib/pings/PingFormFields.svelte';
 	import { fieldLabel, formContent, formDefaults, formMissing, formShape } from '$lib/core/ping';
 	import {
 		byPlace,
 		clearDraft,
 		commentId,
-		perFile,
 		commentToSend,
 		isWholeFile,
 		loadDraft,
@@ -29,15 +29,10 @@
 	} from '$lib/review/reviewDoc';
 	import { ReviewFiles } from '$lib/review/files.svelte';
 	import type { FrameSelection } from '$lib/review/frameBridge';
-	import ReviewLayout from '$lib/review/ReviewLayout.svelte';
-	import FileList from '$lib/review/FileList.svelte';
-	import FileLayoutSwitch from '$lib/app/FileLayoutSwitch.svelte';
-	import FileView from '$lib/review/FileView.svelte';
-	import Outline from '$lib/review/Outline.svelte';
+	import FileViewer from '$lib/review/FileViewer.svelte';
+	import type FileView from '$lib/review/FileView.svelte';
 	import CommentList from '$lib/review/CommentList.svelte';
 	import { confirmDialog } from '$lib/ui/confirm.svelte';
-	import Skeleton from '$lib/ui/Skeleton.svelte';
-	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Markdown from '$lib/ui/Markdown.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { I } from '$lib/design/icons';
@@ -57,15 +52,16 @@
 	const missing = $derived(formMissing(ping.form, values));
 
 	// One ping per mount: the page remounts this for another.
-	const set = new ReviewFiles(untrack(() => ping.id));
+	const set = new ReviewFiles({ ping: untrack(() => ping.id) });
 	let comments = $state<DraftComment[]>([]);
 	let summary = $state('');
 	let error = $state('');
 	let busy = $state(false);
 	// Answering is run:answer in the run's workshop.
-	const canAnswer = $derived(fleet.can(fleet.runById.get(ping.runId)?.projectId, 'run:answer'));
+	const projectId = $derived(fleet.runById.get(ping.runId)?.projectId);
+	const canAnswer = $derived(fleet.can(projectId, 'run:answer'));
 	const locked = $derived(busy || !canAnswer);
-	let files = $state<File[]>([]); // the review's own attachments
+	let files = $state<Attachable[]>([]); // the review's own attachments
 	let showAll = $state(false);
 	let view = $state<FileView | null>(null);
 	let loaded = $state(false); // the draft is read
@@ -88,9 +84,6 @@
 	});
 
 	const file = $derived(set.file);
-	const doc = $derived(set.docs.get(set.current));
-	const here = $derived(comments.filter((c) => c.path === set.current));
-	const counts = $derived(perFile(comments));
 
 	function persist() {
 		// Before the draft is read, a save would be over the stored one.
@@ -110,7 +103,7 @@
 		startLine: number; // 0: the whole file, or a passage of a page without lines
 		endLine: number;
 		text: string;
-		files: File[];
+		files: Attachable[];
 		editing: string | null; // the id of the comment being edited, else null
 		x: number;
 		y: number;
@@ -317,22 +310,22 @@
 		busy = true;
 		error = '';
 		try {
-			// Per-comment attachments go up with the review's own, in one upload;
+			// Per-comment attachments go with the review's own, in one call;
 			// each comment then names its own among the answer's.
 			const perComment = comments.map((c) => c.files ?? []);
 			const all = [...perComment.flat(), ...files];
-			const up = all.length ? await api.files.upload(all) : [];
+			const ids = all.length ? await attachmentIds(all) : [];
 			let k = 0;
 			const review = comments.map((c, i) =>
 				commentToSend(
 					c,
-					perComment[i].map(() => up[k++].id)
+					perComment[i].map(() => ids[k++])
 				)
 			);
 			await api.pings.answer(ping.id, {
 				answer,
 				feedback: feedback || undefined,
-				attachmentIds: up.map((a) => a.id),
+				attachmentIds: ids,
 				review,
 				content
 			});
@@ -367,71 +360,22 @@
 	);
 </script>
 
-<ReviewLayout onstep={(d) => set.step(d)}>
-	{#snippet nav()}
-		<div class="pane-head">
-			<h2>{t('doc.files')}</h2>
-			{#if set.files.length > 1}<span class="spacer"></span><FileLayoutSwitch />{/if}
-		</div>
-		{#if set.loading}
-			<div class="pane-body"><Skeleton lines={3} height={10} /></div>
-		{:else}
-			<FileList
-				files={set.files}
-				current={set.current}
-				{counts}
-				viewed={set.viewed}
-				onpick={(p) => void set.open(p)}
-			/>
-		{/if}
-		{#if file?.kind === 'text' && doc?.rendered && !doc.error}
-			<div class="pane-head sub"><h2>{t('doc.outline')}</h2></div>
-			<Outline
-				blocks={doc.blocks}
-				headings={doc.format === 'html' ? (view?.outline() ?? []) : undefined}
-				commentBlocks={view?.commentBlocks() ?? []}
-				onjump={(i) => view?.jump(i)}
-			/>
-		{/if}
-	{/snippet}
-
-	{#snippet main()}
-		{#if set.loading}
-			<div class="doc-scroll"><div class="paper"><Skeleton lines={10} /></div></div>
-		{:else if !file}
-			<div class="doc-scroll"><div class="paper"><ErrorCard cause={set.error} /></div></div>
-		{:else}
-			{#key file.path}
-				<FileView
-					bind:this={view}
-					{file}
-					{doc}
-					comments={here}
-					active={hovered ?? flashed}
-					pending={composer?.path === file.path ? composer.anchor : null}
-					raisedAt={ping.raisedAt}
-					scrolls={set.scrolls}
-					onselect={frameSelection}
-				>
-					{#snippet picker()}
-						<FileList
-							variant="select"
-							files={set.files}
-							current={set.current}
-							{counts}
-							viewed={set.viewed}
-							onpick={(p) => void set.open(p)}
-						/>
-					{/snippet}
-					{#snippet actions()}
-						<button class="btn-sm" onclick={commentOnFile}
-							>{I.add}
-							{file.kind === 'image' ? t('doc.commentImage') : t('doc.commentFile')}</button
-						>
-					{/snippet}
-				</FileView>
-			{/key}
-		{/if}
+<FileViewer
+	{set}
+	commenting
+	{comments}
+	active={hovered ?? flashed}
+	pending={composer?.path === set.current ? composer.anchor : null}
+	raisedAt={ping.raisedAt}
+	onselect={frameSelection}
+	bind:view
+	composer={popup}
+>
+	{#snippet actions(f)}
+		<button class="btn-sm" onclick={commentOnFile}
+			>{I.add}
+			{f.kind === 'image' ? t('doc.commentImage') : t('doc.commentFile')}</button
+		>
 	{/snippet}
 
 	{#snippet side()}
@@ -480,7 +424,7 @@
 						? t('doc.answerPlaceholder')
 						: t('doc.summaryPlaceholder')}></textarea>
 			</label>
-			<AttachFiles bind:files label={t('doc.attachReview')} compact />
+			<AttachFiles bind:files label={t('doc.attachReview')} compact workshop={projectId} />
 			{#if error}<div class="error">{error}</div>{/if}
 			{#if !canAnswer}<p class="note">{t('common.needsPermission')}</p>{/if}
 			{#if isGate}
@@ -554,7 +498,7 @@
 			</p>
 		</footer>
 	{/snippet}
-</ReviewLayout>
+</FileViewer>
 
 {#snippet decline()}
 	<button
@@ -568,63 +512,68 @@
 
 <!-- The floating composer: it appears where the selection was released, and
      Add/Save, Close, Esc or a click outside it dismiss it, all instantly. -->
-<Popover
-	open={composer !== null}
-	instant
-	width={POPUP_W}
-	at={composer ? { left: composer.x, top: composer.y } : undefined}
-	onclose={closeComposer}
->
-	{#if composer}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="composer"
-			aria-label={composer.editing !== null ? t('doc.editComment') : t('doc.addComment')}
-			onkeydown={onComposerKey}
-		>
-			<div class="cmh">
-				{#if isWholeFile(composer)}
-					<span class="truncate mono" title={composer.path}>{composer.path.split('/').pop()}</span>
-					<span class="faint">{t('doc.wholeFile')}</span>
-				{:else if composer.startLine}
-					<span class="truncate">{composer.heading ? `§ ${composer.heading}` : ''}</span>
-					<span class="mono faint">L{composer.startLine}–{composer.endLine}</span>
-				{:else}
-					<span class="truncate"
-						>{composer.heading ? `§ ${composer.heading}` : t('doc.onText')}</span
+{#snippet popup()}
+	<Popover
+		open={composer !== null}
+		instant
+		width={POPUP_W}
+		at={composer ? { left: composer.x, top: composer.y } : undefined}
+		onclose={closeComposer}
+	>
+		{#if composer}
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div
+				class="composer"
+				aria-label={composer.editing !== null ? t('doc.editComment') : t('doc.addComment')}
+				onkeydown={onComposerKey}
+			>
+				<div class="cmh">
+					{#if isWholeFile(composer)}
+						<span class="truncate mono" title={composer.path}>{composer.path.split('/').pop()}</span
+						>
+						<span class="faint">{t('doc.wholeFile')}</span>
+					{:else if composer.startLine}
+						<span class="truncate">{composer.heading ? `§ ${composer.heading}` : ''}</span>
+						<span class="mono faint">L{composer.startLine}–{composer.endLine}</span>
+					{:else}
+						<span class="truncate"
+							>{composer.heading ? `§ ${composer.heading}` : t('doc.onText')}</span
+						>
+					{/if}
+				</div>
+				{#if composer.quote}<blockquote class="mono">{trunc(composer.quote, 180)}</blockquote>{/if}
+				<textarea
+					aria-label={t('doc.commentPlaceholder')}
+					bind:this={composerEl}
+					bind:value={composer.text}
+					rows="3"
+					placeholder={t('doc.commentPlaceholder')}></textarea>
+				<AttachFiles
+					bind:files={composer.files}
+					label={t('doc.attach')}
+					compact
+					workshop={projectId}
+				/>
+				<div class="cmf">
+					<button class="btn-primary" onclick={commitComment} disabled={!composer.text.trim()}>
+						{composer.editing !== null ? t('doc.save') : t('doc.add')}
+					</button>
+					<button class="btn-ghost" onclick={closeComposer}>{t('doc.close')}</button>
+					<span class="spacer"></span>
+					<span class="help"
+						><span class="kbd">⌘↵</span>
+						{t('doc.addHint')} · <span class="kbd">esc</span>
+						{t('doc.closeHint')}</span
 					>
-				{/if}
+				</div>
 			</div>
-			{#if composer.quote}<blockquote class="mono">{trunc(composer.quote, 180)}</blockquote>{/if}
-			<textarea
-				aria-label={t('doc.commentPlaceholder')}
-				bind:this={composerEl}
-				bind:value={composer.text}
-				rows="3"
-				placeholder={t('doc.commentPlaceholder')}></textarea>
-			<AttachFiles bind:files={composer.files} label={t('doc.attach')} compact />
-			<div class="cmf">
-				<button class="btn-primary" onclick={commitComment} disabled={!composer.text.trim()}>
-					{composer.editing !== null ? t('doc.save') : t('doc.add')}
-				</button>
-				<button class="btn-ghost" onclick={closeComposer}>{t('doc.close')}</button>
-				<span class="spacer"></span>
-				<span class="help"
-					><span class="kbd">⌘↵</span>
-					{t('doc.addHint')} · <span class="kbd">esc</span>
-					{t('doc.closeHint')}</span
-				>
-			</div>
-		</div>
-	{/if}
-</Popover>
+		{/if}
+	</Popover>
+{/snippet}
 
 <style>
 	.gone {
 		display: none;
-	}
-	.sub {
-		border-top: 1px solid var(--line);
 	}
 
 	.ask {

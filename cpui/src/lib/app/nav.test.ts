@@ -10,6 +10,7 @@ describe('NAV', () => {
 			'Inbox',
 			'Notices',
 			'Runs',
+			'Artifacts',
 			'War room',
 			'Tickets',
 			'Merge requests',
@@ -25,6 +26,7 @@ describe('NAV', () => {
 			'/inbox',
 			'/notices',
 			'/runs',
+			'/artifacts-library',
 			'/war-room',
 			'/tickets',
 			'/merge-requests',
@@ -34,9 +36,10 @@ describe('NAV', () => {
 		]);
 	});
 
-	it('leaves Notices, the war room, Merge requests, Analytics and System off the mobile tab bar', () => {
+	it('leaves Notices, Artifacts, the war room, Merge requests, Analytics and System off the mobile tab bar', () => {
 		expect(NAV.filter((n) => !n.mobile).map((n) => n.id)).toEqual([
 			'notices',
+			'artifacts',
 			'warRoom',
 			'mrs',
 			'skills',
@@ -53,6 +56,7 @@ describe('NAV', () => {
 	it.each([
 		['inbox', '/inbox/01PING'],
 		['runs', '/runs/01RUN'],
+		['artifacts', '/artifacts-library'],
 		['warRoom', '/war-room'],
 		['tickets', '/tickets/new'],
 		['mrs', '/merge-requests/01PROJ/12'],
@@ -68,6 +72,7 @@ describe('NAV', () => {
 			'/',
 			'/inbox',
 			'/runs/1',
+			'/artifacts-library',
 			'/war-room',
 			'/tickets/1',
 			'/merge-requests',

@@ -137,6 +137,25 @@ func (b *Blobs) exists(sha string) bool {
 	return err == nil
 }
 
+// Has reports whether a blob's bytes are on disk (a list row's "still
+// stored"); it does not hash them — Open does, before serving.
+func (b *Blobs) Has(sha string) bool { return validSHA(sha) && b.exists(sha) }
+
+// Retain readies a blob for a new reference to bytes already stored (an
+// attachment made from a snapshot): it checks they are there and still match
+// their name (ErrContentGone, ErrContentCorrupt), then makes them fresh, so
+// Sweep's grace window covers a blob that a sweep marked dead just before
+// the new row landed.
+func (b *Blobs) Retain(sha string) error {
+	f, err := b.Open(sha)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	now := time.Now()
+	return os.Chtimes(b.path(sha), now, now)
+}
+
 // Open returns a verified handle on a blob, positioned at the start. The
 // whole content is hashed before the handle is handed out — bounded by the
 // upload/capture caps, so affordable — and bytes that no longer match their

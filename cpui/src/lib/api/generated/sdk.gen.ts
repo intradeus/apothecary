@@ -44,6 +44,9 @@ import type {
 	AskRunData,
 	AskRunErrors,
 	AskRunResponses,
+	AttachSnapshotsData,
+	AttachSnapshotsErrors,
+	AttachSnapshotsResponses,
 	AuthBrokerDeleteData,
 	AuthBrokerDeleteErrors,
 	AuthBrokerDeleteResponses,
@@ -512,6 +515,9 @@ import type {
 	ListSkillsetVersionsErrors,
 	ListSkillsetVersionsResponses,
 	ListSkillsResponses,
+	ListSnapshotsData,
+	ListSnapshotsErrors,
+	ListSnapshotsResponses,
 	ListTrackerStatusesData,
 	ListTrackerStatusesErrors,
 	ListTrackerStatusesResponses,
@@ -1855,6 +1861,35 @@ export const downloadAttachment = <ThrowOnError extends boolean = false>(
 		],
 		url: '/api/attachments/{id}',
 		...options
+	});
+
+/**
+ * Make attachments of engine-captured records, to claim by id like uploads
+ *
+ * Each attachment shares its snapshot's stored bytes (nothing is copied) and is the caller's, unclaimed, until a ticket, run or answer claims it. 1 to 8 distinct ids; every id is checked first: one that does not exist or that the caller may not read is 404, one whose content is no longer stored is 410. Answers in request order.
+ */
+export const attachSnapshots = <ThrowOnError extends boolean = false>(
+	options: Options<AttachSnapshotsData, ThrowOnError>
+): RequestResult<AttachSnapshotsResponses, AttachSnapshotsErrors, ThrowOnError> =>
+	(options.client ?? client).post<AttachSnapshotsResponses, AttachSnapshotsErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/attachments/from-snapshots',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
 	});
 
 /**
@@ -7254,6 +7289,31 @@ export const getSkillsetVersion = <ThrowOnError extends boolean = false>(
 			}
 		],
 		url: '/api/skillsets/{id}/versions/{seq}',
+		...options
+	});
+
+/**
+ * The artifacts library: engine-captured records of every run one sees, newest first
+ *
+ * Lists are comma-separated; filters combine. Each row carries its run's ticket, workshop and flow, and whether its bytes are still stored. An unknown sort, order, kind, date, limit or a cursor from another sort is 400.
+ */
+export const listSnapshots = <ThrowOnError extends boolean = false>(
+	options?: Options<ListSnapshotsData, ThrowOnError>
+): RequestResult<ListSnapshotsResponses, ListSnapshotsErrors, ThrowOnError> =>
+	(options?.client ?? client).get<ListSnapshotsResponses, ListSnapshotsErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/snapshots',
 		...options
 	});
 

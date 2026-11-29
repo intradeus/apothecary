@@ -5,6 +5,7 @@ export default {
 	'nav.inbox': 'Inbox',
 	'nav.notices': 'Notices',
 	'nav.runs': 'Runs',
+	'nav.artifacts': 'Artifacts',
 	'nav.tickets': 'Tickets',
 	'nav.mrs': 'Merge requests',
 	'nav.skills': 'Skills',

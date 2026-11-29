@@ -5,7 +5,8 @@
 	// answers to its own width, not the window's — the same frame sits full
 	// page in the inbox and inside a run's pings view. Narrower, the file
 	// list folds into a picker above the file (each piece hides itself by
-	// the `review` container); narrowest, the comments stack below.
+	// the `review` container); narrowest, the comments stack below. Without
+	// a side (a file only looked at), there is no comment column at all.
 	//
 	// With onstep, j/k (and ] [) move between files while the focus is not
 	// in a text field.
@@ -20,7 +21,7 @@
 	}: {
 		nav: Snippet;
 		main: Snippet;
-		side: Snippet;
+		side?: Snippet;
 		onstep?: (d: number) => void;
 		/** Inside another view: a fixed height, no page gutters. */
 		embedded?: boolean;
@@ -41,10 +42,10 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="rv" class:embedded>
-	<div class="wb">
+	<div class="wb" class:bare={!side}>
 		<div class="nav glass pane">{@render nav()}</div>
 		<section class="main glass pane">{@render main()}</section>
-		<aside class="side glass pane">{@render side()}</aside>
+		{#if side}<aside class="side glass pane">{@render side()}</aside>{/if}
 	</div>
 </div>
 
@@ -63,6 +64,9 @@
 		grid-template-columns: 220px minmax(0, 1fr) var(--aside-w);
 		gap: 10px;
 		padding: var(--shell-gap);
+	}
+	.bare {
+		grid-template-columns: 220px minmax(0, 1fr);
 	}
 	.embedded {
 		flex: none;
@@ -83,6 +87,9 @@
 	@container review (max-width: 1100px) {
 		.wb {
 			grid-template-columns: minmax(0, 1fr) var(--aside-w);
+		}
+		.bare {
+			grid-template-columns: minmax(0, 1fr);
 		}
 		.nav {
 			display: none;

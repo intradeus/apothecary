@@ -1,7 +1,7 @@
 // Domain objects for tests: valid and boring, so a test states only what it
 // is about. `aRun({ state: 'failed' })` reads as the scenario.
 import { vi } from 'vitest';
-import type { Ping, Project, Run, Ticket, TicketDetail, TicketRow } from '$lib/domain';
+import type { Ping, Project, Run, SnapshotRow, Ticket, TicketDetail, TicketRow } from '$lib/domain';
 import type { RunStore } from '$lib/run/store.svelte';
 import { fleet } from '$lib/app/fleet.svelte';
 
@@ -202,3 +202,28 @@ export const aRunStore = (run: Run = aRun(), over: Partial<RunStore> = {}): RunS
 		...over
 	} as unknown as RunStore;
 };
+
+/** One row of the artifacts library: a stored output of a run's stage. */
+export const aSnapshotRow = (over: Partial<SnapshotRow> = {}): SnapshotRow => ({
+	id: 'snap-1',
+	runId: '01RUN0001',
+	kind: 'output',
+	stageId: 'plan',
+	attempt: 1,
+	name: 'plan',
+	type: 'file',
+	path: 'out/plan.md',
+	filename: 'plan.md',
+	ext: 'md',
+	mime: 'text/markdown',
+	size: 2048,
+	truncated: false,
+	createdAt: AT,
+	stored: true,
+	projectId: 'p1',
+	ticketId: 't1',
+	ticketKey: 'PROJ-1',
+	ticketTitle: 'Write the plan',
+	flowName: 'build',
+	...over
+});

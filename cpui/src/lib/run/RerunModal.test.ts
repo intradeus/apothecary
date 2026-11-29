@@ -8,18 +8,28 @@ import type { Run } from '$lib/domain';
 import { aProject, aRun, aRunStore } from '$test/fixtures';
 import { aFlow, aParam, bound } from '$test/fixtures/run-components';
 import { deferred } from '$test/helpers';
+import { pickArtifact } from '$test/fixtures/artifacts';
 import RerunModal from './RerunModal.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
 		runs: { rerun: vi.fn() },
-		files: { upload: vi.fn(), limits: vi.fn() },
+		files: {
+			upload: vi.fn(),
+			fromSnapshots: vi.fn(),
+			limits: vi.fn(),
+			snapshotUrl: vi.fn()
+		},
 		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
 		projects: { get: vi.fn(), mergeRequests: vi.fn() },
 		integrations: { list: vi.fn(), models: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const skillset = (id: string, name: string) =>
 	({ id, name, description: '', headSeq: 3, skillIds: [] }) as never;
@@ -193,6 +203,37 @@ describe('RerunModal', () => {
 			expect(api.runs.rerun).not.toHaveBeenCalled();
 			expect(onstarted).not.toHaveBeenCalled();
 			expect(props.open).toBe(true);
+		});
+
+		// The picker's dialog opens over this one.
+		it('sends a picked artifact beside the uploads', async () => {
+			vi.mocked(api.files.upload).mockResolvedValue([{ id: 'a1' }] as never);
+			vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' }] as never);
+			open();
+
+			await userEvent.upload(fileInput(), file);
+			await pickArtifact(/attach files for the new run/i, 'p1');
+			await waitFor(() =>
+				expect(screen.queryByRole('dialog', { name: 'Attach files' })).not.toBeInTheDocument()
+			);
+			await userEvent.click(startBtn());
+
+			expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+			expect(sent().attachmentIds).toEqual(['a1', 'from-snap']);
+		});
+
+		it('closes only the picker on Escape, keeping this dialog', async () => {
+			const { props } = open();
+			await userEvent.click(screen.getByRole('button', { name: /attach files for the new run/i }));
+			expect(screen.getByRole('dialog', { name: 'Attach files' })).toBeInTheDocument();
+
+			await userEvent.keyboard('{Escape}');
+
+			await waitFor(() =>
+				expect(screen.queryByRole('dialog', { name: 'Attach files' })).not.toBeInTheDocument()
+			);
+			expect(props.open).toBe(true);
+			expect(screen.getByRole('dialog', { name: 'New run from r_abcd' })).toBeInTheDocument();
 		});
 	});
 

@@ -2,7 +2,8 @@
 	import { t } from '$lib/i18n/index.svelte';
 	// One file, as a chip (DESIGN 4.15): a 28px thumbnail or glyph, the name,
 	// a mono size or reason. Links out when it has an href, removable when it
-	// has onremove; `missing` and `refused` read as such, never hidden.
+	// has onremove; `missing` and `refused` read as such, never hidden. A
+	// `badge` says where it comes from (a picked artifact's run · stage).
 	import { fmtBytes } from '$lib/core/format';
 	import { I } from '$lib/design/icons';
 
@@ -13,6 +14,7 @@
 		thumb,
 		state = 'ok',
 		reason,
+		badge,
 		onremove
 	}: {
 		name: string;
@@ -23,6 +25,8 @@
 		state?: 'ok' | 'missing' | 'refused';
 		/** Why it's missing or refused, shown instead of the size. */
 		reason?: string;
+		/** A small tag after the size: where the file comes from. */
+		badge?: string;
 		onremove?: () => void;
 	} = $props();
 </script>
@@ -33,6 +37,7 @@
 		>{/if}
 	<span class="name truncate" title={name}>{name}</span>
 	<span class="size mono">{reason ?? (size !== undefined ? fmtBytes(size) : '')}</span>
+	{#if badge}<span class="badge mono truncate" title={badge}>{badge}</span>{/if}
 {/snippet}
 
 {#if href && state === 'ok'}
@@ -107,5 +112,14 @@
 	}
 	.refused .size {
 		color: var(--danger-text);
+	}
+	.badge {
+		flex: none;
+		max-width: 120px;
+		padding: 1px 6px;
+		border-radius: var(--r-icon);
+		background: var(--brand-bg);
+		color: var(--text-muted);
+		font-size: var(--fs-id);
 	}
 </style>

@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Select from './Select.svelte';
-import { trap, type TrapOptions } from './trap';
+import { dialogOver, layers, trap, type TrapOptions } from './trap';
 
 function aDialog(html: string) {
 	const node = document.body.appendChild(document.createElement('div'));
@@ -151,6 +151,24 @@ describe('trap', () => {
 			await userEvent.tab();
 			expect(document.activeElement).not.toBe(null);
 		});
+
+		// The attachment picker opens over the rerun dialog: Tab cycles in the top
+		// one only, and the one under it takes it back once the top one is gone.
+		it('cycles in the top dialog of two, then in the one under it', async () => {
+			await trapped(aDialog('<button>Under one</button><button>Under two</button>'));
+			const top = await trapped(aDialog('<button>Top one</button><button>Top two</button>'));
+			button('Top two').focus();
+
+			await userEvent.tab();
+			expect(button('Top one')).toHaveFocus();
+			await userEvent.tab();
+			expect(button('Top two')).toHaveFocus();
+
+			top.destroy?.();
+			button('Under two').focus();
+			await userEvent.tab();
+			expect(button('Under one')).toHaveFocus();
+		});
 	});
 
 	describe('Escape', () => {
@@ -274,6 +292,23 @@ describe('trap', () => {
 			const action = await trapped(aDialog('<button>One</button>'));
 			opener.remove();
 			expect(() => action?.destroy?.()).not.toThrow();
+		});
+	});
+
+	describe('dialogOver', () => {
+		it('says whether a dialog opened over a layer, and not one under it', async () => {
+			await trapped(aDialog('<button>Under</button>'));
+			const popover = {};
+			layers.push(popover);
+			try {
+				expect(dialogOver(popover)).toBe(false);
+				const top = await trapped(aDialog('<button>Top</button>'));
+				expect(dialogOver(popover)).toBe(true);
+				top.destroy?.();
+				expect(dialogOver(popover)).toBe(false);
+			} finally {
+				layers.splice(layers.indexOf(popover), 1);
+			}
 		});
 	});
 });

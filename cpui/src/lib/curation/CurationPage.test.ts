@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
-import { aRun, aViewerProject } from '$test/fixtures';
+import { aProject, aRun, aViewerProject } from '$test/fixtures';
+import { pickArtifact } from '$test/fixtures/artifacts';
 import type { Attachment, CurationDocument, CurationView, Ping, PingFile } from '$lib/domain';
 import { deferred } from '$test/helpers';
 import {
@@ -24,9 +25,18 @@ import CurationPage from './CurationPage.svelte';
 vi.mock('$lib/api', () => ({
 	api: {
 		pings: { curation: vi.fn(), payload: vi.fn(), answer: vi.fn() },
-		files: { upload: vi.fn(), limits: vi.fn(async () => null), snapshotUrl: vi.fn() }
+		files: {
+			upload: vi.fn(),
+			fromSnapshots: vi.fn(),
+			limits: vi.fn(async () => null),
+			snapshotUrl: vi.fn()
+		}
 	}
 }));
+vi.mock(
+	'$lib/artifacts-ui/ArtifactsBrowser.svelte',
+	() => import('$test/fixtures/ArtifactsBrowserStub.svelte')
+);
 
 const PING = 'ping-curate';
 const DRAFT = `gate-curation-${PING}`;
@@ -531,6 +541,31 @@ describe('CurationPage', () => {
 
 			expect(api.files.upload).toHaveBeenCalledExactlyOnceWith([file]);
 			expect(sent().attachmentIds).toEqual(['att-1']);
+		});
+
+		describe('in a workshop the page knows', () => {
+			beforeEach(() => {
+				fleet.projects = [aProject({ id: 'p1' })];
+				fleet.runs = [aRun({ id: 'rw', projectId: 'p1' })];
+			});
+			afterEach(() => {
+				fleet.projects = [];
+				fleet.runs = [];
+			});
+
+			it('sends a picked artifact beside the uploads, scoped to the workshop', async () => {
+				vi.mocked(api.files.upload).mockResolvedValue([{ id: 'att-1' } as Attachment]);
+				vi.mocked(api.files.fromSnapshots).mockResolvedValue([{ id: 'from-snap' } as Attachment]);
+				await setup(review(), { ping: { runId: 'rw' } });
+				const file = new File(['log'], 'log.txt', { type: 'text/plain' });
+
+				await userEvent.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, file);
+				await pickArtifact(/attach files to your review/i, 'p1');
+				await userEvent.click(approve());
+
+				expect(api.files.fromSnapshots).toHaveBeenCalledExactlyOnceWith(['snap-1']);
+				expect(sent().attachmentIds).toEqual(['att-1', 'from-snap']);
+			});
 		});
 	});
 

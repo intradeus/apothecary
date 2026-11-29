@@ -182,6 +182,18 @@ describe('a list the engine answers null', () => {
 			{ types: null }
 		],
 		['uploads', () => files.upload([]), 'uploadAttachments', { attachments: null }],
+		[
+			'attachments made of snapshots',
+			() => files.fromSnapshots(['s']),
+			'attachSnapshots',
+			{ attachments: null }
+		],
+		[
+			'the artifacts library',
+			() => files.snapshots().then((p) => p.snapshots),
+			'listSnapshots',
+			{ snapshots: null }
+		],
 		['egress defaults', () => egress.defaults(), 'getEgressDefaults', { domains: null }]
 	])('reads %s nested in an object as none', async (_, call, name, body) => {
 		reply(name, answer(body));
@@ -1540,6 +1552,43 @@ describe('what each call sends', () => {
 			await expect(files.upload(list)).resolves.toMatchObject([{ id: 'a' }]);
 			const body = fn.mock.calls[0][0].body as FormData;
 			expect(body.getAll('files')).toHaveLength(2);
+		});
+
+		it('lists the library: lists comma-joined, empties left out', async () => {
+			const fn = reply('listSnapshots', answer({ snapshots: [{ id: 's1' }], next: 'c2' }));
+			await expect(
+				files.snapshots({
+					project: 'p1',
+					kind: ['output', 'log'],
+					type: [],
+					ext: ['md'],
+					q: '',
+					sort: 'size',
+					order: 'asc',
+					limit: 20
+				})
+			).resolves.toMatchObject({ snapshots: [{ id: 's1' }], next: 'c2' });
+			expect(fn).toHaveBeenCalledWith({
+				query: {
+					project: 'p1',
+					kind: 'output,log',
+					ext: 'md',
+					sort: 'size',
+					order: 'asc',
+					limit: 20
+				}
+			});
+			await files.snapshots();
+			expect(fn).toHaveBeenLastCalledWith({ query: {} });
+		});
+
+		it('makes attachments of snapshots, in the order given', async () => {
+			const fn = reply('attachSnapshots', answer({ attachments: [{ id: 'a2' }, { id: 'a1' }] }));
+			await expect(files.fromSnapshots(['s2', 's1'])).resolves.toMatchObject([
+				{ id: 'a2' },
+				{ id: 'a1' }
+			]);
+			expect(fn).toHaveBeenCalledWith({ body: { snapshot_ids: ['s2', 's1'] } });
 		});
 
 		it.each([

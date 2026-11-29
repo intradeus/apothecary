@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Workshop overview (DESIGN 7.7): the header, then a tab strip — Overview,
-	// Runs, Tickets, Merge requests, Flows, Automations, Health, Members,
+	// Runs, Tickets, Merge requests, Flows, Artifacts, Automations, Health, Members,
 	// Settings — driven by ?tab=. Settings is listed only to a caller holding
 	// project:write (kept while the workshop loads, when nothing renders under
 	// it anyway); without it ?tab=settings falls back to Overview.
@@ -24,6 +24,7 @@
 	import RunsTab from '$lib/workshop/RunsTab.svelte';
 	import TicketsTab from '$lib/workshop/TicketsTab.svelte';
 	import FlowsTab from '$lib/workshop/FlowsTab.svelte';
+	import ArtifactsLibrary from '$lib/review/ArtifactsLibrary.svelte';
 	import AutomationsTab from '$lib/workshop/AutomationsTab.svelte';
 	import MergeRequestsTab from '$lib/workshop/MergeRequestsTab.svelte';
 	import HealthTab from '$lib/workshop/HealthTab.svelte';
@@ -38,6 +39,7 @@
 		'tickets',
 		'mrs',
 		'flows',
+		'artifacts',
 		'automations',
 		'health',
 		'members',
@@ -98,6 +100,7 @@
 		tickets: t('page.tickets.title'),
 		mrs: t('page.workshop.tabMrs'),
 		flows: t('page.workshops.flows'),
+		artifacts: t('workshop.artifacts.tab'),
 		automations: t('page.workshop.tabAutomations'),
 		health: t('page.workshop.tabHealth'),
 		members: t('page.workshop.tabMembers'),
@@ -183,6 +186,8 @@
 				<MergeRequestsTab {project} {flows} />
 			{:else if tab === 'flows'}
 				<FlowsTab {project} {flows} error={flowsError} onreload={loadFlows} />
+			{:else if tab === 'artifacts'}
+				<ArtifactsLibrary project={projectId} />
 			{:else if tab === 'automations'}
 				<AutomationsTab {project} {integrations} />
 			{:else if tab === 'health'}

@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -328,12 +329,14 @@ func snapshotChecks(s Snapshot) error {
 		return fmt.Errorf("snapshot: a role name on a %s", s.Kind)
 	case (s.Kind != KindLog) != (s.Path != ""):
 		return fmt.Errorf("snapshot: a path on a %s", s.Kind)
+	case s.Type != "" && s.Kind != KindOutput:
+		return fmt.Errorf("snapshot: a type on a %s", s.Kind)
 	}
 	return nil
 }
 
 func (m *Mem) InsertSnapshot(_ context.Context, s Snapshot) error {
-	if err := storable(s.ID, s.RunID, string(s.Kind), s.StageID, s.PingID, s.Name, s.Path, s.Filename, s.Mime, s.SHA256); err != nil {
+	if err := storable(s.ID, s.RunID, string(s.Kind), s.StageID, s.PingID, s.Name, s.Type, s.Path, s.Filename, s.Mime, s.SHA256); err != nil {
 		return err
 	}
 	if err := snapshotChecks(s); err != nil {
@@ -407,6 +410,71 @@ func (m *Mem) SnapshotsForPing(_ context.Context, pingID string) ([]Snapshot, er
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
+}
+
+// ListSnapshots mirrors the SQL: the same filters, the same orders (ids and
+// run ids bytewise, as COLLATE "C"), the same keyset.
+func (m *Mem) ListSnapshots(_ context.Context, q SnapshotQuery) ([]Snapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Snapshot
+	for _, s := range m.snapshots {
+		if listMatch(q, s) && (q.After == nil || compareListed(q, s, *q.After) > 0) {
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b Snapshot) int { return compareListed(q, a, b) })
+	if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	return out, nil
+}
+
+func listMatch(q SnapshotQuery, s Snapshot) bool {
+	lower := strings.ToLower
+	switch {
+	case !slices.Contains(q.RunIDs, s.RunID),
+		!slices.Contains(q.KindsOrDefault(), s.Kind),
+		q.StageID != "" && s.StageID != q.StageID,
+		len(q.Types) > 0 && !slices.ContainsFunc(q.Types, func(t string) bool {
+			return t == s.Type || (t == TypeUnknown && s.Type == "")
+		}),
+		len(q.Exts) > 0 && !slices.ContainsFunc(q.Exts, func(e string) bool {
+			name := lower(s.Filename)
+			return len(name) > len(e)+1 && strings.HasSuffix(name, "."+lower(e))
+		}),
+		!strings.HasPrefix(s.Mime, q.MimePrefix),
+		q.Text != "" && !strings.Contains(lower(s.Filename), lower(q.Text)) &&
+			!strings.Contains(lower(s.Path), lower(q.Text)) && !strings.Contains(lower(s.Name), lower(q.Text)),
+		!q.From.IsZero() && s.CreatedAt.Before(q.From),
+		!q.To.IsZero() && !s.CreatedAt.Before(q.To):
+		return false
+	}
+	return true
+}
+
+// compareListed orders two rows as the list's sort does, direction applied.
+func compareListed(q SnapshotQuery, a, b Snapshot) int {
+	var c int
+	switch q.SortOrDefault() {
+	case SortFilename:
+		c = strings.Compare(strings.ToLower(a.Filename), strings.ToLower(b.Filename))
+	case SortSize:
+		c = cmp.Compare(a.Size, b.Size)
+	case SortRun:
+		if c = strings.Compare(a.RunID, b.RunID); c == 0 {
+			c = a.CreatedAt.Compare(b.CreatedAt)
+		}
+	default:
+		c = a.CreatedAt.Compare(b.CreatedAt)
+	}
+	if c == 0 {
+		c = strings.Compare(a.ID, b.ID)
+	}
+	if q.Desc {
+		return -c
+	}
+	return c
 }
 
 // TruncateSnapshots empties the projection (rebuild-projections parity).

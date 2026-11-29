@@ -2266,6 +2266,16 @@ components:
         - project_id
         - yaml
       type: object
+    FromSnapshotsRequest:
+      properties:
+        snapshot_ids:
+          items:
+            type: string
+          nullable: true
+          type: array
+      required:
+        - snapshot_ids
+      type: object
     Harness:
       properties:
         kind:
@@ -4773,6 +4783,8 @@ components:
           type: string
         truncated:
           type: boolean
+        type:
+          type: string
       required:
         - created_at
         - filename
@@ -4783,6 +4795,88 @@ components:
         - sha256
         - size
         - stage_id
+      type: object
+    SnapshotPage:
+      properties:
+        next:
+          type: string
+        snapshots:
+          items:
+            $ref: '#/components/schemas/SnapshotRow'
+          nullable: true
+          type: array
+      required:
+        - next
+        - snapshots
+      type: object
+    SnapshotRow:
+      properties:
+        attempt:
+          type: integer
+        created_at:
+          format: date-time
+          type: string
+        ext:
+          type: string
+        filename:
+          type: string
+        flow_name:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        mime:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+        ping_id:
+          type: string
+        project_id:
+          type: string
+        run_id:
+          type: string
+        size:
+          format: int64
+          type: integer
+        stage_id:
+          type: string
+        stored:
+          type: boolean
+        ticket_id:
+          type: string
+        ticket_key:
+          type: string
+        ticket_title:
+          type: string
+        truncated:
+          type: boolean
+        type:
+          type: string
+      required:
+        - attempt
+        - created_at
+        - ext
+        - filename
+        - flow_name
+        - id
+        - kind
+        - mime
+        - name
+        - path
+        - ping_id
+        - project_id
+        - run_id
+        - size
+        - stage_id
+        - stored
+        - ticket_id
+        - ticket_key
+        - ticket_title
+        - truncated
+        - type
       type: object
     Source:
       properties:
@@ -7830,6 +7924,50 @@ paths:
       tags:
         - files
       x-apothecary-action: run:read
+  /api/attachments/from-snapshots:
+    post:
+      description: 'Each attachment shares its snapshot''s stored bytes (nothing is copied) and is the caller''s, unclaimed, until a ticket, run or answer claims it. 1 to 8 distinct ids; every id is checked first: one that does not exist or that the caller may not read is 404, one whose content is no longer stored is 410. Answers in request order.'
+      operationId: attachSnapshots
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FromSnapshotsRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Uploaded'
+          description: Created
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Make attachments of engine-captured records, to claim by id like uploads
+      tags:
+        - files
+      x-apothecary-action: run:operate
   /api/attachments/limits:
     get:
       operationId: getAttachmentLimits
@@ -17523,6 +17661,129 @@ paths:
       tags:
         - skills
       x-apothecary-action: skill:read
+  /api/snapshots:
+    get:
+      description: Lists are comma-separated; filters combine. Each row carries its run's ticket, workshop and flow, and whether its bytes are still stored. An unknown sort, order, kind, date, limit or a cursor from another sort is 400.
+      operationId: listSnapshots
+      parameters:
+        - description: only this workshop's runs
+          in: query
+          name: project
+          schema:
+            type: string
+        - description: only this run
+          in: query
+          name: run
+          schema:
+            type: string
+        - description: only runs of this ticket
+          in: query
+          name: ticket
+          schema:
+            type: string
+        - description: only runs of this flow (by name)
+          in: query
+          name: flow
+          schema:
+            type: string
+        - description: only this stage
+          in: query
+          name: stage
+          schema:
+            type: string
+        - description: output (default), log, ping_file; comma-separated
+          in: query
+          name: kind
+          schema:
+            type: string
+        - description: output port types (file, verdict...), unknown for none recorded; comma-separated
+          in: query
+          name: type
+          schema:
+            type: string
+        - description: filename extensions (md, json); comma-separated
+          in: query
+          name: ext
+          schema:
+            type: string
+        - description: a MIME type prefix (image/, text/markdown)
+          in: query
+          name: mime
+          schema:
+            type: string
+        - description: text in the filename, the workspace path or the output name
+          in: query
+          name: q
+          schema:
+            type: string
+        - description: 'captured at or after: a date (2026-11-29) or an RFC 3339 time'
+          in: query
+          name: from
+          schema:
+            type: string
+        - description: 'captured before: an RFC 3339 time, or a date (through the end of that day, UTC)'
+          in: query
+          name: to
+          schema:
+            type: string
+        - description: created_at (default), filename, size or run
+          in: query
+          name: sort
+          schema:
+            enum:
+              - created_at
+              - filename
+              - size
+              - run
+            type: string
+        - description: 'asc or desc (default: desc for created_at, asc otherwise)'
+          in: query
+          name: order
+          schema:
+            enum:
+              - asc
+              - desc
+            type: string
+        - description: the previous page's next
+          in: query
+          name: cursor
+          schema:
+            type: string
+        - description: page size (default 50, at most 200)
+          in: query
+          name: limit
+          schema:
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotPage'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: 'The artifacts library: engine-captured records of every run one sees, newest first'
+      tags:
+        - files
+      x-apothecary-action: run:read
   /api/snapshots/{id}:
     get:
       operationId: downloadSnapshot

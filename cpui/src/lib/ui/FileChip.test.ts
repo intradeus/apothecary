@@ -35,6 +35,17 @@ describe('FileChip', () => {
 		expect(screen.getByText(I.file)).toBeInTheDocument();
 	});
 
+	it('says where it comes from with a badge, beside the size', () => {
+		render(FileChip, { name: 'plan.md', size: 2048, badge: 'r_ab12 · plan' });
+		expect(screen.getByText('r_ab12 · plan')).toHaveAttribute('title', 'r_ab12 · plan');
+		expect(screen.getByText('2 KB')).toBeInTheDocument();
+	});
+
+	it('has no badge unless given one', () => {
+		const { container } = render(FileChip, { name: 'plan.md' });
+		expect(container.querySelector('.badge')).not.toBeInTheDocument();
+	});
+
 	it.each(['missing', 'refused'] as const)(
 		'reads as %s: warning glyph, the reason, nothing to open',
 		(state) => {

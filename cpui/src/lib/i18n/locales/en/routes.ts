@@ -140,6 +140,10 @@ export default {
 	'page.skills.accent': 'the hands remember',
 	'page.skills.sub':
 		'Agent Skills folders you keep, grouped into versioned skillsets. A run picks skillsets at the start and every harness in the workshop gets them.',
+	'page.artifacts.title': 'Artifacts',
+	'page.artifacts.accent': 'on the shelf',
+	'page.artifacts.sub':
+		'Every file your runs produced, across workshops: filter, sort, open one to read or download it.',
 	'page.system.channels.label': 'Channels',
 	'page.system.channels.title': 'Channels',
 	'page.system.channels.accent': 'that echo the inbox',
