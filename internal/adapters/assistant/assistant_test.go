@@ -151,6 +151,25 @@ func TestPodManifest(t *testing.T) {
 	if strings.Contains(tunnelScript, "sysctl") {
 		t.Error("the tunnel writes sysctls a non-privileged container cannot")
 	}
+	// On a node without the WireGuard module the tunnel is wireguard-go, on
+	// the node's TUN device: the one path of the node's in the pod, the
+	// tunnel's alone.
+	if !strings.Contains(tunnelScript, "falling back to wireguard-go") || !strings.Contains(tunnelScript, "ln -s /etc/wireguard/run /run/wireguard") {
+		t.Error("the tunnel has no wireguard-go fallback, or its socket is out of wg's reach")
+	}
+	for _, v := range sp.Volumes {
+		if v.HostPath != nil && (v.Name != "tun" || *v.HostPath != (kube.HostPathVolumeSource{Path: "/dev/net/tun", Type: "CharDevice"})) {
+			t.Errorf("host path %s = %+v", v.Name, *v.HostPath)
+		}
+	}
+	for _, c := range all {
+		if m := mount(c.Name, tunDevice); (m != nil) != (c.Name == tunnelContainer) {
+			t.Errorf("%s mounts the TUN device: %v", c.Name, m != nil)
+		}
+	}
+	if m := mount(tunnelContainer, "/run"); m == nil || m.Name != "tunnel-run" {
+		t.Errorf("the tunnel's /run = %+v, want an emptyDir of its own", m)
+	}
 	if sp.DNSConfig == nil || sp.DNSConfig.Nameservers[0] != testTunnel.GatewayIP {
 		t.Errorf("DNS = %+v, want the gateway", sp.DNSConfig)
 	}

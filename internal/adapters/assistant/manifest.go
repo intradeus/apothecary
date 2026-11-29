@@ -55,6 +55,8 @@ const (
 	stateRoot = "/state"
 	sockDir   = "/run/apo"
 	netDir    = "/run/apo-net"
+	// tunDevice is the node's TUN device, mounted into the tunnel.
+	tunDevice = "/dev/net/tun"
 	shimDir   = "/opt/apothecary/bin"
 	shimBin   = assistantport.ShimBin
 	toolsDir  = "/opt/apothecary/tools"
@@ -192,23 +194,65 @@ func ptr[T any](v T) *T { return &v }
 // apo-wg-up without the sysctls a non-privileged container cannot write and
 // this pod does not need (docs/notes/2026-11-19-assistant-pod-experiments.md).
 // It runs in the tunnel container alone; the agent has no shell.
+//
+// The link is the kernel's WireGuard, else wireguard-go (the gateway image
+// carries it) on a node without the module, as the sandbox and the gateway
+// fall back. Its TUN device is the node's, mounted in: in the pod's user
+// namespace no device can be made. Its control socket goes under
+// /etc/wireguard, the one place a host's wg AppArmor profile lets wg reach,
+// through /run/wireguard (an emptyDir: the root is read-only).
 const tunnelScript = `set -eu
 ORIG_GW=$(ip -4 route show default | awk '/via/ {print $3; exit}')
 [ -n "$ORIG_GW" ] || { echo "tunnel: no default gateway" >&2; exit 1; }
 LINK_MTU=$(ip -o link show dev eth0 | awk '{for (i = 1; i <= NF; i++) if ($i == "mtu") {print $(i + 1); exit}}')
 MTU=$(( ${LINK_MTU:-1500} - 60 ))
-ip link show wg0 >/dev/null 2>&1 || ip link add wg0 type wireguard
-cat /secrets/wg/wg-private-key > /etc/wireguard/wg0.key
-wg set wg0 private-key /etc/wireguard/wg0.key \
-  peer "$(cat /secrets/wg/gw-public-key)" endpoint "$GW_ENDPOINT" allowed-ips 0.0.0.0/0 persistent-keepalive 25
-ip address replace "$(cat /secrets/wg/wg-ip)/32" dev wg0
-ip link set wg0 mtu "$MTU" up
-ip route replace "$GW_SVC_IP/32" via "$ORIG_GW" dev eth0
-ip route replace "$ENGINE_IP/32" via "$ORIG_GW" dev eth0
-ip route replace default dev wg0
+MODE=kernel
+userspace_link() {
+  mkdir -p /etc/wireguard/run
+  [ -L /run/wireguard ] || ln -s /etc/wireguard/run /run/wireguard
+  WG_PROCESS_FOREGROUND=1 wireguard-go -f wg0 >/run/wireguard-go.log 2>&1 &
+  echo $! > /run/wireguard-go.pid
+  i=0
+  until ip link show wg0 >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ "$i" -gt 50 ] || ! kill -0 "$(cat /run/wireguard-go.pid)" 2>/dev/null; then
+      echo "tunnel: wireguard-go did not bring up wg0:" >&2
+      cat /run/wireguard-go.log >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+}
+link() {
+  if [ "$MODE" = kernel ] && ! ip link show wg0 >/dev/null 2>&1; then
+    if ! why=$(ip link add wg0 type wireguard 2>&1); then
+      echo "tunnel: no kernel WireGuard link ($(echo "$why" | tr '\n' ' ' | sed 's/ *$//')); falling back to wireguard-go" >&2
+      MODE=userspace
+    fi
+  fi
+  if [ "$MODE" = userspace ] && ! ip link show wg0 >/dev/null 2>&1; then
+    userspace_link
+  fi
+  cat /secrets/wg/wg-private-key > /etc/wireguard/wg0.key
+  wg set wg0 private-key /etc/wireguard/wg0.key \
+    peer "$(cat /secrets/wg/gw-public-key)" endpoint "$GW_ENDPOINT" allowed-ips 0.0.0.0/0 persistent-keepalive 25
+  ip address replace "$(cat /secrets/wg/wg-ip)/32" dev wg0
+  ip link set wg0 mtu "$MTU" up
+  ip route replace "$GW_SVC_IP/32" via "$ORIG_GW" dev eth0
+  ip route replace "$ENGINE_IP/32" via "$ORIG_GW" dev eth0
+  ip route replace default dev wg0
+}
+link
 touch /run/apo-net/ready
-echo "tunnel: wg0 up through $GW_ENDPOINT (mtu $MTU)"
+echo "tunnel: wg0 ($MODE WireGuard) up through $GW_ENDPOINT (mtu $MTU)"
+# A dead wireguard-go takes wg0 (and the default route) with it: start it
+# again and put the link back.
 while sleep 60; do
+  if [ "$MODE" = userspace ] && ! kill -0 "$(cat /run/wireguard-go.pid)" 2>/dev/null; then
+    echo "tunnel: wireguard-go exited; restarting it" >&2
+    link
+    continue
+  fi
   hs=$(wg show wg0 latest-handshakes | awk '{print $2; exit}')
   if [ $(( $(date +%s) - ${hs:-0} )) -gt 180 ]; then wg set wg0 listen-port 0 || true; fi
 done`
@@ -328,7 +372,9 @@ func (c Config) podManifest(person string, tn tunnel) kube.Pod {
 					VolumeMounts: []kube.VolumeMount{
 						{Name: "wg-secret", MountPath: "/secrets/wg", ReadOnly: true},
 						{Name: "wg-keys", MountPath: "/etc/wireguard"},
+						{Name: "tunnel-run", MountPath: "/run"},
 						{Name: "net", MountPath: netDir},
+						{Name: "tun", MountPath: tunDevice},
 					}},
 				{Name: relayContainer, Image: c.ShimImage, ImagePullPolicy: c.PullPolicy,
 					RestartPolicy: "Always",
@@ -365,6 +411,9 @@ func (c Config) podManifest(person string, tn tunnel) kube.Pod {
 				{Name: "shim", EmptyDir: &kube.EmptyDirVolumeSource{SizeLimit: "64Mi"}},
 				{Name: "net", EmptyDir: &kube.EmptyDirVolumeSource{Medium: "Memory", SizeLimit: "1Mi"}},
 				{Name: "wg-keys", EmptyDir: &kube.EmptyDirVolumeSource{Medium: "Memory", SizeLimit: "1Mi"}},
+				{Name: "tunnel-run", EmptyDir: &kube.EmptyDirVolumeSource{Medium: "Memory", SizeLimit: "1Mi"}},
+				// wireguard-go's, on a node without the WireGuard module.
+				{Name: "tun", HostPath: &kube.HostPathVolumeSource{Path: tunDevice, Type: "CharDevice"}},
 				{Name: "wg-secret", Secret: &kube.SecretVolumeSource{SecretName: tn.Secret, DefaultMode: &secretMode}},
 				{Name: "relay-secret", Secret: &kube.SecretVolumeSource{SecretName: secretName(person), DefaultMode: &secretMode}},
 			},

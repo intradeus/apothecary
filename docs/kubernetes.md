@@ -37,7 +37,10 @@ itself, in a namespace of its own:
   of a k3d cluster inside a Kata workspace), the sandbox and the gateway
   each run `wireguard-go` instead, on their own, with no privilege beyond
   their existing manifests: it needs a TUN device, which they make with
-  the runtime's default `CAP_MKNOD` when none is handed out. The gateway carries all of a
+  the runtime's default `CAP_MKNOD` when none is handed out. An assistant
+  pod's tunnel does the same on the node's own `/dev/net/tun`, mounted in
+  (a `hostPath` of type `CharDevice`: in its user namespace no device can
+  be made), so its nodes need that device. The gateway carries all of a
   project's runs, so userspace costs it CPU and throughput the module does
   not: keep the module where the nodes can have it.
 - Nodes may confine `/usr/bin/wg` with AppArmor (Ubuntu 26.04 ships
