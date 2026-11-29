@@ -9,6 +9,7 @@ import type { SnapshotPage, SnapshotRow } from '$lib/domain';
 import { aSnapshotRow } from '$test/fixtures';
 import { choose } from '$test/fixtures/app.svelte';
 import { settled } from '$test/fixtures/run-components';
+import { deferred } from '$test/helpers';
 import ArtifactsLibrary from './ArtifactsLibrary.svelte';
 
 // A reactive page, so the component sees the URL a navigation lands on (a
@@ -215,6 +216,39 @@ describe('ArtifactsLibrary', () => {
 		expect(lastUrl()).toBe('/artifacts-library?open=b');
 	});
 
+	it('keeps the URL in step when an older viewer finishes loading after a newer one', async () => {
+		const md = (id: string) =>
+			aSnapshotRow({
+				id,
+				filename: `${id}.md`,
+				path: `out/${id}.md`,
+				mime: 'text/markdown',
+				ext: 'md',
+				runId: `run-${id}`
+			});
+		snapshots
+			.mockResolvedValueOnce(page1([md('t1'), md('t2')], 'c2'))
+			.mockResolvedValueOnce(page1([md('t3')], ''));
+		// The first viewer's first read hangs; every later read answers at once.
+		const slow = deferred<Response>();
+		let reads = 0;
+		vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+			reads++ === 0 ? slow.promise : new Response(`# ${String(url).split('/').pop()}\n`)
+		);
+		await setup('/artifacts-library?open=t1');
+		// The next page lands while the first viewer still reads: a second viewer.
+		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		await settled();
+		await settled();
+		slow.resolve(new Response('# t1\n'));
+		await settled();
+		await settled();
+		const files = screen.getByRole('navigation', { name: 'Files under review' });
+		await userEvent.click(within(files).getByRole('button', { name: /t3\.md/ }));
+		await settled();
+		expect(lastUrl()).toBe('/artifacts-library?open=t3');
+	});
+
 	it('writes a changed filter into the URL, keeping the open artifact', async () => {
 		await setup('/artifacts-library?open=a');
 		await choose('Sort by', 'Name');
@@ -228,6 +262,15 @@ describe('ArtifactsLibrary', () => {
 		at('/artifacts-library?ext=pdf');
 		await settled();
 		expect(snapshots).toHaveBeenLastCalledWith({ ext: ['pdf'] });
+	});
+
+	it('filters by MIME type from the URL, and writes it back', async () => {
+		await setup('/artifacts-library?mime=image%2F&open=a');
+		expect(snapshots).toHaveBeenLastCalledWith({ mime: 'image/' });
+		expect(screen.getByLabelText('MIME type')).toHaveValue('image/');
+		await choose('Sort by', 'Name');
+		await settled();
+		expect(lastUrl()).toBe('/artifacts-library?mime=image%2F&sort=filename&open=a');
 	});
 
 	describe('on a workshop tab', () => {

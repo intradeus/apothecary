@@ -108,9 +108,17 @@
 		shown ? new ReviewFiles({ snapshots: openable, open: untrack(() => openId) }) : null
 	);
 	let ready = $state<ReviewFiles | null>(null);
+	// An older set's init can land after a newer one's: only the current set
+	// becomes ready.
 	$effect(() => {
 		const s = set;
-		if (s) untrack(() => void s.init().then(() => (ready = s)));
+		if (s)
+			untrack(
+				() =>
+					void s.init().then(() => {
+						if (s === set) ready = s;
+					})
+			);
 	});
 	// The URL moves the viewer (prev/next) …
 	$effect(() => {

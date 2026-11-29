@@ -332,6 +332,28 @@ describe('ArtifactsBrowser', () => {
 			expect(props.query).toEqual({ q: undefined, stage: undefined, ext: undefined });
 		});
 
+		it('filters by MIME type prefix once typing settles, and follows the query', async () => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			const { props } = await setup();
+			const mime = screen.getByLabelText('MIME type');
+			await fireEvent.input(mime, { target: { value: ' image/ ' } });
+			vi.advanceTimersByTime(300);
+			await settled();
+			expect(props.query).toEqual({ mime: 'image/' });
+			expect(lastQuery()).toEqual({ mime: 'image/' });
+			expect(mime).toHaveValue(' image/ ');
+
+			props.query = { mime: 'text/' };
+			await settled();
+			expect(mime).toHaveValue('text/');
+			expect(lastQuery()).toEqual({ mime: 'text/' });
+
+			await fireEvent.input(mime, { target: { value: '' } });
+			vi.advanceTimersByTime(300);
+			await settled();
+			expect(props.query).toEqual({ mime: undefined });
+		});
+
 		it('follows a query changed from outside', async () => {
 			const { props } = await setup({ query: { q: 'one', stage: 'plan', ext: ['md'] } });
 			expect(screen.getByRole('searchbox', { name: 'Search artifacts' })).toHaveValue('one');
@@ -520,6 +542,55 @@ describe('ArtifactsBrowser', () => {
 			expect(await b).toBe(false);
 			await settled();
 			expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		});
+
+		it('fetches its own next page while an older list’s page is still in flight', async () => {
+			const stale = deferred<SnapshotPage>();
+			const fresh = deferred<SnapshotPage>();
+			snapshots
+				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
+				.mockReturnValueOnce(stale.promise)
+				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'new-1' })], 'n2'))
+				.mockReturnValueOnce(fresh.promise);
+			const { component, props } = await setup();
+			const a = component.loadMore();
+			props.query = { q: 'other' };
+			await settled();
+			const b = component.loadMore();
+			expect(b).not.toBe(a);
+			expect(lastQuery()).toEqual({ q: 'other', cursor: 'n2' });
+
+			// The older page lands first: dropped, and this list's still loads.
+			stale.resolve(page([aSnapshotRow({ id: 'stale', filename: 'stale.md' })], ''));
+			expect(await a).toBe(false);
+			await settled();
+			expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled();
+
+			fresh.resolve(page([aSnapshotRow({ id: 'new-2', filename: 'new2.md' })], ''));
+			expect(await b).toBe(true);
+			await settled();
+			expect(props.rows?.map((r) => r.id)).toEqual(['new-1', 'new-2']);
+			expect(screen.getByText('new2.md')).toBeInTheDocument();
+			expect(screen.queryByText('stale.md')).not.toBeInTheDocument();
+		});
+
+		it('drops an older list’s page that lands after this list’s', async () => {
+			const stale = deferred<SnapshotPage>();
+			snapshots
+				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
+				.mockReturnValueOnce(stale.promise)
+				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'new-1' })], 'n2'))
+				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'new-2' })], 'n3'));
+			const { component, props } = await setup();
+			const a = component.loadMore();
+			props.query = { q: 'other' };
+			await settled();
+			expect(await component.loadMore()).toBe(true);
+			stale.resolve(page([aSnapshotRow({ id: 'stale' })], ''));
+			expect(await a).toBe(false);
+			await settled();
+			expect(props.rows?.map((r) => r.id)).toEqual(['new-1', 'new-2']);
+			expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled();
 		});
 	});
 

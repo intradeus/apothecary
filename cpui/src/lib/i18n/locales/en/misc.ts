@@ -1581,6 +1581,8 @@ export default {
 	'artifacts.filter.kind': 'Kind',
 	'artifacts.filter.ext': 'Extensions',
 	'artifacts.filter.extPlaceholder': 'md, pdf',
+	'artifacts.filter.mime': 'MIME type',
+	'artifacts.filter.mimePlaceholder': 'image/',
 	'artifacts.filter.from': 'From',
 	'artifacts.filter.to': 'To',
 	'artifacts.filter.search': 'Search artifacts',

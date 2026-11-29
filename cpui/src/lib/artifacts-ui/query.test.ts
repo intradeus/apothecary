@@ -15,6 +15,7 @@ describe('toParams / fromParams', () => {
 			kind: ['output', 'log'],
 			type: ['verdict', 'unknown'],
 			ext: ['md', 'pdf'],
+			mime: 'image/',
 			q: 'readme',
 			from: '2026-11-01',
 			to: '2026-11-29',

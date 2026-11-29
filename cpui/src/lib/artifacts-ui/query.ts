@@ -13,7 +13,7 @@ export const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['output', 'log', 'ping_f
 export const defaultOrder = (sort?: SnapshotSort): SortOrder =>
 	!sort || sort === 'created_at' ? 'desc' : 'asc';
 
-const TEXT = ['project', 'run', 'ticket', 'flow', 'stage', 'q', 'from', 'to'] as const;
+const TEXT = ['project', 'run', 'ticket', 'flow', 'stage', 'mime', 'q', 'from', 'to'] as const;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The query's filters and sort as URL params, defaults omitted; `omit`

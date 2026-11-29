@@ -88,6 +88,7 @@
 		loading = true;
 		error = '';
 		moreError = '';
+		more = false;
 		rows = [];
 		next = '';
 		try {
@@ -102,31 +103,39 @@
 		}
 	}
 
-	let pending: Promise<boolean> | null = null;
+	/** The page request in flight, and the first-page fetch it belongs to. */
+	let pending: { n: number; p: Promise<boolean> } | null = null;
 
 	/** Fetches the next page onto the rows; false when there is none (or it
-	 *  failed, or the filters changed meanwhile). */
+	 *  failed, or the filters changed meanwhile). One request at a time per
+	 *  list: a request for an older list never stands in for this one's. */
 	export function loadMore(): Promise<boolean> {
 		if (!next || loading) return Promise.resolve(false);
-		pending ??= (async () => {
-			const n = seq;
-			more = true;
-			moreError = '';
-			try {
-				const page = await api.files.snapshots({ ...sent, cursor: next });
-				if (n !== seq) return false;
-				rows = [...rows, ...page.snapshots];
-				next = page.next;
-				return true;
-			} catch (e) {
-				if (n === seq) moreError = errorMessage(e);
-				return false;
-			} finally {
-				more = false;
+		if (pending?.n === seq) return pending.p;
+		const n = seq;
+		more = true;
+		moreError = '';
+		const p: Promise<boolean> = api.files
+			.snapshots({ ...sent, cursor: next })
+			.then(
+				(page) => {
+					if (n !== seq) return false;
+					rows = [...rows, ...page.snapshots];
+					next = page.next;
+					return true;
+				},
+				(e) => {
+					if (n === seq) moreError = errorMessage(e);
+					return false;
+				}
+			)
+			.finally(() => {
+				if (pending?.p !== p) return;
 				pending = null;
-			}
-		})();
-		return pending;
+				more = false;
+			});
+		pending = { n, p };
+		return p;
 	}
 
 	// One fetch per distinct query: equal filters (defaults spelled out or not)
@@ -172,6 +181,7 @@
 	let qText = $state(untrack(() => query.q ?? ''));
 	let stageText = $state(untrack(() => query.stage ?? ''));
 	let extText = $state(untrack(() => (query.ext ?? []).join(', ')));
+	let mimeText = $state(untrack(() => query.mime ?? ''));
 	$effect(() => {
 		const v = query.q ?? '';
 		if (v !== untrack(() => qText.trim())) qText = v;
@@ -183,6 +193,10 @@
 	$effect(() => {
 		const v = (query.ext ?? []).join(',');
 		if (v !== untrack(() => parseExt(extText).join(','))) extText = (query.ext ?? []).join(', ');
+	});
+	$effect(() => {
+		const v = query.mime ?? '';
+		if (v !== untrack(() => mimeText.trim())) mimeText = v;
 	});
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -375,6 +389,19 @@
 					extText = v;
 					const ext = parseExt(v);
 					settle({ ext: ext.length ? ext : undefined });
+				}
+			}
+		/>
+		<input
+			class="txt mono"
+			type="text"
+			aria-label={t('artifacts.filter.mime')}
+			placeholder={t('artifacts.filter.mimePlaceholder')}
+			bind:value={
+				() => mimeText,
+				(v) => {
+					mimeText = v;
+					settle({ mime: v.trim() || undefined });
 				}
 			}
 		/>
