@@ -2,6 +2,12 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v5.5.1 (2026-11-29)
+
+### Fixes
+
+- **assistant**: fall back to wireguard-go on a node without the module
+
 ## v5.5.0 (2026-11-28)
 
 ### Features
