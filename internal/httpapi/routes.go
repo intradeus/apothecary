@@ -52,6 +52,9 @@ type Route struct {
 	Body    any
 	Returns any
 	Status  int // success status; 0 means 200 (or 204 when Returns is nil)
+	// BodyOptional documents Body as one a client may leave out: the
+	// handler treats an absent body as the zero Body.
+	BodyOptional bool
 
 	// Accepts / Produces override application/json. Set for the endpoints
 	// that move bytes rather than documents.

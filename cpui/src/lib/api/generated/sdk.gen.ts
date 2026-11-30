@@ -5332,6 +5332,8 @@ export const getRun = <ThrowOnError extends boolean = false>(
 
 /**
  * Stop a run for good
+ *
+ * archive archives the run too once it is abandoned, destroying its workspace; without it the workspace stays until the run is archived. The body is optional: none aborts without archiving. 400 for a body that is not one AbortRequest, and the run is not aborted.
  */
 export const abortRun = <ThrowOnError extends boolean = false>(
 	options: Options<AbortRunData, ThrowOnError>
@@ -5350,7 +5352,11 @@ export const abortRun = <ThrowOnError extends boolean = false>(
 			}
 		],
 		url: '/api/runs/{id}/abort',
-		...options
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
 	});
 
 /**

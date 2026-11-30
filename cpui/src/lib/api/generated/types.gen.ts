@@ -4,6 +4,10 @@ export type ClientOptions = {
 	baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type AbortRequest = {
+	archive?: boolean;
+};
+
 export type Action = {
 	description?: string;
 	exactly_one?: Array<string>;
@@ -9864,7 +9868,7 @@ export type GetRunResponses = {
 export type GetRunResponse = GetRunResponses[keyof GetRunResponses];
 
 export type AbortRunData = {
-	body?: never;
+	body?: AbortRequest;
 	path: {
 		id: string;
 	};

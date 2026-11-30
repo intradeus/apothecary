@@ -46,14 +46,19 @@ func workspaceName(v run.View) string {
 	return wsname.For(b, v.RunID)
 }
 
-// provisionStopped ends a provisioning the run's context cancelled. An
-// abort ends the run: what the provisioner left behind is recorded, as a
-// failed provisioning's is, or nothing would ever destroy it. A pause or a
-// shutdown records nothing — the run provisions again under the same name
-// when it resumes, and the provisioner picks the leftovers up.
+// provisionStopped ends a provisioning the run's context cancelled, the
+// workspace's bootstrap and egress probe included. An abort ends the run:
+// what the provisioner left behind is recorded, as a failed provisioning's
+// is, or nothing would ever destroy it — not the abort's archive, not the
+// reaper. A pause or a shutdown records nothing — the run provisions again
+// under the same name when it resumes, and the provisioner picks the
+// leftovers up.
 func (x *exec) provisionStopped(left envport.EnvID) error {
 	cause := context.Cause(x.ctx)
 	if left != "" && errors.Is(cause, errAborted) {
+		// Partial, as the fold reads it: a workspace stopped before it was
+		// ready is never the run's to run in, only to destroy.
+		x.rs.EnvID = ""
 		_ = x.append(&event.EnvFailed{Error: "provisioning stopped: aborted by user", EnvID: string(left), Partial: true})
 	}
 	return cause
@@ -236,7 +241,7 @@ func (x *exec) ensureEnv() (err error) {
 	}
 	if err := probeEgress(x.ctx, x.res.Envp, id, x.res); err != nil {
 		if x.ctx.Err() != nil {
-			return context.Cause(x.ctx)
+			return x.provisionStopped(id)
 		}
 		// Kept, like a failed bootstrap's: the workspace is the evidence.
 		return x.append(&event.EnvFailed{Error: err.Error(), EnvID: string(id)})
@@ -323,7 +328,7 @@ func (x *exec) bootstrap(id envport.EnvID) error {
 	}
 	if err != nil {
 		if x.ctx.Err() != nil {
-			return context.Cause(x.ctx)
+			return x.provisionStopped(id)
 		}
 		// The workspace exists (Provision succeeded) — record its id so
 		// capacity counting, archive and the reaper can destroy it.

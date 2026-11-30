@@ -418,7 +418,7 @@ func TestTakeOverForce(t *testing.T) {
 			t.Fatalf("a passive take-over (chunked %v) stopped the turn", chunked)
 		case <-time.After(50 * time.Millisecond):
 		}
-		if err := x.e.Abort(id); err != nil {
+		if err := x.e.Abort(id, false); err != nil {
 			t.Fatal(err)
 		}
 		<-stopped

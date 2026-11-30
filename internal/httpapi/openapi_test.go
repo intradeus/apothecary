@@ -81,6 +81,31 @@ func TestSpecAndRoutesAgree(t *testing.T) {
 	}
 }
 
+// abortRun's body is optional (an older client, or the terminal one, sends
+// none), and the document says so: a generated client that demanded it
+// would refuse the bodyless abort the route accepts. A body the route needs
+// stays required.
+func TestSpecSaysWhichBodiesAreOptional(t *testing.T) {
+	doc, err := Spec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, required := range map[string]bool{
+		"/api/runs/{id}/abort":    false,
+		"/api/runs/{id}/messages": true,
+	} {
+		item := doc.Paths.Value(path)
+		if item == nil || item.Post == nil || item.Post.RequestBody == nil || item.Post.RequestBody.Value == nil {
+			t.Errorf("POST %s: no request body in the spec", path)
+			continue
+		}
+		op := item.Post
+		if got := op.RequestBody.Value.Required; got != required {
+			t.Errorf("POST %s: request body required = %v, want %v", path, got, required)
+		}
+	}
+}
+
 // The committed api/openapi.yaml is what the frontend client is generated
 // from, so a stale file means a client that describes an API the engine no
 // longer has. Regenerate with `task api:spec`.

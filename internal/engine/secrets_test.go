@@ -178,7 +178,7 @@ func TestAbortInactiveRunScrubsCredentials(t *testing.T) {
 		}
 	}
 
-	if err := h.e.Abort("r-paused"); err != nil {
+	if err := h.e.Abort("r-paused", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/apothecary/provider.env", fakeAuthPath} {

@@ -105,6 +105,18 @@ export default {
 	'page.runs.nothingFinished': 'Nothing finished yet',
 	'page.runs.nothingFinishedText':
 		'Completed, abandoned and failed runs land here, archived ones too.',
+	'page.runs.archiveAll': 'Archive all ({count})',
+	'page.runs.archiveAllTitle_one': 'Archive {count} run?',
+	'page.runs.archiveAllTitle_other': 'Archive {count} runs?',
+	'page.runs.archiveAllBody_one':
+		'<span class="tx">The finished run shown here is filed away as <b>archived</b>, keeping its outcome, record and timeline.</span><br><br>Its workspace is <b>destroyed</b> — anything not committed or captured is gone. This cannot be undone.',
+	'page.runs.archiveAllBody_other':
+		'<span class="tx">The {count} finished runs shown here are filed away as <b>archived</b>, each keeping its outcome, record and timeline.</span><br><br>Each run’s workspace is <b>destroyed</b> — anything not committed or captured is gone. This cannot be undone.',
+	'page.runs.archiveAllAction_one': 'Archive {count} run',
+	'page.runs.archiveAllAction_other': 'Archive {count} runs',
+	'page.runs.archivedAll_one': 'Archived {count} run',
+	'page.runs.archivedAll_other': 'Archived {count} runs',
+	'page.runs.archivedSome': 'Archived {n} of {total} runs; {failed} failed: {error}',
 	'page.workshops.new': 'New workshop',
 	'page.workshops.title': 'Workshops',
 	'page.workshops.accent': 'at the bench',

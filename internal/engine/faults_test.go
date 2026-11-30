@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -136,7 +137,7 @@ func TestAbortDuringProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-entered
-	if err := h.e.Abort(id); err != nil {
+	if err := h.e.Abort(id, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(id)
@@ -159,7 +160,7 @@ func TestAbortDuringProvisioningRecordsTheLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-entered
-	if err := h.e.Abort(id); err != nil {
+	if err := h.e.Abort(id, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(id)
@@ -185,6 +186,53 @@ func (b blockProvision) Provision(ctx context.Context, _ envport.EnvSpec) (envpo
 	close(b.entered)
 	<-ctx.Done()
 	return b.left, ctx.Err()
+}
+
+// An abort that asks for the archive while the provisioned workspace still
+// bootstraps destroys that workspace: the abort records it, so the archive
+// (and, failing that, the reaper) finds it.
+func TestAbortDuringBootstrapArchivesTheWorkspace(t *testing.T) {
+	h := newHarness(t, mustFlow(t, loopFlowDoc))
+	held := &blockBootstrap{EnvProvisioner: h.envp, entered: make(chan struct{})}
+	h.res.Envp = held
+	id, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "loop", testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-held.entered
+	if err := h.e.Abort(id, true); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(id)
+	v := h.view(t, id)
+	if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+		t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+	}
+	if !slices.Contains(h.envp.Destroyed, held.id) {
+		t.Errorf("the bootstrapping workspace %s was not destroyed (destroyed %v)", held.id, h.envp.Destroyed)
+	}
+	if len(h.runner.SnapshotRunCalls()) != 0 {
+		t.Error("an agent ran")
+	}
+}
+
+// blockBootstrap holds the first file bootstrap writes into the provisioned
+// workspace until the run's context ends.
+type blockBootstrap struct {
+	*fake.EnvProvisioner
+	entered chan struct{}
+	held    atomic.Bool
+	id      envport.EnvID
+}
+
+func (b *blockBootstrap) WriteFile(ctx context.Context, id envport.EnvID, path string, data []byte, mode fs.FileMode) error {
+	if b.held.CompareAndSwap(false, true) {
+		b.id = id
+		close(b.entered)
+		<-ctx.Done()
+		return context.Cause(ctx)
+	}
+	return b.EnvProvisioner.WriteFile(ctx, id, path, data, mode)
 }
 
 // A workshop whose runtime is refused (withdrawn by the admin, or one its

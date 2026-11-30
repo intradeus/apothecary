@@ -189,7 +189,7 @@ func addRoute(doc *openapi3.T, rt Route, schemaFor func(any) (*openapi3.SchemaRe
 			return fmt.Errorf("request schema: %w", err)
 		}
 		op.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().
-			WithRequired(true).
+			WithRequired(!rt.BodyOptional).
 			WithContent(openapi3.Content{"application/json": {Schema: ref}})}
 	}
 

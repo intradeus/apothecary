@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"apothecary/internal/adapters/fake"
@@ -89,7 +91,7 @@ func TestVerbsOnAnUnknownRun(t *testing.T) {
 		"rerun":   rerr,
 		"retry":   h.e.RetryRun(ctx, "ghost"),
 		"play":    h.e.Play(ctx, "ghost"),
-		"abort":   h.e.Abort("ghost"),
+		"abort":   h.e.Abort("ghost", false),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "run ghost not found") {
 			t.Errorf("%s: err = %v", name, err)
@@ -374,7 +376,7 @@ func TestAbortOfARunWithNoLoop(t *testing.T) {
 		}
 		h.seed(t, "r1", created(testProject), &event.EnvReady{EnvID: string(env)},
 			&event.StageStarted{StageID: "build", Attempt: 1}, &event.RunPaused{StageID: "build", Reason: event.PauseUser})
-		if err := h.e.Abort("r1"); err != nil {
+		if err := h.e.Abort("r1", false); err != nil {
 			t.Fatal(err)
 		}
 		v := h.view(t, "r1")
@@ -399,7 +401,7 @@ func TestAbortOfARunWithNoLoop(t *testing.T) {
 	t.Run("twice is refused", func(t *testing.T) {
 		h := newHarness(t, mustFlow(t, loopFlowDoc))
 		h.seed(t, "r1", created(testProject), &event.RunCompleted{})
-		if err := h.e.Abort("r1"); !errors.Is(err, ErrRunNotActive) || !strings.Contains(err.Error(), "already completed") {
+		if err := h.e.Abort("r1", false); !errors.Is(err, ErrRunNotActive) || !strings.Contains(err.Error(), "already completed") {
 			t.Errorf("err = %v", err)
 		}
 	})
@@ -411,7 +413,7 @@ func TestAbortOfARunWithNoLoop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := h.e.Abort(second); err != nil {
+		if err := h.e.Abort(second, false); err != nil {
 			t.Fatal(err)
 		}
 		close(release)
@@ -422,6 +424,424 @@ func TestAbortOfARunWithNoLoop(t *testing.T) {
 		}
 		if countType(h.events(t, second), event.TypeStageStarted) != 0 {
 			t.Errorf("the aborted run started: %v", eventTypes(h.events(t, second)))
+		}
+	})
+}
+
+// scrubbed reports whether the terminal credential scrub ran in a workspace
+// (an exec in a destroyed one fails before it is logged).
+func scrubbed(h *harness) bool {
+	for _, c := range h.envp.Execs() {
+		if strings.HasPrefix(strings.TrimSpace(c.Cmd.Script), "rm -f") {
+			return true
+		}
+	}
+	return false
+}
+
+// heldScrub is the fake provisioner with the terminal credential scrub held:
+// entered is closed when the scrub starts, and it runs once release is.
+type heldScrub struct {
+	*fake.EnvProvisioner
+	entered, release chan struct{}
+}
+
+func (p *heldScrub) Exec(ctx context.Context, id envport.EnvID, cmd envport.Command) (envport.ExecResult, error) {
+	if strings.HasPrefix(strings.TrimSpace(cmd.Script), "rm -f") {
+		close(p.entered)
+		<-p.release
+	}
+	return p.EnvProvisioner.Exec(ctx, id, cmd)
+}
+
+// staleRead stalls the first read of a run's log once armed, with what it
+// read in hand: that reader goes on with a view that may be stale by then;
+// the reads after it pass.
+type staleRead struct {
+	*stallStore
+	armed atomic.Bool
+}
+
+func (s *staleRead) Events(ctx context.Context, runID string, afterSeq int64) ([]event.Event, error) {
+	evs, err := s.stallStore.Events(ctx, runID, afterSeq)
+	if s.armed.CompareAndSwap(true, false) {
+		s.stall()
+	}
+	return evs, err
+}
+
+// failedRead stalls the first read of a run's log once armed, then fails
+// it; the reads after it pass.
+type failedRead struct {
+	*stallStore
+	armed atomic.Bool
+}
+
+func (s *failedRead) Events(ctx context.Context, runID string, afterSeq int64) ([]event.Event, error) {
+	if s.armed.CompareAndSwap(true, false) {
+		s.stall()
+		return nil, errors.New("db down")
+	}
+	return s.stallStore.Events(ctx, runID, afterSeq)
+}
+
+// An abort that asks for the archive leaves the run abandoned AND archived,
+// its workspace scrubbed then destroyed, whether or not the run had a loop.
+func TestAbortCanArchive(t *testing.T) {
+	ctx := context.Background()
+	// pausedWithEnv seeds a run paused by its owner with a live workspace.
+	pausedWithEnv := func(t *testing.T, h *harness) string {
+		t.Helper()
+		env, err := h.envp.Provision(ctx, envport.EnvSpec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.seed(t, "r1", created(testProject), &event.EnvReady{EnvID: string(env)},
+			&event.StageStarted{StageID: "build", Attempt: 1}, &event.RunPaused{StageID: "build", Reason: event.PauseUser})
+		return string(env)
+	}
+	t.Run("an active run, once its loop has abandoned it", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		id, release := blockRun(t, h, "loop")
+		defer close(release)
+		waitUntil(t, "the run's workspace", func() bool { return h.view(t, id).EnvID != "" })
+		env := h.view(t, id).EnvID
+		if err := h.e.Abort(id, true); err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait(id)
+		v := h.view(t, id)
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		types := eventTypes(h.events(t, id))
+		ab, ar := slices.Index(types, string(event.TypeRunAbandoned)), slices.Index(types, string(event.TypeRunArchived))
+		if ab < 0 || ar < ab {
+			t.Errorf("events = %v: abandoned, then archived", types)
+		}
+		if !scrubbed(h) {
+			t.Errorf("no credential scrub before the destroy among %v", h.execScripts())
+		}
+	})
+	t.Run("a paused run, at once", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		if err := h.e.Abort("r1", true); err != nil {
+			t.Fatal(err)
+		}
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if len(h.envp.Destroyed) != 1 || string(h.envp.Destroyed[0]) != env {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if !scrubbed(h) {
+			t.Errorf("no credential scrub among %v", h.execScripts())
+		}
+	})
+	t.Run("a queued run, never started", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		h.settings.L.MaxConcurrentRuns = 1
+		first, release := blockRun(t, h, "loop")
+		second, err := h.e.CreateRun(ctx, runinput.Ticket{Title: "U"}, "loop", testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.Abort(second, true); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		h.e.Wait(first)
+		h.e.Wait(second)
+		if v := h.view(t, second); v.State != run.Abandoned || v.ArchivedAt == nil {
+			t.Errorf("view = %s archived %v", v.State, v.ArchivedAt)
+		}
+		if countType(h.events(t, second), event.TypeStageStarted) != 0 {
+			t.Errorf("the aborted run started: %v", eventTypes(h.events(t, second)))
+		}
+	})
+	t.Run("without it the workspace stays and retry still works", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		pausedWithEnv(t, h)
+		if err := h.e.Abort("r1", false); err != nil {
+			t.Fatal(err)
+		}
+		if v := h.view(t, "r1"); v.State != run.Abandoned || v.ArchivedAt != nil || v.EnvID == "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if len(h.envp.Destroyed) != 0 {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if err := h.e.RetryRun(ctx, "r1"); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		h.e.Wait("r1")
+	})
+	t.Run("a retry between the abandon and the archive is refused", func(t *testing.T) {
+		// A paused run is abandoned, then scrubbed, then archived: a retry
+		// of the abandoned run in between must not take it back, or the
+		// archive would find a live loop and the run would go on unarchived.
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		held := &heldScrub{EnvProvisioner: h.envp, entered: make(chan struct{}), release: make(chan struct{})}
+		h.res.Envp = held
+		aborted := make(chan error, 1)
+		go func() { aborted <- h.e.Abort("r1", true) }()
+		<-held.entered
+		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is still active")
+		close(held.release)
+		if err := <-aborted; err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if countType(h.events(t, "r1"), event.TypeRunRetried) != 0 {
+			t.Errorf("a refused retry reached the log: %v", eventTypes(h.events(t, "r1")))
+		}
+		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is archived")
+	})
+	t.Run("an archive between the abandon and the archive is refused", func(t *testing.T) {
+		// Another session (or Archive all) sees the run abandoned while the
+		// abort still scrubs it: its archive must not destroy the workspace
+		// before the scrub, nor leave the abort to find the run archived.
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		held := &heldScrub{EnvProvisioner: h.envp, entered: make(chan struct{}), release: make(chan struct{})}
+		h.res.Envp = held
+		aborted := make(chan error, 1)
+		go func() { aborted <- h.e.Abort("r1", true) }()
+		<-held.entered
+		wantErrText(t, h.e.Archive(ctx, "r1"), "is still active: it is being aborted and archived")
+		if len(h.envp.Destroyed) != 0 {
+			t.Errorf("destroyed before the scrub: %v", h.envp.Destroyed)
+		}
+		close(held.release)
+		if err := <-aborted; err != nil {
+			t.Fatalf("abort: %v", err)
+		}
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if countType(h.events(t, "r1"), event.TypeRunArchived) != 1 {
+			t.Errorf("events = %v", eventTypes(h.events(t, "r1")))
+		}
+	})
+	t.Run("a play that got in first is aborted as a loop", func(t *testing.T) {
+		// Abort found no loop, but a play already holding the guard was
+		// about to start one: the abort waits for it and ends that loop.
+		s, store := stallAt(event.TypeRunUnpaused)
+		h := newHarnessOn(t, store, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		h.runner.RunFunc = func(ctx context.Context, _ fake.RunCall) (agentport.AgentResult, error) {
+			<-ctx.Done()
+			return agentport.AgentResult{}, ctx.Err()
+		}
+		played := make(chan error, 1)
+		go func() { played <- h.e.Play(ctx, "r1") }()
+		if err := inWindowParked(t, s, "(*Engine).abandonDormant", func() error { return h.e.Abort("r1", true) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-played; err != nil {
+			t.Fatalf("play: %v", err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if evs := h.events(t, "r1"); countType(evs, event.TypeRunAbandoned) != 1 {
+			t.Errorf("events = %v", eventTypes(evs))
+		}
+	})
+	t.Run("a workspace that won't go stays on record", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		stuck := errors.New("delete pod: exit -1")
+		h.res.Envp = &teardownEnvp{EnvProvisioner: h.envp, errs: []error{stuck}}
+		if err := h.e.Abort("r1", true); err != nil {
+			t.Fatalf("the abort and the archive succeeded, the destroy is the timeline's: %v", err)
+		}
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != env || !strings.Contains(v.EnvDestroyError, "exit -1") {
+			t.Fatalf("view = %s archived %v env %q error %q", v.State, v.ArchivedAt, v.EnvID, v.EnvDestroyError)
+		}
+		if countType(h.events(t, "r1"), event.TypeEnvDestroyFailed) != 1 {
+			t.Errorf("events = %v", eventTypes(h.events(t, "r1")))
+		}
+	})
+	t.Run("a finished run is refused and not archived", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		h.seed(t, "r1", created(testProject), &event.RunCompleted{})
+		if err := h.e.Abort("r1", true); !errors.Is(err, ErrRunNotActive) {
+			t.Errorf("err = %v", err)
+		}
+		if v := h.view(t, "r1"); v.ArchivedAt != nil {
+			t.Error("a refused abort archived the run")
+		}
+	})
+	t.Run("after the run's own end, refused and not archived", func(t *testing.T) {
+		// The loop has written run_completed and not yet let go of the run:
+		// an abort can no longer abandon it, so it must not be taken.
+		s, store := stallAfter(event.TypeRunCompleted)
+		h := newHarnessOn(t, store, mustFlow(t, loopFlowDoc))
+		id, err := h.e.CreateRun(ctx, runinput.Ticket{Title: "T"}, "loop", testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = inWindowParked(t, s, "(*Engine).cancelLoop", func() error { return h.e.Abort(id, true) })
+		if !errors.Is(err, ErrRunNotActive) {
+			t.Errorf("err = %v", err)
+		}
+		h.e.Wait(id)
+		if v := h.view(t, id); v.State != run.Completed || v.ArchivedAt != nil {
+			t.Errorf("view = %s archived %v", v.State, v.ArchivedAt)
+		}
+		if len(h.envp.Destroyed) != 0 {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+	})
+	t.Run("taken before the run's own end, it ends the run", func(t *testing.T) {
+		// The loop is past its last look at its cancel cause, about to
+		// complete: the abort it was told of is how the run ends.
+		s, store := stallAfter(event.TypePhaseCompleted)
+		h := newHarnessOn(t, store, mustFlow(t, loopFlowDoc))
+		id, err := h.e.CreateRun(ctx, runinput.Ticket{Title: "T"}, "loop", testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-s.reached
+		if err := h.e.Abort(id, true); err != nil {
+			t.Fatal(err)
+		}
+		close(s.letGo)
+		h.e.Wait(id)
+		v := h.view(t, id)
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		evs := h.events(t, id)
+		if countType(evs, event.TypeRunCompleted) != 0 {
+			t.Errorf("events = %v", eventTypes(evs))
+		}
+		if ab, _ := findPayload[*event.RunAbandoned](evs); ab == nil || ab.Reason != "aborted by user" {
+			t.Errorf("abandoned = %+v", ab)
+		}
+	})
+	t.Run("while the loop reads a log it then cannot, the abort waits and ends the run", func(t *testing.T) {
+		// The loop is reading the run's log when the abort comes, and the
+		// read fails: the loop leaves without acting on any cause, so the
+		// abort must not be handed to it — it waits the loop out and
+		// abandons and archives the run it left.
+		st := &stallStore{reached: make(chan struct{}), letGo: make(chan struct{})}
+		s := &failedRead{stallStore: st}
+		h := newHarnessOn(t, func(m *event.MemStore) event.Store { st.Store = m; return s }, mustFlow(t, loopFlowDoc))
+		env := h.seedLive(t, "r1", "loop")
+		s.armed.Store(true)
+		h.e.mu.Lock()
+		h.e.startLocked("r1")
+		h.e.mu.Unlock()
+		if err := inWindowParked(t, st, "(*Engine).cancelLoop", func() error { return h.e.Abort("r1", true) }); err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q: %v", v.State, v.ArchivedAt, v.EnvID, eventTypes(h.events(t, "r1")))
+		}
+		if !slices.Contains(h.envp.Destroyed, env) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if !scrubbed(h) {
+			t.Errorf("no credential scrub among %v", h.execScripts())
+		}
+	})
+	t.Run("after a pause reached the loop, it waits and ends the paused run", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		id, release := blockRun(t, h, "loop")
+		defer close(release)
+		waitUntil(t, "the run's workspace", func() bool { return h.view(t, id).EnvID != "" })
+		env := h.view(t, id).EnvID
+		if err := h.e.Pause(id); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.Abort(id, true); err != nil {
+			t.Fatal(err)
+		}
+		v := h.view(t, id)
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+	})
+	t.Run("a pause after it is refused", func(t *testing.T) {
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		id, release := blockRun(t, h, "loop")
+		defer close(release)
+		waitUntil(t, "the run to be active", func() bool { return h.e.active(id) })
+		if err := h.e.Abort(id, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.e.Pause(id); !errors.Is(err, ErrRunNotActive) {
+			t.Errorf("pause = %v", err)
+		}
+		if v := h.view(t, id); v.State != run.Abandoned || v.ArchivedAt == nil {
+			t.Errorf("view = %s archived %v", v.State, v.ArchivedAt)
+		}
+	})
+	t.Run("a pause of a parked run that read it first cannot take it back", func(t *testing.T) {
+		// Pause has read the parked run, not yet written run_paused, when
+		// the abort comes: the abort waits for the pause, then abandons and
+		// archives the paused run — never the other way round, a run_paused
+		// after the abandon.
+		st := &stallStore{reached: make(chan struct{}), letGo: make(chan struct{})}
+		s := &staleRead{stallStore: st}
+		h := newHarnessOn(t, func(m *event.MemStore) event.Store { st.Store = m; return s }, mustFlow(t, loopFlowDoc))
+		env, err := h.envp.Provision(ctx, envport.EnvSpec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.seed(t, "r1", created(testProject), &event.EnvReady{EnvID: string(env)},
+			&event.StageStarted{StageID: "build", Attempt: 1},
+			&event.PingRaised{PingID: "p1", Type: "clarification", Question: "?"},
+			&event.RunPaused{StageID: "build", Reason: event.PauseWaiting})
+		s.armed.Store(true)
+		paused := make(chan error, 1)
+		go func() { paused <- h.e.Pause("r1") }()
+		if err := inWindowParked(t, st, "(*Engine).abandonDormant", func() error { return h.e.Abort("r1", true) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-paused; err != nil {
+			t.Fatalf("pause: %v", err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q: %v", v.State, v.ArchivedAt, v.EnvID, eventTypes(h.events(t, "r1")))
+		}
+		if !slices.Contains(h.envp.Destroyed, env) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if evs := h.events(t, "r1"); countType(evs, event.TypeRunPaused) != 2 || countType(evs, event.TypeRunAbandoned) != 1 {
+			t.Errorf("events = %v: the pause, then the abandon", eventTypes(evs))
 		}
 	})
 }
@@ -471,7 +891,7 @@ func TestPlayLandsBackOnAPendingQuestion(t *testing.T) {
 	if !ok || !un.Waiting || un.Reason != event.UnpausePlay {
 		t.Fatalf("unpaused = %+v", un)
 	}
-	if err := h.e.Abort("gated"); err != nil { // still queued: no loop to wait for
+	if err := h.e.Abort("gated", false); err != nil { // still queued: no loop to wait for
 		t.Fatal(err)
 	}
 }

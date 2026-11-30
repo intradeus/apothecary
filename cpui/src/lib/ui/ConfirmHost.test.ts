@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
-import { confirmDialog, confirmState, type ConfirmOptions } from './confirm.svelte';
+import {
+	confirmDialog,
+	confirmState,
+	confirmWithCheck,
+	type ConfirmOptions
+} from './confirm.svelte';
 import ConfirmHost from './ConfirmHost.svelte';
 
 const options = { title: 'Stop this run?', body: 'It <b>stops</b>.', action: 'Stop run' };
@@ -105,5 +110,79 @@ describe('ConfirmHost', () => {
 		await userEvent.click(action());
 
 		await expect(again).resolves.toBe(true);
+	});
+
+	describe('with a checkbox', () => {
+		const box = () => screen.getByRole('checkbox', { name: 'Also archive' });
+		/** The host, a question with a box on it, and the promise of its answer. */
+		async function askWithCheck(checked: boolean) {
+			render(ConfirmHost);
+			const answer = confirmWithCheck({
+				...options,
+				check: { label: 'Also archive', checked, body: 'It is <b>gone</b>.' }
+			});
+			await screen.findByRole('dialog', { name: options.title });
+			return { answer };
+		}
+
+		it('shows none without one', async () => {
+			await ask();
+			expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+		});
+
+		it.each([true, false])('starts it %s, as asked', async (checked) => {
+			await askWithCheck(checked);
+			if (checked) expect(box()).toBeChecked();
+			else expect(box()).not.toBeChecked();
+		});
+
+		it('says the checked body while it is checked, the plain one otherwise', async () => {
+			await askWithCheck(true);
+			expect(screen.getByText('gone').tagName).toBe('B');
+			await userEvent.click(box());
+			expect(screen.queryByText('gone')).not.toBeInTheDocument();
+			expect(screen.getByText('stops')).toBeInTheDocument();
+			await userEvent.click(box());
+			expect(screen.getByText('gone')).toBeInTheDocument();
+		});
+
+		it('answers with where the box was left', async () => {
+			const { answer } = await askWithCheck(true);
+			await userEvent.click(box());
+			await userEvent.click(action());
+			await expect(answer).resolves.toEqual({ ok: true, checked: false });
+		});
+
+		it('answers not ok from Cancel and on Escape', async () => {
+			const first = await askWithCheck(true);
+			await userEvent.click(cancel());
+			await expect(first.answer).resolves.toMatchObject({ ok: false });
+			await gone();
+
+			const again = confirmWithCheck({
+				...options,
+				check: { label: 'Also archive', checked: true }
+			});
+			await screen.findByRole('dialog', { name: options.title });
+			await userEvent.keyboard('{Escape}');
+			await expect(again).resolves.toMatchObject({ ok: false });
+		});
+
+		it('still rests focus on the action', async () => {
+			await askWithCheck(true);
+			await waitFor(() => expect(action()).toHaveFocus());
+		});
+
+		it('starts the next question where it asks, not where the last was left', async () => {
+			const first = await askWithCheck(true);
+			await userEvent.click(box());
+			await userEvent.click(cancel());
+			await first.answer;
+			await gone();
+
+			void confirmWithCheck({ ...options, check: { label: 'Also archive', checked: true } });
+			await screen.findByRole('dialog', { name: options.title });
+			expect(box()).toBeChecked();
+		});
 	});
 });

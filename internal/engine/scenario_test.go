@@ -1102,7 +1102,7 @@ main:
 		t.Fatal(err)
 	}
 	<-started
-	if err := h.e.Abort(runID); err != nil {
+	if err := h.e.Abort(runID, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(runID)
@@ -1512,7 +1512,7 @@ main:
 	if v := h.view(t, run2); v.State != run.Completed {
 		t.Fatalf("run2 = %s", v.State)
 	}
-	if err := h.e.Abort(run2); err == nil {
+	if err := h.e.Abort(run2, false); err == nil {
 		t.Error("aborting a completed run must fail")
 	}
 }

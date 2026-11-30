@@ -2,10 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -56,27 +54,11 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 // postHold takes over the run's live agent session for the signed-in user.
-// The body is optional: none is a forced take-over. A length of -1 is a body
-// of unknown length (chunked, or HTTP/2 without Content-Length), not an
-// absent one, so every body but a declared-empty one is decoded; a stream
-// that turns out empty counts as none. A body is one JSON value: anything
-// after it is a 400.
+// The body is optional (readOptionalJSON): none is a forced take-over.
 func (s *Server) postHold(w http.ResponseWriter, r *http.Request) {
 	var body TakeOverRequest
-	if r.ContentLength != 0 {
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		err := dec.Decode(&body)
-		if err == nil {
-			if err = dec.Decode(&json.RawMessage{}); err == nil {
-				err = errors.New("more than one JSON value")
-			} else if errors.Is(err, io.EOF) {
-				err = nil
-			}
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
-			return
-		}
+	if !readOptionalJSON(w, r, &body) {
+		return
 	}
 	p, _ := auth.PrincipalFrom(r.Context())
 	err := s.Runs.TakeOver(r.PathValue("id"), p.User.ID, body.Force == nil || *body.Force)

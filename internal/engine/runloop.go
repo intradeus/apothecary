@@ -89,13 +89,39 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 	// Whichever way the loop ends, a run that ended for good gives up its
 	// credentials — one place, so completion, abandonment, failure, abort and
 	// a failed env are all covered (see secrets.go). bg, not ctx: an abort has
-	// already cancelled ctx by the time we get here.
+	// already cancelled ctx by the time we get here. An abort the loop took
+	// and left without acting on — it exited on something else, or on a
+	// fault — still ends the run: here, closed to every verb from now on. An
+	// abort that asked for the archive gets it here too, before finish lets go
+	// of the run: until then the run stays active to every other verb, and
+	// Wait covers it.
 	defer func() {
-		if x.rs != nil && x.rs.View.State.Terminal() {
+		e.mu.Lock()
+		h.leaving = true
+		aborted := errors.Is(h.cause, errAborted)
+		archive := h.archiveOnExit
+		e.mu.Unlock()
+		if aborted && !x.rs.View.State.Terminal() {
+			h.relaunch = false
+			_ = x.abandonAborted()
+		}
+		if x.rs.View.State.Terminal() {
 			e.ScrubWorkspaceSecrets(bg, x.rs.View)
 			e.stopRunServices(bg, x.rs)
+			if archive && x.rs.View.State == run.Abandoned {
+				if err := e.archive(bg, runID); err != nil {
+					e.log.ErrorContext(bg, "run loop: archiving the aborted run", logs.RunID, runID, "err", err)
+				}
+			}
 		}
 	}()
+	// The log is read and this defer stands: a cancel from now on is acted
+	// on (cancelLoop waited until here, or until the loop gave up above).
+	e.mu.Lock()
+	loaded := h.loading
+	h.loading = nil
+	e.mu.Unlock()
+	close(loaded)
 
 	// Resolve the project's configuration. Unresolvable (project deleted,
 	// pre-v2 run without one) is terminal and honest; anything else is
@@ -340,9 +366,11 @@ func (x *exec) exit(cause error) {
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseBudget, Note: budget.reason})
 	case errors.Is(cause, errAborted):
 		// A deliberate stop is abandonment, not failure (PLAN5 M24) — the
-		// same terminal the flow's own `abort` edge reaches.
-		x.endHolds()
-		_ = x.append(&event.RunAbandoned{StalledAt: x.rs.View.CurrentStage, Reason: "aborted by user"})
+		// same terminal the flow's own `abort` edge reaches. Already ended
+		// when the abort reached an end of the loop's own (commitEnd).
+		if !x.rs.View.State.Terminal() {
+			_ = x.abandonAborted()
+		}
 	case errors.Is(cause, errPaused):
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseUser})
 	case errors.Is(cause, errWaitingOnHuman):
@@ -366,6 +394,60 @@ func (x *exec) endHolds() {
 		_ = x.append(&event.HoldReleased{StageID: id, Attempt: x.rs.Attempts[id], UserID: h.Taken.UserID,
 			Reason: event.HoldEndedWithStage, DurationMS: max(x.e.clock().Sub(h.TakenAt).Milliseconds(), 0), HoldSpend: spent})
 	}
+}
+
+// abandonAborted ends the run as a person's abort does: the take-overs in
+// force end with it.
+func (x *exec) abandonAborted() error {
+	x.endHolds()
+	return x.append(&event.RunAbandoned{StalledAt: x.rs.View.CurrentStage, Reason: "aborted by user"})
+}
+
+// endsRun reports whether ps holds an event that ends the run.
+func endsRun(ps []event.Payload) bool {
+	for _, p := range ps {
+		switch p.(type) {
+		case *event.RunCompleted, *event.RunAbandoned, *event.RunFailed, *event.EnvFailed:
+			return true
+		}
+	}
+	return false
+}
+
+// commitEnd closes the loop to every verb as it writes an end of its own
+// (ps ends the run), and reports whether an abort the loop took before then
+// ends it instead: a verb from now on finds the loop leaving and the run
+// ended (cancelLoop), while one that came first was told it would end the
+// run, so it does. A loop already leaving decided how it ends.
+func (x *exec) commitEnd(ps []event.Payload) bool {
+	if x.h == nil || !endsRun(ps) {
+		return false
+	}
+	x.e.mu.Lock()
+	defer x.e.mu.Unlock()
+	aborted := !x.h.leaving && errors.Is(x.h.cause, errAborted)
+	x.h.leaving = true
+	return aborted
+}
+
+// endAborted writes ps with the abort's end in place of the loop's own:
+// what else ps records stands — a failed provisioning's leftovers among it —
+// and the run is abandoned after it.
+func (x *exec) endAborted(ps []event.Payload) error {
+	kept := make([]event.Payload, 0, len(ps))
+	for _, p := range ps {
+		switch p.(type) {
+		case *event.RunCompleted, *event.RunAbandoned, *event.RunFailed:
+		default:
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) > 0 {
+		if err := x.append(kept...); err != nil {
+			return err
+		}
+	}
+	return x.abandonAborted()
 }
 
 // leave closes the loop to every verb, for good. A loop parking on a human
@@ -405,6 +487,9 @@ func (x *exec) checkFold() {
 // so scrubbing here covers every producer at once rather than trusting each
 // call site to remember (PLAN5 M21).
 func (x *exec) append(ps ...event.Payload) error {
+	if x.commitEnd(ps) {
+		return x.endAborted(ps)
+	}
 	for _, p := range ps {
 		switch v := p.(type) {
 		case *event.StageFailed:
