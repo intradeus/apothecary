@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"time"
 
@@ -205,13 +204,8 @@ func (x *exec) clearOutputs(bindings []flow.Port) {
 	}
 	if len(dirs) > 0 {
 		// A files output starts empty, and there: the attempt only writes
-		// into it. Its parent is made first, so the guard can resolve it.
-		mk := make([]string, len(dirs))
-		for i, d := range dirs {
-			mk[i] = shell.Quote(path.Dir(d))
-		}
-		scripts = append(scripts, "mkdir -p -- "+strings.Join(mk, " ")+"\n"+
-			runDirGuard(`rm -rf -- "$__p" && mkdir -p -- "$__p"`, dirs))
+		// into it. Made under the guard, its parents with it.
+		scripts = append(scripts, runDirGuard(`rm -rf -- "$__p" && mkdir -p -- "$__p"`, dirs))
 	}
 	// Best-effort: a workspace that cannot delete is not a stage failure —
 	// the output contract still has the final say.

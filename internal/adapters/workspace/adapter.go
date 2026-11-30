@@ -853,8 +853,14 @@ func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace) erro
 	if user != "root" {
 		own = fmt.Sprintf("chgrp \"$(id -g %[1]s)\" /opt/apothecary\nchmod g+w /opt/apothecary\n", shell.Quote(user))
 		if res.WorkspaceFolder != "" {
-			own += fmt.Sprintf("chown -R %s: %s\n", shell.Quote(user), shell.Quote(res.WorkspaceFolder))
+			own += fmt.Sprintf("chown -R -h %s: %s\n", shell.Quote(user), shell.Quote(res.WorkspaceFolder))
 		}
+		// What the run's volume kept from an earlier container — its
+		// files, the additional checkouts — is this user's too: a rebuild
+		// may change the user, or its uid. -h, and the roots named with /.:
+		// the trees are walked, a link in them is never followed (this runs
+		// as root, and the agent can plant one).
+		own += fmt.Sprintf("chown -R -h %s: %s/. %s/.\n", shell.Quote(user), rundir.Dir, reposDir)
 	}
 	script := fmt.Sprintf(`set -e
 mkdir -p /apothecary %[3]s %[5]s %[6]s
@@ -862,10 +868,7 @@ chown %[1]s /apothecary %[3]s %[5]s %[6]s
 %[4]sH="$(getent passwd %[1]s | cut -d: -f6)"
 [ -n "$H" ] || H=/root
 ln -sfn %[2]s "$H/repo"
-# The additional checkouts' folder, kept on the run's volume: a real
-# $HOME/repos (a workspace from before) is left alone, never replaced.
-if [ -L "$H/repos" ] || [ ! -e "$H/repos" ]; then ln -sfn %[6]s "$H/repos"; chown -h %[1]s "$H/repos"; fi
-libc=gnu
+%[7]slibc=gnu
 if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then libc=musl; fi
 for f in /opt/apothecary/tools/$libc/bin/*; do
   [ -e "$f" ] || continue
@@ -878,7 +881,7 @@ for f in /opt/apothecary/tools/$libc/bin/*; do
   printf '#!/bin/sh\nset -a\n[ -r /apothecary/provider.env ] && . /apothecary/provider.env\nset +a\nexec %%s "$@"\n' "$f" > "$b"
   chmod 0755 "$b"
 done
-true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir)
+true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir, homeReposScript(user, reposDir))
 	argv := append(a.defFor(name).EnterArgs(res.ContainerID, true, false), "sh", "-c", script)
 	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {
@@ -888,6 +891,26 @@ true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own
 		return fmt.Errorf("workspace init: exit %d: %s", code, shell.Tail(string(stderr), 1024))
 	}
 	return nil
+}
+
+// homeReposScript makes $H/repos (H: the user's home, set before) a link
+// onto dir, the additional checkouts' folder on the run's volume. A real
+// $H/repos — a workspace from before, or the image's — is moved onto the
+// volume first, entry by entry, so nothing is left where a rebuild loses
+// it; an entry both hold stops the script (exit 4) rather than pick one.
+func homeReposScript(user, dir string) string {
+	return fmt.Sprintf(`if [ -d "$H/repos" ] && [ ! -L "$H/repos" ]; then
+  for e in "$H/repos"/* "$H/repos"/.[!.]* "$H/repos"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    t=%[2]s/"$(basename "$e")"
+    if [ -e "$t" ] || [ -L "$t" ]; then echo "workspace init: $e and $t both exist: keep one by hand" >&2; exit 4; fi
+    mv "$e" "$t"
+  done
+  rmdir "$H/repos"
+fi
+ln -sfn %[2]s "$H/repos"
+chown -h %[1]s "$H/repos"
+`, shell.Quote(user), shell.Quote(dir))
 }
 
 // waitReady probes until exec answers AND the engine answers at the URL the

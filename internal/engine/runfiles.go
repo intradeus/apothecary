@@ -112,12 +112,15 @@ func expectedAt(ref string) string {
 	return ref
 }
 
-// runDirGuard wraps script so it acts only on the paths whose parent
-// resolves inside the run directory: each of paths (physical, under
-// rundir.Dir) is offered to script as "$__p", one at a time, and a path
-// whose parent leaves the run directory — a link planted in the way — or
-// cannot be resolved is skipped. The leaf is never followed: rm removes a
-// link, not what it points at. Exits 0; what it skipped it prints.
+// runDirGuard wraps script so it acts only on the paths whose folder lies
+// inside the run directory: each of paths (physical, under rundir.Dir) is
+// offered to script as "$__p", one at a time. The folder is judged by its
+// deepest part that exists, resolved (readlink -f): what does not exist yet
+// is no link, so a script may make it (mkdir -p) and it lands under that
+// part. A path whose folder resolves out of the run directory — a link
+// planted in the way — is skipped and said so, before script does anything,
+// so not even a folder is made outside. The leaf is never followed: rm
+// removes a link, not what it points at. Exits 0.
 func runDirGuard(script string, paths []string) string {
 	quoted := make([]string, len(paths))
 	for i, p := range paths {
@@ -125,8 +128,9 @@ func runDirGuard(script string, paths []string) string {
 	}
 	return fmt.Sprintf(`__root=$(cd %[1]s 2>/dev/null && pwd -P) || exit 0
 for __p in %[2]s; do
-  __d=$(readlink -f -- "$(dirname -- "$__p")" 2>/dev/null) || continue
-  case "$__d/" in "$__root"/*) ;; *) echo "skipped $__p: it resolves outside %[1]s" >&2; continue ;; esac
+  __a=$(dirname -- "$__p")
+  until __d=$(readlink -f -- "$__a" 2>/dev/null); do __n=$(dirname -- "$__a"); [ "$__n" != "$__a" ] || break; __a=$__n; done
+  case "$__d" in "$__root"|"$__root"/*) ;; *) echo "skipped $__p: it resolves outside %[1]s" >&2; continue ;; esac
   %[3]s
 done
 `, rundir.Dir, strings.Join(quoted, " "), script)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"apothecary/internal/adapters/egressgw/policyfile"
+	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/workspace/rundir"
 )
@@ -240,7 +241,7 @@ func TestRootInitOwnsTheCheckoutForANonRootUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]
-	own := `chown -R 'dev': '/workspaces/it'\''s'`
+	own := `chown -R -h 'dev': '/workspaces/it'\''s'`
 	if !strings.Contains(script, own) {
 		t.Errorf("script = %s", script)
 	}
@@ -257,6 +258,11 @@ func TestRootInitOwnsTheCheckoutForANonRootUser(t *testing.T) {
 	if strings.Contains(script, "chown 'dev' /opt/apothecary") || strings.Contains(script, "-R /opt/apothecary") {
 		t.Errorf("the shim dir keeps its owner, non-recursively: %s", script)
 	}
+	// What the run's volume kept is this user's, whoever had it before; the
+	// walk follows no link.
+	if !strings.Contains(script, "chown -R -h 'dev': /apothecary/run/. /apothecary/repos/.\n") {
+		t.Errorf("the kept trees are not handed to the user: %s", script)
+	}
 }
 
 // Without a workspace folder there is no checkout to hand over, but the
@@ -268,7 +274,7 @@ func TestRootInitShimDirWithoutAFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]
-	if !strings.Contains(script, `chgrp "$(id -g 'node')" /opt/apothecary`) || strings.Contains(script, "chown -R") {
+	if !strings.Contains(script, `chgrp "$(id -g 'node')" /opt/apothecary`) || strings.Contains(script, "chown -R -h 'node': '") {
 		t.Errorf("script = %s", script)
 	}
 }
@@ -799,5 +805,59 @@ func TestRecreateDoesNotRetryAForeignContainer(t *testing.T) {
 	}
 	if ups := upCalls(r); len(ups) != 1 || !strings.Contains(ups[0], "--remove-existing-container") {
 		t.Errorf("ups = %q", ups)
+	}
+}
+
+// homeReposScript, run: a real $HOME/repos is moved onto the volume — its
+// hidden entries too — and becomes a link; a name both hold stops it, the
+// home's copy left in place. Run again, it changes nothing.
+func TestHomeReposMoveOntoTheVolume(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	me, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Skip("no id")
+	}
+	user := strings.TrimSpace(string(me))
+	run := func(home, vol string) (string, error) {
+		cmd := exec.Command("bash", "-c", "set -e\nH="+shell.Quote(home)+"\n"+homeReposScript(user, vol))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	tmp := t.TempDir()
+	home, vol := filepath.Join(tmp, "home"), filepath.Join(tmp, "vol")
+	must(t, os.MkdirAll(filepath.Join(home, "repos", "api", ".git"), 0o755))
+	must(t, os.WriteFile(filepath.Join(home, "repos", "api", ".git", "unpushed"), []byte("work"), 0o644))
+	must(t, os.MkdirAll(filepath.Join(home, "repos", ".cache"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(vol, "web"), 0o755))
+	if out, err := run(home, vol); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got, err := os.ReadFile(filepath.Join(vol, "api", ".git", "unpushed")); err != nil || string(got) != "work" {
+		t.Errorf("the home's checkout was not moved onto the volume: %q %v", got, err)
+	}
+	for _, p := range []string{filepath.Join(vol, ".cache"), filepath.Join(vol, "web"), filepath.Join(home, "repos", "api", ".git", "unpushed")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(home, "repos")); err != nil || target != vol {
+		t.Errorf("$HOME/repos = %q %v, want a link onto the volume", target, err)
+	}
+	if out, err := run(home, vol); err != nil {
+		t.Errorf("a second run: %v: %s", err, out)
+	}
+
+	// A name both hold: stop, move nothing of it.
+	home2 := filepath.Join(tmp, "home2")
+	must(t, os.MkdirAll(filepath.Join(home2, "repos", "web"), 0o755))
+	must(t, os.WriteFile(filepath.Join(home2, "repos", "web", "mine"), []byte("x"), 0o644))
+	out, err := run(home2, vol)
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 4 || !strings.Contains(out, "both exist") {
+		t.Errorf("a clash = %v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home2, "repos", "web", "mine")); err != nil {
+		t.Errorf("a clash lost the home's copy: %v", err)
 	}
 }

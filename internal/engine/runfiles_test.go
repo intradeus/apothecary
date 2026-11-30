@@ -138,3 +138,40 @@ func TestRunDirGuardRuns(t *testing.T) {
 		t.Errorf("the skip is not said: %s", out)
 	}
 }
+
+// The guard judges a folder before anything is made in it: a delivery into
+// a planted inbox/ link makes no folder where the link points, and one
+// into folders not made yet makes them, inside the run directory.
+func TestRunDirGuardMakesNoFolderOutside(t *testing.T) {
+	if _, err := oexec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	tmp := t.TempDir()
+	run, checkout := filepath.Join(tmp, "run"), filepath.Join(tmp, "repo")
+	for _, d := range []string{filepath.Join(run, "artifacts"), checkout} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(checkout, filepath.Join(run, "inbox")); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{
+		rundir.Dir + "/inbox/build#3/decision#1/shot.png", // through the planted link
+		rundir.Dir + "/artifacts/review/deep/verdict.yaml", // folders not made yet
+	}
+	script := strings.ReplaceAll(runDirGuard(`mkdir -p -- "$(dirname -- "$__p")" && rm -f -- "$__p"`, paths), rundir.Dir, run)
+	out, err := oexec.Command("bash", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if entries, _ := os.ReadDir(checkout); len(entries) != 0 {
+		t.Errorf("folders were made through the planted link: %v", entries)
+	}
+	if !strings.Contains(string(out), "skipped") {
+		t.Errorf("the skip is not said: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(run, "artifacts", "review", "deep")); err != nil {
+		t.Errorf("the folders inside the run directory were not made: %v", err)
+	}
+}

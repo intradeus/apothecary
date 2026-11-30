@@ -12,8 +12,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -21,7 +19,6 @@ import (
 
 	"apothecary/internal/platform/filestore"
 	"apothecary/internal/platform/logs"
-	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/workspace/rundir"
 )
@@ -132,16 +129,11 @@ func (x *exec) writeAttachments(atts []filestore.Attachment, paths []string) {
 // removes the old copy first, since the workspace user cannot overwrite a
 // read-only file — under the run directory's guard, like the write itself.
 func writeAttachmentFiles(ctx context.Context, envp envport.EnvProvisioner, envID envport.EnvID, store AttachmentStore, atts []filestore.Attachment, paths []string) error {
-	dirs := map[string]struct{}{}
-	for _, p := range paths {
-		dirs[path.Dir(wsPath(p))] = struct{}{}
-	}
-	mk := make([]string, 0, len(dirs))
-	for _, d := range slices.Sorted(maps.Keys(dirs)) {
-		mk = append(mk, shell.Quote(d))
-	}
+	// Each file's folder is made under the guard, never before it: a
+	// planted inbox/ link would otherwise have folders made where it
+	// points.
 	if _, err := envp.Exec(ctx, envID, envport.Command{
-		Script:  "mkdir -p -- " + strings.Join(mk, " ") + "\n" + runDirGuard(`rm -f -- "$__p"`, physical(paths)),
+		Script:  runDirGuard(`mkdir -p -- "$(dirname -- "$__p")" && rm -f -- "$__p"`, physical(paths)),
 		Timeout: attachmentDeliverTimeout,
 	}); err != nil {
 		return fmt.Errorf("attachment mkdir: %w", err)

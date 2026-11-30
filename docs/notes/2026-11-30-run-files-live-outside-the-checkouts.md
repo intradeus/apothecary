@@ -112,6 +112,36 @@ and an agent's handed-back path name, and the editor's first folder.
 `run.git.diff_target`, `run.git.status`, commit, push and hand edits already
 cover every checkout.
 
+## After review
+
+- **A real `$HOME/repos` is moved, not left.** Left alone, bootstrap kept
+  cloning into the ephemeral home (an upgraded workspace, an image that
+  ships the folder), and the next rebuild lost its commits. `rootInit`
+  (`homeReposScript`) moves each entry onto `/apothecary/repos`, hidden ones
+  included, then makes the link. A name both hold stops the start (exit 4)
+  rather than pick one.
+- **What the volume kept is the remote user's.** A rebuild may change the
+  user or its uid, and the run directory's files and the additional
+  checkouts would stay the old uid's, so cleanup, writes and git fail. For a
+  non-root user, `rootInit` runs `chown -R -h` on `/apothecary/run/.` and
+  `/apothecary/repos/.`, as on the checkout. `-h` everywhere, the
+  checkout's chown included, because this runs as root and must not follow
+  a link the agent planted.
+- **A custom workspace's link replaces a real directory.** `ln -sfn` over a
+  real directory makes the link inside it, so files kept landing in the
+  state a rebuild sweeps. `keptLink` merges such a directory's files into
+  the kept folder (`cp -a`), removes it, then links.
+- **No folder is made before the guard.** Attachment delivery and a files
+  output's clearing ran `mkdir -p` before `runDirGuard`, so a planted
+  `inbox/` link could have folders made where it pointed, the checkout
+  included. The guard now judges each path's folder by its deepest existing
+  part, resolved, and the `mkdir` runs inside it, only for a path it lets
+  through.
+
+Tests: `TestHomeReposMoveOntoTheVolume` and `TestKeptLinkMergesARealDirectory`
+(`internal/adapters/workspace`), `TestRunDirGuardMakesNoFolderOutside`
+(`internal/engine`), each running the fragment under a real shell.
+
 ## Rollout
 
 No migration code. A run in flight across the upgrade has no

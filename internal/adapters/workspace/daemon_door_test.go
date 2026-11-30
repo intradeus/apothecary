@@ -317,7 +317,7 @@ func TestProvisionRunsHooksAfterRootInit(t *testing.T) {
 			initAt = i
 			script := c.args[len(c.args)-1]
 			// upOK's remote user and workspace folder.
-			if !strings.Contains(script, "chown -R 'vscode': '/workspaces/src'") {
+			if !strings.Contains(script, "chown -R -h 'vscode': '/workspaces/src'") {
 				t.Errorf("root-init must give the remote user the checkout: %s", script)
 			}
 			if strings.Index(script, "chown -R") > strings.Index(script, `"$H/repo"`) {

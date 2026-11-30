@@ -99,9 +99,12 @@ find %[2]s -mindepth 1 -delete
 			o.plog("→ rebuilding the workspace: a fresh home and run state; the checkouts and the run directory are kept\n")
 		}
 	}
+	// ln -sfn over a real directory would make the link inside it, and the
+	// files would keep landing in the state a rebuild sweeps: whatever such
+	// a directory holds is merged into the kept folder first, then it gives
+	// way to the link.
 	for _, l := range [][2]string{{runDirFolder, rundir.Dir}, {reposFolder, reposDir}} {
-		script += fmt.Sprintf("mkdir -p %[1]s\nln -sfn %[1]s %[2]s\n",
-			shell.Quote(filepath.Join(run, l[0])), shell.Quote(filepath.Join(run, "state", path.Base(l[1]))))
+		script += keptLink(filepath.Join(run, l[0]), filepath.Join(run, "state", path.Base(l[1])))
 	}
 	argv := append(d.EnterArgs(e.name, true, false), "sh", "-c", script)
 	_, stderr, code, err := e.run(ctx, argv[0], argv[1:], nil, nil)
@@ -112,6 +115,15 @@ find %[2]s -mindepth 1 -delete
 		return Workspace{}, fmt.Errorf("workspace %s: exit %d: %s", e.name, code, shell.Tail(string(stderr), 1024))
 	}
 	return Workspace{ContainerID: e.name, RemoteUser: customUser, WorkspaceFolder: e.src}, nil
+}
+
+// keptLink makes link a link onto folder, a kept folder of the run's
+// volume. ln -sfn over a real directory would make the link inside it, and
+// what is written there would land in what a rebuild sweeps: such a
+// directory's files are merged into folder first, then it gives way.
+func keptLink(folder, link string) string {
+	return fmt.Sprintf("mkdir -p %[1]s\nif [ -d %[2]s ] && [ ! -L %[2]s ]; then cp -a %[2]s/. %[1]s/ && rm -rf %[2]s; fi\nln -sfn %[1]s %[2]s\n",
+		shell.Quote(folder), shell.Quote(link))
 }
 
 // RunUserCommands runs the workshop's scripts: the root one once per

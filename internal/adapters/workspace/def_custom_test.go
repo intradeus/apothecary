@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -82,8 +83,7 @@ func TestCustomUp(t *testing.T) {
 		t.Errorf("a first Up checks the image and clears nothing:\n%s", script)
 	}
 	// The run directory is linked into the state on every up.
-	link := "mkdir -p '/runs/w/rundir'\nln -sfn '/runs/w/rundir' '/runs/w/state/run'\n" +
-		"mkdir -p '/runs/w/repos'\nln -sfn '/runs/w/repos' '/runs/w/state/repos'\n"
+	link := keptLink("/runs/w/rundir", "/runs/w/state/run") + keptLink("/runs/w/repos", "/runs/w/state/repos")
 	if !strings.Contains(script, link) {
 		t.Errorf("no run directory link:\n%s", script)
 	}
@@ -266,7 +266,7 @@ func TestCustomProvision(t *testing.T) {
 	if env != "w" || r.saw("devcontainer") || r.saw("docker ") {
 		t.Errorf("env %q calls %v", env, r.lines())
 	}
-	for _, w := range []string{"apt-get install -y jq", "npm ci", "portscan --exclude 8080,8471,7070", "chown -R 'dev': "} {
+	for _, w := range []string{"apt-get install -y jq", "npm ci", "portscan --exclude 8080,8471,7070", "chown -R -h 'dev': "} {
 		if !r.saw(w) {
 			t.Errorf("no call with %q: %v", w, r.lines())
 		}
@@ -394,4 +394,34 @@ func TestCustomConfigDirty(t *testing.T) {
 	check("back to a devcontainer", true)
 	now.err = errors.New("store down")
 	check("unreadable", false)
+}
+
+// keptLink, run: a real directory where the link goes is merged into the
+// kept folder and gives way to the link; run again, nothing changes.
+func TestKeptLinkMergesARealDirectory(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	tmp := t.TempDir()
+	folder, link := filepath.Join(tmp, "rundir"), filepath.Join(tmp, "state", "run")
+	if err := os.MkdirAll(filepath.Join(link, "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(link, "artifacts", "plan.md"), []byte("p"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out, err := exec.Command("sh", "-c", "set -e\n"+keptLink(folder, link)).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if target, err := os.Readlink(link); err != nil || target != folder {
+		t.Errorf("link = %q %v", target, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(folder, "artifacts", "plan.md")); err != nil || string(got) != "p" {
+		t.Errorf("the real directory's file was not kept: %q %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "run")); err == nil {
+		t.Error("a link was made inside the kept folder")
+	}
 }
