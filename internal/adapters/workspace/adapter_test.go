@@ -522,11 +522,15 @@ func TestContainmentGuardHoldsEachRoot(t *testing.T) {
 	for path, want := range map[string]int{
 		rundir.Dir + "/artifacts/plan.md":       0,
 		rundir.Dir + "/artifacts/real/alias.md": 0,
-		rundir.Dir + "/artifacts/new.md":        0, // a write's leaf need not exist
+		rundir.Dir + "/artifacts/new.md":        0,          // a write's leaf need not exist
+		rundir.Dir + "/artifacts/a/b/new.md":    0,          // nor the folders above it
+		rundir.Dir + "/inbox/x.png":             0,          // a folder not made yet
+		rundir.Dir + "/artifacts/up/a/b/x":      escapeExit, // missing folders under a link out
 		rundir.Dir + "/artifacts/leak.md":       escapeExit,
 		rundir.Dir + "/artifacts/up/run.env":    escapeExit,
 		rundir.Dir + "/../run.env":              escapeExit,
 		"docs/a.md":                             0,
+		"docs/new/deeper/a.md":                  0,
 		"docs/out.md":                           escapeExit, // the checkout's root holds a relative path
 	} {
 		script := strings.ReplaceAll(containmentGuard(path), rundir.Dir, run) + "exit 0"

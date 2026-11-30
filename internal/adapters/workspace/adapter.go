@@ -1012,12 +1012,16 @@ func containmentGuard(path string) string {
 		return ""
 	}
 	p := resolvePath(path)
-	// readlink -f resolves every symlink in the path and does not require the
-	// leaf to exist, so this guards writes as well as reads.
+	// readlink -f resolves every symlink in the path, the leaf need not
+	// exist, but every folder above it must: a write two folders deep into
+	// nothing (artifacts/review/verdict.yaml before review/ is made) would
+	// fail it. So the path's deepest existing ancestor is resolved instead —
+	// what does not exist yet is no link, and mkdir -p makes it a folder
+	// under that ancestor. The ancestor may be the root itself.
 	return fmt.Sprintf(
 		`__root=$(cd %[3]s 2>/dev/null && pwd -P) || exit %[1]d; `+
-			`__real=$(readlink -f -- %[2]s) || exit %[1]d; `+
-			`case "$__real" in "$__root"/*) ;; *) exit %[1]d ;; esac; `,
+			`__p=%[2]s; until __real=$(readlink -f -- "$__p"); do __n=$(dirname -- "$__p"); [ "$__n" != "$__p" ] || exit %[1]d; __p=$__n; done; `+
+			`case "$__real" in "$__root"|"$__root"/*) ;; *) exit %[1]d ;; esac; `,
 		escapeExit, p, root)
 }
 
