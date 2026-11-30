@@ -2,6 +2,25 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v5.6.0 (2026-11-30)
+
+### Features
+
+- **artifacts**: browse every run's artifacts and attach them as inputs
+
+### Fixes
+
+- **assistant**: mount a TUN device only when the tunnel needs one
+- **docs**: update and standardize plans layout
+- **artifacts**: read artifacts only when opened and filter by many types
+- **artifacts**: filter by mime prefix and drop stale page and viewer loads
+- **shim**: send no ask_human progress after a call is cancelled or answered
+- **artifacts**: keep a retained blob safe from a racing sweep
+
+### Docs
+
+- **docs**: update run directory plan
+
 ## v5.5.1 (2026-11-29)
 
 ### Fixes
