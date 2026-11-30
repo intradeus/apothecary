@@ -6,24 +6,41 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"apothecary/internal/adapters/fake"
 	"apothecary/internal/engine"
+	"apothecary/internal/ports/agentport"
 	"apothecary/internal/run"
 	"apothecary/internal/run/event"
 )
 
 // holdRun starts a run whose agent turn stays open and returns its id and
-// run token.
+// run token once the turn is open: the run is running, and stays so until
+// the test acts on it.
 func (x *env) holdRun(t *testing.T) (string, map[string]string) {
 	t.Helper()
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	x.runner.RunFunc = blockUntil(release)
+	entered := make(chan struct{})
+	var once sync.Once
+	block := blockUntil(release)
+	x.runner.RunFunc = func(ctx context.Context, c fake.RunCall) (agentport.AgentResult, error) {
+		once.Do(func() { close(entered) })
+		return block(ctx, c)
+	}
 	id := x.createTicket(t, "T")
-	var tok string
-	waitFor(t, "the run token", func() bool { tok = x.e.RunToken(id); return tok != "" })
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run's agent turn never opened")
+	}
+	tok := x.e.RunToken(id)
+	if tok == "" {
+		t.Fatal("no run token while the agent turn is open")
+	}
 	return id, map[string]string{"Authorization": "Bearer " + tok}
 }
 
