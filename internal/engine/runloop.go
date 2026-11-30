@@ -101,9 +101,6 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		aborted := errors.Is(h.cause, errAborted)
 		archive := h.archiveOnExit
 		e.mu.Unlock()
-		if x.rs == nil {
-			return
-		}
 		if aborted && !x.rs.View.State.Terminal() {
 			h.relaunch = false
 			_ = x.abandonAborted()
@@ -118,6 +115,13 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 			}
 		}
 	}()
+	// The log is read and this defer stands: a cancel from now on is acted
+	// on (cancelLoop waited until here, or until the loop gave up above).
+	e.mu.Lock()
+	loaded := h.loading
+	h.loading = nil
+	e.mu.Unlock()
+	close(loaded)
 
 	// Resolve the project's configuration. Unresolvable (project deleted,
 	// pre-v2 run without one) is terminal and honest; anything else is

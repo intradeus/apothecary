@@ -261,6 +261,11 @@ type runHandle struct {
 	// archiveOnExit (under Engine.mu): an abort asked for the run to be
 	// archived once its loop has abandoned it (Abort, runLoop).
 	archiveOnExit bool
+	// loading (under Engine.mu) is open while the loop reads the run's log,
+	// nil once it has (runLoop): a loop that cannot read it leaves without
+	// acting on a cancel, so cancelLoop waits to see which way it goes
+	// rather than hand it a cause it would lose.
+	loading chan struct{}
 	// relaunch: the loop left for an outcome's chain, and the next one runs
 	// it (finish). Set and read on the loop's own goroutine.
 	relaunch bool
@@ -1762,6 +1767,7 @@ func (e *Engine) startLocked(runID string) {
 	ctx, cancel := context.WithCancelCause(base)
 	h := &runHandle{
 		cancel:      cancel,
+		loading:     make(chan struct{}),
 		mailbox:     make(chan raiseReq, 8),
 		answers:     make(chan answerReq, 8),
 		messages:    make(chan msgReq),
@@ -1777,8 +1783,9 @@ func (e *Engine) startLocked(runID string) {
 // will act on it. A loop already past reading its cause is leaving for good,
 // and one another cause reached first exits on that one: either way this
 // waits it out and reports false, as for a run with no loop, whose log is
-// then settled for the caller's dormant path. onLoop runs under e.mu when
-// the loop will act on the cause.
+// then settled for the caller's dormant path. A loop still reading the run's
+// log is waited for first: one that cannot read it leaves as if it had no
+// cause. onLoop runs under e.mu when the loop will act on the cause.
 func (e *Engine) cancelLoop(runID string, cause error, onLoop func(*runHandle)) bool {
 	for {
 		e.mu.Lock()
@@ -1786,6 +1793,14 @@ func (e *Engine) cancelLoop(runID string, cause error, onLoop func(*runHandle)) 
 		if h == nil {
 			e.mu.Unlock()
 			return false
+		}
+		if ld := h.loading; ld != nil {
+			e.mu.Unlock()
+			select {
+			case <-ld:
+			case <-h.done:
+			}
+			continue
 		}
 		if !h.leaving && h.cause == nil {
 			h.cause = cause

@@ -66,6 +66,12 @@ terminal.
     of the loop's end (`env_failed` is kept, its leftovers matter);
   - a loop that exits on anything else with an abort taken (an outcome,
     a budget pause, a fault) ends the run abandoned in its terminal defer.
+  - a loop still reading the run's log takes no cause (`runHandle.loading`):
+    `cancelLoop` waits until the read is done. A loop whose read fails
+    leaves before its terminal defer stands, so a cause handed to it was
+    lost (the 202 abandoned and archived nothing); now the verb waits it
+    out and takes the dormant path, which settles the run or reports the
+    store's error.
 - A run already terminal still answers 409 (`ErrRunNotActive`) and is not
   archived: the abort is refused before the archive is considered.
 - An abort that reaches a workspace while it bootstraps or runs its egress
@@ -91,6 +97,10 @@ terminal.
   `confirmWithCheck` resolving `{ ok, checked }`; its `body` replaces the
   dialog's while checked). `confirmDialog` still resolves a boolean. Focus
   still rests on the action (`Modal`'s new `initial`).
+- The abort dialogs name the workspace when the run carries its id. A live
+  run without one may be provisioning a workspace it has not published
+  yet, so the dialogs say what becomes of "any workspace it has" rather
+  than promise there is none (`run.stop.noEnv` is gone).
 
 ## Tests
 
@@ -105,13 +115,15 @@ terminal.
   so is an archive held there, which destroys nothing before the scrub;
   a play that got in first is aborted as a loop; a pause of a parked run
   that read it before the abort is waited for, and the run still ends
-  abandoned and archived.
+  abandoned and archived; an abort while the loop reads a log it then
+  cannot read waits, and the run still ends abandoned and archived.
 - `internal/engine/faults_test.go`
   `TestAbortDuringBootstrapArchivesTheWorkspace`: an abort with the archive
   while bootstrap holds its first write destroys the workspace.
 - `internal/httpapi/server_test.go` `TestAbortCanArchive` and
   `TestAbortAndArchiveAndCapacity`: no body, `{}` and `{"archive": true}`.
 - CPUI: `confirm.svelte.test.ts`, `ConfirmHost.test.ts`, `Modal.test.ts`,
-  `RunControls.test.ts`, `StartRunPanel.test.ts`, `api/index.test.ts`,
+  `RunControls.test.ts`, `StartRunPanel.test.ts` (a provisioning run with
+  no workspace id in both), `api/index.test.ts`,
   `archiveAll.test.ts`, `ArchiveAllButton.test.ts`, and the runs page's
   `routes/runs/page.test.ts`.

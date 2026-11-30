@@ -470,6 +470,21 @@ func (s *staleRead) Events(ctx context.Context, runID string, afterSeq int64) ([
 	return evs, err
 }
 
+// failedRead stalls the first read of a run's log once armed, then fails
+// it; the reads after it pass.
+type failedRead struct {
+	*stallStore
+	armed atomic.Bool
+}
+
+func (s *failedRead) Events(ctx context.Context, runID string, afterSeq int64) ([]event.Event, error) {
+	if s.armed.CompareAndSwap(true, false) {
+		s.stall()
+		return nil, errors.New("db down")
+	}
+	return s.stallStore.Events(ctx, runID, afterSeq)
+}
+
 // An abort that asks for the archive leaves the run abandoned AND archived,
 // its workspace scrubbed then destroyed, whether or not the run had a loop.
 func TestAbortCanArchive(t *testing.T) {
@@ -727,6 +742,34 @@ func TestAbortCanArchive(t *testing.T) {
 		}
 		if ab, _ := findPayload[*event.RunAbandoned](evs); ab == nil || ab.Reason != "aborted by user" {
 			t.Errorf("abandoned = %+v", ab)
+		}
+	})
+	t.Run("while the loop reads a log it then cannot, the abort waits and ends the run", func(t *testing.T) {
+		// The loop is reading the run's log when the abort comes, and the
+		// read fails: the loop leaves without acting on any cause, so the
+		// abort must not be handed to it — it waits the loop out and
+		// abandons and archives the run it left.
+		st := &stallStore{reached: make(chan struct{}), letGo: make(chan struct{})}
+		s := &failedRead{stallStore: st}
+		h := newHarnessOn(t, func(m *event.MemStore) event.Store { st.Store = m; return s }, mustFlow(t, loopFlowDoc))
+		env := h.seedLive(t, "r1", "loop")
+		s.armed.Store(true)
+		h.e.mu.Lock()
+		h.e.startLocked("r1")
+		h.e.mu.Unlock()
+		if err := inWindowParked(t, st, "(*Engine).cancelLoop", func() error { return h.e.Abort("r1", true) }); err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q: %v", v.State, v.ArchivedAt, v.EnvID, eventTypes(h.events(t, "r1")))
+		}
+		if !slices.Contains(h.envp.Destroyed, env) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if !scrubbed(h) {
+			t.Errorf("no credential scrub among %v", h.execScripts())
 		}
 	})
 	t.Run("after a pause reached the loop, it waits and ends the paused run", func(t *testing.T) {

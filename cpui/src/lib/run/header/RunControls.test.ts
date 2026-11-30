@@ -158,12 +158,15 @@ describe('RunControls: stop', () => {
 		expect(toast).not.toHaveBeenCalled();
 	});
 
-	it('says there is no workspace, and does nothing when the person backs out', async () => {
+	// A run being provisioned may hold a workspace whose id is not on it yet:
+	// neither body may promise there is none.
+	it('says what becomes of any workspace a provisioning run has, and does nothing when the person backs out', async () => {
 		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
-		setup({ state: 'running' });
+		setup({ state: 'provisioning' });
 		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
-		expect(asked().body).not.toContain('env-');
-		expect(asked().check.body).toContain('no workspace left');
+		expect(asked().body).toContain('Any workspace it has stays up');
+		expect(asked().check.body).toContain('Any workspace it has is <b>destroyed</b>');
+		expect(asked().check.body).not.toContain('no workspace');
 		expect(api.runs.abort).not.toHaveBeenCalled();
 	});
 });

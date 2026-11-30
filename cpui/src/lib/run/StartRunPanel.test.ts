@@ -127,17 +127,20 @@ describe('StartRunPanel', () => {
 			expect(check.body).toContain('<span class="mono">env-9</span> is <b>destroyed</b>');
 		});
 
+		// A listed run with no workspace id may be provisioning one: neither
+		// body may promise there is none.
 		it.each([
-			['a listed run with none', true, 'No workspace is running', 'no workspace left to destroy'],
-			['a run not listed', false, 'Its workspace stays up', 'Its workspace is <b>destroyed</b>']
-		])('says what becomes of the workspace for %s', async (_, listed, kept, destroyed) => {
-			if (listed) fleet.runs = [aRun({ id: busy, projectId: 'p1' })];
+			['a listed run being provisioned', true],
+			['a run not listed', false]
+		])('says what becomes of any workspace for %s', async (_, listed) => {
+			if (listed) fleet.runs = [aRun({ id: busy, projectId: 'p1', state: 'provisioning' })];
 			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
 			setup({ busyRun: busy });
 			await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));
 			const { body, check } = vi.mocked(confirmWithCheck).mock.calls[0][0];
-			expect(body).toContain(kept);
-			expect(check.body).toContain(destroyed);
+			expect(body).toContain('Any workspace it has stays up');
+			expect(check.body).toContain('Any workspace it has is <b>destroyed</b>');
+			expect(`${body} ${check.body}`).not.toMatch(/no workspace/i);
 		});
 
 		it.each([true, false])(

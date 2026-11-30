@@ -55,19 +55,23 @@
 		}
 	});
 
+	// A live run may hold a workspace before it publishes its id (one being
+	// provisioned): without the id, the dialog says what becomes of any.
 	async function stop() {
 		const kept = t('run.stop.kept');
 		const { ok, checked } = await confirmWithCheck({
 			title: t('run.stop.title', { id: sid }),
 			body: `${th('run.stop.lead')}<br><br>${
-				run.envId ? th('run.stop.envUp', { env: run.envId }) : t('run.stop.noEnv')
+				run.envId ? th('run.stop.envUp', { env: run.envId }) : t('run.stop.envKeptUnknown')
 			} ${kept}`,
 			action: t('run.stop.action'),
 			check: {
 				label: t('run.stop.alsoArchive'),
 				checked: true,
 				body: `${th('run.stop.leadArchive')}<br><br>${
-					run.envId ? th('run.archive.envDestroyed', { env: run.envId }) : t('run.archive.noEnv')
+					run.envId
+						? th('run.archive.envDestroyed', { env: run.envId })
+						: th('run.stop.envDestroyedUnknown')
 				} ${kept}`
 			}
 		});
