@@ -39,7 +39,7 @@ func TestJournalReadWritesAnAttemptToItsFile(t *testing.T) {
 	writeTestEnv(t, srv.URL, "tok")
 
 	for range 2 {
-		got, err := journalRead("fix-ci#2")
+		got, err := journalRead(t.Context(), "fix-ci#2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,16 +83,16 @@ func TestJournalReadRecordsAndInline(t *testing.T) {
 	defer srv.Close()
 	writeTestEnv(t, srv.URL, "t")
 
-	if got, err := journalRead(" "); err != nil || !strings.HasPrefix(got, "Wrote every record of the run to ") || !strings.Contains(got, "journal/run.md\"") {
+	if got, err := journalRead(t.Context(), " "); err != nil || !strings.HasPrefix(got, "Wrote every record of the run to ") || !strings.Contains(got, "journal/run.md\"") {
 		t.Errorf("records = %q, %v", got, err)
 	}
-	if got, err := journalRead("build#1/decision#3"); err != nil || got != "### clarification [build#1/decision#3]\n" {
+	if got, err := journalRead(t.Context(), "build#1/decision#3"); err != nil || got != "### clarification [build#1/decision#3]\n" {
 		t.Errorf("decision = %q, %v", got, err)
 	}
-	if got, err := journalRead("build#1/decision#4"); err != nil || !strings.HasPrefix(got, "Wrote build#1/decision#4 to ") {
+	if got, err := journalRead(t.Context(), "build#1/decision#4"); err != nil || !strings.HasPrefix(got, "Wrote build#1/decision#4 to ") {
 		t.Errorf("long decision = %q, %v", got, err)
 	}
-	if got, err := journalRead("build#1/note#2"); err != nil || !strings.HasPrefix(got, "Wrote build#1/note#2 to ") {
+	if got, err := journalRead(t.Context(), "build#1/note#2"); err != nil || !strings.HasPrefix(got, "Wrote build#1/note#2 to ") {
 		t.Errorf("long note = %q, %v", got, err)
 	}
 	for _, f := range []string{"run.md", "build#1/decision#4.md", "build#1/note#2.md"} {
@@ -154,15 +154,15 @@ func TestJournalReadFailures(t *testing.T) {
 		"bad#1":   "journal_read failed: bad engine response",
 		"up#1":    outside, "dot#1": outside, "deep#1": outside, "abs#1": outside, "space#1": outside, "empty#1": outside,
 	} {
-		if _, err := journalRead(r); err == nil || !strings.HasPrefix(err.Error(), want) {
+		if _, err := journalRead(t.Context(), r); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", r, err, want)
 		}
 	}
-	if got, err := journalRead("rotate#1"); err != nil || got != "fresh" || !rotated.Load() {
+	if got, err := journalRead(t.Context(), "rotate#1"); err != nil || got != "fresh" || !rotated.Load() {
 		t.Errorf("rotated token: %q, %v", got, err)
 	}
 	writeTestEnv(t, "http://127.0.0.1:1", "t")
-	if _, err := journalRead("x#1"); err == nil || !strings.HasPrefix(err.Error(), "journal_read unavailable") {
+	if _, err := journalRead(t.Context(), "x#1"); err == nil || !strings.HasPrefix(err.Error(), "journal_read unavailable") {
 		t.Errorf("unreachable: %v", err)
 	}
 }
@@ -196,7 +196,7 @@ func TestJournalReadWritesOutputsBeside(t *testing.T) {
 	defer srv.Close()
 	writeTestEnv(t, srv.URL, "t")
 
-	got, err := journalRead("review#5")
+	got, err := journalRead(t.Context(), "review#5")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,11 +224,11 @@ func TestJournalReadWritesOutputsBeside(t *testing.T) {
 	mu.Unlock()
 
 	// A folder the engine names outside the journal: nothing beside it.
-	got, err = journalRead("..")
+	got, err = journalRead(t.Context(), "..")
 	if err == nil || !strings.Contains(err.Error(), "outside the journal") {
 		t.Errorf("a file named ../.md = %q, %v", got, err)
 	}
-	if got := writeBeside("/x", journalEntry{Ref: "a/b"}); !strings.Contains(got, "not written: the engine named a folder outside the journal") {
+	if got := writeBeside(t.Context(), "/x", journalEntry{Ref: "a/b"}); !strings.Contains(got, "not written: the engine named a folder outside the journal") {
 		t.Errorf("folder = %q", got)
 	}
 }

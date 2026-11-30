@@ -22,6 +22,7 @@ package main
 // engine.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,8 +79,8 @@ type journalEntry struct {
 }
 
 // journalRead fetches one entry and either returns it or writes it to its
-// file, returning what the agent reads.
-func journalRead(ref string) (string, error) {
+// file, returning what the agent reads. Cancelling ctx aborts the fetch.
+func journalRead(ctx context.Context, ref string) (string, error) {
 	env := readRunEnv()
 	path := "/api/runs/" + env["APOTHECARY_RUN_ID"] + "/journal"
 	if ref = strings.TrimSpace(ref); ref != "" {
@@ -87,11 +88,11 @@ func journalRead(ref string) (string, error) {
 			path += "/" + url.PathEscape(seg) // # as %23
 		}
 	}
-	res, err := callEngine("GET", path, nil, env)
+	res, err := callEngine(ctx, "GET", path, nil, env)
 	if err == nil && res.StatusCode == http.StatusUnauthorized {
 		// The engine restarted and rotated the run token.
 		drain(res)
-		res, err = callEngine("GET", path, nil, readRunEnv())
+		res, err = callEngine(ctx, "GET", path, nil, readRunEnv())
 	}
 	if err != nil {
 		return "", fmt.Errorf("journal_read unavailable: %v", err)
@@ -118,21 +119,21 @@ func journalRead(ref string) (string, error) {
 	if err != nil || len(entry.Beside) == 0 {
 		return out, err
 	}
-	return out + writeBeside(path, entry), nil
+	return out + writeBeside(ctx, path, entry), nil
 }
 
 // writeBeside fetches an attempt's outputs that are not text, one at a
 // time, and writes each as itself in the folder named after the attempt.
 // One that cannot be written is said so; it never fails the call, whose
 // file is written already.
-func writeBeside(path string, entry journalEntry) string {
+func writeBeside(ctx context.Context, path string, entry journalEntry) string {
 	if !journalSegment.MatchString(entry.Ref) {
 		return " Its outputs that are not text were not written: the engine named a folder outside the journal."
 	}
 	dir := filepath.Join(repoRoot(), filepath.FromSlash(journalDir), entry.Ref)
 	var wrote, failed []string
 	for _, f := range entry.Beside {
-		if err := fetchBeside(path, dir, f.Name); err != nil {
+		if err := fetchBeside(ctx, path, dir, f.Name); err != nil {
 			failed = append(failed, f.Name+" ("+err.Error()+")")
 			continue
 		}
@@ -149,15 +150,15 @@ func writeBeside(path string, entry journalEntry) string {
 }
 
 // fetchBeside fetches one output's bytes and writes them to dir/name.
-func fetchBeside(path, dir, name string) error {
+func fetchBeside(ctx context.Context, path, dir, name string) error {
 	if !journalSegment.MatchString(name) {
 		return errors.New("a name outside the journal")
 	}
 	q := path + "?file=" + url.QueryEscape(name)
-	res, err := callEngine("GET", q, nil, readRunEnv())
+	res, err := callEngine(ctx, "GET", q, nil, readRunEnv())
 	if err == nil && res.StatusCode == http.StatusUnauthorized {
 		drain(res)
-		res, err = callEngine("GET", q, nil, readRunEnv())
+		res, err = callEngine(ctx, "GET", q, nil, readRunEnv())
 	}
 	if err != nil {
 		return err

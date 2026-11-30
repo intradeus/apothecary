@@ -107,7 +107,7 @@ func scanLoop(ctx context.Context, exclude map[int]bool) {
 			time.Since(lastSentAt) >= heartbeatInterval
 		if due {
 			env := readRunEnv()
-			res, err := callEngine("POST", "/api/runs/"+env["APOTHECARY_RUN_ID"]+"/observed-ports",
+			res, err := callEngine(ctx, "POST", "/api/runs/"+env["APOTHECARY_RUN_ID"]+"/observed-ports",
 				map[string]any{"ports": ports}, env)
 			switch {
 			case err != nil:
