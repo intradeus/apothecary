@@ -21,14 +21,20 @@ terminal.
   optional `archive` argument.
 - `Engine.Abort(runID, archive)`:
   - a run without a loop (queued, paused, parked on a human) is abandoned
-    and scrubbed there and then, then archived through `Archive`. The
+    and scrubbed there and then, then archived through the same archive
+    step as the loop's (`Engine.archive`). The
     abandon happens under `Engine.wakeMu`, which every admission of a
     dormant run now holds (`RetryRun` and `Play` joined the wakes): a loop
     one of them started since `cancelLoop` looked is aborted as a loop
     instead. Until the archive is done the run sits in `Engine.settling`,
     and `RetryRun` refuses it as still active: a retry between the
     abandon and the archive would otherwise start a loop the archive then
-    refuses, leaving the run running and unarchived. `Pause` of a parked
+    refuses, leaving the run running and unarchived. `Archive` refuses it
+    too, and judges its guard (a loop, settling, the run terminal) under
+    `wakeMu`: another session's archive (or **Archive all**, which sees
+    the run finished) would otherwise destroy the workspace before the
+    abort's scrub and leave the abort to fail on a run already archived.
+    `Pause` of a parked
     run reads and judges the run under the same guard as it appends
     `run_paused`: read before the abandon and written after it, that
     `run_paused` would take the abandoned (even archived) run back to
@@ -90,6 +96,7 @@ terminal.
   refused, one taken just before it ends the run; abort after a pause
   waits and ends the paused run; pause after an abort is refused; a retry
   held between the abandon and the archive is refused and the run archived;
+  so is an archive held there, which destroys nothing before the scrub;
   a play that got in first is aborted as a loop; a pause of a parked run
   that read it before the abort is waited for, and the run still ends
   abandoned and archived.

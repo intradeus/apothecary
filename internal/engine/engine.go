@@ -174,8 +174,9 @@ type Engine struct {
 	// other wakes, Play, RetryRun, Pause and Abort's dormant path.
 	wakeMu sync.Mutex
 	// settling (under wakeMu): runs Abort abandoned without a loop and is
-	// still scrubbing and archiving; RetryRun refuses them as still active,
-	// so no retry can slip in between the abandon and the archive.
+	// still scrubbing and archiving; RetryRun and Archive refuse them as
+	// still active, so no retry can slip in between the abandon and the
+	// archive, and no other archive destroys the workspace before the scrub.
 	settling map[string]bool
 	// projectSecrets re-reads a project's secrets when an agent stage opens
 	// its MCP servers; browser is the project browser, warmed for a run that
@@ -1108,13 +1109,39 @@ func (e *Engine) checkEnvCapacity(ctx context.Context, userID string) error {
 // manual retry — the one case an archived run may be archived again, and
 // the one that reports the destroy's failure.
 func (e *Engine) Archive(ctx context.Context, runID string) error {
+	if err := e.archivable(ctx, runID); err != nil {
+		return err
+	}
+	return e.archive(ctx, runID)
+}
+
+// archivable is Archive's guard, judged under wakeMu, which Abort's dormant
+// path holds from abandoning a run to marking it settling: a run with a
+// loop, or one an abort is still scrubbing and archiving, is refused, and so
+// is one not yet terminal — read under the guard, so an abort cannot abandon
+// it between this check and the archive and destroy its workspace before the
+// abort's scrub. A run found terminal and not settling stays out of reach of
+// the dormant abort, which refuses terminal runs.
+func (e *Engine) archivable(ctx context.Context, runID string) error {
+	e.wakeMu.Lock()
+	defer e.wakeMu.Unlock()
 	e.mu.Lock()
 	_, active := e.handles[runID]
 	e.mu.Unlock()
 	if active {
 		return fmt.Errorf("run %s is still active; abort it first", runID)
 	}
-	return e.archive(ctx, runID)
+	if e.settling[runID] {
+		return fmt.Errorf("run %s is still active: it is being aborted and archived", runID)
+	}
+	v, err := e.runs.View(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !v.State.Terminal() {
+		return fmt.Errorf("run %s is %s; only terminal runs can be archived", runID, v.State)
+	}
+	return nil
 }
 
 // archive is Archive past its guard against a live loop: the one archive
@@ -1802,7 +1829,7 @@ func (e *Engine) liveLoop(runID string) *runHandle {
 
 // Abort cancels the run context, kills any in-flight exec and ABANDONS the
 // run (§2). The environment is kept, unless archive: then the abandoned run
-// is archived (Archive) — by its loop on its way out, after the terminal
+// is archived (Archive's step, archive) — by its loop on its way out, after the terminal
 // scrub, or here for a run without one. An abort the loop takes is how the
 // run ends, whatever the loop was ending on (exec.commitEnd, runLoop); one
 // that comes after the loop committed to its own end, or after a pause or a
@@ -1846,7 +1873,7 @@ func (e *Engine) Abort(runID string, archive bool) error {
 			delete(e.settling, runID)
 			e.wakeMu.Unlock()
 		}()
-		return e.Archive(ctx, runID)
+		return e.archive(ctx, runID)
 	}
 }
 

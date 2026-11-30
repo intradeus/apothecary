@@ -595,6 +595,36 @@ func TestAbortCanArchive(t *testing.T) {
 		}
 		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is archived")
 	})
+	t.Run("an archive between the abandon and the archive is refused", func(t *testing.T) {
+		// Another session (or Archive all) sees the run abandoned while the
+		// abort still scrubs it: its archive must not destroy the workspace
+		// before the scrub, nor leave the abort to find the run archived.
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		held := &heldScrub{EnvProvisioner: h.envp, entered: make(chan struct{}), release: make(chan struct{})}
+		h.res.Envp = held
+		aborted := make(chan error, 1)
+		go func() { aborted <- h.e.Abort("r1", true) }()
+		<-held.entered
+		wantErrText(t, h.e.Archive(ctx, "r1"), "is still active: it is being aborted and archived")
+		if len(h.envp.Destroyed) != 0 {
+			t.Errorf("destroyed before the scrub: %v", h.envp.Destroyed)
+		}
+		close(held.release)
+		if err := <-aborted; err != nil {
+			t.Fatalf("abort: %v", err)
+		}
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if countType(h.events(t, "r1"), event.TypeRunArchived) != 1 {
+			t.Errorf("events = %v", eventTypes(h.events(t, "r1")))
+		}
+	})
 	t.Run("a play that got in first is aborted as a loop", func(t *testing.T) {
 		// Abort found no loop, but a play already holding the guard was
 		// about to start one: the abort waits for it and ends that loop.
