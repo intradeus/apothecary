@@ -120,7 +120,7 @@ describe('ArtifactPage', () => {
 		});
 
 		it('lists through a workshop, and goes back to its tab', async () => {
-			await setup('/w/p1/artifact/b?project=p9&sort=size', 'p1');
+			await setup('/w/p1/artifacts-library/b?project=p9&sort=size', 'p1');
 			expect(snapshots).toHaveBeenCalledWith({ sort: 'size', project: 'p1' });
 			expect(shown()).toBe('/api/snapshots/b');
 			expect(screen.getByRole('link', { name: /Back to artifacts/ })).toHaveAttribute(
@@ -133,7 +133,7 @@ describe('ArtifactPage', () => {
 				'/w/p1'
 			);
 			await userEvent.click(screen.getByRole('button', { name: 'Next artifact' }));
-			expect(lastUrl()).toBe('/w/p1/artifact/c?sort=size');
+			expect(lastUrl()).toBe('/w/p1/artifacts-library/c?sort=size');
 		});
 	});
 

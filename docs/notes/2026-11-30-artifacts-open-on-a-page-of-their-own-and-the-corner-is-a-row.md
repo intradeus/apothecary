@@ -17,12 +17,13 @@ opened two ways depending on where it was listed.
 ### What now
 
 - An artifact has a URL of its own: `/artifacts-library/<id>`, or
-  `/w/<workshop>/artifact/<id>` through a workshop's Artifacts tab
-  (`to.artifact`, `to.workshopArtifact`). Singular `artifact`, not the plan's
-  `artifacts`: an Apothecary workspace writes `artifacts/` to
-  `.git/info/exclude` (`internal/workspace/bootstrap`), which leaves out a
-  directory of that name at any depth, so the route's directory would
-  never reach a run's commit. Its query holds the library
+  `/w/<workshop>/artifacts-library/<id>` through a workshop's Artifacts tab
+  (`to.artifact`, `to.workshopArtifact`). Not the plan's
+  `/w/<workshop>/artifacts/<id>`: an Apothecary workspace writes `artifacts/`
+  to `.git/info/exclude` (`internal/workspace/bootstrap`), which leaves out a
+  directory of that name at any depth, so the route's directory would never
+  reach a run's commit; the owner chose another name over force-adding it,
+  and `artifacts-library` matches the global page. Its query holds the library
   filters the page walks with previous / next. `review/ArtifactPage.svelte`
   is that page: a header (crumbs, the filename, *Back to artifacts* to the
   list with the same filters), the read-only `FileViewer` full page, and

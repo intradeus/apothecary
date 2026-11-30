@@ -155,14 +155,14 @@ describe('ArtifactsLibrary', () => {
 			expect(lastUrl()).toBe('/w/p1?tab=artifacts&sort=size');
 			expect(screen.getByRole('link', { name: 'a.png' })).toHaveAttribute(
 				'href',
-				'/w/p1/artifact/a?sort=size'
+				'/w/p1/artifacts-library/a?sort=size'
 			);
 		});
 
 		it('takes an old ?open= link on to the artifact’s page through the workshop', async () => {
 			await setup('/w/p1?tab=artifacts&ext=png&open=b', 'p1');
 			expect(navigate).toHaveBeenCalledTimes(1);
-			expect(lastUrl()).toBe('/w/p1/artifact/b?ext=png');
+			expect(lastUrl()).toBe('/w/p1/artifacts-library/b?ext=png');
 		});
 	});
 });
