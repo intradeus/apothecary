@@ -14016,7 +14016,7 @@ paths:
       x-apothecary-action: run:read
   /api/runs/{id}/abort:
     post:
-      description: archive archives the run too once it is abandoned, destroying its workspace; without it the workspace stays until the run is archived. A body is optional.
+      description: 'archive archives the run too once it is abandoned, destroying its workspace; without it the workspace stays until the run is archived. The body is optional: none aborts without archiving. 400 for a body that is not one AbortRequest, and the run is not aborted.'
       operationId: abortRun
       parameters:
         - in: path
@@ -14029,7 +14029,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AbortRequest'
-        required: true
       responses:
         "202":
           description: Accepted

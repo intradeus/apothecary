@@ -9868,7 +9868,7 @@ export type GetRunResponses = {
 export type GetRunResponse = GetRunResponses[keyof GetRunResponses];
 
 export type AbortRunData = {
-	body: AbortRequest;
+	body?: AbortRequest;
 	path: {
 		id: string;
 	};

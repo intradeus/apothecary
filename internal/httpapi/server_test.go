@@ -847,6 +847,7 @@ func TestAbortCanArchive(t *testing.T) {
 		archive  bool
 		destroys int
 	}{
+		{"no body", nil, false, 0},
 		{"an empty body", map[string]any{}, false, 0},
 		{"archive", map[string]any{"archive": true}, true, 1},
 	} {
@@ -872,6 +873,55 @@ func TestAbortCanArchive(t *testing.T) {
 				t.Errorf("destroyed %d workspaces", got)
 			}
 		})
+	}
+}
+
+// The abort cannot be taken back, so a body it cannot read (malformed,
+// mistyped, oversized, more than one value) is a 400 that aborts nothing:
+// the run keeps going, and an abort that can be read still stops it.
+func TestAbortRefusesABodyItCannotRead(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	if _, err := x.reg.Add(testUser, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	block := make(chan struct{})
+	x.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+		close(block)
+		<-ctx.Done()
+		return agentport.AgentResult{}, ctx.Err()
+	}
+	id := x.createTicket(t, "bad abort bodies")
+	<-block
+	for name, body := range map[string]string{
+		"malformed":     `{"archive":`,
+		"a string flag": `{"archive":"true"}`,
+		"not an object": `"archive"`,
+		"two values":    `{"archive":true} {}`,
+		"oversized":     `{"pad":"` + strings.Repeat("x", 1<<20) + `"}`,
+	} {
+		req, err := http.NewRequest("POST", x.ts.URL+"/api/runs/"+id+"/abort", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(x.authed(req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "invalid JSON body") {
+			t.Errorf("%s: abort = %d %s", name, resp.StatusCode, data)
+		}
+	}
+	if _, data := x.do(t, "GET", "/api/runs/"+id, nil, nil); strings.Contains(string(data), `"state":"abandoned"`) {
+		t.Fatalf("a refused abort abandoned the run: %s", data)
+	}
+	if resp, data := x.do(t, "POST", "/api/runs/"+id+"/abort", map[string]any{"archive": true}, nil); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("abort after the refused ones = %d: %s", resp.StatusCode, data)
+	}
+	x.e.Wait(id)
+	if _, data := x.do(t, "GET", "/api/runs/"+id, nil, nil); !strings.Contains(string(data), `"state":"abandoned"`) || !strings.Contains(string(data), `"archived_at"`) {
+		t.Errorf("aborted run detail: %s", data)
 	}
 }
 

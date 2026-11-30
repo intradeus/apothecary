@@ -43,6 +43,18 @@
 			(rs.events.findLast((e) => e.type === 'stage_failed')?.payload.stage_id as string | undefined)
 	);
 
+	// An abort that asked for the archive is answered before the archive: an
+	// active run's loop archives it only once it has ended, and an engine
+	// restarting in between leaves it unarchived. So the archive's toast
+	// waits for the archive to show on the run.
+	let archiving = $state(false);
+	$effect(() => {
+		if (archiving && run.archivedAt) {
+			archiving = false;
+			archived();
+		}
+	});
+
 	async function stop() {
 		const kept = t('run.stop.kept');
 		const { ok, checked } = await confirmWithCheck({
@@ -60,7 +72,7 @@
 			}
 		});
 		if (ok && (await act('stop', () => api.runs.abort(run.id, { archive: checked }))) && checked)
-			archived();
+			archiving = true;
 	}
 
 	async function archive() {

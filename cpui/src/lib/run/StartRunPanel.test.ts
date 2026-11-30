@@ -109,7 +109,10 @@ describe('StartRunPanel', () => {
 			);
 		});
 
-		it('asks with the archive checked, its body naming the workspace destroyed', async () => {
+		// Unchecked, the run is only abandoned: its workspace stays. Checked, it
+		// is archived too: its workspace is destroyed. Each body says which,
+		// naming the workspace when the run is listed.
+		it('asks with the archive checked, each body naming what becomes of the workspace', async () => {
 			fleet.runs = [aRun({ id: busy, projectId: 'p1', envId: 'env-9' })];
 			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
 			setup({ busyRun: busy });
@@ -120,17 +123,21 @@ describe('StartRunPanel', () => {
 				checked: true
 			});
 			expect(body).toContain('retry');
-			expect(check.body).toContain('env-9');
-			expect(check.body).toContain('destroyed');
+			expect(body).toContain('<span class="mono">env-9</span> stays up');
+			expect(check.body).toContain('<span class="mono">env-9</span> is <b>destroyed</b>');
 		});
 
-		it('says the workspace is destroyed when the run is not listed', async () => {
+		it.each([
+			['a listed run with none', true, 'No workspace is running', 'no workspace left to destroy'],
+			['a run not listed', false, 'Its workspace stays up', 'Its workspace is <b>destroyed</b>']
+		])('says what becomes of the workspace for %s', async (_, listed, kept, destroyed) => {
+			if (listed) fleet.runs = [aRun({ id: busy, projectId: 'p1' })];
 			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
 			setup({ busyRun: busy });
 			await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));
-			expect(vi.mocked(confirmWithCheck).mock.calls[0][0].check.body).toContain(
-				'Its workspace is <b>destroyed</b>'
-			);
+			const { body, check } = vi.mocked(confirmWithCheck).mock.calls[0][0];
+			expect(body).toContain(kept);
+			expect(check.body).toContain(destroyed);
 		});
 
 		it.each([true, false])(

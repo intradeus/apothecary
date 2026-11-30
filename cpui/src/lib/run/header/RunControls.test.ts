@@ -30,8 +30,8 @@ function setup(state: Parameters<typeof aRun>[0], over: Partial<RunStore> = {}) 
 	const actions = new HeaderActions();
 	const act: HeaderAct = (which, fn) => actions.run(which, () => rs.act(fn));
 	const onretried = vi.fn();
-	render(RunControls, { rs, actions, act, onrerun: vi.fn(), onretried });
-	return { rs, actions, onretried };
+	const { rerender } = render(RunControls, { rs, actions, act, onrerun: vi.fn(), onretried });
+	return { rs, actions, onretried, rerender };
 }
 
 describe('RunControls', () => {
@@ -117,16 +117,25 @@ describe('RunControls: stop', () => {
 		expect(check.body).toContain('archived');
 	});
 
-	it('aborts and archives when the box stays checked, then says so with the ticket', async () => {
+	// The engine answers an active run's abort before its loop has ended, let
+	// alone archived it: the toast waits for the run to show archived.
+	it('aborts and archives when the box stays checked, and says so once the run is archived', async () => {
 		fleet.projects = [aProject({ id: 'p1' })];
 		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: true });
-		setup(
-			{ state: 'running', envId: 'env-1', ticketId: 'tk-1', projectId: 'p1' },
-			{ ticketHref: '/w/p1/tickets/K-1' }
-		);
+		const run = { envId: 'env-1', ticketId: 'tk-1', projectId: 'p1' };
+		const over = { ticketHref: '/w/p1/tickets/K-1' };
+		const { rerender } = setup({ ...run, state: 'running' }, over);
 		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
 		expect(api.runs.abort).toHaveBeenCalledExactlyOnceWith(expect.any(String), { archive: true });
+		expect(toast).not.toHaveBeenCalled();
 
+		await rerender({ rs: aRunStore(aRun({ ...run, state: 'abandoned' }), over) });
+		expect(toast).not.toHaveBeenCalled();
+
+		await rerender({
+			rs: aRunStore(aRun({ ...run, state: 'abandoned', archivedAt: ARCHIVED }), over)
+		});
+		expect(toast).toHaveBeenCalledOnce();
 		const [text, opts] = vi.mocked(toast).mock.calls[0];
 		expect(text).toMatch(/archived/);
 		opts!.action!.run();

@@ -89,9 +89,12 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) postAbort(w http.ResponseWriter, r *http.Request) {
 	// The body is optional: an older client, or the terminal one, that sends
-	// nothing aborts without archiving, as before.
+	// nothing aborts without archiving, as before. One it cannot read is a
+	// 400 and aborts nothing: the abort cannot be taken back.
 	var body AbortRequest
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+	if !readOptionalJSON(w, r, &body) {
+		return
+	}
 
 	err := s.Runs.Abort(r.PathValue("id"), body.Archive)
 	switch {
@@ -302,8 +305,8 @@ func (s *Server) runRoutes() []Route {
 
 		{Method: "POST", Path: "/api/runs/{id}/abort", ID: "abortRun", Tag: tagRuns,
 			Summary: "Stop a run for good",
-			Doc:     "archive archives the run too once it is abandoned, destroying its workspace; without it the workspace stays until the run is archived. A body is optional.",
-			Handler: s.postAbort, Body: AbortRequest{}, Status: http.StatusAccepted, Scope: ScopeRun, Action: authz.RunOperate,
+			Doc:     "archive archives the run too once it is abandoned, destroying its workspace; without it the workspace stays until the run is archived. The body is optional: none aborts without archiving. 400 for a body that is not one AbortRequest, and the run is not aborted.",
+			Handler: s.postAbort, Body: AbortRequest{}, BodyOptional: true, Status: http.StatusAccepted, Scope: ScopeRun, Action: authz.RunOperate,
 			Tool: &Tool{Name: "abort_run", Doc: "Stop a run for good. It cannot be resumed; its workspace stays until it is archived, unless archive asks for that too.",
 				Args: map[string]string{"id": "The run's id, from list_runs or start_run.", "archive": "Also archive the run once it is abandoned, destroying its workspace (default false)."}, Destructive: true}},
 		{Method: "GET", Path: "/api/runs/{id}/phases", ID: "getRunPhases", Tag: tagRuns,

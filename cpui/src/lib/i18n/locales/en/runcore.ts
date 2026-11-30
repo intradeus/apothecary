@@ -59,6 +59,7 @@ export default {
 		'<span class="tx">The current turn is cancelled and the run becomes <b>abandoned</b>, then <b>archived</b>. It can no longer be retried, only run anew.</span>',
 	'run.stop.envDestroyedUnknown':
 		'Its workspace is <b>destroyed</b> — anything not committed or captured is gone.',
+	'run.stop.envKeptUnknown': 'Its workspace stays up until the reaper removes it.',
 	'run.stop.action': 'Abort run',
 	'run.archive.title': 'Archive run {id}?',
 	'run.archive.lead':

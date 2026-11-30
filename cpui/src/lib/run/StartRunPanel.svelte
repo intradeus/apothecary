@@ -72,16 +72,29 @@
 
 	async function abortBusy() {
 		const id = busyRun;
-		const env = fleet.runById.get(id)?.envId;
+		// The run in the way may not be listed: then whether it has a
+		// workspace is unknown, and the dialog says what happens to one.
+		const known = fleet.runById.get(id);
+		const env = known?.envId;
 		const { ok, checked } = await confirmWithCheck({
 			title: t('run.stop.title', { id: shortId(id) }),
-			body: `${th('run.stop.lead')} ${t('run.stop.kept')}`,
+			body: `${th('run.stop.lead')} ${
+				env
+					? th('run.stop.envUp', { env })
+					: known
+						? t('run.stop.noEnv')
+						: th('run.stop.envKeptUnknown')
+			} ${t('run.stop.kept')}`,
 			action: t('run.stop.action'),
 			check: {
 				label: t('run.stop.alsoArchive'),
 				checked: true,
 				body: `${th('run.stop.leadArchive')} ${
-					env ? th('run.archive.envDestroyed', { env }) : th('run.stop.envDestroyedUnknown')
+					env
+						? th('run.archive.envDestroyed', { env })
+						: known
+							? t('run.archive.noEnv')
+							: th('run.stop.envDestroyedUnknown')
 				} ${t('run.stop.kept')}`
 			}
 		});
