@@ -33,17 +33,25 @@ type structuredFile struct {
 // checkFiles reads and validates each file against every one of its
 // schemas: the paths that are not there (an optional one is let go), and
 // every violation of those that are — all at once, for the next attempt to
-// fix them together.
-func (x *exec) checkFiles(files []structuredFile) (missing, invalid []string) {
+// fix them together. err is a file the workspace could not be asked about
+// (unreadable): nothing is known about it, so neither list may name it.
+func (x *exec) checkFiles(files []structuredFile) (missing, invalid []string, err error) {
 	for _, f := range files {
 		if f.dir {
-			if held, _ := x.dirFiles(f.path); len(held) == 0 && !f.optional {
+			held, lerr := x.dirFiles(f.path)
+			if lerr != nil && !absent(lerr) {
+				return nil, nil, unreadable(f.path, lerr)
+			}
+			if len(held) == 0 && !f.optional {
 				missing = append(missing, emptyDir(f.path))
 			}
 			continue
 		}
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, f.path)
-		if err != nil {
+		data, rerr := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, f.path)
+		if rerr != nil {
+			if !absent(rerr) {
+				return nil, nil, unreadable(f.path, rerr)
+			}
 			if !f.optional {
 				missing = append(missing, f.path)
 			}
@@ -55,7 +63,21 @@ func (x *exec) checkFiles(files []structuredFile) (missing, invalid []string) {
 			}
 		}
 	}
-	return missing, invalid
+	return missing, invalid, nil
+}
+
+// absent reports whether a read's error is an answer about the file: it is
+// not there, or it escapes the checkout. Any other error is the workspace
+// failing to answer (the adapter has already tried again), which says
+// nothing about the file — calling it missing would blame the stage that
+// wrote it, route on_fail, and send an agent to redo work that is there.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, envport.ErrOutsideCheckout)
+}
+
+// unreadable is a port's file the workspace could not be asked about.
+func unreadable(path string, err error) error {
+	return fmt.Errorf("the workspace could not be read (%s): %w", path, err)
 }
 
 // portFiles are the file ports of a list — engine sources dropped — with the
@@ -88,26 +110,41 @@ func emptyDir(dir string) string { return dir + " (no file in it)" }
 
 // checkStructuredOutputs validates every output of a stage that declares a
 // structure, after the existence check: what is wrong, or "".
-func (x *exec) checkStructuredOutputs(st *flow.Stage) string {
-	missing, invalid := x.checkFiles(x.portFiles(st.Outputs))
+func (x *exec) checkStructuredOutputs(st *flow.Stage) (string, error) {
+	missing, invalid, err := x.checkFiles(x.portFiles(st.Outputs))
 	for _, m := range missing { // unreachable after the existence check
 		invalid = append(invalid, m+": not readable")
 	}
-	return strings.Join(invalid, "\n")
+	return strings.Join(invalid, "\n"), err
 }
 
 // checkStructuredInputs checks the files a stage reads before it starts:
-// the reason (input_missing or input_invalid) and what is wrong, or "" when
-// they hold.
+// the reason (input_missing, input_invalid, or infra when the workspace
+// could not be read) and what is wrong, or "" when they hold.
 func (x *exec) checkStructuredInputs(st *flow.Stage) (reason, msg string) {
-	missing, invalid := x.checkFiles(x.portFiles(st.Inputs))
+	missing, invalid, err := x.checkFiles(x.portFiles(st.Inputs))
 	switch {
+	case err != nil:
+		return event.ReasonInfra, err.Error()
 	case len(missing) > 0:
 		return event.ReasonInputMissing, fmt.Sprintf("declared input(s) not readable: %s", strings.Join(missing, ", "))
 	case len(invalid) > 0:
 		return event.ReasonInputInvalid, strings.Join(invalid, "\n")
 	}
 	return "", ""
+}
+
+// inputsFailed ends a stage whose inputs do not hold, before it ran:
+// upstream wiring takes on_fail; a workspace that could not be read fails
+// the run, which a retry picks up where it stopped.
+func (x *exec) inputsFailed(st *flow.Stage, reason, msg, feed string) error {
+	if err := x.append(&event.StageFailed{StageID: st.ID, Reason: reason, Error: msg}); err != nil {
+		return err
+	}
+	if reason == event.ReasonInfra {
+		return x.fail("infrastructure error: " + msg)
+	}
+	return x.takeEdge(st, flow.EdgeFail, feed)
 }
 
 // commitMessage is a commit_message file, checked against its built-in

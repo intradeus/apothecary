@@ -34,7 +34,7 @@ Ten findings from reading the code. Each one shapes a phase or a decision.
    host-blind". It is not: `containerID`, `relayTarget`,
    `ScanSiblingPorts`, `startPortScan`, `ExposePort` (`bridge.go`),
    `ownsContainer`, `renameContainer`, `rootInit`, `workspaceState`,
-   `pushBuildCache` (`devcontainer.go`) and `resetSandbox` (`host_k8s.go`)
+   `pushBuildCache` (`adapter.go`) and `resetSandbox` (`host_k8s.go`)
    all build `docker` command lines (phase 1).
 3. **Nothing in the shim changes user.** Every process in a workspace
    gets its uid from `devcontainer exec`. Under `plain` the engine enters

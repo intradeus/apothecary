@@ -26,10 +26,7 @@ func (x *exec) stageAction(st *flow.Stage) error {
 		// effect is pending: the executor reconciles first, and an effect
 		// that already landed needs neither the file nor the workspace.
 		if reason, msg := x.checkStructuredInputs(st); reason != "" && !rs.ActionPending[st.ID] {
-			if err := x.append(&event.StageFailed{StageID: st.ID, Reason: reason, Error: msg}); err != nil {
-				return err
-			}
-			return x.takeEdge(st, flow.EdgeFail, msg)
+			return x.inputsFailed(st, reason, msg, msg)
 		}
 	}
 	started := x.e.clock()

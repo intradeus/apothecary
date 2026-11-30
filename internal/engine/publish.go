@@ -99,6 +99,9 @@ func (x *exec) actionCreateMR(st *flow.Stage) (bool, error) {
 
 	bodyPath := inputPath(st, "body")
 	body, err := x.res.Envp.ReadFile(x.ctx, rs.EnvID, bodyPath)
+	if err != nil && !absent(err) {
+		return x.infraFail(st, unreadable(bodyPath, err).Error())
+	}
 	if err != nil {
 		if aerr := x.append(&event.StageFailed{StageID: st.ID, Reason: event.ReasonInputMissing,
 			Error: fmt.Sprintf("MR body %s not readable: %v", bodyPath, err)}); aerr != nil {

@@ -29,6 +29,9 @@ type AttemptObservation struct {
 	// Invalid says what is wrong with an output that exists: its shape, its
 	// verdict, a review output against the threads this round loaded.
 	Invalid string
+	// Unreadable is the workspace failing to answer whether an output is
+	// there: nothing is known about the attempt's work.
+	Unreadable string
 }
 
 // AttemptFailure is an attempt that failed: what its stage_failed says and
@@ -57,6 +60,10 @@ func ClassifyAttempt(st *flow.Stage, o AttemptObservation) *AttemptFailure {
 		// The output tail rides in the event so recovery can route the
 		// failure without re-executing the command.
 		return &AttemptFailure{Reason: event.ReasonExitNonzero, Error: o.Output, ExitCode: &code, EdgeKind: flow.EdgeFail, Feed: o.Output}
+	case o.Unreadable != "":
+		// Not the attempt's fault, nor known to be its success: the engine
+		// fails the run (infra) rather than route an edge on it.
+		return &AttemptFailure{Reason: event.ReasonInfra, Error: o.Unreadable, EdgeKind: flow.EdgeFail}
 	case len(o.Missing) > 0:
 		msg := fmt.Sprintf("declared output(s) not readable: %s", strings.Join(o.Missing, ", "))
 		feed := msg

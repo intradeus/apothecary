@@ -1,25 +1,22 @@
-// Package workspace adapts the EnvProvisioner port to the reference
-// @devcontainers/cli (devcontainers/cli, Microsoft-backed): the workspace IS
-// the target repo's own devcontainer. This is the "run whatever the repo
-// defines" provisioner — the CLI discovers .devcontainer/devcontainer.json (or
-// .devcontainer.json) in the checkout and builds/runs exactly that (image,
-// Dockerfile or compose, features, lifecycle hooks). A repo without one is
-// unsupported — there is no apothecary-built fallback image.
+// Package workspace adapts the EnvProvisioner port to a run's sandbox: a pod
+// on a Kubernetes cluster (host_k8s.go) with its own docker daemon. The
+// Adapter (this file) is the one provisioner every port call goes through —
+// provision, exec, files, editor, relays — whatever the workspace is.
 //
-// Each run's sandbox is a pod on a Kubernetes cluster (host_k8s.go) with its
-// own docker daemon, and the CLIs run inside it. The model inverts the §11
-// clone order: the workspace definition lives in the repo, so the sandbox
-// holds a checkout FIRST (the credential never enters the workspace) and
-// `devcontainer up` mounts it as the workspace folder. The §11 contract that
-// the repo is at $HOME/repo is preserved with a symlink created by a one-time
-// root init, so bootstrap's idempotent clone step no-ops and everything
-// downstream (branch, agent-configs, commands, ReadFile paths) is unchanged.
+// What the workspace is comes from its definition (definition.go), and a
+// definition only says how to build it and how to enter it:
+//   - devcontainer (def_devcontainer.go): the repo's own devcontainer, built
+//     by @devcontainers/cli in the sandbox — image, Dockerfile or compose,
+//     features, lifecycle hooks — and entered with `devcontainer exec`;
+//   - custom (def_custom.go): the workshop's own definition, no container of
+//     its own: the sandbox container is the workspace, set up by its two
+//     scripts and entered as its user through setpriv.
 //
-// The CLI has no stop/list/delete and holds no state beyond docker labels
-// (`--id-label`): status, destroy, links and IP/gateway discovery go through
-// the docker CLI on the same label. Exec rides `devcontainer exec` (script on
-// stdin), which faithfully propagates exit codes and keeps stdout/stderr
-// separated — no sentinel tricks needed.
+// Either way the sandbox holds the checkout FIRST (the credential never
+// enters the workspace), and the §11 contract that the repo is at
+// $HOME/repo is kept with a link onto it, so bootstrap's clone step no-ops
+// and everything downstream (branch, agent-configs, commands, ReadFile
+// paths) is the same for every definition.
 //
 // No container IP is ever dialled. Workspace→engine traffic rides the engine
 // bridge (the pod's dial-in mux), re-exposed on the workspace's own 127.0.0.1
@@ -996,18 +993,59 @@ func containmentGuard(path string) string {
 		escapeExit, p)
 }
 
+// readRetryDelays are the waits before a read's second and third tries,
+// when the workspace answered with nothing about the file: kubectl exiting
+// without the command's exit code, a stream cut mid-file. A read changes
+// nothing, so trying again is safe, and a stage must not fail on "the file
+// is not there" for a blip.
+var readRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+
+// execFailed is an exec that never ran; runWith has already tried it again.
+type execFailed struct{ error }
+
+func (e execFailed) Unwrap() error { return e.error }
+
+// retryRead runs read until it answers about the file (it, fs.ErrNotExist,
+// envport.ErrOutsideCheckout), the exec itself fails (retried below), the
+// tries run out, or ctx ends.
+func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	v, err := read()
+	for _, d := range readRetryDelays {
+		var ef execFailed
+		if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, envport.ErrOutsideCheckout) ||
+			errors.As(err, &ef) || ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return v, err
+		case <-time.After(d):
+		}
+		v, err = read()
+	}
+	var ef execFailed
+	if errors.As(err, &ef) {
+		return v, ef.error
+	}
+	return v, err
+}
+
 func (a *Adapter) ReadFile(ctx context.Context, env envport.EnvID, path string) ([]byte, error) {
+	return retryRead(ctx, func() ([]byte, error) { return a.readFile(ctx, env, path) })
+}
+
+func (a *Adapter) readFile(ctx context.Context, env envport.EnvID, path string) ([]byte, error) {
 	p := resolvePath(path)
 	script := containmentGuard(path) + fmt.Sprintf(`if [ ! -f %s ]; then exit 44; fi; base64 < %s`, p, p)
 	stdout, stderr, code, err := a.inWorkspace(ctx, string(env), nil, []string{"bash", "-s"}, []byte(script), nil)
 	if err != nil {
-		return nil, err
+		return nil, execFailed{err}
 	}
 	if code == 44 {
 		return nil, fmt.Errorf("%s: %w", path, fs.ErrNotExist)
 	}
 	if code == escapeExit {
-		return nil, fmt.Errorf("read %s: resolves outside the repository checkout (symlink escape)", path)
+		return nil, fmt.Errorf("read %s: %w", path, envport.ErrOutsideCheckout)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("read %s: exit %d: %s", path, code, shell.Tail(string(stderr), 512))
@@ -1025,6 +1063,10 @@ func (a *Adapter) ReadFile(ctx context.Context, env envport.EnvID, path string) 
 // held inside the checkout like a read; a name with a newline in it cannot
 // be told apart and is dropped.
 func (a *Adapter) ListFiles(ctx context.Context, env envport.EnvID, dir string) ([]envport.FileEntry, error) {
+	return retryRead(ctx, func() ([]envport.FileEntry, error) { return a.listFiles(ctx, env, dir) })
+}
+
+func (a *Adapter) listFiles(ctx context.Context, env envport.EnvID, dir string) ([]envport.FileEntry, error) {
 	dir = strings.TrimSuffix(dir, "/")
 	p := resolvePath(dir)
 	script := containmentGuard(dir) + fmt.Sprintf(
@@ -1033,13 +1075,13 @@ func (a *Adapter) ListFiles(ctx context.Context, env envport.EnvID, dir string) 
 		p, envport.ListFilesLimit)
 	stdout, stderr, code, err := a.inWorkspace(ctx, string(env), nil, []string{"bash", "-s"}, []byte(script), nil)
 	if err != nil {
-		return nil, err
+		return nil, execFailed{err}
 	}
 	if code == 44 {
 		return nil, fmt.Errorf("%s: %w", dir, fs.ErrNotExist)
 	}
 	if code == escapeExit {
-		return nil, fmt.Errorf("list %s: resolves outside the repository checkout (symlink escape)", dir)
+		return nil, fmt.Errorf("list %s: %w", dir, envport.ErrOutsideCheckout)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("list %s: exit %d: %s", dir, code, shell.Tail(string(stderr), 512))
@@ -1075,7 +1117,7 @@ func (a *Adapter) WriteFile(ctx context.Context, env envport.EnvID, path string,
 		return err
 	}
 	if code == escapeExit {
-		return fmt.Errorf("write %s: resolves outside the repository checkout (symlink escape)", path)
+		return fmt.Errorf("write %s: %w", path, envport.ErrOutsideCheckout)
 	}
 	if code != 0 {
 		return fmt.Errorf("write %s: exit %d: %s", path, code, shell.Tail(string(stderr), 512))

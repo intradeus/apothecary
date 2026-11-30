@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -371,5 +372,125 @@ func TestMissingOutputIsFedToTheRetry(t *testing.T) {
 	}
 	if len(prompts) != 2 || !strings.Contains(prompts[1], "declared output(s) not readable: artifacts/report.json") {
 		t.Fatalf("the retry was not told what it left out:\n%v", prompts)
+	}
+}
+
+// A workspace that could not be read says nothing about the file: a stage
+// that reads it fails the run (infra), retryable where it stopped, instead of
+// calling the input missing and taking on_fail — which abandoned a run whose
+// merge request body was there all along.
+func TestUnreadableInputFailsTheRunNotTheStage(t *testing.T) {
+	doc := `name: unreadable
+version: 5
+parameters: { harness: fake, model: fake/model }
+main:
+  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } }, on_fail: abort }
+`
+	h := newHarness(t, mustFlow(t, doc))
+	h.envp.ReadErr = func(path string) error {
+		if path == "artifacts/mr.md" {
+			return errors.New("read artifacts/mr.md: exit 1: error: stream reset")
+		}
+		return nil
+	}
+	runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "unreadable", testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(runID)
+	if v := h.view(t, runID); v.State != run.Failed {
+		t.Fatalf("state = %s, want failed (events %v)", v.State, eventTypes(h.events(t, runID)))
+	}
+	fails := stageFailures(h.events(t, runID))
+	if len(fails) != 1 || fails[0].Reason != event.ReasonInfra || !strings.Contains(fails[0].Error, "stream reset") {
+		t.Fatalf("failures = %+v", fails)
+	}
+	if _, ok := findPayload[*event.EdgeTaken](h.events(t, runID)); ok {
+		t.Error("an edge was taken on a file nothing is known about")
+	}
+}
+
+// The same on the writer's side: an agent's output the workspace could not
+// read fails the run, and the agent is not sent to write it again.
+func TestUnreadableOutputFailsTheRunWithoutRetryingTheAgent(t *testing.T) {
+	doc := structuredDoc + `main:
+  - id: write
+    type: agent
+    harness: $harness
+    model: $model
+    agent: writer
+    input:
+      failure: { from: edge.failure, type: failure, optional: true }
+    output:
+      report: { to: artifacts/report.json, schema: report }
+    on_fail: { to: write, max: 1 }
+`
+	h := newHarness(t, mustFlow(t, doc))
+	var mu sync.Mutex
+	var written bool
+	h.envp.ReadErr = func(path string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if written && path == "artifacts/report.json" {
+			return errors.New("kubectl exec: exit 1: error dialing backend")
+		}
+		return nil
+	}
+	calls := 0
+	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
+		"writer": func(c fake.RunCall) (agentport.AgentResult, error) {
+			h.writeFile(t, c.Env, "artifacts/report.json", `{"passed": 1}`)
+			mu.Lock()
+			calls++
+			written = true
+			mu.Unlock()
+			return agentport.AgentResult{TurnsUsed: 1}, nil
+		},
+	})
+	runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "structured", testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(runID)
+	if v := h.view(t, runID); v.State != run.Failed {
+		t.Fatalf("state = %s, want failed (events %v)", v.State, eventTypes(h.events(t, runID)))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Errorf("the agent ran %d times, want once", calls)
+	}
+	fails := stageFailures(h.events(t, runID))
+	if len(fails) != 1 || fails[0].Reason != event.ReasonInfra {
+		t.Fatalf("failures = %+v", fails)
+	}
+}
+
+// A crash between an infra stage_failed and its run_failed: recovery fails
+// the run as the live path would have, and takes no on_fail edge.
+func TestRecoveryFailsTheRunOnAnOpenInfraFailure(t *testing.T) {
+	fl := mustFlow(t, loopFlowDoc)
+	h := newHarness(t, fl)
+	ctx := context.Background()
+	for _, p := range []event.Payload{
+		&event.RunCreated{TicketTitle: "T", FlowName: fl.Name, ProjectID: testProject, FlowHash: fl.Hash, Branch: "b"},
+		&event.EnvRequested{},
+		&event.EnvReady{EnvID: "env-1"},
+		&event.StageStarted{StageID: "test", Attempt: 1},
+		&event.StageFailed{StageID: "test", Reason: event.ReasonInfra, Error: "the workspace could not be read"},
+	} {
+		if _, err := h.store.Append(ctx, "r-infra", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait("r-infra")
+	if v := h.view(t, "r-infra"); v.State != run.Failed {
+		t.Fatalf("state = %s, want failed (events %v)", v.State, eventTypes(h.events(t, "r-infra")))
+	}
+	if _, ok := findPayload[*event.EdgeTaken](h.events(t, "r-infra")); ok {
+		t.Error("recovery took an edge on an infra failure")
 	}
 }
