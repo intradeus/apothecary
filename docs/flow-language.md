@@ -1176,8 +1176,12 @@ integration) a `requires` string that run creation asserts.
 A project may list **additional repositories** beside its primary (name, URL,
 default branch, an optional locator — its id on GitLab or GitHub). A run clones each at
 `~/repos/<name>` on the same branch name, forked from its default branch; the
-primary stays `~/repo` and still supplies the devcontainer. What follows from
-one more checkout, without any flow change:
+primary stays `~/repo` and still supplies the devcontainer. Every checkout
+lives on the run's volume (`~/repos` is a link onto it), so a stop, a wake
+and a rebuild keep each one's commits, pushed or not. "Primary" means only
+the default working directory — where a command runs unless `each_repo`,
+what a relative path and `repo:` name, the editor's first folder. What
+follows from one more checkout, without any flow change:
 
 - agents see a `# REPOSITORIES` prompt section naming each checkout, its
   path, its branch and what it forked from (a single-repository run gets a

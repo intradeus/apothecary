@@ -719,6 +719,13 @@ func liveRunDir(ctx context.Context, t *testing.T, a *Adapter, env envport.EnvID
 	if err := a.WriteFile(ctx, env, "/apothecary/run/artifacts/plan.md", plan, 0o644); err != nil {
 		t.Fatalf("write a run file: %v", err)
 	}
+	// An additional checkout (bootstrap clones them into ~/repos) with work
+	// not pushed anywhere — a file stands in for a commit, which is a file
+	// in .git (the live image has no git): a rebuild must keep it (Phase 2).
+	extra := `mkdir -p ~/repos/extra/.git && echo kept-by-rebuild > ~/repos/extra/.git/unpushed && cat ~/repos/extra/.git/unpushed`
+	if res, err := a.Exec(ctx, env, envport.Command{Script: extra}); err != nil || !strings.Contains(res.Output, "kept-by-rebuild") {
+		t.Fatalf("work in an additional checkout: %+v %v", res, err)
+	}
 	// A link out of the run directory is refused, like one out of the checkout.
 	if res, err := a.Exec(ctx, env, envport.Command{Script: "ln -sfn /apothecary/run.env /apothecary/run/artifacts/leak.md"}); err != nil || res.ExitCode != 0 {
 		t.Fatalf("plant a link: %+v %v", res, err)
@@ -734,6 +741,9 @@ func liveRunDir(ctx context.Context, t *testing.T, a *Adapter, env envport.EnvID
 	}
 	if got, err := a.ReadFile(ctx, env, "/apothecary/run/artifacts/plan.md"); err != nil || string(got) != string(plan) {
 		t.Fatalf("after a rebuild the run file is %q, %v", got, err)
+	}
+	if res, err := a.Exec(ctx, env, envport.Command{Script: `test -L ~/repos && cat ~/repos/extra/.git/unpushed`}); err != nil || !strings.Contains(res.Output, "kept-by-rebuild") {
+		t.Fatalf("after a rebuild the additional checkout's work is gone: %+v %v", res, err)
 	}
 	if res, err := a.Exec(ctx, env, envport.Command{Script: check}); err != nil || !strings.Contains(res.Output, "run-dir-ok") {
 		t.Fatalf("the run directory after a rebuild: %+v %v", res, err)

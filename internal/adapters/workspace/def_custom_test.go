@@ -82,7 +82,8 @@ func TestCustomUp(t *testing.T) {
 		t.Errorf("a first Up checks the image and clears nothing:\n%s", script)
 	}
 	// The run directory is linked into the state on every up.
-	link := "mkdir -p '/runs/w/rundir'\nln -sfn '/runs/w/rundir' '/runs/w/state/run'\n"
+	link := "mkdir -p '/runs/w/rundir'\nln -sfn '/runs/w/rundir' '/runs/w/state/run'\n" +
+		"mkdir -p '/runs/w/repos'\nln -sfn '/runs/w/repos' '/runs/w/state/repos'\n"
 	if !strings.Contains(script, link) {
 		t.Errorf("no run directory link:\n%s", script)
 	}
@@ -107,7 +108,7 @@ func TestCustomUp(t *testing.T) {
 	if i, j := strings.Index(script, "find '/runs/w/state'"), strings.Index(script, link); j < i {
 		t.Errorf("the link is not made after the sweep:\n%s", script)
 	}
-	if strings.Contains(script, "find '/runs/w/rundir'") {
+	if strings.Contains(script, "find '/runs/w/rundir'") || strings.Contains(script, "find '/runs/w/repos'") {
 		t.Errorf("a rebuild swept the run directory:\n%s", script)
 	}
 	// An image that is not the sandbox's, a sandbox that cannot run it.

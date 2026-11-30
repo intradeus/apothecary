@@ -216,6 +216,10 @@ func TestProvisionUpsAndInits(t *testing.T) {
 		// Harness entries load the run's provider.env (a human's terminal
 		// omp/codex gets the keys); the editor does not.
 		". /apothecary/provider.env", `exec %s "$@"`, "= code-server ]",
+		// The run directory and the additional checkouts, the user's; the
+		// home's repos a link onto the kept folder, never over a real one.
+		"chown 'vscode' /apothecary /apothecary/code-server /apothecary/run /apothecary/repos",
+		`if [ -L "$H/repos" ] || [ ! -e "$H/repos" ]; then ln -sfn /apothecary/repos "$H/repos"`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("root-init missing %q: %v", want, init.args)

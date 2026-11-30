@@ -1,10 +1,10 @@
 # Plan: run files live outside the checkouts
 
 Status: proposed (2026-11-29), reviewed against the code (2026-11-30).
-Phase 0 and Phase 1 built on `feat/run-directory` (2026-11-30); what each
+Phases 0, 1 and 2 built on `feat/run-directory` (2026-11-30); what each
 check found is under it, and the note is
 `docs/notes/2026-11-30-run-files-live-outside-the-checkouts.md`. C4 was not
-run (below). Phase 2 is not built.
+run (below).
 Owner: the agent implementing it. Read `AGENTS.md` first; every rule there
 applies (conventional commits, no model ids, `task fmt`, `task check`, a note
 in `docs/notes/` with the change).
@@ -465,17 +465,36 @@ and the custom definition empties `home/` on rebuild (`def_custom.go:83-92`).
 Only the primary checkout is on the volume and kept. Several writable
 repositories make this a data-loss bug.
 
-- [ ] Clone each one in the sandbox, on the volume, as the primary is
+- [x] Clone each one in the sandbox, on the volume, as the primary is
       (`host_k8s.go:925-929`), to `<folder>/repos/<name>`; mount it
       (devcontainer) or leave it in place (custom), and keep
       `$HOME/repos/<name>` as a link so the agent-facing contract is
       unchanged. The home is new after a rebuild, so the links are made on
       every up, as `rootInit` does `$HOME/repo` today.
-- [ ] "Primary" then means only the default working directory and the first
+      **Built 2026-11-30, differently**: bootstrap still clones the
+      additional repositories — it holds their credentials already (the
+      store it writes for push), so moving the clone into the provisioner
+      would only add their URLs and credentials to `EnvSpec`. What moved is
+      where they land: `<folder>/repos` is made beside the checkout, mounted
+      at `/apothecary/repos` (devcontainer) or linked there through the
+      state (custom, like `/apothecary/run`), and `rootInit` makes
+      `$HOME/repos` one link onto it on every up (never over a real folder:
+      a workspace from before keeps its own).
+- [x] "Primary" then means only the default working directory and the first
       folder in the editor workspace. List anything else that still treats it
       specially and fix it here.
-- [ ] Test: a multi-repo run commits in an additional repository, rebuilds,
+      **Listed 2026-11-30**: what still names the primary is the default
+      working directory by design — a command's directory unless
+      `each_repo`, the services' directory, what a relative path, `repo:`
+      and an agent's handed-back path name, the editor's first folder.
+      `run.git.diff_target`, `run.git.status`, commit, push and hand edits
+      already cover every checkout. One stale comment (the commit message
+      "lives in the primary checkout") is fixed.
+- [x] Test: a multi-repo run commits in an additional repository, rebuilds,
       and the commit is still there, under both definitions.
+      `liveRunDir` writes unpushed work under `~/repos/extra/.git` (a file:
+      the live image has no git, and a commit is files there), rebuilds and
+      finds it, through the `~/repos` link.
 
 ## Out of scope
 

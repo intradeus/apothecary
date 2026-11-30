@@ -172,8 +172,8 @@ const commitScript = `git add -A && if git diff --cached --quiet; then echo "not
 
 // actionCommit commits the uncommitted work: the subject's checkout when the
 // chain acts on one merge request, every checkout otherwise — what
-// push_branch publishes next. The message lives in the primary checkout,
-// where the agent that wrote it works.
+// push_branch publishes next. The message is a run file, in the run
+// directory, read once for every checkout.
 func (x *exec) actionCommit(st *flow.Stage) (bool, error) {
 	path := inputPath(st, "message")
 	data, err := x.readFile(path)

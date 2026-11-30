@@ -100,6 +100,9 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 		// The run directory: the run's own files, on the run's volume beside
 		// the checkout, so a rebuild keeps them as it keeps the checkout.
 		"--mount", "type=bind,source=" + o.runDir + ",target=" + rundir.Dir,
+		// The additional checkouts, there for the same reason: a rebuild
+		// keeps their unpushed commits.
+		"--mount", "type=bind,source=" + o.reposDir + ",target=" + reposDir,
 		"--log-format", "json",
 	}
 	if spec.Project != "" {

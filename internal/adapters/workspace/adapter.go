@@ -313,6 +313,17 @@ func WorkspaceName(runID string) string {
 // with the checkout's folder.
 const runDirFolder = "rundir"
 
+// reposFolder is where the run's additional checkouts live in the run
+// folder, beside the primary's: on the run's volume, so a rebuild keeps
+// them and their unpushed commits as it keeps the primary. It is mounted
+// (devcontainer) or linked (custom) at reposDir, and $HOME/repos — where
+// bootstrap clones them and the agent finds them — is a link onto that,
+// made on every up (rootInit): a rebuilt workspace's home is new.
+const (
+	reposFolder = "repos"
+	reposDir    = "/apothecary/repos"
+)
+
 func (a *Adapter) folderFor(name string) string {
 	base := a.cfg.RunsDir
 	if base == "" {
@@ -468,6 +479,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		shimDir:        p.shimDir,
 		toolsDir:       p.toolsDir,
 		runDir:         p.runDir,
+		reposDir:       p.reposDir,
 		gwIP:           p.gwIP,
 		project:        spec.Project,
 		removeExisting: removeExisting,
@@ -801,8 +813,9 @@ func (a *Adapter) projectFor(name string) string {
 
 // rootInit performs the one-time (idempotent) root-level setup the §11
 // contract needs inside an arbitrary user image: the /apothecary state dir
-// (and the editor's state under it, and the run directory's mount or link,
-// rundir.Dir) owned by the remote user, the $HOME/repo
+// (and the editor's state under it, and the run directory's and the
+// additional checkouts' mounts or links, rundir.Dir and reposDir) owned by
+// the remote user, the $HOME/repo and $HOME/repos
 // symlink onto the mounted workspace folder, and the tools bundle's entries
 // linked into /opt/apothecary — the libc variant the image can run, picked by
 // probing for musl's loader; the links are absolute container paths into the
@@ -844,11 +857,14 @@ func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace) erro
 		}
 	}
 	script := fmt.Sprintf(`set -e
-mkdir -p /apothecary %[3]s %[5]s
-chown %[1]s /apothecary %[3]s %[5]s
+mkdir -p /apothecary %[3]s %[5]s %[6]s
+chown %[1]s /apothecary %[3]s %[5]s %[6]s
 %[4]sH="$(getent passwd %[1]s | cut -d: -f6)"
 [ -n "$H" ] || H=/root
 ln -sfn %[2]s "$H/repo"
+# The additional checkouts' folder, kept on the run's volume: a real
+# $HOME/repos (a workspace from before) is left alone, never replaced.
+if [ -L "$H/repos" ] || [ ! -e "$H/repos" ]; then ln -sfn %[6]s "$H/repos"; chown -h %[1]s "$H/repos"; fi
 libc=gnu
 if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then libc=musl; fi
 for f in /opt/apothecary/tools/$libc/bin/*; do
@@ -862,7 +878,7 @@ for f in /opt/apothecary/tools/$libc/bin/*; do
   printf '#!/bin/sh\nset -a\n[ -r /apothecary/provider.env ] && . /apothecary/provider.env\nset +a\nexec %%s "$@"\n' "$f" > "$b"
   chmod 0755 "$b"
 done
-true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir)
+true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir)
 	argv := append(a.defFor(name).EnterArgs(res.ContainerID, true, false), "sh", "-c", script)
 	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {

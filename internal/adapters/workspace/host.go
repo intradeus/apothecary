@@ -108,11 +108,12 @@ const daemonDoorSocket = "/var/run/docker.sock"
 // prep is what Host.prepare hands the definition: the checkout (as the sandbox
 // sees it), the shim dir to mount at /opt/apothecary, the tools bundle to
 // mount at /opt/apothecary/tools, the run directory to mount at
-// /apothecary/run (rundir.Dir), the egress gateway's IP on the run's link
+// /apothecary/run (rundir.Dir), the additional checkouts' folder to mount
+// at /apothecary/repos (reposDir), the egress gateway's IP on the run's link
 // ("" when the firewall is off) and the detected definition.
 type prep struct {
-	src, shimDir, toolsDir, runDir, gwIP string
-	def                                  Definition
+	src, shimDir, toolsDir, runDir, reposDir, gwIP string
+	def                                            Definition
 	// limits are the sandbox's CPU and memory limits as its pod has them:
 	// the workspace's size hints (wsenv.go). Zero fields: no limit.
 	limits envport.SandboxSize

@@ -1,6 +1,6 @@
 # Run files live outside the checkouts
 
-Implements Phase 0 and Phase 1 of `docs/plans/run-directory-plan.md`.
+Implements Phases 0, 1 and 2 of `docs/plans/run-directory-plan.md`.
 
 ## Why
 
@@ -92,6 +92,26 @@ to another checkout had to address outputs as `$HOME/repo/artifacts/…`.
   old folder. A test whose repository has such a folder declares it
   (`RepoDirs`). The fake also deletes on the engine's guarded remove.
 
+## Phase 2: every checkout on the volume
+
+Additional repositories were cloned into `$HOME/repos/<name>`, in the home,
+which a rebuild replaces under both definitions: their unpushed commits went
+with it. Now `<run folder>/repos` is made beside the checkout and the run
+directory, mounted at `/apothecary/repos` (devcontainer) or linked there
+through the state (custom; `customDef.Up` and `apo-sandbox` make the link,
+like `run`). `rootInit` makes `$HOME/repos` a link onto it on every up, but
+never over a real `$HOME/repos`: a workspace from before keeps its own.
+*Deviation*: the plan cloned them in the sandbox as the primary is.
+Bootstrap still clones them, since it already holds their credentials (the
+store it writes for push). Moving the clone would only add their URLs and
+credentials to `EnvSpec`. What moved is where they land.
+
+"Primary" now means the default working directory: where a command runs
+unless `each_repo`, the services' directory, what a relative path, `repo:`
+and an agent's handed-back path name, and the editor's first folder.
+`run.git.diff_target`, `run.git.status`, commit, push and hand edits already
+cover every checkout.
+
 ## Rollout
 
 No migration code. A run in flight across the upgrade has no
@@ -157,7 +177,8 @@ contract says where it looked, and the commit notes the stray folder.
   `artifacts/review.md` refused.
 - Live, `TestLiveSandboxLifecycle` (`liveRunDir`): `/apothecary/run` is there,
   owned by the remote user and named in the environment. A link out of it is
-  refused, the checkout stays clean, and a run file survives `Rebuild`. Run
+  refused, the checkout stays clean, and a run file survives `Rebuild`, as
+  does unpushed work in `~/repos/extra/.git` (Phase 2). Run
   2026-11-30: `task sandbox:test:privileged` and `task sandbox:test:sysbox`
   (devcontainer and custom), all passing.
 - `TestClaudeCodeConformance`: a read-only (plan mode) session reads a file

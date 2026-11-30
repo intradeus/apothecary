@@ -43,8 +43,11 @@ link "$run/state" /apothecary
 # The run directory sits beside the state, never in it: a rebuild empties
 # the state (and the engine links this again after it), never the run's
 # files.
-mkdir -p "$run/rundir"
+mkdir -p "$run/rundir" "$run/repos"
 link "$run/rundir" "$run/state/run"
+# The additional checkouts likewise: $HOME/repos is a link onto
+# /apothecary/repos, so a rebuild keeps their commits.
+link "$run/repos" "$run/state/repos"
 # /opt/apothecary is the shim dir, with the tools under it as in a
 # devcontainer (whose /opt/apothecary/tools is a mount).
 mkdir -p "$run/shim"
