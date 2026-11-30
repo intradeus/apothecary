@@ -68,6 +68,12 @@ terminal.
     a budget pause, a fault) ends the run abandoned in its terminal defer.
 - A run already terminal still answers 409 (`ErrRunNotActive`) and is not
   archived: the abort is refused before the archive is considered.
+- An abort that reaches a workspace while it bootstraps or runs its egress
+  probe, after `Provision` returned, records that workspace the way an
+  abort in the middle of provisioning records the leftovers
+  (`provisionStopped`: `env_failed`, partial). Before this, the workspace
+  went unrecorded, so the archive found no env id and nothing destroyed
+  it.
 - The intent is not persisted. An engine restart between `RunAbandoned` and
   `RunArchived` leaves the run abandoned with its workspace kept — what an
   abort without the archive leaves — and the person archives it by hand.
@@ -100,6 +106,9 @@ terminal.
   a play that got in first is aborted as a loop; a pause of a parked run
   that read it before the abort is waited for, and the run still ends
   abandoned and archived.
+- `internal/engine/faults_test.go`
+  `TestAbortDuringBootstrapArchivesTheWorkspace`: an abort with the archive
+  while bootstrap holds its first write destroys the workspace.
 - `internal/httpapi/server_test.go` `TestAbortCanArchive` and
   `TestAbortAndArchiveAndCapacity`: no body, `{}` and `{"archive": true}`.
 - CPUI: `confirm.svelte.test.ts`, `ConfirmHost.test.ts`, `Modal.test.ts`,
