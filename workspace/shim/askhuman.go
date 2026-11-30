@@ -30,6 +30,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -76,7 +77,9 @@ func readRunEnv() map[string]string {
 // httpClient's timeout must exceed the engine's 55 s long-poll hold.
 var httpClient = &http.Client{Timeout: 70 * time.Second}
 
-func callEngine(method, path string, body any, env map[string]string) (*http.Response, error) {
+// callEngine sends one request to the engine; cancelling ctx aborts it, an
+// open long-poll included.
+func callEngine(ctx context.Context, method, path string, body any, env map[string]string) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -85,7 +88,7 @@ func callEngine(method, path string, body any, env map[string]string) (*http.Res
 		}
 		rd = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, env["APOTHECARY_ENGINE_URL"]+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, env["APOTHECARY_ENGINE_URL"]+path, rd)
 	if err != nil {
 		return nil, err
 	}
@@ -127,9 +130,20 @@ func newKey() string {
 }
 
 // askHuman drives the protocol until the human answers, the call is
-// cancelled (done closes), or the engine stays unreachable too long. tick is
-// called while waiting (MCP progress).
-func askHuman(args askArgs, done <-chan struct{}, tick func()) (humanAnswer, error) {
+// cancelled (done closes, or ctx ends), or the engine stays unreachable too
+// long. tick is called while waiting (MCP progress). A cancel also aborts
+// the engine request in flight, so the call ends at once rather than after
+// its long-poll.
+func askHuman(ctx context.Context, args askArgs, done <-chan struct{}, tick func()) (humanAnswer, error) {
+	ctx, abort := context.WithCancel(ctx)
+	defer abort()
+	go func() {
+		select {
+		case <-done:
+			abort()
+		case <-ctx.Done():
+		}
+	}()
 	env := readRunEnv()
 	refs := args.Artifacts
 	if len(refs) == 0 && args.Artifact != "" {
@@ -169,6 +183,8 @@ func askHuman(args askArgs, done <-chan struct{}, tick func()) (humanAnswer, err
 			return true
 		case <-done:
 			return false
+		case <-ctx.Done():
+			return false
 		}
 	}
 
@@ -176,12 +192,14 @@ func askHuman(args askArgs, done <-chan struct{}, tick func()) (humanAnswer, err
 		select {
 		case <-done:
 			return humanAnswer{}, errCancelled
+		case <-ctx.Done():
+			return humanAnswer{}, errCancelled
 		default:
 		}
 		var res *http.Response
 		var err error
 		if pingID == "" {
-			res, err = callEngine("POST", "/api/runs/"+env["APOTHECARY_RUN_ID"]+"/pings", map[string]any{
+			res, err = callEngine(ctx, "POST", "/api/runs/"+env["APOTHECARY_RUN_ID"]+"/pings", map[string]any{
 				"type":      args.Type,
 				"question":  args.Question,
 				"context":   args.Context,
@@ -191,7 +209,7 @@ func askHuman(args askArgs, done <-chan struct{}, tick func()) (humanAnswer, err
 				"key":       key,
 			}, env)
 		} else {
-			res, err = callEngine("GET", "/api/runs/"+env["APOTHECARY_RUN_ID"]+"/pings/"+pingID, nil, env)
+			res, err = callEngine(ctx, "GET", "/api/runs/"+env["APOTHECARY_RUN_ID"]+"/pings/"+pingID, nil, env)
 		}
 		if err != nil {
 			if downSince.IsZero() {
@@ -218,7 +236,11 @@ func askHuman(args askArgs, done <-chan struct{}, tick func()) (humanAnswer, err
 			}
 			env = readRunEnv()
 		case http.StatusOK:
-			return decodeAnswer(res)
+			ans, err := decodeAnswer(res)
+			if err != nil && ctx.Err() != nil {
+				return humanAnswer{}, errCancelled // the cancel cut the answer short
+			}
+			return ans, err
 		case http.StatusNoContent:
 			if id := res.Header.Get("X-Ping-Id"); id != "" {
 				pingID = id
@@ -351,31 +373,9 @@ type rpcMsg struct {
 	Params  json.RawMessage `json:"params"`
 }
 
-var (
-	stdoutMu sync.Mutex
-	// mcpOut is swapped by tests.
-	mcpOut io.Writer = os.Stdout
-)
-
-func send(msg any) {
-	data, err := json.Marshal(msg)
-	if err != nil {
-		return
-	}
-	stdoutMu.Lock()
-	defer stdoutMu.Unlock()
-	mcpOut.Write(append(data, '\n'))
+func runAskHuman() {
+	newAskServer(underAgent(os.Getenv, os.Getppid())).serve(os.Stdin, os.Stdout)
 }
-
-func reply(id json.RawMessage, result any) {
-	send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-func replyErr(id json.RawMessage, code int, message string) {
-	send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
-}
-
-func runAskHuman() { serveMCP(os.Stdin, underAgent(os.Getenv, os.Getppid())) }
 
 // agentEnv marks the agent processes the sidecar starts (acp.go). ask_human
 // is the agent's line to the human through the run; the harness configs that
@@ -435,8 +435,6 @@ type inflight struct {
 	m  map[string]chan struct{}
 }
 
-var calls = &inflight{m: map[string]chan struct{}{}}
-
 func (f *inflight) add(id string) chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -445,16 +443,32 @@ func (f *inflight) add(id string) chan struct{} {
 	return ch
 }
 
-func (f *inflight) remove(id string) {
+// remove unregisters the call whose channel is done. A client may reuse an
+// id once a call is over, so the entry goes only while it is still this
+// call's: an earlier call that ends late never unregisters a newer one,
+// whose cancellation would then find nothing.
+func (f *inflight) remove(id string, done chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.m, id)
+	if f.m[id] == done {
+		delete(f.m, id)
+	}
 }
 
 func (f *inflight) cancel(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ch, ok := f.m[id]; ok {
+		close(ch)
+		delete(f.m, id)
+	}
+}
+
+// cancelAll cancels every open call, as cancel does each one.
+func (f *inflight) cancelAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, ch := range f.m {
 		close(ch)
 		delete(f.m, id)
 	}
@@ -473,11 +487,49 @@ func (f *inflight) unlessCancelled(done chan struct{}, fn func()) {
 	}
 }
 
-// serveMCP handles line-delimited JSON-RPC from in until EOF; replies go
-// through send() (mcpOut). offered=false (not below an agent, underAgent)
-// serves a toolless server: the human's harness starts it without error and
-// sees nothing to call.
-func serveMCP(in io.Reader, offered bool) {
+// askServer is one ask_human MCP server. The calls it starts are its own:
+// they write to its output only, and they end with it.
+type askServer struct {
+	// offered=false (not below an agent, underAgent) serves a toolless
+	// server: the human's harness starts it without error and sees nothing
+	// to call.
+	offered bool
+	calls   *inflight
+}
+
+func newAskServer(offered bool) *askServer {
+	return &askServer{offered: offered, calls: &inflight{m: map[string]chan struct{}{}}}
+}
+
+// serve handles line-delimited JSON-RPC from in until EOF, replying on out.
+// At EOF the client is gone: the calls still open are cancelled, as a
+// notifications/cancelled would, and serve returns once every goroutine it
+// started has finished, so nothing is written to out after it returns.
+func (s *askServer) serve(in io.Reader, out io.Writer) {
+	var wmu sync.Mutex
+	send := func(msg any) {
+		data, err := json.Marshal(msg)
+		if err != nil {
+			return
+		}
+		wmu.Lock()
+		defer wmu.Unlock()
+		_, _ = out.Write(append(data, '\n'))
+	}
+	reply := func(id json.RawMessage, result any) {
+		send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
+	replyErr := func(id json.RawMessage, code int, message string) {
+		send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() {
+		s.calls.cancelAll()
+		stop()
+		wg.Wait()
+	}()
+
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20) // agent prompts can be large
 	for sc.Scan() {
@@ -495,7 +547,7 @@ func serveMCP(in io.Reader, offered bool) {
 					RequestID json.RawMessage `json:"requestId"`
 				}
 				_ = json.Unmarshal(msg.Params, &c)
-				calls.cancel(string(c.RequestID))
+				s.calls.cancel(string(c.RequestID))
 			}
 			continue // other notifications need no action
 		}
@@ -515,7 +567,7 @@ func serveMCP(in io.Reader, offered bool) {
 			})
 		case "tools/list":
 			tools := []any{}
-			if offered {
+			if s.offered {
 				tools = append(tools, toolDef, journalToolDef)
 			}
 			reply(msg.ID, map[string]any{"tools": tools})
@@ -528,13 +580,15 @@ func serveMCP(in io.Reader, offered bool) {
 				} `json:"_meta"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
-			if p.Name == "journal_read" && offered {
+			if p.Name == "journal_read" && s.offered {
 				var args struct {
 					Ref string `json:"ref"`
 				}
 				_ = json.Unmarshal(p.Arguments, &args)
+				wg.Add(1)
 				go func(id json.RawMessage) {
-					text, err := journalRead(args.Ref)
+					defer wg.Done()
+					text, err := journalRead(ctx, args.Ref)
 					if err != nil {
 						reply(id, map[string]any{
 							"content": []any{map[string]any{"type": "text", "text": err.Error()}},
@@ -546,22 +600,24 @@ func serveMCP(in io.Reader, offered bool) {
 				}(msg.ID)
 				continue
 			}
-			if p.Name != "ask_human" || !offered {
+			if p.Name != "ask_human" || !s.offered {
 				replyErr(msg.ID, -32602, "unknown tool "+p.Name)
 				continue
 			}
 			var ask askArgs
 			_ = json.Unmarshal(p.Arguments, &ask)
-			// Concurrent calls allowed; send() serializes the stdout frames.
-			done := calls.add(string(msg.ID))
+			// Concurrent calls allowed; send() serializes the output frames.
+			done := s.calls.add(string(msg.ID))
+			wg.Add(1)
 			go func(id json.RawMessage, args askArgs, token json.RawMessage) {
-				defer calls.remove(string(id))
+				defer wg.Done()
+				defer s.calls.remove(string(id), done)
 				var tick func()
 				if len(token) > 0 && string(token) != "null" {
 					n := 0
 					tick = func() {
 						// No progress for a call the client has cancelled.
-						calls.unlessCancelled(done, func() {
+						s.calls.unlessCancelled(done, func() {
 							n++
 							send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
 								"params": map[string]any{"progressToken": token, "progress": n,
@@ -569,7 +625,7 @@ func serveMCP(in io.Reader, offered bool) {
 						})
 					}
 				}
-				ans, err := askHuman(args, done, tick)
+				ans, err := askHuman(ctx, args, done, tick)
 				if errors.Is(err, errCancelled) {
 					return // the client gave up on this call; nothing is owed
 				}

@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -127,7 +128,8 @@ func (h *agentHost) onElicitation(params json.RawMessage, done <-chan struct{}) 
 	for i, f := range fields {
 		raw[i], _ = json.Marshal(f)
 	}
-	ans, err := askHuman(askArgs{Type: "clarification", Question: question, Fields: raw}, done, nil)
+	// done is the request's cancellation; nothing else ends this wait.
+	ans, err := askHuman(context.Background(), askArgs{Type: "clarification", Question: question, Fields: raw}, done, nil)
 	switch {
 	case errors.Is(err, errCancelled):
 		return elicitResult("cancel", nil), nil
