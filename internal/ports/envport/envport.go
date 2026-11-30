@@ -143,9 +143,11 @@ type EnvSpec struct {
 
 type Command struct {
 	Script string // executed `bash -eo pipefail` by the adapter
-	// Dir is the working directory relative to the workspace home
-	// ("" = home, "repo" = the checkout). Command stages run in the repo
-	// root (§3); bootstrap's clone step runs in home.
+	// Dir is the working directory relative to the workspace home ("repo"
+	// = the checkout). "" leaves it where the definition's exec starts (a
+	// devcontainer's workspace folder, a custom workspace's checkout), not
+	// the home: a script that means the home enters "$HOME" itself, as
+	// bootstrap's clone steps do. Command stages run in the repo root (§3).
 	Dir     string
 	Timeout time.Duration
 	// Marker tags the command's process tree (as APOTHECARY_CMD in its
