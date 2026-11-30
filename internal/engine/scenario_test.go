@@ -235,7 +235,7 @@ func newHarnessSourceOn(t *testing.T, store func(*event.MemStore) event.Store, s
 	// internal tracker). Tests assert on h.tickets and its fake remote.
 	h.tickets = newTicketWorld(t, newTracker()).wire(h.res)
 	h.settings = &varSettings{L: Limits{}.withDefaults()}
-	cfg := Config{MRPollInterval: 5 * time.Millisecond}
+	cfg := Config{MRPollInterval: 5 * time.Millisecond, PingFileRetry: time.Millisecond}
 	var es event.Store = h.store
 	if store != nil {
 		es = store(h.store)

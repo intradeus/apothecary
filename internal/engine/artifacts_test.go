@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"apothecary/internal/adapters/fake"
@@ -355,5 +357,73 @@ main:
 	}
 	if !linked {
 		t.Error("no snapshot_captured event names the ping")
+	}
+}
+
+// A ping's file is read up to pingFileTries times when it is captured: the
+// capture is its only one, and a workspace that answers badly for a moment
+// must not leave the gate's document "not captured" for good. Past the
+// tries the gate still opens, without it.
+func TestPingFileCaptureTriesAgain(t *testing.T) {
+	doc := `name: gated
+version: 5
+parameters: { harness: fake, model: fake/model }
+main:
+  - { id: seed, type: command, run: seed }
+  - { id: gate, type: human_gate, question: "Approve?", input: { doc: { from: repo:docs/plan.md, type: file } } }
+`
+	for _, tc := range []struct {
+		name  string
+		fails int // reads that fail before one succeeds
+		snaps int
+	}{
+		{"nine failures, then the file", pingFileTries - 1, 1},
+		{"never readable", pingFileTries + 5, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			att, snaps, _ := newFiles(t)
+			h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Attachments, d.Snapshots = att, snaps }, mustFlow(t, doc))
+			h.envp.ExecFunc = func(e *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
+				if cmd.Script == "seed" {
+					e.Files["docs/plan.md"] = []byte("the plan")
+				}
+				return envport.ExecResult{}, nil
+			}
+			var reads atomic.Int32
+			h.envp.ReadErr = func(path string) error {
+				if path != "docs/plan.md" {
+					return nil
+				}
+				if int(reads.Add(1)) <= tc.fails {
+					return fmt.Errorf("%s: %w", path, fs.ErrNotExist) // a blip that reads as missing
+				}
+				return nil
+			}
+			runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "gated", testProject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := h.waitPing(t, "gate")
+			// The ping is open before its files are captured; the gate parks
+			// after.
+			waitUntil(t, "the gate to park", func() bool {
+				_, ok := findPayload[*event.PhaseParked](h.events(t, runID))
+				return ok
+			})
+			pingSnaps, err := snaps.ForPing(context.Background(), p.ID)
+			if err != nil || len(pingSnaps) != tc.snaps {
+				t.Fatalf("ping snapshots = %+v (%v), want %d", pingSnaps, err, tc.snaps)
+			}
+			if tc.snaps == 1 && snapshotBody(t, snaps, pingSnaps[0].ID) != "the plan" {
+				t.Errorf("captured %q", snapshotBody(t, snaps, pingSnaps[0].ID))
+			}
+			if got := int(reads.Load()); got != min(tc.fails+1, pingFileTries) {
+				t.Errorf("%d reads, want %d", got, min(tc.fails+1, pingFileTries))
+			}
+			if err := h.e.AnswerPing(p.ID, PingAnswer{Answer: "approve"}); err != nil {
+				t.Fatal(err)
+			}
+			h.e.Wait(runID)
+		})
 	}
 }

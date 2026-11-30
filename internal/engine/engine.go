@@ -79,6 +79,9 @@ type Config struct {
 	// gives the concurrency slot back, and resumes the same session with
 	// the answer when it lands. Default 30m.
 	AskHumanHold time.Duration
+	// PingFileRetry is the wait between two reads of a ping's file when it
+	// is captured (publishPingFiles, up to pingFileTries reads). Default 1s.
+	PingFileRetry time.Duration
 }
 
 // Limits are the §14 caps: runs beyond MaxConcurrentRuns queue in pending
@@ -130,6 +133,9 @@ func (c *Config) withDefaults() Config {
 	}
 	if out.AskHumanHold == 0 {
 		out.AskHumanHold = 30 * time.Minute
+	}
+	if out.PingFileRetry == 0 {
+		out.PingFileRetry = time.Second
 	}
 	return out
 }
