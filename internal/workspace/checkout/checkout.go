@@ -28,14 +28,33 @@ import (
 // else created: from the merge request's fetched head when the run was
 // created on one (fetch is the ref its repository host keeps for it, the
 // only way to a fork's head), else forked from origin/<source>.
+//
+// A branch forked from the source tracks itself, origin/<branch>, never the
+// source: it is made with --no-track, and its upstream is written whether it
+// was just made or re-entered, so a checkout made when the branch still
+// tracked its source is corrected at its next branch step. git takes an
+// upstream the remote does not hold yet, so a plain `git push` creates the
+// branch and `git pull` fails rather than reach for the source. The fetched
+// form gets none: its branch is the merge request's, not one origin holds
+// under the run's name.
 func BranchScript(branch, source, fetch string) string {
 	b := shell.Quote(branch)
 	if fetch != "" {
 		return fmt.Sprintf("git switch %s 2>/dev/null || { git fetch origin %s && git switch -c %s FETCH_HEAD; }",
 			b, shell.Quote(fetch), b)
 	}
-	return fmt.Sprintf("git switch %s 2>/dev/null || git switch -c %s %s", b, b, shell.Quote("origin/"+source))
+	// `a || b && c` is `(a || b) && c` in sh: the config runs on both paths.
+	return fmt.Sprintf("git switch %s 2>/dev/null || git switch --no-track -c %s %s && git config %s origin && git config %s %s",
+		b, b, shell.Quote("origin/"+source),
+		shell.Quote("branch."+branch+".remote"), shell.Quote("branch."+branch+".merge"), shell.Quote("refs/heads/"+branch))
 }
+
+// PushConfig pins what a plain `git push` does in a checkout, repository-
+// local so an image's or a user's global push.default (upstream, matching)
+// cannot widen it: the current branch, to its own name. A branch with no
+// upstream yet (one made by hand) gets its own name set up on its first
+// plain push
+const PushConfig = "git config push.default simple && git config push.autoSetupRemote true"
 
 // CredentialLine builds the git credential-store entry for the repository
 // host of repoURL: `scheme://user:pass@host`, both parts URL-escaped as the

@@ -452,8 +452,9 @@ one namespace, and `main` is taken.
 - **On someone's merge request.** With `operates_on: merge_request` the run
   works on that merge request's branch, checked out from the ref its
   repository keeps for the head (`refs/pull/<n>/head`,
-  `refs/merge-requests/<iid>/head` — a fork's too, on a local `mr-<iid>`
-  there is no pushing to). The merge request is the run's from the start: the
+  `refs/merge-requests/<iid>/head` — a fork's too, on a local `mr-<iid>`:
+  `push_branch` refuses it, and a plain `git push` there makes a new
+  `mr-<iid>` branch on `origin`, which leaves the merge request as it was). The merge request is the run's from the start: the
   main chain acts on it as its subject (no `create_mr`, no `run_if: run.subject`
   needed), `run.git.diff_target` is what it merges, each later chain on it first
   fast-forwards to its current head, and the outcomes follow its fate. A
@@ -743,7 +744,7 @@ flow is written against, and no binding names them:
 | the ticket | title, goal and change type as the run started; key, status, labels and comments as they are when a prompt is built — the prompt's `# TASK` section through a `run.ticket` port, its comments through a `run.ticket.comments` one |
 | the run goal | extra direction for *this* run (a try of the ticket), its own prompt section |
 | the repository | the project's repo, cloned into the workspace — plus, for a multi-repo project, its *additional* repositories beside it (`~/repos/<name>`), each on the same branch name |
-| the branch | the ticket's base branch (`apothecary/<slug>` unless the ticket names one) with the run's id tail appended, forked from the run's source branch — or, for a run created on a merge request someone opened, that merge request's own branch, at its head. The workspace's checkout is put on the run's branch before its devcontainer is built, so the devcontainer the run starts in is its own branch's |
+| the branch | the ticket's base branch (`apothecary/<slug>` unless the ticket names one) with the run's id tail appended, forked from the run's source branch — or, for a run created on a merge request someone opened, that merge request's own branch, at its head. The workspace's checkout is put on the run's branch before its devcontainer is built, so the devcontainer the run starts in is its own branch's. The branch tracks its own name on `origin`, never its source: a plain `git push` or `git pull` in the workspace acts on the run's branch (before its first push, `git pull` finds nothing to pull from), and taking in the source's new commits names it (`git rebase origin/<source>`). A branch made by hand in the workspace pushes to its own name on its first plain `git push` |
 | the workspace | one checkout shared by every agent and command stage |
 | the services | the project's long-running processes — its app, a database — each a start script, a stop, a health probe and its ports, started by a `service` stage (§2) or by a person from the run page |
 | the parameters | the values the run was created with (§1 *Parameters*) |
@@ -1159,8 +1160,13 @@ default branch, an optional locator — its id on GitLab or GitHub). A run clone
 primary stays `~/repo` and still supplies the devcontainer. What follows from
 one more checkout, without any flow change:
 
-- agents see a `# REPOSITORIES` prompt section naming each checkout and its
-  path; `run.git.diff_target` and `run.git.status` are grouped per repository;
+- agents see a `# REPOSITORIES` prompt section naming each checkout, its
+  path, its branch and what it forked from (a single-repository run gets a
+  `# BRANCH` section); `run.git.diff_target` and `run.git.status` are grouped
+  per repository;
+- each checkout's branch tracks its own name on that repository's `origin`,
+  never what it forked from: a plain `git push` or `git pull` there acts on
+  the branch, never the source;
 - a command stage marked `each_repo: true` runs in each checkout in turn, and
   the `commit` and `push_branch` actions commit and push every repository the
   run touched;

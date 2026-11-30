@@ -1109,7 +1109,7 @@ func TestStartHeldAdmitsTheOwnerBeforeItsPrompt(t *testing.T) {
 			t.Errorf("message_delivered = %+v", d)
 		}
 		if p, _ := findPayload[*event.AgentPrompted](evs); p == nil || p.Kind != event.PromptStage ||
-			!strings.HasPrefix(p.Text, "# OUTPUT CONTRACT") || !strings.HasSuffix(p.Text, "smaller, please") {
+			!strings.HasPrefix(p.Text, "# BRANCH") || !strings.Contains(p.Text, "\n# OUTPUT CONTRACT") || !strings.HasSuffix(p.Text, "smaller, please") {
 			t.Errorf("stage prompt = %+v, want the message riding with it", p)
 		}
 		if b := r.delivered(); len(b) != 1 || b[0][0].Text != handbackPrompt {

@@ -396,6 +396,51 @@ func TestPromptSectionsOfCheckouts(t *testing.T) {
 	}
 }
 
+// Every prompt names the branch each checkout is on and what it started
+// from, and says a plain pull or push stays on the branch: the branch
+// tracks itself, never its source (checkout.BranchScript), so taking in the
+// source names it.
+func TestPromptBranchSection(t *testing.T) {
+	h := newHarness(t, mustFlow(t, loopFlowDoc))
+	h.res.RepoRef.DefaultBranch = "trunk"
+	section := func(cos []event.Checkout, branch, source string) string {
+		st := replayFor("env-1")
+		st.Checkouts, st.Branch, st.SourceBranch = cos, branch, source
+		return (&exec{e: h.e, ctx: context.Background(), res: h.res, rs: st}).branchSection()
+	}
+	const tracks = "A run branch tracks its own name on origin, never what it started from: a plain `git pull` or `git push` acts on the branch itself. "
+	one := section([]event.Checkout{{Name: "repo", Dir: "repo", Branch: "feat/x", Primary: true}}, "feat/x", "")
+	if want := "# BRANCH\nThis run works on branch feat/x, forked from origin/trunk.\n" + tracks +
+		"To take in new commits from what it started from, name it: `git fetch origin` then `git rebase origin/trunk`.\n"; one != want {
+		t.Errorf("one repository:\n%s\nwant\n%s", one, want)
+	}
+	// A run recorded before its checkouts were: the run's own branch.
+	if got := section(nil, "feat/y", "develop"); !strings.Contains(got, "branch feat/y, forked from origin/develop.") ||
+		!strings.Contains(got, "`git rebase origin/develop`") {
+		t.Errorf("no checkouts = %q", got)
+	}
+	if got := section(nil, "", ""); got != "" {
+		t.Errorf("no branch = %q, want nothing", got)
+	}
+	several := section([]event.Checkout{
+		{Name: "repo", Dir: "repo", Branch: "feat/x", Source: "main", Primary: true, Fetch: "refs/pull/4/head"},
+		{Name: "web", Dir: "repos/web", Branch: "feat/x", Source: "dev"},
+		{Name: "lib", Dir: "repos/lib", Branch: "feat/x", Source: "main", Fetch: "refs/pull/9/head", Fork: true},
+	}, "feat/x", "main")
+	for _, want := range []string{
+		"# REPOSITORIES\n",
+		"- repo: ~/repo, branch feat/x, a merge request's branch, merging into origin/main (primary",
+		"- web: ~/repos/web, branch feat/x, forked from origin/dev\n",
+		"- lib: ~/repos/lib, branch feat/x, a merge request's head from a fork, merging into origin/main; it has no branch on origin to push to\n",
+		tracks,
+		"`git rebase origin/<what it started from>`",
+	} {
+		if !strings.Contains(several, want) {
+			t.Errorf("several repositories lack %q:\n%s", want, several)
+		}
+	}
+}
+
 func TestFilesListing(t *testing.T) {
 	h := newHarness(t, mustFlow(t, loopFlowDoc))
 	env, err := h.envp.Provision(context.Background(), envport.EnvSpec{})

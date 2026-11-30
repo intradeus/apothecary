@@ -77,17 +77,7 @@ func (x *exec) assemblePrompt(st *flow.Stage, iter int) string {
 	if sec := x.subjectSection(); sec != "" {
 		b.WriteString(sec)
 	}
-	if len(rs.Checkouts) > 1 {
-		b.WriteString("# REPOSITORIES\nThis run works in several repositories, each checked out on its own run branch:\n")
-		for _, co := range rs.Checkouts {
-			role := ""
-			if co.Primary {
-				role = " (primary — relative paths in this prompt are here)"
-			}
-			fmt.Fprintf(&b, "- %s: ~/%s, branch %s forked from %s%s\n", co.Name, co.Dir, co.Branch, co.Source, role)
-		}
-		b.WriteString("Change only the repositories the task needs; each one that changes gets its own merge request.\n")
-	}
+	b.WriteString(x.branchSection())
 	b.WriteString(x.guideSection())
 
 	outs := st.Outputs
@@ -166,6 +156,55 @@ func writeOutputLines(b *strings.Builder, spec *agentspec.Spec, outs []flow.Port
 			fmt.Fprintf(b, "- %s — %s%s\n", o.Value, o.Name, outputDesc(spec, o.Name))
 		}
 	}
+}
+
+// branchSection names the branch each checkout is on and what it started
+// from: # BRANCH for a run in one repository, # REPOSITORIES for several. A
+// run's branch tracks itself, never its source (checkout.BranchScript), so
+// a plain pull or push stays on it, and taking in the source's new commits
+// names the source.
+func (x *exec) branchSection() string {
+	rs := x.rs
+	cos := rs.Checkouts
+	if len(cos) == 0 {
+		cos = []event.Checkout{{Name: event.PrimaryCheckoutName, Dir: event.PrimaryCheckoutDir,
+			Branch: rs.Branch, Source: rs.SourceBranch, Primary: true}}
+	}
+	source := func(co event.Checkout) string {
+		return "origin/" + bootstrap.SourceBranchOr(co.Source, x.res.RepoRef.DefaultBranch)
+	}
+	from := func(co event.Checkout) string {
+		src := source(co)
+		switch {
+		case co.Fork:
+			return "a merge request's head from a fork, merging into " + src + "; it has no branch on origin to push to"
+		case co.Fetch != "":
+			return "a merge request's branch, merging into " + src
+		}
+		return "forked from " + src
+	}
+	var b strings.Builder
+	rebase := "origin/<what it started from>"
+	if len(cos) == 1 {
+		if cos[0].Branch == "" {
+			return ""
+		}
+		rebase = source(cos[0])
+		fmt.Fprintf(&b, "# BRANCH\nThis run works on branch %s, %s.\n", cos[0].Branch, from(cos[0]))
+	} else {
+		b.WriteString("# REPOSITORIES\nThis run works in several repositories, each checked out on its own run branch:\n")
+		for _, co := range cos {
+			role := ""
+			if co.Primary {
+				role = " (primary — relative paths in this prompt are here)"
+			}
+			fmt.Fprintf(&b, "- %s: ~/%s, branch %s, %s%s\n", co.Name, co.Dir, co.Branch, from(co), role)
+		}
+		b.WriteString("Change only the repositories the task needs; each one that changes gets its own merge request.\n")
+	}
+	fmt.Fprintf(&b, "A run branch tracks its own name on origin, never what it started from: a plain `git pull` or `git push` acts on the branch itself. "+
+		"To take in new commits from what it started from, name it: `git fetch origin` then `git rebase %s`.\n", rebase)
+	return b.String()
 }
 
 // guideSection renders the project's agent guide: a section naming the file

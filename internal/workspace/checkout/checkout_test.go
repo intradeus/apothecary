@@ -6,8 +6,11 @@ import (
 )
 
 func TestBranchScript(t *testing.T) {
+	// Forked untracked, then its upstream set to its own name, on the create
+	// and the re-enter path alike.
 	if got, want := BranchScript("feat/x", "main", ""),
-		`git switch 'feat/x' 2>/dev/null || git switch -c 'feat/x' 'origin/main'`; got != want {
+		`git switch 'feat/x' 2>/dev/null || git switch --no-track -c 'feat/x' 'origin/main'`+
+			` && git config 'branch.feat/x.remote' origin && git config 'branch.feat/x.merge' 'refs/heads/feat/x'`; got != want {
 		t.Errorf("fork = %q", got)
 	}
 	// Re-entered first in both forms: a restart must never recreate a branch;
@@ -16,6 +19,9 @@ func TestBranchScript(t *testing.T) {
 	got := BranchScript("feat/x", "main", "refs/pull/4/head")
 	if want := `git switch 'feat/x' 2>/dev/null || { git fetch origin 'refs/pull/4/head' && git switch -c 'feat/x' FETCH_HEAD; }`; got != want {
 		t.Errorf("fetch = %q", got)
+	}
+	if strings.Contains(got, "git config") {
+		t.Errorf("a fetched head gets no upstream: %q", got)
 	}
 	// Shell-quoted, not Go-quoted: a name the shell would read otherwise
 	// stays one word.
