@@ -71,6 +71,9 @@
 	--fab-gap: 8px;
 	/* what a bar at a page's foot keeps clear of the corner's buttons */
 	--fab-clear-x: calc(var(--fab-size) + 12px);
+	/* what a run's window in the corner keeps clear of the corner's row: the
+	   Layout button and the assistant's, side by side (Desk) */
+	--fab-clear-row: calc(2 * var(--fab-size) + var(--fab-gap) + 12px);
 	/* A sticky foot (SaveBar) sticks to the window's bottom edge, not inside
 	   its padding, where the content scrolling past would show below it. */
 	--foot-stick: calc(-1 * var(--shell-gap));

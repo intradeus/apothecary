@@ -167,31 +167,32 @@ describe('RecordView', () => {
 	});
 
 	describe('getting at a file', () => {
-		it('opens and downloads a snapshot from the snapshot store', () => {
+		it('opens a snapshot on its artifact page, walking the run’s record, and downloads it', () => {
 			show({ snapshots: [aSnapshot({ id: 's1' })] });
 
-			expect(fileLink('plan.md')).toHaveAttribute('href', '/snap/s1');
-			expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/snap/s1');
+			const page =
+				'/artifacts-library/s1?run=01TESTRUN0000000000000ABCD&kind=output,log,ping_file&order=asc';
+			expect(fileLink('plan.md')).toHaveAttribute('href', page);
+			expect(fileLink('plan.md')).not.toHaveAttribute('target');
+			const open = screen.getByRole('link', { name: 'Open' });
+			expect(open).toHaveAttribute('href', page);
+			expect(open).not.toHaveAttribute('target');
 			expect(screen.getByRole('link', { name: 'Download plan.md' })).toHaveAttribute(
 				'href',
 				'/snap/s1?download'
 			);
 		});
 
-		it('opens and downloads an attachment from the attachment store', () => {
+		it('opens an attachment raw, in a new tab, and downloads it from the attachment store', () => {
 			show({ attachments: [anAttachment({ id: 'a1' })] });
 
 			expect(fileLink('brief.pdf')).toHaveAttribute('href', '/att/a1');
+			expect(fileLink('brief.pdf')).toHaveAttribute('target', '_blank');
+			expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('target', '_blank');
 			expect(screen.getByRole('link', { name: 'Download brief.pdf' })).toHaveAttribute(
 				'href',
 				'/att/a1?download'
 			);
-		});
-
-		it('opens files in a new tab', () => {
-			show({ snapshots: [aSnapshot()] });
-			expect(fileLink('plan.md')).toHaveAttribute('target', '_blank');
-			expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('target', '_blank');
 		});
 	});
 

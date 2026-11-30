@@ -917,10 +917,10 @@ describe('Desk', () => {
 	describe('the view in the corner', () => {
 		const clear = (v: ViewId) => host(v).style.getPropertyValue('--fab-clear');
 
-		it('makes room for the Layout button there, and only there', async () => {
+		it('makes room for the corner’s row there, and only there', async () => {
 			await setup(twoWindows().desk);
 
-			expect(clear('flow')).toBe('52px');
+			expect(clear('flow')).toBe('var(--fab-clear-row)');
 			expect(clear('session')).toBe('');
 		});
 
@@ -930,7 +930,7 @@ describe('Desk', () => {
 
 			desk.closeView('flow');
 
-			await waitFor(() => expect(clear('session')).toBe('52px'));
+			await waitFor(() => expect(clear('session')).toBe('var(--fab-clear-row)'));
 		});
 	});
 

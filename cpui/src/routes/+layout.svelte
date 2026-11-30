@@ -162,7 +162,7 @@
 		</Sheet>
 
 		<CommandPalette bind:open={paletteOpen} />
-		<!-- The corner: a page's buttons above, the assistant in the corner. -->
+		<!-- The corner, a row: a page's buttons left, the assistant in the corner. -->
 		<FabCorner>
 			<LayoutButton />
 			<AssistantDock />

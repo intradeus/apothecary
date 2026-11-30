@@ -6,9 +6,10 @@
 	//   - closed, the button, in the page mode's accent while the page on
 	//     screen can be filled; a pill while it has something to say (an
 	//     answer being written, a fill that just landed);
-	//   - open, a card beside it as tall as what it shows: the mode, the latest
-	//     exchange, the box to ask in;
-	//   - expanded, a drawer with the whole conversation.
+	//   - open, a card above it, its right edge on the button's, as tall as
+	//     what it shows: the mode, the latest exchange, the box to ask in;
+	//   - expanded, a drawer from the top of the screen down to the button,
+	//     with the whole conversation.
 	//
 	// Clicking into the page folds it back to the button, so what a fill
 	// changed is always in view; what was typed stays. Two modes that never
@@ -344,7 +345,7 @@
 
 <style>
 	/* The squircle of the corner (.fab), its glyph the star. It never moves:
-	   open, it stays as the toggle beside the card. */
+	   open, it stays as the toggle below the card. */
 	.ga {
 		overflow: hidden;
 		transition:
@@ -432,14 +433,15 @@
 		min-width: 0;
 	}
 
-	/* Over the page, never in its room: it unfolds leftwards from the
-	   button, beside the corner's column (whose buttons stay in reach), as
-	   tall as what it shows; expanded, a drawer the screen's height. */
+	/* Over the page, never in its room: it unfolds upwards from the button,
+	   its right edge on the button's, ending above the corner's row (whose
+	   buttons stay in reach), as tall as what it shows; expanded, a drawer
+	   from the screen's top. */
 	.dock {
 		position: fixed;
-		right: calc(var(--fab-inset) + var(--fab-size) + var(--fab-gap));
-		bottom: var(--fab-inset);
-		width: min(420px, calc(100vw - 2 * var(--shell-gap) - var(--fab-size) - var(--fab-gap)));
+		right: var(--fab-inset);
+		bottom: calc(var(--fab-inset) + var(--fab-size) + var(--fab-gap));
+		width: min(420px, calc(100vw - 2 * var(--fab-inset)));
 		max-height: min(70vh, 640px);
 		padding: 12px;
 		gap: 8px;
@@ -453,14 +455,13 @@
 	}
 	.dock.expanded {
 		top: var(--shell-gap);
-		bottom: var(--shell-gap);
-		width: min(460px, calc(100vw - 2 * var(--shell-gap) - var(--fab-size) - var(--fab-gap)));
+		width: min(460px, calc(100vw - 2 * var(--fab-inset)));
 		max-height: none;
 	}
 	@keyframes unfold {
 		from {
 			opacity: 0;
-			transform: scale(0.96) translateX(4px);
+			transform: scale(0.96) translateY(4px);
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
@@ -496,11 +497,12 @@
 	.mode[hidden] {
 		display: none;
 	}
-	/* Narrow screens: open, it is the screen, above the tab bar. */
+	/* Narrow screens: open, it is the screen above the button, which stays
+	   in reach above the tab bar. */
 	@media (max-width: 760px) {
 		.dock,
 		.dock.expanded {
-			inset: 8px 8px 72px 8px;
+			inset: 8px 8px calc(76px + var(--fab-size) + var(--fab-gap)) 8px;
 			width: auto;
 			max-height: none;
 		}

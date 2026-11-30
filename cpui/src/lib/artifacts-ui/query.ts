@@ -14,6 +14,15 @@ export const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['output', 'log', 'ping_f
 export const defaultOrder = (sort?: SnapshotSort): SortOrder =>
 	!sort || sort === 'created_at' ? 'desc' : 'asc';
 
+/** A run's record as a library query: every kind of its snapshots, oldest
+ *  first, as its Record view lists them. */
+export const runRecord = (run: string): SnapshotQuery => ({
+	run,
+	kind: [...SNAPSHOT_KINDS],
+	sort: 'created_at',
+	order: 'asc'
+});
+
 const TEXT = ['project', 'run', 'ticket', 'flow', 'stage', 'mime', 'q', 'from', 'to'] as const;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;

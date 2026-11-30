@@ -1,5 +1,4 @@
 import { render, screen, within } from '@testing-library/svelte';
-import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -88,16 +87,19 @@ describe('the workshop page', () => {
 		expect(snapshots).toHaveBeenLastCalledWith({ project: 'p1' });
 	});
 
-	it('keeps the tab in the URL through a filter and an opened artifact, never the workshop', async () => {
+	it('keeps the tab in the URL through a filter, and links an artifact to its page under the workshop', async () => {
 		await visit('/w/p1?tab=artifacts&project=p9');
 		await choose('Sort by', 'Size');
 		await settled();
-		await userEvent.click(screen.getByRole('button', { name: 'a.png' }));
-		expect(navigate.mock.lastCall?.[0]).toBe('/w/p1?tab=artifacts&sort=size&open=a');
+		expect(navigate.mock.lastCall?.[0]).toBe('/w/p1?tab=artifacts&sort=size');
 		for (const [url] of navigate.mock.calls) {
 			expect(String(url)).toMatch(/^\/w\/p1\?tab=artifacts(&|$)/);
 			expect(String(url)).not.toContain('project=');
 		}
+		expect(screen.getByRole('link', { name: 'a.png' })).toHaveAttribute(
+			'href',
+			'/w/p1/artifacts-library/a?sort=size'
+		);
 	});
 
 	it.each(['overview', 'nope'])('mounts no library on ?tab=%s', async (tab) => {

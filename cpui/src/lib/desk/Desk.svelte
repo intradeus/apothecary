@@ -220,8 +220,9 @@
 
 	const leafIdOf = (v: ViewId) => desk.leafOf(v)?.id ?? null;
 
-	/** The view in the desk's bottom-right corner, under the Layout button:
-	 *  what it docks at its foot steps aside (--fab-clear). */
+	/** The view in the desk's bottom-right corner, under the corner's row
+	 *  (Layout beside the assistant): what it docks at its foot steps aside
+	 *  by both (--fab-clear). */
 	const inCorner = (p: Rect) => p.x + p.w >= W - 4 && p.y + p.h >= H - 4;
 
 	function deskPoint(e: { clientX: number; clientY: number }) {
@@ -457,7 +458,7 @@
 				style:top="{Math.round(p?.y ?? 0)}px"
 				style:width="{Math.round(p?.w ?? 0)}px"
 				style:height="{Math.round(p?.h ?? 0)}px"
-				style:--fab-clear={p && hs?.state === 'on' && inCorner(p) ? '52px' : null}
+				style:--fab-clear={p && hs?.state === 'on' && inCorner(p) ? 'var(--fab-clear-row)' : null}
 				onpointerdown={() => {
 					const id = places.get(v)?.leaf ?? leafIdOf(v);
 					if (id && desk.focus !== id) desk.focus = id;

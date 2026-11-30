@@ -1,11 +1,12 @@
 <script lang="ts">
 	// The artifacts library's list (GET /api/snapshots): a filter bar, a sort,
-	// a table of the files runs produced, a page at a time. `query` holds the
-	// filters and sort (a page mirrors it in its URL); every change refetches
-	// from the first page. Browse mode opens a row (`onopen`); pick mode ticks
-	// rows into `picked`, up to `maxPick`. A gone row (its content expired) is
-	// listed, but can be neither opened nor picked. A fixed `project` (a
-	// workshop's tab) hides the workshop filter and is always sent.
+	// a table of the files runs produced, a page at a time (SnapshotPages).
+	// `query` holds the filters and sort (a page mirrors it in its URL); every
+	// change refetches from the first page. Browse mode links a row to its
+	// page (`href`); pick mode ticks rows into `picked`, up to `maxPick`. A
+	// gone row (its content expired) is listed, but can be neither opened nor
+	// picked. A fixed `project` (a workshop's tab) hides the workshop filter
+	// and is always sent.
 	import { onMount, untrack } from 'svelte';
 	import { api } from '$lib/api';
 	import {
@@ -18,7 +19,6 @@
 		type SnapshotSort
 	} from '$lib/domain';
 	import { FILE_TYPES } from '$lib/domain/flowdoc';
-	import { errorMessage } from '$lib/core/errors';
 	import { ago, fmtAbs, fmtBytes, shortId } from '$lib/core/format';
 	import { to } from '$lib/core/urls';
 	import { I } from '$lib/design/icons';
@@ -41,6 +41,7 @@
 		toLocalInput,
 		toParams
 	} from './query';
+	import { SnapshotPages } from './snapshotPages.svelte';
 
 	let {
 		query = $bindable({}),
@@ -48,8 +49,7 @@
 		mode = 'browse',
 		picked = $bindable([]),
 		maxPick,
-		onopen,
-		rows = $bindable([])
+		href
 	}: {
 		/** Filters and sort; never a cursor. */
 		query?: SnapshotQuery;
@@ -60,10 +60,8 @@
 		picked?: SnapshotRow[];
 		/** Pick mode: at most this many can be ticked. */
 		maxPick?: number;
-		/** Browse mode: a row opened, with the rows loaded so far. */
-		onopen?: (row: SnapshotRow, rows: SnapshotRow[]) => void;
-		/** The rows loaded so far, filtered and sorted (for prev/next). */
-		rows?: SnapshotRow[];
+		/** Browse mode: where a row opens (its own page). */
+		href?: (row: SnapshotRow) => string;
 	} = $props();
 
 	/** How long typing settles before a text filter applies. */
@@ -72,11 +70,7 @@
 	const sent = $derived<SnapshotQuery>(project ? { ...query, project } : query);
 	const scope = $derived(project ?? query.project);
 
-	let loading = $state(true);
-	let error = $state('');
-	let next = $state('');
-	let more = $state(false);
-	let moreError = $state('');
+	const pages = new SnapshotPages();
 	let projects = $state<Project[]>([]);
 	let runs = $state<Run[]>([]);
 
@@ -89,71 +83,12 @@
 
 	// --- loading -------------------------------------------------------------
 
-	/** Bumped by every first-page fetch: a page that lands for an older query
-	 *  is dropped. */
-	let seq = 0;
-
-	async function first() {
-		const n = ++seq;
-		loading = true;
-		error = '';
-		moreError = '';
-		more = false;
-		rows = [];
-		next = '';
-		try {
-			const page = await api.files.snapshots(sent);
-			if (n !== seq) return;
-			rows = page.snapshots;
-			next = page.next;
-		} catch (e) {
-			if (n === seq) error = errorMessage(e);
-		} finally {
-			if (n === seq) loading = false;
-		}
-	}
-
-	/** The page request in flight, and the first-page fetch it belongs to. */
-	let pending: { n: number; p: Promise<boolean> } | null = null;
-
-	/** Fetches the next page onto the rows; false when there is none (or it
-	 *  failed, or the filters changed meanwhile). One request at a time per
-	 *  list: a request for an older list never stands in for this one's. */
-	export function loadMore(): Promise<boolean> {
-		if (!next || loading) return Promise.resolve(false);
-		if (pending?.n === seq) return pending.p;
-		const n = seq;
-		more = true;
-		moreError = '';
-		const p: Promise<boolean> = api.files
-			.snapshots({ ...sent, cursor: next })
-			.then(
-				(page) => {
-					if (n !== seq) return false;
-					rows = [...rows, ...page.snapshots];
-					next = page.next;
-					return true;
-				},
-				(e) => {
-					if (n === seq) moreError = errorMessage(e);
-					return false;
-				}
-			)
-			.finally(() => {
-				if (pending?.p !== p) return;
-				pending = null;
-				more = false;
-			});
-		pending = { n, p };
-		return p;
-	}
-
 	// One fetch per distinct query: equal filters (defaults spelled out or not)
 	// are the same list.
 	const key = $derived(toParams(sent).toString());
 	$effect(() => {
 		void key;
-		untrack(() => void first());
+		untrack(() => void pages.first(sent));
 	});
 
 	onMount(() => {
@@ -509,11 +444,15 @@
 		</span>
 	</div>
 
-	{#if loading}
+	{#if pages.loading}
 		<Skeleton lines={6} />
-	{:else if error}
-		<ErrorCard cause={t('artifacts.loadError')} detail={error} onretry={first} />
-	{:else if rows.length === 0}
+	{:else if pages.error}
+		<ErrorCard
+			cause={t('artifacts.loadError')}
+			detail={pages.error}
+			onretry={() => pages.first()}
+		/>
+	{:else if pages.rows.length === 0}
 		<EmptyState
 			compact
 			title={filtered ? t('artifacts.empty.filtered') : t('artifacts.empty.title')}
@@ -542,7 +481,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each rows as r (r.id)}
+					{#each pages.rows as r (r.id)}
 						<tr class:gone={!r.stored}>
 							<td
 								><span class="file">
@@ -553,9 +492,8 @@
 											disabled={!r.stored || (full && !pickedIds.has(r.id))}
 											onchange={(on) => pick(r, on)}
 										/>
-									{:else if r.stored && onopen}
-										<button class="linklike fn" onclick={() => onopen(r, rows)}>{r.filename}</button
-										>
+									{:else if r.stored && href}
+										<a class="fn link" href={href(r)}>{r.filename}</a>
 									{:else}
 										<span class="fn">{r.filename}</span>
 									{/if}
@@ -580,12 +518,16 @@
 				</tbody>
 			</table>
 		</div>
-		{#if moreError}
-			<ErrorCard cause={t('artifacts.loadError')} detail={moreError} onretry={loadMore} />
+		{#if pages.moreError}
+			<ErrorCard
+				cause={t('artifacts.loadError')}
+				detail={pages.moreError}
+				onretry={() => pages.loadMore()}
+			/>
 		{/if}
-		{#if next}
+		{#if pages.next}
 			<div class="more">
-				<button disabled={more} aria-busy={more} onclick={loadMore}
+				<button disabled={pages.more} aria-busy={pages.more} onclick={() => pages.loadMore()}
 					>{t('artifacts.loadMore')}</button
 				>
 			</div>

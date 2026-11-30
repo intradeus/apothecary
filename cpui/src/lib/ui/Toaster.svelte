@@ -74,10 +74,11 @@
 </div>
 
 <style>
-	/* Beside the corner's buttons (FabCorner), never over them. */
+	/* Beside the corner's row (FabCorner), never over it: as wide as it
+	   measures (--fab-corner-w), one button until it has. */
 	.toaster {
 		position: fixed;
-		right: calc(var(--fab-inset) + var(--fab-size) + var(--fab-gap));
+		right: calc(var(--fab-inset) + var(--fab-corner-w, var(--fab-size)) + var(--fab-gap));
 		bottom: var(--fab-inset);
 		z-index: var(--z-palette);
 		display: flex;
@@ -92,7 +93,10 @@
 		align-items: center;
 		gap: 10px;
 		min-width: 260px;
-		max-width: min(420px, calc(100vw - 32px - var(--fab-size) - var(--fab-gap)));
+		max-width: min(
+			420px,
+			calc(100vw - 32px - var(--fab-corner-w, var(--fab-size)) - var(--fab-gap))
+		);
 		padding: 7px 7px 7px 12px;
 		border-radius: var(--r-btn);
 		font-size: var(--fs-ui);
@@ -106,7 +110,7 @@
 	@media (max-width: 760px) {
 		.toaster {
 			left: 8px;
-			right: calc(8px + var(--fab-size) + var(--fab-gap));
+			right: calc(8px + var(--fab-corner-w, var(--fab-size)) + var(--fab-gap));
 			bottom: 76px;
 			align-items: stretch;
 		}

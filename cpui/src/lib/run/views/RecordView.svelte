@@ -5,6 +5,7 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import { api } from '$lib/api';
 	import { to } from '$lib/core/urls';
+	import { runRecord, toParams } from '$lib/artifacts-ui/query';
 	import { fmtAbs, fmtBytes, fmtClock } from '$lib/core/format';
 	import Segmented from '$lib/ui/Segmented.svelte';
 	import RefChip from '$lib/ui/RefChip.svelte';
@@ -31,6 +32,10 @@
 	}
 
 	let filter = $state<'' | Kind>('');
+	// A snapshot opens on the artifact's page, listed as this view lists the
+	// run's snapshots, so prev/next walk the record. Attachments are no
+	// snapshots: they open the raw file.
+	const record = $derived(toParams(runRecord(rs.runId)));
 
 	const all = $derived.by<Row[]>(() => {
 		const rows: Row[] = rs.snapshots.map((sn) => ({
@@ -118,17 +123,17 @@
 				><span></span>
 			</div>
 			{#each rows as r (r.id)}
-				{@const url = r.snapshot ? api.files.snapshotUrl(r.id) : api.files.attachmentUrl(r.id)}
+				{@const url = r.snapshot ? to.artifact(r.id, record) : api.files.attachmentUrl(r.id)}
 				{@const dl = r.snapshot
 					? api.files.snapshotUrl(r.id, true)
 					: api.files.attachmentUrl(r.id, true)}
+				{@const tab = r.snapshot ? {} : { target: '_blank', rel: 'noreferrer' }}
 				<div class="r">
 					<span class="nmc"
 						>{#if r.ref}<RefChip ref={r.ref} />{/if}<a
 							class="nm mono truncate text-primary"
 							href={url}
-							target="_blank"
-							rel="noreferrer"
+							{...tab}
 							title={r.filename}>{r.filename}</a
 						></span
 					>
@@ -141,9 +146,7 @@
 						>{r.at ? fmtClock(r.at) : I.none}</span
 					>
 					<span class="acts"
-						><a class="brand" href={url} target="_blank" rel="noreferrer"
-							>{t('runview.record.open')}</a
-						><a
+						><a class="brand" href={url} {...tab}>{t('runview.record.open')}</a><a
 							class="brand"
 							href={dl}
 							title={t('runview.record.download', { name: r.filename })}

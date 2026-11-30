@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The Layout button (DESIGN 6): a squircle in the corner (FabCorner),
-	// above the assistant's, over every window, a fullscreen one included.
+	// left of the assistant's, over every window, a fullscreen one included.
 	// Shown while a desk is on screen; a phone's desk has one window and
 	// nothing to arrange.
 	import { t } from '$lib/i18n/index.svelte';
