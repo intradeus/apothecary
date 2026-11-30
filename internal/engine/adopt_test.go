@@ -64,7 +64,7 @@ func newReviewerHarness(t *testing.T, doc string) (*phasedHarness, func() []stri
 	ph.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
 		if call.Spec.Agent == "pr_reviewer" {
 			review := "summary: Reads well.\nnotes:\n  - { path: a.go, line: 3, kind: nit, body: name it, rationale: style }\n"
-			if data, err := ph.envp.ReadFile(ctx, call.Env, "artifacts/threads.yaml"); err == nil {
+			if data, err := ph.envp.ReadFile(ctx, call.Env, "/apothecary/run/artifacts/threads.yaml"); err == nil {
 				if th, err := reviewfile.ParseThreads("artifacts/threads.yaml", data); err == nil {
 					for _, th := range th.Threads {
 						if th.Ours && !th.Resolved && th.Path == "a.go" {

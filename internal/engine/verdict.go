@@ -131,7 +131,7 @@ func renderReview(b *strings.Builder, shown []string, review []event.ReviewComme
 	}
 	for i, c := range sorted {
 		if c.Path != "" && (i == 0 || c.Path != sorted[i-1].Path) {
-			fmt.Fprintf(b, "\n%s\n", c.Path)
+			fmt.Fprintf(b, "\n%s\n", wsPath(c.Path))
 		}
 		where := ""
 		switch {
@@ -176,7 +176,7 @@ func renderReview(b *strings.Builder, shown []string, review []event.ReviewComme
 		var att []string
 		for _, id := range c.AttachmentIDs {
 			if p := pathOf[id]; p != "" {
-				att = append(att, p)
+				att = append(att, wsPath(p))
 				named[id] = true
 			}
 		}

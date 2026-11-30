@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"apothecary/internal/adapters/egressgw/policyfile"
+	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // The adapter's host-blind paths — what it does around and inside the
@@ -239,7 +241,7 @@ func TestRootInitOwnsTheCheckoutForANonRootUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]
-	own := `chown -R 'dev': '/workspaces/it'\''s'`
+	own := `chown -R -h 'dev': '/workspaces/it'\''s'`
 	if !strings.Contains(script, own) {
 		t.Errorf("script = %s", script)
 	}
@@ -256,6 +258,11 @@ func TestRootInitOwnsTheCheckoutForANonRootUser(t *testing.T) {
 	if strings.Contains(script, "chown 'dev' /opt/apothecary") || strings.Contains(script, "-R /opt/apothecary") {
 		t.Errorf("the shim dir keeps its owner, non-recursively: %s", script)
 	}
+	// What the run's volume kept is this user's, whoever had it before; the
+	// walk follows no link.
+	if !strings.Contains(script, "chown -R -h 'dev': /apothecary/run/. /apothecary/repos/.\n") {
+		t.Errorf("the kept trees are not handed to the user: %s", script)
+	}
 }
 
 // Without a workspace folder there is no checkout to hand over, but the
@@ -267,7 +274,7 @@ func TestRootInitShimDirWithoutAFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]
-	if !strings.Contains(script, `chgrp "$(id -g 'node')" /opt/apothecary`) || strings.Contains(script, "chown -R") {
+	if !strings.Contains(script, `chgrp "$(id -g 'node')" /opt/apothecary`) || strings.Contains(script, "chown -R -h 'node': '") {
 		t.Errorf("script = %s", script)
 	}
 }
@@ -490,6 +497,85 @@ func TestContainmentGuardIsInTheScript(t *testing.T) {
 	}
 	if !strings.Contains(string(calls[2].stdin), "readlink -f") || !strings.Contains(string(calls[2].stdin), "chmod 600") {
 		t.Errorf("write = %s", calls[2].stdin)
+	}
+}
+
+// The guard, run: a path under the run directory is held inside it, a
+// relative one inside the checkout, whatever links are in the way. The
+// run directory stands in a temp folder (and is reached through a link, as
+// in a custom workspace), the checkout at $HOME/repo.
+func TestContainmentGuardHoldsEachRoot(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	tmp := t.TempDir()
+	state, data := filepath.Join(tmp, "state"), filepath.Join(tmp, "rundir")
+	home := filepath.Join(tmp, "home")
+	for _, d := range []string{state, filepath.Join(data, "artifacts", "real"), filepath.Join(home, "repo", "docs")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := filepath.Join(state, "run") // /apothecary/run -> rundir/
+	must(t, os.Symlink(data, run))
+	must(t, os.WriteFile(filepath.Join(state, "run.env"), []byte("TOKEN=x"), 0o600))
+	must(t, os.WriteFile(filepath.Join(data, "artifacts", "plan.md"), []byte("p"), 0o644))
+	must(t, os.Symlink(filepath.Join(state, "run.env"), filepath.Join(data, "artifacts", "leak.md")))
+	must(t, os.Symlink(state, filepath.Join(data, "artifacts", "up")))
+	must(t, os.Symlink(filepath.Join(data, "artifacts", "plan.md"), filepath.Join(data, "artifacts", "real", "alias.md")))
+	must(t, os.WriteFile(filepath.Join(home, "repo", "docs", "a.md"), []byte("a"), 0o644))
+	must(t, os.Symlink(filepath.Join(data, "artifacts", "plan.md"), filepath.Join(home, "repo", "docs", "out.md")))
+	for path, want := range map[string]int{
+		rundir.Dir + "/artifacts/plan.md":       0,
+		rundir.Dir + "/artifacts/real/alias.md": 0,
+		rundir.Dir + "/artifacts/new.md":        0,          // a write's leaf need not exist
+		rundir.Dir + "/artifacts/a/b/new.md":    0,          // nor the folders above it
+		rundir.Dir + "/inbox/x.png":             0,          // a folder not made yet
+		rundir.Dir + "/artifacts/up/a/b/x":      escapeExit, // missing folders under a link out
+		rundir.Dir + "/artifacts/leak.md":       escapeExit,
+		rundir.Dir + "/artifacts/up/run.env":    escapeExit,
+		rundir.Dir + "/../run.env":              escapeExit,
+		"docs/a.md":                             0,
+		"docs/new/deeper/a.md":                  0,
+		"docs/out.md":                           escapeExit, // the checkout's root holds a relative path
+	} {
+		script := strings.ReplaceAll(containmentGuard(path), rundir.Dir, run) + "exit 0"
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		err := cmd.Run()
+		code := 0
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if code != want {
+			t.Errorf("%s: exit %d, want %d", path, code, want)
+		}
+	}
+	if containmentGuard("/apothecary/run.env") != "" || containmentGuard("/apothecary/runner/x") != "" {
+		t.Error("an engine path outside the run directory is guarded")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A refusal names the root that was escaped.
+func TestEscapeNamesItsRoot(t *testing.T) {
+	r := &ruleRunner{rules: []rule{{match: "bash", resp: response{code: escapeExit}}}}
+	a := newTestAdapter(t, r)
+	_, err := a.ReadFile(context.Background(), "w", rundir.Physical("artifacts/plan.md"))
+	if !errors.Is(err, envport.ErrOutsideCheckout) || !strings.Contains(err.Error(), "outside the run directory /apothecary/run") {
+		t.Errorf("run file: %v", err)
+	}
+	_, err = a.ReadFile(context.Background(), "w", "docs/a.md")
+	if !errors.Is(err, envport.ErrOutsideCheckout) || !strings.Contains(err.Error(), "outside the repository checkout") {
+		t.Errorf("checkout file: %v", err)
 	}
 }
 
@@ -719,5 +805,59 @@ func TestRecreateDoesNotRetryAForeignContainer(t *testing.T) {
 	}
 	if ups := upCalls(r); len(ups) != 1 || !strings.Contains(ups[0], "--remove-existing-container") {
 		t.Errorf("ups = %q", ups)
+	}
+}
+
+// homeReposScript, run: a real $HOME/repos is moved onto the volume — its
+// hidden entries too — and becomes a link; a name both hold stops it, the
+// home's copy left in place. Run again, it changes nothing.
+func TestHomeReposMoveOntoTheVolume(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	me, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Skip("no id")
+	}
+	user := strings.TrimSpace(string(me))
+	run := func(home, vol string) (string, error) {
+		cmd := exec.Command("bash", "-c", "set -e\nH="+shell.Quote(home)+"\n"+homeReposScript(user, vol))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	tmp := t.TempDir()
+	home, vol := filepath.Join(tmp, "home"), filepath.Join(tmp, "vol")
+	must(t, os.MkdirAll(filepath.Join(home, "repos", "api", ".git"), 0o755))
+	must(t, os.WriteFile(filepath.Join(home, "repos", "api", ".git", "unpushed"), []byte("work"), 0o644))
+	must(t, os.MkdirAll(filepath.Join(home, "repos", ".cache"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(vol, "web"), 0o755))
+	if out, err := run(home, vol); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got, err := os.ReadFile(filepath.Join(vol, "api", ".git", "unpushed")); err != nil || string(got) != "work" {
+		t.Errorf("the home's checkout was not moved onto the volume: %q %v", got, err)
+	}
+	for _, p := range []string{filepath.Join(vol, ".cache"), filepath.Join(vol, "web"), filepath.Join(home, "repos", "api", ".git", "unpushed")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(home, "repos")); err != nil || target != vol {
+		t.Errorf("$HOME/repos = %q %v, want a link onto the volume", target, err)
+	}
+	if out, err := run(home, vol); err != nil {
+		t.Errorf("a second run: %v: %s", err, out)
+	}
+
+	// A name both hold: stop, move nothing of it.
+	home2 := filepath.Join(tmp, "home2")
+	must(t, os.MkdirAll(filepath.Join(home2, "repos", "web"), 0o755))
+	must(t, os.WriteFile(filepath.Join(home2, "repos", "web", "mine"), []byte("x"), 0o644))
+	out, err := run(home2, vol)
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 4 || !strings.Contains(out, "both exist") {
+		t.Errorf("a clash = %v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home2, "repos", "web", "mine")); err != nil {
+		t.Errorf("a clash lost the home's copy: %v", err)
 	}
 }

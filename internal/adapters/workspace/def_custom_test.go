@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -81,6 +82,11 @@ func TestCustomUp(t *testing.T) {
 	if !strings.Contains(script, customReady) || strings.Contains(script, "find ") {
 		t.Errorf("a first Up checks the image and clears nothing:\n%s", script)
 	}
+	// The run directory is linked into the state on every up.
+	link := keptLink("/runs/w/rundir", "/runs/w/state/run") + keptLink("/runs/w/repos", "/runs/w/state/repos")
+	if !strings.Contains(script, link) {
+		t.Errorf("no run directory link:\n%s", script)
+	}
 	// A rebuild starts the home and the run's state afresh, never the checkout.
 	r = &ruleRunner{}
 	var lines []string
@@ -96,6 +102,14 @@ func TestCustomUp(t *testing.T) {
 	}
 	if strings.Contains(script, "/runs/w/src") || len(lines) != 1 {
 		t.Errorf("a rebuild touched the checkout, or said nothing: %v", lines)
+	}
+	// After the state's sweep, the link to the run directory is made again;
+	// the run directory itself is never swept.
+	if i, j := strings.Index(script, "find '/runs/w/state'"), strings.Index(script, link); j < i {
+		t.Errorf("the link is not made after the sweep:\n%s", script)
+	}
+	if strings.Contains(script, "find '/runs/w/rundir'") || strings.Contains(script, "find '/runs/w/repos'") {
+		t.Errorf("a rebuild swept the run directory:\n%s", script)
 	}
 	// An image that is not the sandbox's, a sandbox that cannot run it.
 	if _, err := (customDef{}).Up(ctx, devEnv(t, "/runs/w/src", &ruleRunner{rules: []rule{fail("sh -c", 3, "no ready")}}), envport.EnvSpec{}, upOptions{}); err == nil || !strings.Contains(err.Error(), "no ready") {
@@ -252,7 +266,7 @@ func TestCustomProvision(t *testing.T) {
 	if env != "w" || r.saw("devcontainer") || r.saw("docker ") {
 		t.Errorf("env %q calls %v", env, r.lines())
 	}
-	for _, w := range []string{"apt-get install -y jq", "npm ci", "portscan --exclude 8080,8471,7070", "chown -R 'dev': "} {
+	for _, w := range []string{"apt-get install -y jq", "npm ci", "portscan --exclude 8080,8471,7070", "chown -R -h 'dev': "} {
 		if !r.saw(w) {
 			t.Errorf("no call with %q: %v", w, r.lines())
 		}
@@ -380,4 +394,34 @@ func TestCustomConfigDirty(t *testing.T) {
 	check("back to a devcontainer", true)
 	now.err = errors.New("store down")
 	check("unreadable", false)
+}
+
+// keptLink, run: a real directory where the link goes is merged into the
+// kept folder and gives way to the link; run again, nothing changes.
+func TestKeptLinkMergesARealDirectory(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	tmp := t.TempDir()
+	folder, link := filepath.Join(tmp, "rundir"), filepath.Join(tmp, "state", "run")
+	if err := os.MkdirAll(filepath.Join(link, "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(link, "artifacts", "plan.md"), []byte("p"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out, err := exec.Command("sh", "-c", "set -e\n"+keptLink(folder, link)).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if target, err := os.Readlink(link); err != nil || target != folder {
+		t.Errorf("link = %q %v", target, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(folder, "artifacts", "plan.md")); err != nil || string(got) != "p" {
+		t.Errorf("the real directory's file was not kept: %q %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "run")); err == nil {
+		t.Error("a link was made inside the kept folder")
+	}
 }

@@ -79,6 +79,9 @@ type Config struct {
 	// gives the concurrency slot back, and resumes the same session with
 	// the answer when it lands. Default 30m.
 	AskHumanHold time.Duration
+	// PingFileRetry is the wait between two reads of a ping's file when it
+	// is captured (publishPingFiles, up to pingFileTries reads). Default 1s.
+	PingFileRetry time.Duration
 }
 
 // Limits are the §14 caps: runs beyond MaxConcurrentRuns queue in pending
@@ -130,6 +133,9 @@ func (c *Config) withDefaults() Config {
 	}
 	if out.AskHumanHold == 0 {
 		out.AskHumanHold = 30 * time.Minute
+	}
+	if out.PingFileRetry == 0 {
+		out.PingFileRetry = time.Second
 	}
 	return out
 }
@@ -2136,10 +2142,11 @@ func (e *Engine) RaiseQuestion(runID string, q Question) (*Ping, error) {
 		if a = strings.TrimSpace(a); a == "" {
 			continue
 		}
-		if !flow.ValidArtifactPath(a) {
-			return nil, fmt.Errorf("ask_human: artifact %q must be a repo-relative path", a)
+		ref, err := agentRef(a)
+		if err != nil {
+			return nil, fmt.Errorf("ask_human: %w", err)
 		}
-		refs = append(refs, a)
+		refs = append(refs, ref)
 	}
 	if len(refs) > 8 {
 		return nil, fmt.Errorf("ask_human: at most 8 artifacts (got %d)", len(refs))

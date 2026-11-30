@@ -53,7 +53,7 @@ func TestAnOutsideAgentShipsATicket(t *testing.T) {
 	agent := bearer(secret)
 	// The builder writes the merge request's description, as an agent would.
 	x.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
-		if err := x.envp.WriteFile(ctx, call.Env, "artifacts/mr.md", []byte("Adds GET /healthz.\n"), 0o644); err != nil {
+		if err := x.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/mr.md", []byte("Adds GET /healthz.\n"), 0o644); err != nil {
 			return agentport.AgentResult{}, err
 		}
 		return agentport.AgentResult{TurnsUsed: 1}, nil

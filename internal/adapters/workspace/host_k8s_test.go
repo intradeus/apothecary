@@ -238,6 +238,8 @@ func TestK8sProvisionSequence(t *testing.T) {
 	}
 	if !strings.Contains(up, "--mount type=bind,source="+filepath.Join(folder, "shim")+",target=/opt/apothecary ") ||
 		!strings.Contains(up, "--mount type=bind,source="+filepath.Join(folder, "tools")+",target=/opt/apothecary/tools") ||
+		!strings.Contains(up, "--mount type=bind,source="+filepath.Join(folder, "rundir")+",target=/apothecary/run") ||
+		!strings.Contains(up, "--mount type=bind,source="+filepath.Join(folder, "repos")+",target=/apothecary/repos") ||
 		!strings.Contains(up, "--workspace-folder "+filepath.Join(folder, "apo-x")) {
 		t.Errorf("up = %s", up)
 	}

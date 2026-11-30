@@ -10,8 +10,8 @@ package main
 //
 // The reference's # goes as %23. Large content never goes back through the
 // tool result (it would land in the agent's context): an attempt or the
-// records are written under the checkout's .apothecary/journal/ —
-// git-excluded, like the attachments — at the path the reference names
+// records are written in the run directory's journal/ — beside the
+// checkouts, like the attachments — at the path the reference names
 // (review#5.md, build#3/decision#1.md, run.md), and the result says where,
 // how big and how many lines, for the agent to read with its own tools. A
 // short decision or note comes back inline. An attempt's outputs that are
@@ -58,15 +58,13 @@ var journalToolDef = map[string]any{
 	},
 }
 
-// repoRoot is the primary checkout, where the journal's files are written
-// (the sidecar's default; a var for tests).
-var repoRoot = func() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "repo")
-}
+// runDir is the run directory, where the journal's files are written (a
+// var for tests). The engine's own spelling is rundir.Dir; the shim keeps a
+// copy (it imports nothing of the engine), and a test holds the two equal.
+var runDir = func() string { return "/apothecary/run" }
 
-// journalDir is where the files go, inside the checkout.
-const journalDir = ".apothecary/journal"
+// journalDir is where the files go, in the run directory (rundir.Journal).
+const journalDir = "journal"
 
 // journalEntry is the engine's answer (engine.JournalEntry).
 type journalEntry struct {
@@ -130,7 +128,7 @@ func writeBeside(ctx context.Context, path string, entry journalEntry) string {
 	if !journalSegment.MatchString(entry.Ref) {
 		return " Its outputs that are not text were not written: the engine named a folder outside the journal."
 	}
-	dir := filepath.Join(repoRoot(), filepath.FromSlash(journalDir), entry.Ref)
+	dir := filepath.Join(runDir(), journalDir, entry.Ref)
 	var wrote, failed []string
 	for _, f := range entry.Beside {
 		if err := fetchBeside(ctx, path, dir, f.Name); err != nil {
@@ -210,14 +208,14 @@ func journalPath(file string) (string, bool) {
 	return filepath.FromSlash(file), true
 }
 
-// writeJournalFile writes an entry under the checkout's journal directory,
+// writeJournalFile writes an entry in the run directory's journal folder,
 // replacing what an earlier call (or the agent) left there.
 func writeJournalFile(entry journalEntry) (string, error) {
 	rel, ok := journalPath(entry.File)
 	if !ok {
 		return "", errors.New("journal_read failed: the engine named a file outside the journal")
 	}
-	file := filepath.Join(repoRoot(), filepath.FromSlash(journalDir), rel)
+	file := filepath.Join(runDir(), journalDir, rel)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return "", fmt.Errorf("journal_read failed: %v", err)
 	}
@@ -234,6 +232,6 @@ func writeJournalFile(entry journalEntry) (string, error) {
 	}
 	// Quoted: a reference's # starts a comment in a shell when it begins a
 	// word, and a quoted path is one word in any shell.
-	return fmt.Sprintf("Wrote %s to %q (%s/%s in the checkout): %d bytes, %d lines. Read and search it with your own tools.",
-		what, file, journalDir, entry.File, len(entry.Text), strings.Count(entry.Text, "\n")), nil
+	return fmt.Sprintf("Wrote %s to %q: %d bytes, %d lines. Read and search it with your own tools.",
+		what, file, len(entry.Text), strings.Count(entry.Text, "\n")), nil
 }

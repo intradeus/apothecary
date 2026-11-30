@@ -47,13 +47,13 @@ func (x *exec) checkFiles(files []structuredFile) (missing, invalid []string, er
 			}
 			continue
 		}
-		data, rerr := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, f.path)
+		data, rerr := x.readFile(f.path)
 		if rerr != nil {
 			if !absent(rerr) {
 				return nil, nil, unreadable(f.path, rerr)
 			}
 			if !f.optional {
-				missing = append(missing, f.path)
+				missing = append(missing, expectedAt(f.path))
 			}
 			continue
 		}
@@ -91,17 +91,6 @@ func (x *exec) portFiles(ports []flow.Port) []structuredFile {
 		out = append(out, structuredFile{flow.FilePath(p.Value), p.Optional, p.Type == agentspec.TypeFiles, x.rs.Flow.PortSchemas(p)})
 	}
 	return out
-}
-
-// dirFiles is what a files port's directory holds. A directory that is not
-// there holds nothing; one that cannot be listed (it resolves outside the
-// checkout) is an error, and holds nothing either.
-func (x *exec) dirFiles(dir string) ([]envport.FileEntry, error) {
-	files, err := x.res.Envp.ListFiles(x.ctx, x.rs.EnvID, dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	return files, err
 }
 
 // emptyDir names a files port that holds nothing, the way a missing file is
@@ -183,11 +172,11 @@ const commitScript = `git add -A && if git diff --cached --quiet; then echo "not
 
 // actionCommit commits the uncommitted work: the subject's checkout when the
 // chain acts on one merge request, every checkout otherwise — what
-// push_branch publishes next. The message lives in the primary checkout,
-// where the agent that wrote it works.
+// push_branch publishes next. The message is a run file, in the run
+// directory, read once for every checkout.
 func (x *exec) actionCommit(st *flow.Stage) (bool, error) {
 	path := inputPath(st, "message")
-	data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, path)
+	data, err := x.readFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return x.actionFail(st, event.ReasonInputMissing, "declared input(s) not readable: "+path)
@@ -204,6 +193,7 @@ func (x *exec) actionCommit(st *flow.Stage) (bool, error) {
 	}
 	script := fmt.Sprintf(commitScript, shell.Quote(msg.text()))
 	for _, co := range cos {
+		x.noteStrayRunFolders(st, co.Dir)
 		res, err := x.gitIn(co.Dir, script)
 		if err != nil {
 			return x.infraFail(st, "commit: "+err.Error())

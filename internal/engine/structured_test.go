@@ -109,12 +109,12 @@ func TestSchemaOutputInvalidIsRetriedWithTheViolations(t *testing.T) {
 func TestSchemaInputInvalidFailsBeforeTheAgentRuns(t *testing.T) {
 	doc := structuredDoc + `main:
   - { id: make, type: command, run: "make-report" }
-  - { id: read, type: agent, harness: $harness, model: $model, agent: reader, input: { report: { from: repo:artifacts/report.json, schema: report } }, on_fail: abort }
+  - { id: read, type: agent, harness: $harness, model: $model, agent: reader, input: { report: { from: repo:reports/report.json, schema: report } }, on_fail: abort }
 `
 	h := newHarness(t, mustFlow(t, doc))
 	h.envp.ExecFunc = func(e *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 		if cmd.Script == "make-report" {
-			e.Files["artifacts/report.json"] = []byte(`{"passed": "all"}`)
+			e.Files["reports/report.json"] = []byte(`{"passed": "all"}`)
 		}
 		return envport.ExecResult{}, nil
 	}
@@ -181,12 +181,12 @@ func TestCommitActionCommitsTheMessage(t *testing.T) {
 func TestCommitActionRefusesAMalformedMessage(t *testing.T) {
 	doc := structuredDoc + `main:
   - { id: make,   type: command, run: "make-message" }
-  - { id: commit, type: action, action: commit, input: { message: { from: repo:artifacts/commit.json, type: commit_message } }, on_fail: abort }
+  - { id: commit, type: action, action: commit, input: { message: { from: repo:msg/commit.json, type: commit_message } }, on_fail: abort }
 `
 	h := newHarness(t, mustFlow(t, doc))
 	h.envp.ExecFunc = func(e *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 		if cmd.Script == "make-message" {
-			e.Files["artifacts/commit.json"] = []byte(`{"subject": "two\nlines"}`)
+			e.Files["msg/commit.json"] = []byte(`{"subject": "two\nlines"}`)
 		}
 		return envport.ExecResult{}, nil
 	}
@@ -245,7 +245,7 @@ func TestCommandSchemaOutputInvalid(t *testing.T) {
 	h := newHarness(t, mustFlow(t, doc))
 	h.envp.ExecFunc = func(e *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 		if cmd.Script == "make-report" {
-			e.Files["artifacts/report.json"] = []byte(`{"passed": -1}`)
+			e.Files["/apothecary/run/artifacts/report.json"] = []byte(`{"passed": -1}`)
 		}
 		return envport.ExecResult{}, nil
 	}
@@ -265,14 +265,14 @@ func TestCommandSchemaInputInvalidFailsBeforeTheScript(t *testing.T) {
 	// flow, wrote it — so only the reader's check stands.
 	doc := structuredDoc + `main:
   - { id: seed, type: command, run: "seed" }
-  - { id: use,  type: command, run: "use-report", input: { report: { from: repo:artifacts/report.json, schema: report } }, on_fail: abort }
+  - { id: use,  type: command, run: "use-report", input: { report: { from: repo:reports/report.json, schema: report } }, on_fail: abort }
 `
 	h := newHarness(t, mustFlow(t, doc))
 	ran := false
 	h.envp.ExecFunc = func(e *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 		switch cmd.Script {
 		case "seed":
-			e.Files["artifacts/report.json"] = []byte(`{"passed": "many"}`)
+			e.Files["reports/report.json"] = []byte(`{"passed": "many"}`)
 		case "use-report":
 			ran = true
 		}
@@ -384,12 +384,12 @@ func TestUnreadableInputFailsTheRunNotTheStage(t *testing.T) {
 version: 5
 parameters: { harness: fake, model: fake/model }
 main:
-  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } }, on_fail: abort }
+  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:docs/mr.md, type: file } }, on_fail: abort }
 `
 	h := newHarness(t, mustFlow(t, doc))
 	h.envp.ReadErr = func(path string) error {
-		if path == "artifacts/mr.md" {
-			return errors.New("read artifacts/mr.md: exit 1: error: stream reset")
+		if path == "docs/mr.md" {
+			return errors.New("read docs/mr.md: exit 1: error: stream reset")
 		}
 		return nil
 	}
@@ -431,7 +431,7 @@ func TestUnreadableOutputFailsTheRunWithoutRetryingTheAgent(t *testing.T) {
 	h.envp.ReadErr = func(path string) error {
 		mu.Lock()
 		defer mu.Unlock()
-		if written && path == "artifacts/report.json" {
+		if written && path == "/apothecary/run/artifacts/report.json" {
 			return errors.New("kubectl exec: exit 1: error dialing backend")
 		}
 		return nil

@@ -35,6 +35,7 @@ import (
 
 	"apothecary/internal/adapters/kube"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 	"apothecary/internal/workspace/sidecar"
 )
 
@@ -139,10 +140,14 @@ func (a *Adapter) projectVars(ctx context.Context, name, project string) map[str
 	return vars
 }
 
-// workspaceEnv is env name's environment now (composeEnv).
+// workspaceEnv is env name's environment now (composeEnv), and last, so
+// that no project variable can move it, the run directory (rundir.EnvVar):
+// every process the engine starts — a command stage, an agent, a service,
+// a terminal through the sidecar — finds the run's files there. Never in
+// run.env: only the shim reads that file.
 func (a *Adapter) workspaceEnv(ctx context.Context, name string) []string {
 	src := a.envSourceFor(name)
-	return composeEnv(sizeHints(src.Limits), a.projectVars(ctx, name, src.Project))
+	return append(composeEnv(sizeHints(src.Limits), a.projectVars(ctx, name, src.Project)), rundir.EnvVar+"="+rundir.Dir)
 }
 
 // logWorkspaceEnv says once, at provision, what the workspace's processes

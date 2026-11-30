@@ -41,6 +41,7 @@ import (
 	"apothecary/internal/run/event"
 	"apothecary/internal/run/ref"
 	"apothecary/internal/run/runcore"
+	"apothecary/internal/workspace/rundir"
 )
 
 // JournalTool is the shim's tool that reads the journal
@@ -764,9 +765,9 @@ func (x *exec) journalSection(name, desc string) string {
 	return renderLedger(j, name, desc)
 }
 
-// journalFilesDir is where the journal_read tool writes its files, in the
-// primary checkout (workspace/shim/journal.go, journalDir).
-const journalFilesDir = ".apothecary/journal"
+// journalFilesDir is where the journal_read tool writes its files: the run
+// directory's journal folder (workspace/shim/journal.go, journalDir).
+var journalFilesDir = rundir.Physical(rundir.Journal)
 
 // clearJournalFiles removes the files journal_read wrote for an earlier
 // attempt, before a fresh one: each was the tool's answer at the time, and
@@ -776,8 +777,7 @@ const journalFilesDir = ".apothecary/journal"
 // and best effort.
 func (x *exec) clearJournalFiles() {
 	if _, err := x.res.Envp.Exec(x.ctx, x.rs.EnvID, envport.Command{
-		Script:  "rm -rf -- " + journalFilesDir,
-		Dir:     event.PrimaryCheckoutDir,
+		Script:  runDirGuard(`rm -rf -- "$__p" && mkdir -p -- "$__p"`, []string{journalFilesDir}),
 		Timeout: time.Minute,
 	}); err != nil {
 		x.e.log.WarnContext(x.bg, "clearing the journal's files failed", logs.RunID, x.rs.RunID, "err", err)
@@ -787,8 +787,8 @@ func (x *exec) clearJournalFiles() {
 // --- the tool's entries -------------------------------------------------------
 
 // JournalEntry is what journal_read gives for one reference: an entry to
-// return inline, or — File set — a file for the tool to write under
-// .apothecary/journal/ and point the agent at, and — for an attempt — the
+// return inline, or — File set — a file for the tool to write in the run
+// directory's journal/ and point the agent at, and — for an attempt — the
 // outputs that are not text, for the tool to fetch (JournalBeside) and write
 // as themselves beside it.
 type JournalEntry struct {

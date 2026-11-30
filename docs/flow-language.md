@@ -148,6 +148,12 @@ agents:
       You are the adversarial reviewer of a software factory...
 ```
 
+A `read_only` agent may edit nothing of any checkout, and in the run
+directory only the outputs its stages declare (§4 *Run files*). opencode
+holds it to that with per-path permissions; the other harnesses are told,
+not held. Nothing in the filesystem enforces it: the agent runs as the
+workspace's user, which can write both.
+
 Three things follow, and they are the point:
 
 - **The contracts are parse-time facts.** A port the agent does not declare, a
@@ -249,10 +255,12 @@ the agent would from its terminal, and nothing else — any other host is
 refused, so the browser is no way around the project's egress rules. The
 project turns it on (Workshop → Settings → Browser); run creation refuses a
 flow whose agents use it while it is off. A screenshot the agent names
-(`browser_take_screenshot` with a filename) is written into the workspace,
-relative to where the agent works — `artifacts/shots/home.png` lands where a
-`files` port reads it; what else the browser saves (page snapshots, PDFs)
-stays in its container, so an agent reads a page with `browser_snapshot`.
+(`browser_take_screenshot` with a filename) is written into the workspace: a
+name under `artifacts/` in the run directory (§4 *Run files*) —
+`artifacts/shots/home.png` lands where a `files` port reads it — any other
+relative name where the agent works; what else the browser saves (page
+snapshots, PDFs) stays in its container, so an agent reads a page with
+`browser_snapshot`.
 
 The servers ride the agent's session: each session starts its own (one
 Chromium per session), and an agent's harness sees only the ones it lists. A
@@ -578,8 +586,9 @@ watcher starts the next time the cursor is at the hub.
 **On a subject** — a chain run on one merge request: a watcher on a
 merge-request signal or started by hand on one, the main chain of a run
 started on one, an outcome holding for one — everything is scoped to the
-subject: command stages run in its checkout (artifacts stay in the primary's
-`artifacts/`, so address them as `$HOME/repo/artifacts/…`), `run.mr.url` is its
+subject: command stages run in its checkout (run files stay in the run
+directory, `"${APOTHECARY_RUN_DIR:?}"/artifacts/…`, whichever checkout a
+command runs in — §4 *Run files*), `run.mr.url` is its
 merge request, `run.git.diff_target` is its branch against its target and
 `run.git.diff_phase` what *this chain run* committed, and agents get a `# SUBJECT`
 prompt section saying which checkout to edit (the others are read-only
@@ -814,8 +823,8 @@ Where references appear:
 
 | Where | What |
 |---|---|
-| the run journal (`run.journal`, §4; `journal_read`, §9) | every entry ends with its reference in brackets; the tool takes one, and writes its files at `.apothecary/journal/<reference>.md` (`run.md` for the whole run) |
-| attachments (§9) | an answer's files are delivered under `.apothecary/attachments/<ping's reference>/` (`build#3/decision#1/screenshot.png`); the task's under `.apothecary/attachments/ticket/`; a take-over message's under `.apothecary/attachments/takeover/`, an Ask question's under `.apothecary/attachments/ask/` |
+| the run journal (`run.journal`, §4; `journal_read`, §9) | every entry ends with its reference in brackets; the tool takes one, and writes its files at `/apothecary/run/journal/<reference>.md` (`run.md` for the whole run) |
+| attachments (§9) | an answer's files are delivered under `/apothecary/run/inbox/<ping's reference>/` (`build#3/decision#1/screenshot.png`); the task's under `inbox/ticket/`; a take-over message's under `inbox/takeover/`, an Ask question's under `inbox/ask/` |
 | files | none: a file keeps a name of its own, and the reference stands beside it — the folder it is delivered in, the chip beside it on the record. An attempt's log is `<stage>.log` (`review.log`; the provisioning log `_provision.log`), whatever its attempt; no stored file name carries `#` |
 | the run page | a chip that copies the reference, wherever an attempt or a ping is named: the timeline, the transcript, the record, the inbox and the ping card, the run table, the flow view, the dossier |
 
@@ -927,7 +936,7 @@ stage type it is a parse error.
 ```yaml
 - id: coverage
   type: command
-  run: "make coverage > artifacts/coverage.txt"   # ...or run_ref: verify, or run_ref: $verify
+  run: 'make coverage > "${APOTHECARY_RUN_DIR:?}"/artifacts/coverage.txt'   # ...or run_ref: verify, or run_ref: $verify
   input:                                           # checked before the script runs
     thresholds: { from: repo:ci/thresholds.json, type: file }
   output:                                          # checked once it exits 0
@@ -944,9 +953,19 @@ script reads and writes visible as dataflow rather than buried in an opaque
 string; the script itself names the same paths, literally. A port reads files
 only — `run.*` and `edge.*` are an agent's or a gate's (§4).
 
+A script runs in a checkout, and a run file is not there: it is in the run
+directory, which every process the engine starts finds in
+`APOTHECARY_RUN_DIR` (§4 *Run files*). Write `"${APOTHECARY_RUN_DIR:?}"/artifacts/x`
+— the `:?` fails the script when the variable is missing, instead of writing
+`/artifacts/x`. A file of the repository (`repo:ci/thresholds.json`) is
+relative, as always. A script that still writes a relative `artifacts/x`
+writes into the checkout: the output contract reports the file missing and
+says where it was expected, and the next commit notes the new folder on the
+run's record (it takes it, as it takes anything new in the checkout).
+
 Every command script can call **`apothecary-shim jq`** — a full jq CLI (gojq,
 inside apothecary's own static shim), taking jq's usual flags and arguments:
-`apothecary-shim jq -r .line artifacts/thresholds.json`. Use it instead of `jq`
+`apothecary-shim jq -r .line ci/thresholds.json`. Use it instead of `jq`
 or `python`, which the repo's image may not have.
 
 **`each_repo: true`** runs the script once per checkout of a multi-repo run
@@ -1157,8 +1176,12 @@ integration) a `requires` string that run creation asserts.
 A project may list **additional repositories** beside its primary (name, URL,
 default branch, an optional locator — its id on GitLab or GitHub). A run clones each at
 `~/repos/<name>` on the same branch name, forked from its default branch; the
-primary stays `~/repo` and still supplies the devcontainer. What follows from
-one more checkout, without any flow change:
+primary stays `~/repo` and still supplies the devcontainer. Every checkout
+lives on the run's volume (`~/repos` is a link onto it), so a stop, a wake
+and a rebuild keep each one's commits, pushed or not. "Primary" means only
+the default working directory — where a command runs unless `each_repo`,
+what a relative path and `repo:` name, the editor's first folder. What
+follows from one more checkout, without any flow change:
 
 - agents see a `# REPOSITORIES` prompt section naming each checkout, its
   path, its branch and what it forked from (a single-repository run gets a
@@ -1473,8 +1496,8 @@ visit). A continue carries **a summary of what the person did** — required,
 even "nothing" — and the engine records **which files they changed**: each
 checkout's working copy is fingerprinted as a git tree when the run parks and
 again at the continue (a temporary index, so the person's own index, stash
-and files are never touched; git-ignored and excluded files, `artifacts/`
-and `.apothecary/` among them, do not count), and the paths that differ are
+and files are never touched; git-ignored files do not count, and a run's
+own files are outside the checkout, in the run directory), and the paths that differ are
 recorded per checkout (`hand_edits`) — names, never the diff. Best effort: a
 workspace recreated while parked, or git failing or taking longer than 30
 seconds, records that the changes could not be determined, and the summary stands alone. Both reach the agents
@@ -1587,12 +1610,61 @@ What the names are checked against follows from the stage type:
 | `command` | free labels, files only | free labels |
 | `human_gate` | one: a file to review, or a link | — |
 
+### Run files
+
+A run's own files live outside the checkouts, in the **run directory**,
+`/apothecary/run`: a folder on the run's volume, kept across a stop, a wake
+and a rebuild like the checkout, and gone with the workspace. A checkout
+holds the repository and nothing else — the engine writes no folder, no
+exclude line and no link into it, so a repository's own `artifacts/`,
+`.apothecary/` or `AGENTS.md` is its own, committed as the agent changes it.
+
+```
+/apothecary/run/
+  artifacts/   stage outputs: every to: is here
+  inbox/       the human's files, read-only: ticket/, <ping's reference>/, takeover/, ask/
+  journal/     what journal_read writes (§9)
+  briefs/      manual stages' briefs, <stage>.md
+```
+
+- **A `to:` starts with `artifacts/`**, and means the run directory's
+  `artifacts/`; anything else is a parse error that spells the fix. A file
+  of the repository is read with `repo:` and is never an output: a stage
+  that changes one changes the checkout, and the commit takes it. So a flow
+  cannot declare a repository file (an ADR, a CHANGELOG) as an output for
+  the engine to check for — the price of keeping the two apart. A
+  `repo:artifacts/x` is the repository's own `artifacts/x`, another file
+  than the run's.
+- **The flow, the record and the UI say `artifacts/plan.md`**; the
+  workspace is handed the path: an agent's prompt names
+  `/apothecary/run/artifacts/plan.md` (OUTPUT CONTRACT, inputs, attached
+  files, the journal tool's answer), and every process the engine starts
+  finds the directory in `APOTHECARY_RUN_DIR` — a command writes
+  `"${APOTHECARY_RUN_DIR:?}"/artifacts/x` (§2 command). A relative path in
+  a prompt is a file of the repository.
+- **What an agent hands back** (`ask_human`'s files, a merge request body's
+  links) takes three forms: `artifacts/…`, `inbox/…` or the path under
+  `/apothecary/run/` — a run file; any other relative path — a file of the
+  primary checkout (`docs/design.md`); any other absolute path, or one that
+  climbs out of its root, is refused. Agents do not write `repo:`, so a
+  repository's own `artifacts/` file cannot be handed back.
+- **A link is held inside its root**: a run file that resolves outside the
+  run directory (`artifacts/plan.md -> /apothecary/run.env`) is refused on
+  read, write, list and the clearing before an attempt, as a checkout file
+  that resolves outside the checkout is.
+- **An output per repository** goes in `artifacts/<repository>/…`: a naming
+  convention, nothing the engine reads.
+
+An editor opened on the workspace shows every checkout and the run
+directory. Desktop VS Code through the SSH door opens the primary checkout:
+add `/apothecary/run` as a folder by hand.
+
 ### Sources
 
 | source | is | type |
 |---|---|---|
-| `artifacts/plan.md` | a path some stage of the flow writes (`to:`); nothing writing it is a parse error | the writer's |
-| `repo:docs/spec.md` | a file of the repository nothing in the flow writes | any file type |
+| `artifacts/plan.md` | a run file some stage of the flow writes (`to:`), in the run directory (*Run files*); nothing writing it is a parse error | the writer's |
+| `repo:docs/spec.md` | a file of the primary checkout — never one a stage writes, which is a run file | any file type |
 | `run.ticket` | the run's ticket — title, change type, goal, the person's direction for this run, the files attached to it, and its key, status and labels as they are when the prompt is built; an agent reading it gets the `# TASK` section | `ticket` |
 | `run.ticket.comments` | the comments on the run's ticket — the remote issue's, read live from its tracker, or the internal tracker's — read when the prompt is built. Options on the port: `limit`, how many of the latest it shows (1–200, default 20), and `exclude_own` (default `true`), which leaves out what apothecary posted (the internal tracker's run comments, and the remote comments signed with its trailer). An agent reading it gets a `# TICKET DISCUSSION` section; no comment left to show, no section | `ticket_comments` |
 | `run.journal` | the run so far, read from the run's log when the prompt is built. An agent reading it gets a `# RUN JOURNAL` section — a ledger, not the whole record — in four parts. **Owner decisions**: every question an agent asked (`ask_human`); a gate, a `debug` leaf or a `manual` stage when the person wrote feedback or review comments there (a bare approve says nothing; a phase confirmation or a selection never counts); every `impasse` answer, with the verdict it answered (a skip also names the outputs the stage did not write); a gate's with the files and link it showed; a debug continue with the end of the failure's output, the person's summary and the files they changed. Oldest first, each under the stage it was about and when, the question and the decision quoted, presented as the owner's direction that amends the plan where they differ — a correction they overruled is not to be asked for again. None is ever dropped: a body past 1500 bytes shows its head, cut on a line, and names the call that gives all of it. **Agent notes**: what agents wrote in their `journal_notes` outputs, one line each — this chain run's latest 30, the rest and earlier rounds' counted (`journal_read()` writes them all) — presented as the agent's claims to check against the work, never as direction: a note explains a change, it does not excuse it. **Attempts**: per stage, how many and how the latest went (its end, its verdict, the edge it took) — `review: 5 attempts (review#1 to review#5); the latest: …`. **Reading more**: the `journal_read` tool (§9). Every entry ends with its reference in brackets (§1 *References*): `build#3/decision#1`, `build#3/note#2`, `run/decision#1`, or an attempt's `review#5`. The `builder` template's agents read it, so a plan changed by an answer is not taken for a deviation | `journal` |
@@ -1843,13 +1915,13 @@ Close, two things.
 
 2 comments, on 2 files:
 
-artifacts/plan.md
+/apothecary/run/artifacts/plan.md
 1. [§ Steps, lines 3–4]
    > Step one.
    say what each step changes
-   attached: .apothecary/attachments/gate#1/decision#1/step.txt
+   attached: /apothecary/run/inbox/gate#1/decision#1/step.txt
 
-artifacts/shots/home.png
+/apothecary/run/artifacts/shots/home.png
 2. [the whole image]
    the header is cut off
 ```
@@ -1872,12 +1944,12 @@ schemas:
 main:
   - id: measure
     type: command
-    run: ./scripts/coverage.sh > artifacts/coverage.json
+    run: ./scripts/coverage.sh > "${APOTHECARY_RUN_DIR:?}"/artifacts/coverage.json
     output:
       report: { to: artifacts/coverage.json, schema: coverage }
   - id: gate
     type: command
-    run: apothecary-shim jq -e '.percent >= 80' artifacts/coverage.json
+    run: apothecary-shim jq -e '.percent >= 80' "${APOTHECARY_RUN_DIR:?}"/artifacts/coverage.json
     input:
       report: { from: artifacts/coverage.json, schema: coverage }
 ```
@@ -1968,9 +2040,9 @@ Snapshots outlive the run they describe (archiving keeps them) and are
 scrubbed of engine-injected secrets on the way in.
 
 > **Terminology** (DESIGN-FILES): an **artifact** is this document's word — a
-> declared file interface at a repo-relative path, living in the workspace. An
-> **attachment** is a file a human gave the factory (delivered under
-> `.apothecary/attachments/`). A **snapshot** is the engine-captured, immutable
+> declared file interface at an `artifacts/` path, living in the workspace's
+> run directory (§4 *Run files*). An **attachment** is a file a human gave
+> the factory (delivered under `/apothecary/run/inbox/`). A **snapshot** is the engine-captured, immutable
 > copy of workspace content in the control plane's record. The three never
 > share storage: artifacts die with the workspace, attachments and snapshots
 > outlive it.
@@ -2101,13 +2173,15 @@ Normative, and enforced by the parser:
   than silently ignored.
 - Limits: 1 MiB per document, 128 stages, 64 agents, `then` chains at most 8
   links deep.
-- **Paths** are repo-root-relative POSIX paths: no leading `/`, no `.` or `..`
-  segment, no leading `$` (that space belongs to parameters); a destination
-  never `repo:`. An output path (`to:`), and so an `artifacts/` path read from
-  one, holds no `#` (§1 *References*); a `repo:` source may.
+- **Paths** are relative POSIX paths: no leading `/`, no `.` or `..`
+  segment, no leading `$` (that space belongs to parameters). A destination
+  (`to:`) starts with `artifacts/` — a run file (§4 *Run files*) — and is
+  never `repo:`. An output path, and so an `artifacts/` path read from one,
+  holds no `#` (§1 *References*); a `repo:` source may.
   Beyond the lexical rule, the engine resolves symlinks before reading or
-  writing an artifact and refuses anything landing outside the checkout — so
-  an agent-authored `artifacts/plan.md -> /apothecary/run.env` cannot smuggle
+  writing a file and refuses anything landing outside its root — the run
+  directory for a run file, the checkout for a repository file — so an
+  agent-authored `artifacts/plan.md -> /apothecary/run.env` cannot smuggle
   the run token into a prompt.
 - **Parameter names** are `[a-z][a-z0-9_]*`; a reference is `$` + name. The
   engine-known six are reserved.
@@ -2434,13 +2508,13 @@ harness, owns the exchange:
 - **Secrets are never asked.** A field a harness marks secret is not put to
   the human (an answer is kept in the run's log); the agent is told to have
   it configured as a project secret.
-- **Answers can carry files**, delivered into the workspace under
-  `.apothecary/attachments/<the ping's reference>/` (§1 *References*:
+- **Answers can carry files**, delivered read-only into the run directory
+  under `/apothecary/run/inbox/<the ping's reference>/` (§1 *References*:
   `build#3/decision#1/screenshot.png`), kept separate from the agent's own
-  `artifacts/`; the task's files are under `.apothecary/attachments/ticket/`.
+  `artifacts/`; the task's files are under `inbox/ticket/`.
   A message in the run's two chats can carry files too: a take-over
-  message's land under `.apothecary/attachments/takeover/`, an Ask
-  question's under `.apothecary/attachments/ask/`. The message names their
+  message's land under `inbox/takeover/`, an Ask
+  question's under `inbox/ask/`. The message names their
   paths, and they are not among the task's files a later prompt lists. A
   chat's file is named when its message is accepted, after the chat's
   earlier ones, and keeps that path whatever is sent later.
@@ -2478,8 +2552,8 @@ the prompt — the ledger is the list; this reads the rest:
 
 The reference is one the ledger printed (§1 *References*); one the run has
 not is refused saying so, and anything that is not a reference is refused
-with the grammar. A file goes to `.apothecary/journal/<reference>.md` in the
-checkout (git-excluded like the attachments), and the result gives its path,
+with the grammar. A file goes to `/apothecary/run/journal/<reference>.md`,
+in the run directory beside the attachments (§4 *Run files*), and the result gives its path,
 quoted, how many bytes and lines: the agent reads and searches it with its
 own tools, and nothing large reaches its context through the tool. No
 paging, no cache: each call writes the files afresh from the engine, over

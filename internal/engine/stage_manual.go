@@ -12,6 +12,7 @@ import (
 	"apothecary/internal/ports/notifyport"
 	"apothecary/internal/run/event"
 	"apothecary/internal/run/runcore"
+	"apothecary/internal/workspace/rundir"
 )
 
 // manualBriefMax caps the brief a manual stage's ping carries; the whole of
@@ -122,9 +123,11 @@ func (x *exec) manualBrief(st *flow.Stage, iter int) string {
 	return b.String()
 }
 
-// briefPath is where a manual stage's brief lands in the workspace: under
-// .apothecary/, which bootstrap excludes from git, so it is never committed.
-func briefPath(stageID string) string { return ".apothecary/manual/" + stageID + ".md" }
+// briefPath is where a manual stage's brief lands in the workspace: in the
+// run directory, beside the checkouts, so it is never committed.
+func briefPath(stageID string) string {
+	return rundir.Physical(rundir.Briefs + "/" + stageID + ".md")
+}
 
 // writeBrief puts the brief in the workspace, overwriting an earlier
 // attempt's. A failure costs the file, not the stage: the card carries the

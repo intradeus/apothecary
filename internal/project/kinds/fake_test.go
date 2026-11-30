@@ -21,18 +21,18 @@ import (
 func TestDevFakeWritesWhatTheContractAsks(t *testing.T) {
 	prompt := "# INPUT: comments — the threads (file: artifacts/threads.yaml)\n" +
 		"merge_request: https://x/mr/1\nthreads:\n  - id: d1\n    resolved: false\n    ours: false\n    comments:\n      - { id: c1, author: rev, body: rename }\n  - id: d2\n    resolved: false\n    ours: false\n    comments: []\n\n" +
-		"# OUTPUT CONTRACT\nBefore finishing you MUST write these files (relative to repo root):\n" +
-		"- artifacts/plan.md — plan: the plan\n" +
-		"- artifacts/review/verdict.yaml — verdict (verdict): APPROVE or REJECT\n" +
-		"- artifacts/review.yaml — review (review_threads): the review\n" +
-		"- artifacts/replies.yaml — replies (review_replies)\n" +
-		"- artifacts/commit.json — message (commit_message): the commit\n" +
-		"- artifacts/journal-notes.yaml — notes (journal_notes): significant departures\n" +
-		"- artifacts/notes.json — notes (journal_notes)\n" +
-		"artifacts/review/verdict.yaml is your verdict: APPROVE or REJECT.\n"
+		"# OUTPUT CONTRACT\nBefore finishing you MUST write these files, at exactly these paths — in the run directory (/apothecary/run), never in the checkout:\n" +
+		"- /apothecary/run/artifacts/plan.md — plan: the plan\n" +
+		"- /apothecary/run/artifacts/review/verdict.yaml — verdict (verdict): APPROVE or REJECT\n" +
+		"- /apothecary/run/artifacts/review.yaml — review (review_threads): the review\n" +
+		"- /apothecary/run/artifacts/replies.yaml — replies (review_replies)\n" +
+		"- /apothecary/run/artifacts/commit.json — message (commit_message): the commit\n" +
+		"- /apothecary/run/artifacts/journal-notes.yaml — notes (journal_notes): significant departures\n" +
+		"- /apothecary/run/artifacts/notes.json — notes (journal_notes)\n" +
+		"/apothecary/run/artifacts/review/verdict.yaml is your verdict: APPROVE or REJECT.\n"
 	outs := declaredOutputs(prompt)
-	if len(outs) != 7 || outs[5] != (declaredOutput{path: "artifacts/journal-notes.yaml", typ: "journal_notes"}) || outs[0] != (declaredOutput{path: "artifacts/plan.md"}) || outs[1] != (declaredOutput{path: "artifacts/review/verdict.yaml", typ: "verdict"}) ||
-		outs[2].typ != "review_threads" || outs[3].typ != "review_replies" || outs[4] != (declaredOutput{path: "artifacts/commit.json", typ: "commit_message"}) {
+	if len(outs) != 7 || outs[5] != (declaredOutput{path: "/apothecary/run/artifacts/journal-notes.yaml", typ: "journal_notes"}) || outs[0] != (declaredOutput{path: "/apothecary/run/artifacts/plan.md"}) || outs[1] != (declaredOutput{path: "/apothecary/run/artifacts/review/verdict.yaml", typ: "verdict"}) ||
+		outs[2].typ != "review_threads" || outs[3].typ != "review_replies" || outs[4] != (declaredOutput{path: "/apothecary/run/artifacts/commit.json", typ: "commit_message"}) {
 		t.Fatalf("declared = %+v", outs)
 	}
 	call := fake.RunCall{Spec: agentport.AgentSpec{Agent: "dev"}, In: agentport.AgentInput{Prompt: prompt}}
@@ -44,16 +44,16 @@ func TestDevFakeWritesWhatTheContractAsks(t *testing.T) {
 		}
 		got[out.path] = string(b)
 	}
-	if !strings.HasPrefix(got["artifacts/plan.md"], "# Dev stub") || !strings.Contains(got["artifacts/review/verdict.yaml"], "verdict: APPROVE") ||
-		!strings.HasPrefix(got["artifacts/commit.json"], "{") || got["artifacts/journal-notes.yaml"] != "notes: []\n" || got["artifacts/notes.json"] != "{\n  \"notes\": []\n}\n" {
+	if !strings.HasPrefix(got["/apothecary/run/artifacts/plan.md"], "# Dev stub") || !strings.Contains(got["/apothecary/run/artifacts/review/verdict.yaml"], "verdict: APPROVE") ||
+		!strings.HasPrefix(got["/apothecary/run/artifacts/commit.json"], "{") || got["/apothecary/run/artifacts/journal-notes.yaml"] != "notes: []\n" || got["/apothecary/run/artifacts/notes.json"] != "{\n  \"notes\": []\n}\n" {
 		t.Errorf("stubs = %q", got)
 	}
-	if rev, err := reviewfile.ParseReview("artifacts/review.yaml", []byte(got["artifacts/review.yaml"])); err != nil || rev.Summary == "" || len(rev.Notes) != 0 {
-		t.Errorf("review stub = %q (%v)", got["artifacts/review.yaml"], err)
+	if rev, err := reviewfile.ParseReview("/apothecary/run/artifacts/review.yaml", []byte(got["/apothecary/run/artifacts/review.yaml"])); err != nil || rev.Summary == "" || len(rev.Notes) != 0 {
+		t.Errorf("review stub = %q (%v)", got["/apothecary/run/artifacts/review.yaml"], err)
 	}
-	replies, err := reviewfile.ParseReplies("artifacts/replies.yaml", []byte(got["artifacts/replies.yaml"]))
+	replies, err := reviewfile.ParseReplies("/apothecary/run/artifacts/replies.yaml", []byte(got["/apothecary/run/artifacts/replies.yaml"]))
 	if err != nil || len(replies) != 2 || replies[0].Thread != "d1" || replies[1].Thread != "d2" || replies[0].Did != reviewfile.DidAnswered {
-		t.Errorf("replies stub = %q (%v)", got["artifacts/replies.yaml"], err)
+		t.Errorf("replies stub = %q (%v)", got["/apothecary/run/artifacts/replies.yaml"], err)
 	}
 	if err := reviewfile.CheckReplies(replies, []string{"d1", "d2"}); err != nil {
 		t.Errorf("the replies stub answers every thread: %v", err)
@@ -292,7 +292,7 @@ func TestFakeHarnessServesATakeOver(t *testing.T) {
 	in := newTestInbox(true)
 	in.stop("demo")
 	var log eventLog
-	prompt := "you MUST write these files (relative to repo root):\n- artifacts/plan.md — plan: the plan\n\nrest"
+	prompt := "you MUST write these files, at exactly these paths — in the run directory (/apothecary/run), never in the checkout:\n- /apothecary/run/artifacts/plan.md — plan: the plan\n\nrest"
 	type result struct {
 		res agentport.AgentResult
 		err error
@@ -315,7 +315,7 @@ func TestFakeHarnessServesATakeOver(t *testing.T) {
 		t.Fatalf("the fake returned under the hold: %+v, %v", r.res, r.err)
 	default:
 	}
-	if _, err := envp.ReadFile(context.Background(), env, "artifacts/plan.md"); err == nil {
+	if _, err := envp.ReadFile(context.Background(), env, "/apothecary/run/artifacts/plan.md"); err == nil {
 		t.Fatal("outputs written under the hold")
 	}
 	in.release("Hand back.\nThe rest.")
@@ -328,7 +328,7 @@ func TestFakeHarnessServesATakeOver(t *testing.T) {
 	if r.err != nil || r.res.TurnsUsed != 5 {
 		t.Fatalf("= %+v, %v", r.res, r.err)
 	}
-	if _, err := envp.ReadFile(context.Background(), env, "artifacts/plan.md"); err != nil {
+	if _, err := envp.ReadFile(context.Background(), env, "/apothecary/run/artifacts/plan.md"); err != nil {
 		t.Errorf("outputs: %v", err)
 	}
 	var got []string

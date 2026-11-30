@@ -52,7 +52,6 @@ func baseSpec() BootstrapSpec {
 	return BootstrapSpec{
 		RunID: "r1", Token: "tok", EngineURL: "http://engine",
 		RepoURL: "https://git.example/acme/app.git", SourceBranch: "main", Branch: "feat/x",
-		AgentsMDPath: "AGENTS.md",
 	}
 }
 
@@ -97,7 +96,7 @@ func TestRunBootstrapOrderAndFiles(t *testing.T) {
 		}
 	}
 
-	want := []string{"credential.helper", "git clone", "git switch", "mkdir -p artifacts", "git config user.name"}
+	want := []string{"credential.helper", "git clone", "git switch", "mkdir -p -- '/apothecary/run/artifacts' '/apothecary/run/inbox' '/apothecary/run/journal' '/apothecary/run/briefs'", "git config user.name"}
 	if len(scripts) < len(want) {
 		t.Fatalf("scripts = %q", scripts)
 	}
@@ -440,27 +439,28 @@ func TestSourceBranchOr(t *testing.T) {
 	}
 }
 
-func TestAgentConfigScript(t *testing.T) {
-	plain := agentConfigScript("AGENTS.md")
-	for _, want := range []string{"mkdir -p artifacts .apothecary/attachments", "grep -qx artifacts/ .git/info/exclude", "grep -qx .apothecary/ .git/info/exclude"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("script lacks %q: %s", want, plain)
+// Bootstrap leaves the checkout holding the repository and nothing else:
+// no folder of the run's, no exclude line, no link — a tracked AGENTS.md
+// or artifacts/ is the repository's own, and stays as it is. The run's
+// folders are made in the run directory, outside every checkout.
+func TestBootstrapLeavesTheCheckoutAlone(t *testing.T) {
+	f := newFixture(t)
+	spec := baseSpec()
+	spec.Extras = []ExtraCheckout{{Name: "api", Dir: "repos/api", URL: "https://git.example/acme/api.git", Branch: "feat/x", Source: "main"}}
+	if err := RunBootstrap(context.Background(), f.envp, f.id, spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range f.scripts() {
+		for _, bad := range []string{".git/info/exclude", "ln -s", "AGENTS.md", ".apothecary/attachments", "mkdir -p artifacts"} {
+			if strings.Contains(s, bad) {
+				t.Errorf("a bootstrap script touches the checkout (%q): %s", bad, s)
+			}
 		}
 	}
-	if strings.Contains(plain, "ln -sf") {
-		t.Errorf("AGENTS.md needs no symlink onto itself: %s", plain)
-	}
-	linked := agentConfigScript("docs/AI.md")
-	if !strings.Contains(linked, `ln -sf "docs/AI.md" AGENTS.md`) || !strings.Contains(linked, "echo AGENTS.md >> .git/info/exclude") {
-		t.Errorf("script = %s", linked)
-	}
-	none := agentConfigScript("")
-	if strings.Contains(none, "ln -sf") || !strings.Contains(none, "mkdir -p artifacts .apothecary/attachments") ||
-		!strings.Contains(none, "grep -qx artifacts/ .git/info/exclude") || !strings.Contains(none, "grep -qx .apothecary/ .git/info/exclude") {
-		t.Errorf("no agent guide links nothing and keeps the dirs: %s", none)
+	if got := runDirScript(); got != "mkdir -p -- '/apothecary/run/artifacts' '/apothecary/run/inbox' '/apothecary/run/journal' '/apothecary/run/briefs'" {
+		t.Errorf("run-dir step = %s", got)
 	}
 }
-
 func TestGitConfigScript(t *testing.T) {
 	if got, want := gitConfigScript("", ""), "git config user.name 'Apothecary' && git config user.email 'apothecary@local' && git config push.default simple && git config push.autoSetupRemote true"; got != want {
 		t.Errorf("defaults = %q", got)

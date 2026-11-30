@@ -11,15 +11,17 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"apothecary/internal/workspace/rundir"
 )
 
-// withRepo points the journal's files at a temporary checkout.
-func withRepo(t *testing.T) string {
+// withRunDir points the journal's files at a temporary run directory.
+func withRunDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	old := repoRoot
-	repoRoot = func() string { return dir }
-	t.Cleanup(func() { repoRoot = old })
+	old := runDir
+	runDir = func() string { return dir }
+	t.Cleanup(func() { runDir = old })
 	return dir
 }
 
@@ -29,7 +31,7 @@ func withRepo(t *testing.T) string {
 // over whatever the agent left there, a read-only copy included.
 func TestJournalReadWritesAnAttemptToItsFile(t *testing.T) {
 	fastProtocol(t)
-	repo := withRepo(t)
+	run := withRunDir(t)
 	var asked atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Store(r.Method + " " + r.URL.EscapedPath() + " " + r.Header.Get("Authorization"))
@@ -43,8 +45,8 @@ func TestJournalReadWritesAnAttemptToItsFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		file := filepath.Join(repo, ".apothecary", "journal", "fix-ci#2.md")
-		if want := "Wrote everything fix-ci#2 left to \"" + file + "\" (.apothecary/journal/fix-ci#2.md in the checkout): 19 bytes, 2 lines."; !strings.HasPrefix(got, want) {
+		file := filepath.Join(run, "journal", "fix-ci#2.md")
+		if want := "Wrote everything fix-ci#2 left to \"" + file + "\": 19 bytes, 2 lines."; !strings.HasPrefix(got, want) {
 			t.Errorf("result = %q, want %q…", got, want)
 		}
 		data, err := os.ReadFile(file)
@@ -65,7 +67,7 @@ func TestJournalReadWritesAnAttemptToItsFile(t *testing.T) {
 // reference, in its attempt's folder.
 func TestJournalReadRecordsAndInline(t *testing.T) {
 	fastProtocol(t)
-	repo := withRepo(t)
+	run := withRunDir(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/api/runs/run1/journal":
@@ -96,7 +98,7 @@ func TestJournalReadRecordsAndInline(t *testing.T) {
 		t.Errorf("long note = %q, %v", got, err)
 	}
 	for _, f := range []string{"run.md", "build#1/decision#4.md", "build#1/note#2.md"} {
-		if _, err := os.Stat(filepath.Join(repo, ".apothecary", "journal", filepath.FromSlash(f))); err != nil {
+		if _, err := os.Stat(filepath.Join(run, "journal", filepath.FromSlash(f))); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
@@ -107,7 +109,7 @@ func TestJournalReadRecordsAndInline(t *testing.T) {
 // journal's directory: each is a tool error the agent reads, or a retry.
 func TestJournalReadFailures(t *testing.T) {
 	fastProtocol(t)
-	withRepo(t)
+	withRunDir(t)
 	var rotated atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		named := func(file string) {
@@ -173,7 +175,7 @@ func TestJournalReadFailures(t *testing.T) {
 // journal, is said so and the rest still written.
 func TestJournalReadWritesOutputsBeside(t *testing.T) {
 	fastProtocol(t)
-	repo := withRepo(t)
+	run := withRunDir(t)
 	png := "\x89PNG\r\n\x1a\n\x00\xff"
 	var mu sync.Mutex
 	var asked []string
@@ -200,7 +202,7 @@ func TestJournalReadWritesOutputsBeside(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(repo, ".apothecary", "journal", "review#5")
+	dir := filepath.Join(run, "journal", "review#5")
 	for _, want := range []string{
 		"Its outputs that are not text are written as themselves in \"" + dir + "\": shot.png, shot-2.png.",
 		"Could not write: gone.png (engine returned 410: no longer stored); ../up.png (a name outside the journal).",
@@ -214,7 +216,7 @@ func TestJournalReadWritesOutputsBeside(t *testing.T) {
 			t.Errorf("%s = %q, %v", f, data, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(repo, ".apothecary", "journal", "up.png")); err == nil {
+	if _, err := os.Stat(filepath.Join(run, "journal", "up.png")); err == nil {
 		t.Error("a file was written outside the attempt's folder")
 	}
 	mu.Lock()
@@ -233,20 +235,20 @@ func TestJournalReadWritesOutputsBeside(t *testing.T) {
 	}
 }
 
-// A checkout the shim cannot write to is said so.
-func TestJournalReadUnwritableCheckout(t *testing.T) {
+// A run directory the shim cannot write to is said so.
+func TestJournalReadUnwritableRunDir(t *testing.T) {
 	fastProtocol(t)
-	repo := withRepo(t)
-	if err := os.WriteFile(filepath.Join(repo, ".apothecary"), []byte("a file"), 0o644); err != nil {
+	run := withRunDir(t)
+	if err := os.WriteFile(filepath.Join(run, "journal"), []byte("a file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := writeJournalFile(journalEntry{Ref: "a#1", File: "a#1.md"}); err == nil {
 		t.Error("wrote under a file")
 	}
-	if err := os.Remove(filepath.Join(repo, ".apothecary")); err != nil {
+	if err := os.Remove(filepath.Join(run, "journal")); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(repo, ".apothecary", "journal", "a#1.md")
+	dir := filepath.Join(run, "journal", "a#1.md")
 	if err := os.MkdirAll(filepath.Join(dir, "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +261,7 @@ func TestJournalReadUnwritableCheckout(t *testing.T) {
 // failures tool errors; not below an agent, refused.
 func TestServeMCPJournalRead(t *testing.T) {
 	fastProtocol(t)
-	withRepo(t)
+	withRunDir(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/decision#1") {
 			_, _ = w.Write([]byte(`{"ref":"run/decision#1","text":"the decision"}`))
@@ -287,5 +289,16 @@ func TestServeMCPJournalReadOutsideAnAgent(t *testing.T) {
 	s.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"journal_read","arguments":{}}}`)
 	if s.reply(1)["error"] == nil {
 		t.Error("journal_read outside an agent was not refused")
+	}
+}
+
+// The shim's copy of the run directory is the engine's: it imports nothing
+// of the engine, so the two are held equal here.
+func TestRunDirMatchesTheEngines(t *testing.T) {
+	if got := runDir(); got != rundir.Dir {
+		t.Errorf("shim run directory %q, engine %q", got, rundir.Dir)
+	}
+	if journalDir != rundir.Journal || screenshotsRunFolder != rundir.Artifacts {
+		t.Errorf("shim folders %q, %q; engine %q, %q", journalDir, screenshotsRunFolder, rundir.Journal, rundir.Artifacts)
 	}
 }

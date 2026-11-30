@@ -334,7 +334,7 @@
 				</div>
 				{#if wsErr}<div class="error">{wsErr}</div>{/if}
 				<div class="faint brief">
-					{@html th('ping.manualBrief', { path: '.apothecary/manual/' + stageId + '.md' })}
+					{@html th('ping.manualBrief', { path: '/apothecary/run/briefs/' + stageId + '.md' })}
 				</div>
 			{/if}
 

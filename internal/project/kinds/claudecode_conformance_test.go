@@ -28,6 +28,7 @@ import (
 	"apothecary/internal/account/providers"
 	"apothecary/internal/flow/agentspec"
 	"apothecary/internal/ports/agentport"
+	"apothecary/internal/workspace/rundir"
 )
 
 func TestClaudeCodeConformance(t *testing.T) {
@@ -183,6 +184,25 @@ func TestClaudeCodeConformance(t *testing.T) {
 		if _, err := os.Stat(target); err == nil {
 			t.Error("a read-only (plan mode) session wrote to the repository")
 		}
+		// It reads the run directory, outside the checkout, without asking:
+		// the human's files for the Ask pane are there, and the sidecar
+		// refuses whatever a read-only session asks.
+		if err := os.MkdirAll(rundir.Physical(rundir.Inbox+"/ask"), 0o755); err != nil {
+			t.Fatalf("the run directory (the test runs in a container): %v", err)
+		}
+		inbox := rundir.Physical(rundir.Inbox + "/ask/question.txt")
+		if err := os.WriteFile(inbox, []byte("inbox-content-42\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// A session of its own: the fake model calls a tool only in a
+		// conversation that has no tool result yet.
+		rcl, rs, _ := open(t, w, true)
+		from = api.mark()
+		stop, said = rcl.prompt(rs.SessionID, readFile(inbox))
+		t.Logf("fake Anthropic saw %v; stop %q, said %q", api.seen(from), stop, said)
+		if !api.resultHas(from, "inbox-content-42") {
+			t.Errorf("a read-only session could not read the run directory's inbox: %s", api.lastResult(from))
+		}
 	})
 
 	t.Run("login", func(t *testing.T) {
@@ -256,6 +276,9 @@ func buildShim(t *testing.T) string {
 // writeFile is the prompt the fake answers with a Write of path.
 func writeFile(path string) string { return "Write the file " + path + " now." }
 
+// readFile is a prompt the fake model answers with a Read of path.
+func readFile(path string) string { return "Apothecary-read-file " + path + " now." }
+
 // fakeAnthropic is a Messages API: every model call is answered with a
 // streamed "pong", but a turn asking to write a file (writeFile), which gets
 // a Write of it (once: not again after its result).
@@ -305,10 +328,40 @@ func (f *fakeAnthropic) serve(w http.ResponseWriter, r *http.Request) {
 		in, _ := json.Marshal(map[string]string{"file_path": target, "content": "written\n"})
 		turn = anthropicToolUses([][2]string{{"Write", string(in)}})
 	}
+	if i := strings.Index(c.body, "Apothecary-read-file "); i >= 0 && !strings.Contains(c.body, `"tool_result"`) && slices.Contains(c.tools, "Read") {
+		target := strings.Fields(c.body[i+len("Apothecary-read-file "):])[0]
+		in, _ := json.Marshal(map[string]string{"file_path": target})
+		turn = anthropicToolUses([][2]string{{"Read", string(in)}})
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, ev := range turn {
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev[0], ev[1])
 	}
+}
+
+// resultHas reports whether a call since from carried a tool result
+// holding text: what a tool the model called gave back.
+func (f *fakeAnthropic) resultHas(from int, text string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls[from:] {
+		if strings.Contains(c.body, `"tool_result"`) && strings.Contains(c.body, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// lastResult is the last tool result a call since from carried, cut short.
+func (f *fakeAnthropic) lastResult(from int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.calls) - 1; i >= from; i-- {
+		if j := strings.LastIndex(f.calls[i].body, `"tool_result"`); j >= 0 {
+			return f.calls[i].body[j:min(len(f.calls[i].body), j+600)]
+		}
+	}
+	return "(no tool result)"
 }
 
 // mark is where the calls from now on start.

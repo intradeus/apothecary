@@ -99,9 +99,10 @@ export const to = {
 		return `/w/${projectId}?tab=artifacts${s ? `&${s}` : ''}`;
 	},
 	/** One artifact through a workshop's tab: its filters, never a `project`.
-	 *  `artifacts-library`, as the global page: an Apothecary workspace keeps
-	 *  every directory named `artifacts/` out of git (`.git/info/exclude`), so
-	 *  a route there would never reach a run's commit. */
+	 *  `artifacts-library`, as the global page: named when an Apothecary
+	 *  workspace kept every directory named `artifacts/` out of git, which a
+	 *  run on this repository no longer does (its files live outside the
+	 *  checkout); the name stays. */
 	workshopArtifact: (projectId: string, snapshotId: string, query?: URLSearchParams | string) => {
 		const s = qs(query, ['project', 'tab']);
 		return `/w/${projectId}/artifacts-library/${snapshotId}${s ? `?${s}` : ''}`;

@@ -556,7 +556,7 @@ export default {
 	'page.ticket.noGoal': 'No goal written.',
 	'page.ticket.attachments': 'Attachments · {count}',
 	'page.ticket.attachmentsHelp':
-		"delivered into every run's workspace under <code>.apothecary/attachments/</code>",
+		"delivered into every run's workspace under <code>/apothecary/run/inbox/ticket/</code>",
 	'page.ticket.startRun': 'Start a run',
 	'page.ticket.direction': 'Direction',
 	'page.ticket.optional': 'optional',

@@ -20,6 +20,7 @@ import (
 	"apothecary/internal/project/resolution"
 	"apothecary/internal/run"
 	"apothecary/internal/run/event"
+	"apothecary/internal/workspace/rundir"
 
 	"github.com/oklog/ulid/v2"
 )
@@ -599,7 +600,8 @@ func (svc *Service) Ask(ctx context.Context, runID, threadID, userID, text strin
 }
 
 // withFilesNote is the question as the session reads it: the asker's words,
-// then where their files are. Kept identical to the engine's note on a
+// then where their files are (refs in the run directory's inbox, named
+// where the session finds them). Kept identical to the engine's note on a
 // take-over message's files.
 func withFilesNote(text string, paths []string) string {
 	if len(paths) == 0 {
@@ -608,9 +610,25 @@ func withFilesNote(text string, paths []string) string {
 	var b strings.Builder
 	b.WriteString(text + "\n\nThe human attached these files — read them with your tools:\n")
 	for _, p := range paths {
-		b.WriteString("- " + p + "\n")
+		b.WriteString("- " + rundir.Physical(p) + "\n")
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// guideNote opens a new session's first question with the project's agent
+// guide, as a stage's prompt names it (the engine's REPOSITORY GUIDE): the
+// guide is never linked into the checkout, so a session learns of it only
+// from what it is told. "" when the project sets none or the checkout does
+// not hold it.
+func guideNote(ctx context.Context, s *askSetup) string {
+	p := s.res.AgentsMDPath
+	if p == "" {
+		return ""
+	}
+	if _, err := s.res.Envp.ReadFile(ctx, envport.EnvID(s.v.EnvID), p); err != nil {
+		return ""
+	}
+	return "This repository's agent guide is " + p + ": read it first and follow its conventions.\n\n"
 }
 
 // answer runs one question through its thread's session — opened on the
@@ -670,6 +688,7 @@ func (svc *Service) answer(s *askSetup, a *askRun, t *askThread, th Thread, mode
 	var res agentport.AgentResult
 	var err error
 	if th.SessionID == "" {
+		in.Prompt = guideNote(ctx, s) + question
 		res, err = runner.Run(ctx, envport.EnvID(s.v.EnvID), spec, in)
 	} else {
 		svc.mu.Lock()
@@ -688,6 +707,7 @@ func (svc *Service) answer(s *askSetup, a *askRun, t *askThread, th Thread, mode
 		if err != nil && ctx.Err() == nil && silent && res.TurnsUsed == 0 {
 			svc.log().Info("ask: the thread's session is gone; starting a fresh one", logs.RunID, runID, "thread", th.ID, "session", th.SessionID, "err", red.Scrub(err.Error()))
 			th.SessionID, in.Model = "", ""
+			in.Prompt = guideNote(ctx, s) + question
 			res, err = runner.Run(ctx, envport.EnvID(s.v.EnvID), spec, in)
 		}
 	}

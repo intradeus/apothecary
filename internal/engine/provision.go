@@ -246,8 +246,9 @@ func (x *exec) ensureEnv() (err error) {
 		// Kept, like a failed bootstrap's: the workspace is the evidence.
 		return x.append(&event.EnvFailed{Error: err.Error(), EnvID: string(id)})
 	}
-	// After bootstrap (repo cloned, .apothecary/ git-excluded): deliver the
-	// human's goal + answer artifacts into the workspace for the agent.
+	// After bootstrap (repo cloned, the run directory's folders made):
+	// deliver the human's goal + answer files into the run directory's
+	// inbox for the agent.
 	x.deliverRunAttachments()
 	// The workspace's links are its app ports: auto-expose the declared +
 	// previously-exposed ones; safe to fold into env_ready because this
@@ -309,7 +310,6 @@ func (x *exec) bootstrap(id envport.EnvID) error {
 			SourceBranch:  bootstrap.SourceBranchOr(x.rs.SourceBranch, res.RepoRef.DefaultBranch),
 			Branch:        x.rs.Branch,
 			Fetch:         x.primaryFetch(),
-			AgentsMDPath:  res.AgentsMDPath,
 			ProviderEnv:   x.e.authSink.ProviderEnv(res, x.rs.RunID, x.e.engineURLFor(res.Envp, id)),
 			GitUser:       res.GitUser,
 			GitPass:       res.GitPass,

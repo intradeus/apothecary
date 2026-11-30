@@ -25,6 +25,7 @@ import (
 	"apothecary/internal/ports/notifyport"
 	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // --- EnvProvisioner ---------------------------------------------------------
@@ -100,6 +101,37 @@ type EnvProvisioner struct {
 	// non-nil error is returned instead (a workspace that does not answer).
 	// Set it before the run starts.
 	ReadErr func(path string) error
+	// RepoDirs are folders the repository itself has (artifacts/, say, read
+	// through repo:): a relative path in one is a file of the checkout, and
+	// not refused (refuseRunFile).
+	RepoDirs []string
+}
+
+// runFolders are where a run's files are never found by a relative path:
+// the run directory's folders (a run file lives under rundir.Dir), and the
+// checkout's old folders, which nothing writes any more.
+var runFolders = []string{rundir.Artifacts + "/", rundir.Inbox + "/", ".apothecary/attachments/", ".apothecary/journal/", ".apothecary/manual/"}
+
+// refuseRunFile refuses a relative path in a run folder, so a caller that
+// forgot to hand the port the physical path (rundir.Physical) fails its
+// test rather than reading the checkout. A folder the repository declares
+// (RepoDirs) is the checkout's own.
+func (p *EnvProvisioner) refuseRunFile(path string) error {
+	if strings.HasPrefix(path, "/") {
+		return nil
+	}
+	rel := strings.TrimPrefix(path, "./") + "/"
+	for _, d := range p.RepoDirs {
+		if strings.HasPrefix(rel, strings.TrimSuffix(d, "/")+"/") {
+			return nil
+		}
+	}
+	for _, f := range runFolders {
+		if strings.HasPrefix(rel, f) {
+			return fmt.Errorf("fake workspace: %q is a run file named by a relative path, which is the checkout's: a run file lives under %s", path, rundir.Dir)
+		}
+	}
+	return nil
 }
 
 func (p *EnvProvisioner) CanSleep(envport.Runtime) error { return p.CannotSleep }
@@ -245,7 +277,16 @@ func (p *EnvProvisioner) Exec(_ context.Context, id envport.EnvID, cmd envport.C
 	// gone rather than that a string was sent; `rm -rf` removes a directory's
 	// files too (a files output cleared before an attempt). Everything else
 	// stays a no-op.
-	if paths, recursive, ok := parseRemove(cmd.Script); ok {
+	for _, old := range runFolders[2:] {
+		if strings.Contains(cmd.Script, strings.TrimSuffix(old, "/")) {
+			return envport.ExecResult{}, fmt.Errorf("fake workspace: the script names %s, which nothing uses any more: %s", old, cmd.Script)
+		}
+	}
+	paths, recursive, ok := parseRemove(cmd.Script)
+	if !ok {
+		paths, recursive, ok = parseGuardedRemove(cmd.Script)
+	}
+	if ok {
 		p.mu.Lock()
 		for _, path := range paths {
 			delete(e.Files, path)
@@ -296,6 +337,32 @@ func parseRemove(script string) (paths []string, recursive, ok bool) {
 	return out, fields[1] == "-rf", true
 }
 
+// parseGuardedRemove recognizes the engine's guarded remove — a `for __p in
+// 'a' 'b'; do … rm -f -- "$__p" …` loop over paths in the run directory
+// (engine.runDirGuard) — and returns its paths, unquoted; `rm -rf` is
+// recursive. The fake has no links, so the guard always passes.
+func parseGuardedRemove(script string) (paths []string, recursive, ok bool) {
+	_, rest, found := strings.Cut(script, "for __p in ")
+	if !found {
+		return nil, false, false
+	}
+	list, body, found := strings.Cut(rest, "; do")
+	if !found {
+		return nil, false, false
+	}
+	switch {
+	case strings.Contains(body, `rm -rf -- "$__p"`):
+		recursive = true
+	case strings.Contains(body, `rm -f -- "$__p"`):
+	default:
+		return nil, false, false
+	}
+	for _, f := range strings.Fields(list) {
+		paths = append(paths, strings.ReplaceAll(strings.Trim(f, "'"), `'\''`, "'"))
+	}
+	return paths, recursive, true
+}
+
 // ReadExecLog implements the optional envport.ExecLogTailer capability.
 func (p *EnvProvisioner) ReadExecLog(_ context.Context, id envport.EnvID, from, n int64) (envport.ExecLogChunk, error) {
 	e, err := p.get(id)
@@ -311,6 +378,9 @@ func (p *EnvProvisioner) ReadExecLog(_ context.Context, id envport.EnvID, from, 
 func (p *EnvProvisioner) ReadFile(_ context.Context, id envport.EnvID, path string) ([]byte, error) {
 	e, err := p.get(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.refuseRunFile(path); err != nil {
 		return nil, err
 	}
 	if p.ReadErr != nil {
@@ -332,6 +402,9 @@ func (p *EnvProvisioner) ReadFile(_ context.Context, id envport.EnvID, path stri
 func (p *EnvProvisioner) ListFiles(_ context.Context, id envport.EnvID, dir string) ([]envport.FileEntry, error) {
 	e, err := p.get(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.refuseRunFile(dir); err != nil {
 		return nil, err
 	}
 	if p.ReadErr != nil {
@@ -361,6 +434,9 @@ func (p *EnvProvisioner) ListFiles(_ context.Context, id envport.EnvID, dir stri
 func (p *EnvProvisioner) WriteFile(_ context.Context, id envport.EnvID, path string, data []byte, _ fs.FileMode) error {
 	e, err := p.get(id)
 	if err != nil {
+		return err
+	}
+	if err := p.refuseRunFile(path); err != nil {
 		return err
 	}
 	p.mu.Lock()

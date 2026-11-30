@@ -44,7 +44,7 @@ type modeEnvp struct {
 
 func (m *modeEnvp) WriteFile(ctx context.Context, id envport.EnvID, path string, data []byte, mode fs.FileMode) error {
 	m.mu.Lock()
-	if path == m.failOn {
+	if m.failOn != "" && path == wsPath(m.failOn) {
 		m.mu.Unlock()
 		return errors.New("disk full")
 	}
@@ -59,7 +59,7 @@ func (m *modeEnvp) WriteFile(ctx context.Context, id envport.EnvID, path string,
 func (m *modeEnvp) mode(path string) fs.FileMode {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.modes[path]
+	return m.modes[wsPath(path)]
 }
 
 func uploadAs(t *testing.T, att *filestore.Attachments, user, name, body string) filestore.Attachment {
@@ -74,7 +74,7 @@ func uploadAs(t *testing.T, att *filestore.Attachments, user, name, body string)
 
 func wantFile(t *testing.T, h *harness, runID, path, body string) {
 	t.Helper()
-	data, err := h.envp.ReadFile(context.Background(), envport.EnvID(h.view(t, runID).EnvID), path)
+	data, err := h.envp.ReadFile(context.Background(), envport.EnvID(h.view(t, runID).EnvID), wsPath(path))
 	if err != nil || string(data) != body {
 		t.Errorf("%s in the workspace = %q, %v", path, data, err)
 	}
@@ -135,15 +135,15 @@ func TestATakeOverMessageCarriesFiles(t *testing.T) {
 
 	batches := r.delivered()
 	const note = "\n\nThe human attached these files — read them with your tools:\n"
-	if got := batches[0][0]; got.ID != id || got.Text != "what about this?"+note+"- .apothecary/attachments/takeover/image.png" {
+	if got := batches[0][0]; got.ID != id || got.Text != "what about this?"+note+"- /apothecary/run/inbox/takeover/image.png" {
 		t.Errorf("first message = %+v", got)
 	}
-	if got := batches[1][0].Text; got != strings.TrimPrefix(note, "\n\n")+"- .apothecary/attachments/takeover/image-2.png" {
+	if got := batches[1][0].Text; got != strings.TrimPrefix(note, "\n\n")+"- /apothecary/run/inbox/takeover/image-2.png" {
 		t.Errorf("files alone = %q", got)
 	}
-	wantFile(t, h, runID, ".apothecary/attachments/takeover/image.png", pngBytes)
-	wantFile(t, h, runID, ".apothecary/attachments/takeover/image-2.png", pngBytes+"2")
-	if m := env.mode(".apothecary/attachments/takeover/image.png"); m != 0o444 {
+	wantFile(t, h, runID, "inbox/takeover/image.png", pngBytes)
+	wantFile(t, h, runID, "inbox/takeover/image-2.png", pngBytes+"2")
+	if m := env.mode("inbox/takeover/image.png"); m != 0o444 {
 		t.Errorf("mode = %o, want 444", m)
 	}
 	if got, _ := att.Get(context.Background(), shot.ID); got.RunID != runID || got.Chat != filestore.ChatTakeOver || got.PingID != "" {
@@ -166,7 +166,7 @@ func TestATakeOverMessageCarriesFiles(t *testing.T) {
 		t.Fatalf("%d stages prompted", len(prompts))
 	}
 	_, files, _ := strings.Cut(prompts[1], "# ATTACHED FILES")
-	if !strings.Contains(files, ".apothecary/attachments/ticket/spec.md") || strings.Contains(files, "takeover/") {
+	if !strings.Contains(files, "inbox/ticket/spec.md") || strings.Contains(files, "takeover/") {
 		t.Errorf("attached files of the next stage:\n%s", files)
 	}
 }
@@ -222,10 +222,10 @@ func TestAParkedTakeOverWakesWithFiles(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the run never resumed")
 	}
-	if !strings.Contains(reply, "read them with your tools:\n- .apothecary/attachments/takeover/image.png") {
+	if !strings.Contains(reply, "read them with your tools:\n- /apothecary/run/inbox/takeover/image.png") {
 		t.Errorf("resume prompt = %q", reply)
 	}
-	wantFile(t, h, runID, ".apothecary/attachments/takeover/image.png", pngBytes)
+	wantFile(t, h, runID, "inbox/takeover/image.png", pngBytes)
 	// The resumed invocation takes the hold back once its turn is under way;
 	// a release before then finds nobody holding the live session.
 	waitUntil(t, "the resumed turn to end", func() bool {
@@ -272,10 +272,10 @@ func TestDeliverAskFiles(t *testing.T) {
 		t.Errorf("a refused question claimed %+v", got)
 	}
 	paths, _, err := h.e.DeliverAskFiles(ctx, envp, string(env), "r1", "u1", []string{shot.ID})
-	if err != nil || len(paths) != 1 || paths[0] != ".apothecary/attachments/ask/image.png" {
+	if err != nil || len(paths) != 1 || paths[0] != "inbox/ask/image.png" {
 		t.Fatalf("paths = %v, %v", paths, err)
 	}
-	if data, err := h.envp.ReadFile(ctx, env, paths[0]); err != nil || string(data) != pngBytes {
+	if data, err := h.envp.ReadFile(ctx, env, wsPath(paths[0])); err != nil || string(data) != pngBytes {
 		t.Errorf("delivered = %q, %v", data, err)
 	}
 	if m := envp.mode(paths[0]); m != 0o444 {
@@ -299,12 +299,12 @@ func TestDeliverAskFiles(t *testing.T) {
 		t.Errorf("an undelivered question kept its file: %+v", got)
 	}
 	// One file written before the next failed is taken away again.
-	envp.failOn = ".apothecary/attachments/ask/c.png"
+	envp.failOn = "inbox/ask/c.png"
 	third := uploadAs(t, att, "u1", "c.png", pngBytes)
 	if _, _, err := h.e.DeliverAskFiles(ctx, envp, string(env), "r1", "u1", []string{again.ID, third.ID}); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatalf("a failed write = %v", err)
 	}
-	if _, err := h.envp.ReadFile(ctx, env, ".apothecary/attachments/ask/b.png"); err == nil {
+	if _, err := h.envp.ReadFile(ctx, env, wsPath("inbox/ask/b.png")); err == nil {
 		t.Error("a refused question left its file in the workspace")
 	}
 	for _, id := range []string{again.ID, third.ID} {
@@ -318,14 +318,14 @@ func TestDeliverAskFiles(t *testing.T) {
 	// Given back, they can be asked with again.
 	envp.failOn = ""
 	paths, undo, err := h.e.DeliverAskFiles(ctx, envp, string(env), "r1", "u1", []string{again.ID, third.ID})
-	if err != nil || !slices.Equal(paths, []string{".apothecary/attachments/ask/b.png", ".apothecary/attachments/ask/c.png"}) {
+	if err != nil || !slices.Equal(paths, []string{"inbox/ask/b.png", "inbox/ask/c.png"}) {
 		t.Fatalf("asked again = %v, %v", paths, err)
 	}
 	// A question refused once its files were delivered — its record failed —
 	// takes them back: out of the workspace, the asker's again.
 	undo()
 	for _, p := range paths {
-		if _, err := h.envp.ReadFile(ctx, env, p); err == nil {
+		if _, err := h.envp.ReadFile(ctx, env, wsPath(p)); err == nil {
 			t.Errorf("undone, %s is still in the workspace", p)
 		}
 	}
@@ -374,14 +374,14 @@ func TestAChatFileKeepsItsPath(t *testing.T) {
 			}
 			has := func(when, path, body string) {
 				t.Helper()
-				if data, err := h.envp.ReadFile(ctx, env, path); err != nil || string(data) != body {
+				if data, err := h.envp.ReadFile(ctx, env, wsPath(path)); err != nil || string(data) != body {
 					t.Errorf("%s: %s = %q, %v; want %q", when, path, data, err, body)
 				}
 			}
 			older := uploadAs(t, att, "u1", "image.png", "older")
 			newer := uploadAs(t, att, "u1", "image.png", "newer")
-			first := ".apothecary/attachments/" + chat + "/image.png"
-			second := ".apothecary/attachments/" + chat + "/image-2.png"
+			first := "inbox/" + chat + "/image.png"
+			second := "inbox/" + chat + "/image-2.png"
 
 			if got := send(newer.ID); !slices.Equal(got, []string{first}) {
 				t.Fatalf("first sent = %v, want %s", got, first)
@@ -394,7 +394,7 @@ func TestAChatFileKeepsItsPath(t *testing.T) {
 			has("second sent", second, "older")
 
 			// A restart re-delivers every file where it was told.
-			if _, err := h.envp.Exec(ctx, env, envport.Command{Script: "rm -rf .apothecary", Dir: "repo"}); err != nil {
+			if _, err := h.envp.Exec(ctx, env, envport.Command{Script: "rm -rf /apothecary/run/inbox"}); err != nil {
 				t.Fatal(err)
 			}
 			x.deliverRunAttachments()

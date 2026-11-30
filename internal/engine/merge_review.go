@@ -33,7 +33,7 @@ func (x *exec) checkReviewThreads(st *flow.Stage) string {
 	if p == "" {
 		return ""
 	}
-	data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, p)
+	data, err := x.readFile(p)
 	if err != nil {
 		return at(p, err)
 	}
@@ -72,7 +72,7 @@ func (x *exec) reviewGuards(st *flow.Stage, rev *reviewfile.Review) string {
 	// The threads input, for the guard that reads words.
 	var shown *reviewfile.Threads
 	if tp := typedInput(st, agentspec.TypeMRThreads); tp != "" {
-		if data, err := x.res.Envp.ReadFile(x.ctx, rs.EnvID, tp); err == nil {
+		if data, err := x.readFile(tp); err == nil {
 			shown, _ = reviewfile.ParseThreads(tp, data)
 		}
 	}
@@ -113,7 +113,7 @@ func (x *exec) actionPostReview(st *flow.Stage) (bool, error) {
 		return x.infraFail(st, err.Error())
 	}
 	path := inputPath(st, "review")
-	data, err := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path)
+	data, err := x.readFile(path)
 	if err != nil {
 		return x.actionFail(st, event.ReasonInputMissing, fmt.Sprintf("review %s not readable: %v", path, err))
 	}

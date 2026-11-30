@@ -1,7 +1,10 @@
 # Plan: run files live outside the checkouts
 
 Status: proposed (2026-11-29), reviewed against the code (2026-11-30).
-Nothing built. Phase 0 gates everything after it.
+Phases 0, 1 and 2 built on `feat/run-directory` (2026-11-30); what each
+check found is under it, and the note is
+`docs/notes/2026-11-30-run-files-live-outside-the-checkouts.md`. C4 was not
+run (below).
 Owner: the agent implementing it. Read `AGENTS.md` first; every rule there
 applies (conventional commits, no model ids, `task fmt`, `task check`, a note
 in `docs/notes/` with the change).
@@ -167,13 +170,21 @@ and O1–O2 are settled. A failed check changes the decision it names first.
 
 ### Checks
 
-- [ ] **C1, editor.** code-server (the bundled version) opens a
+- [x] **C1, editor.** code-server (the bundled version) opens a
       `.code-workspace` path given as its positional argument, and keeps
       doing so for a state directory that last opened `$HOME/repo`. If it
       doesn't, add `--ignore-last-opened` or pass `?workspace=`. On failure,
       D7 stays single-folder and the run directory is added as a second
       folder some other way.
-- [ ] **C2, custom definition.** Prototype `apo-sandbox` linking
+      **2026-11-30**: the bundle's code-server (`apothecary/tools:dde74f3881cc7e14`,
+      4.143.1) in a Debian container, one user-data dir, `GET /` read for its
+      redirect. Opened on `/root/repo` and visited, its state records
+      `{"query":{"folder":"/root/repo"}}`. Then started on a workspace file
+      as its positional argument: `/` redirects to `?folder=/root/repo` —
+      the last-opened folder wins. Started with `--ignore-last-opened` and
+      the file: `/` redirects to `?workspace=<file>`, which serves 200.
+      **Passes with `--ignore-last-opened`**, which D7 uses.
+- [x] **C2, custom definition.** Prototype `apo-sandbox` linking
       `$run/state/run -> $run/rundir` (`deploy/images/sandbox/apo-sandbox:41`),
       then rebuild. The new pod links, *then* `customDef.Up` runs
       `find $run/state -mindepth 1 -delete` (`def_custom.go:89-91`), which
@@ -182,24 +193,58 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       (`internal/engine/rebuild.go:87`) restores the link, and `rundir`'s
       contents are intact. A pod `volumeMount` is ruled out: Kata forbids
       `subPath` (`internal/adapters/workspace/runtime.go:27`).
-- [ ] **C3, devcontainer mount.** The bind source must exist before
+      **Passed 2026-11-30**: `Up` makes the link on every up, after the
+      sweep (and `apo-sandbox` at pod start). `task sandbox:test:sysbox`'s
+      custom run of `TestLiveSandboxLifecycle` (`liveRunDir`), as the `dev`
+      user: `/apothecary/run` is there, the user's, named in
+      `APOTHECARY_RUN_DIR`; a link out is refused; a run file written there
+      reads back after `Rebuild`.
+- [x] **C3, devcontainer mount.** The bind source must exist before
       `devcontainer up`, or docker refuses the mount. Create it beside the
       clone (`host_k8s.go:925-929`). Pass, in the live provisioner suite:
       an image-based devcontainer, a compose devcontainer (the override
       already carries the shim mount, `def_devcontainer.go:84-87`), and a
       Kata raw-block claim (`vmSeedDir`) each see `/apothecary/run`, owned
       by the remote user after `rootInit` (`adapter.go:825`).
+      **Passed 2026-11-30 for an image-based devcontainer**, under the
+      privileged runtime (`task sandbox:test:privileged`) and sysbox
+      (`task sandbox:test:sysbox`): `liveRunDir` as above, the run file kept
+      by `Rebuild`. The first privileged run found a bug — a write into a
+      folder not yet made was refused as an escape — fixed in the guard.
+      **Not run**: a compose devcontainer (no live test provisions one; the
+      mount is the same `--mount` the shim's already rides into the compose
+      override) and a Kata raw-block claim (no Kata rig here; `sandbox:test:kata`
+      in CI).
 - [ ] **C4, harnesses.** For each harness (Claude Code, Codex, opencode,
       omp), one live turn with a prompt that names an absolute output path.
       Pass: the file lands in `/apothecary/run/artifacts/`, and nothing lands
       in the checkout. Note any harness that drifts to a relative
       `artifacts/` write; that data decides O2.
-- [ ] **C5, opencode read-only agents.** With opencode 1.17.8,
+      **Not run (2026-11-30)**: a live turn needs a real model and its
+      credentials. O2 was settled without its data, on the side that holds
+      whatever a harness does (a warning, and a missing output that says
+      where it was looked for). To run before release: a `builder` run per
+      harness, then `ls ~/repo/artifacts` (want: no such folder).
+- [x] **C5, opencode read-only agents.** With opencode 1.17.8,
       `readOnlyPermission` (`internal/adapters/opencode/opencode.go:199`)
       takes absolute `edit` patterns, and an `external_directory` allow
       covers `/apothecary/run`. Pass: a read-only agent writes its output
       and is refused an edit in the checkout.
-- [ ] **C6, caller inventory.** Make a complete list of every place that
+      **Passed 2026-11-30**, with a change of shape. opencode's source (read
+      in the 1.19.6 binary, then run against 1.17.8) checks an edit against
+      the file's path *relative to the worktree* (`../../apothecary/run/…`),
+      not an absolute one, and checks `external_directory` against the
+      file's folder + `/*`; a pattern's `*` matches across `/`. So an output's
+      allow is `*../apothecary/run/<path>`, and the global config allows
+      `external_directory` `/apothecary/run/*` for every agent (reads of the
+      inbox included). Run: `TestOpencodeConformance` (the pinned 1.17.8 of
+      the bundle, its ACP face against a fake Anthropic) in `golang:1.26.4`
+      with the bundle mounted, as `task sandbox:test:harness` runs it. The
+      read-only reviewer wrote `/apothecary/run/artifacts/review.md` and
+      `…/shots/nested/a.md` and was refused `…/other.md`, `…/shots.md`, the
+      checkout's own `artifacts/review.md`, `src/main.go` and an edit of
+      `README.md`; the builder, the control, wrote all of them.
+- [x] **C6, caller inventory.** Make a complete list of every place that
       names a flow path or one of the old folders, and append it to this
       plan as a table (file:line, kind, change). The greps must cover at
       least:
@@ -216,18 +261,26 @@ and O1–O2 are settled. A failed check changes the decision it names first.
         TS and the i18n catalogues.
 
       Pass: every entry has a planned change or a reason to leave it alone.
-- [ ] **C7, the Ask pane's guide.** D8 relies on the prompt naming the
+      **Done 2026-11-30** (greps below, by reading each hit): the table at
+      the end of this plan, *C6 inventory*.
+- [x] **C7, the Ask pane's guide.** D8 relies on the prompt naming the
       guide. Pass: the Ask pane's session prompt names it as a stage prompt
       does; if it doesn't, Phase 1 adds `guideSection`'s text to it.
+      **Failed 2026-11-30**, by reading the code: the Ask agent's prompt is
+      the fixed `askPrompt` (`internal/flow/agentspec/ask.go`), and a
+      question reaches the session as the asker's words alone
+      (`internal/engine/ask/service.go`, `answer`). Nothing names the guide;
+      harnesses found it only through the link. Phase 1 opens each new Ask
+      session's first question with the guide's sentence.
 
 ### Decisions to settle
 
-- [ ] **O1, the human files' folder.** `attachments/` would sit beside the
+- [x] **O1, the human files' folder.** `attachments/` would sit beside the
       `actionspec` default `artifacts/attachments/` (files to attach to an
       MR or ticket comment, `internal/flow/actionspec/actionspec.go:205,306`).
       Recommended: `inbox/` for the human's files. The action default keeps
-      its name.
-- [ ] **O2, stray relative writes.** With no exclude lines, an agent or a
+      its name. **Settled: `inbox/`.**
+- [x] **O2, stray relative writes.** With no exclude lines, an agent or a
       user's command that still writes a relative `artifacts/x` creates an
       untracked folder in the checkout. The commit takes it, the output
       port reports the file missing, and hand edits list it. Recommended: the
@@ -235,7 +288,10 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       any new top-level `artifacts/` that the source branch doesn't track,
       and the output contract's "missing" error says where the file was
       expected. Warn, don't fail: a repository may legitimately gain an
-      `artifacts/` folder.
+      `artifacts/` folder. **Settled as recommended**: the note is an
+      `agent_notice` on the commit stage, for a new untracked top-level
+      `artifacts/` or `inbox/`; the missing-output error reads
+      `artifacts/plan.md (expected at /apothecary/run/artifacts/plan.md)`.
 
 ## Phase 1: the run directory
 
@@ -409,17 +465,36 @@ and the custom definition empties `home/` on rebuild (`def_custom.go:83-92`).
 Only the primary checkout is on the volume and kept. Several writable
 repositories make this a data-loss bug.
 
-- [ ] Clone each one in the sandbox, on the volume, as the primary is
+- [x] Clone each one in the sandbox, on the volume, as the primary is
       (`host_k8s.go:925-929`), to `<folder>/repos/<name>`; mount it
       (devcontainer) or leave it in place (custom), and keep
       `$HOME/repos/<name>` as a link so the agent-facing contract is
       unchanged. The home is new after a rebuild, so the links are made on
       every up, as `rootInit` does `$HOME/repo` today.
-- [ ] "Primary" then means only the default working directory and the first
+      **Built 2026-11-30, differently**: bootstrap still clones the
+      additional repositories — it holds their credentials already (the
+      store it writes for push), so moving the clone into the provisioner
+      would only add their URLs and credentials to `EnvSpec`. What moved is
+      where they land: `<folder>/repos` is made beside the checkout, mounted
+      at `/apothecary/repos` (devcontainer) or linked there through the
+      state (custom, like `/apothecary/run`), and `rootInit` makes
+      `$HOME/repos` one link onto it on every up (never over a real folder:
+      a workspace from before keeps its own).
+- [x] "Primary" then means only the default working directory and the first
       folder in the editor workspace. List anything else that still treats it
       specially and fix it here.
-- [ ] Test: a multi-repo run commits in an additional repository, rebuilds,
+      **Listed 2026-11-30**: what still names the primary is the default
+      working directory by design — a command's directory unless
+      `each_repo`, the services' directory, what a relative path, `repo:`
+      and an agent's handed-back path name, the editor's first folder.
+      `run.git.diff_target`, `run.git.status`, commit, push and hand edits
+      already cover every checkout. One stale comment (the commit message
+      "lives in the primary checkout") is fixed.
+- [x] Test: a multi-repo run commits in an additional repository, rebuilds,
       and the commit is still there, under both definitions.
+      `liveRunDir` writes unpushed work under `~/repos/extra/.git` (a file:
+      the live image has no git, and a commit is files there), rebuilds and
+      finds it, through the `~/repos` link.
 
 ## Out of scope
 
@@ -443,3 +518,80 @@ repositories make this a data-loss bug.
 - A rebuild keeps every output and every checkout's commits.
 - `task check` and `task flows:check` pass, and the live provisioner suite
   passes in CI.
+
+## C6 inventory
+
+Made 2026-11-30 on `main` at `92ab1c4e`. *Run ref* is a flow port value as
+the engine carries it (`flow.FilePath`): a run file's logical path, or a
+repository file's path (`repo:` kept only when the path would otherwise
+read as a run file). `wsPath` is the engine's one turn from a ref to the
+port's path (D3).
+
+### Port calls with a flow path or an old folder
+
+| file:line | kind | change |
+|---|---|---|
+| `engine/stage_command.go:153` `missingPaths` | ReadFile, ListFiles of ports | through `wsPath`; the message keeps the ref and says where the file was expected (O2) |
+| `engine/stage_command.go:177` `clearOutputs` | Exec `rm`/`mkdir` | physical paths, under the run directory's guard (D4) |
+| `engine/structured.go:50,91,100` `checkFiles`, `portFiles`, `dirFiles` | ReadFile, ListFiles | through `wsPath`; `dirFiles` returns refs (`Logical` on the way out) |
+| `engine/structured.go:190` `actionCommit` | ReadFile of the message | through `wsPath` |
+| `engine/capture.go:74,94,105` `publishOutputs`, `publishDir` | ReadFile, ListFiles | through `wsPath`; `Snapshot.Path` stays the ref |
+| `engine/capture.go:182` `publishPingFiles` | ReadFile of a ping's refs | through `wsPath` |
+| `engine/attach.go:76` `attach` | ReadFile of `ListFiles` results | through `wsPath`; linking matches every spelling (below) |
+| `engine/stage_agent.go:627` `writtenOutputs` | ReadFile, ListFiles | through `wsPath` |
+| `engine/stage_gate.go:80,90,117` `gateFiles`, `resolveGateInput` | ListFiles; refs recorded on the gate's ping | refs (logical), read through `wsPath` |
+| `engine/prompt.go:179` `guideSection` | ReadFile of the guide | unchanged: a repository file |
+| `engine/prompt.go:243,251,269` inputs, `filesListing` | ReadFile, ListFiles | through `wsPath`; the prompt shows the physical path |
+| `engine/curation.go:170,186` `materialiseCurated` | WriteFile | through `wsPath`; `Curated` stays keyed by ref |
+| `engine/review_round.go:42,56,166,176,320` | ReadFile, WriteFile (threads) | through `wsPath` |
+| `engine/merge_review.go:36,75,116` | ReadFile | through `wsPath` |
+| `engine/ticket.go:216,276` | ReadFile | through `wsPath` |
+| `engine/publish.go:101` | ReadFile of the MR body | through `wsPath` |
+| `engine/runloop.go:732` `readVerdict` | ReadFile | through `wsPath` |
+| `engine/stage_manual.go:127,133` `briefPath` | WriteFile | `briefs/<stage>.md`, physical |
+| `engine/deliver.go:31,145,156,266` | Exec `mkdir`/`rm`, WriteFile | `inbox/…` logical, physical at the port, under the guard |
+| `engine/journal.go:769,778,1043` | Exec `rm -rf`, prose | `/apothecary/run/journal`, under the guard |
+| `engine/provision.go:266`, `bootstrap.go:117,148,161,280` | WriteFile of engine files | unchanged: absolute, engine-owned |
+| `engine/secrets.go:88`, `egresscheck.go:68`, `prompt.go:438,486`, `handedits.go:33`, `publish.go:179`, `sync.go`, `structured.go:206` | Exec of git or engine scripts | unchanged: no flow path |
+| `engine/stage_command.go:88` | Exec of the user's script | unchanged; the script gets `APOTHECARY_RUN_DIR` (D5) |
+| `project/kinds/fake.go:225` | WriteFile of the prompt's outputs | unchanged: it parses the paths the prompt names, now physical |
+| `workspace/envcheck/envcheck.go:301,348` | WriteFile, ReadFile round trip | the relative trip moves under `.git/`; a new `rw_rundir` |
+| `workspace/bootstrap/bootstrap.go:190,295` `agentConfigScript` | Exec `mkdir`, exclude lines, `ln` | removed; bootstrap makes the run directory's folders |
+| `adapters/acpagent/roles.go`, the harness adapters | WriteFile of absolute config | unchanged |
+| `assistant/service.go` | its own pods | unchanged: not a run workspace |
+
+### Values recorded or shown
+
+| file:line | kind | change |
+|---|---|---|
+| `engine/engine.go:2019` `ask_human` refs | recorded on the ping | D3's three forms, recorded logical |
+| `engine/engine.go:364` a ping's primary file | API | unchanged: a ref |
+| `engine/attach.go:122-175` `linkAttachments` | MR body | each file under `artifacts/…`, `./artifacts/…` and `/apothecary/run/artifacts/…` |
+| `engine/deliver.go` `attachedFilesNote`, answer files, take-over paths | agent text | physical in the text; the paths recorded stay logical |
+| `engine/prompt.go:105` OUTPUT CONTRACT, `# INPUT`, `# ATTACHED FILES` | prompt | physical paths; "relative to repo root" goes |
+| `engine/prompt.go:85` `# REPOSITORIES` | prompt | relative paths are repository files |
+| `engine/review_round.go:158` default threads path | write target | unchanged spelling, now a run ref |
+| `engine/handedits.go:10`, `stage_manual.go:125`, `deliver.go:5,29`, `journal.go:791`, `provision.go:244` | comments | rewritten |
+| `engine/ask/service.go` `answer` | Ask question | a new session's first question names the guide (C7) |
+| `flow/parse.go:3014` `validArtifactPath`, `flow/ports.go:293` | `to:` rule | must start with `artifacts/` (D3) |
+| `flow/flow.go:154` `FilePath` | ref | keeps `repo:` when the path would read as a run file |
+| `flow/bindings.go:470` "read it as from:" | parse error | removed: `repo:x` and a written `x` are now different files |
+| `flow/actionspec/actionspec.go:199-381` defaults | `artifacts/…` | unchanged spelling (D3) |
+| `flow/parse.go:705` retired-verdict message | text | unchanged |
+| `flow/builtin/flows/builder.yaml:173,396` | prose | "never write to /apothecary/run except your OUTPUT CONTRACT's files" |
+| `flow/builtin/flows/builder.yaml:292`, `hands-on.yaml:161` | image-link examples | unchanged: logical, D3 accepts them |
+| `cmd/apothecaryd/main.go:292-300` | dev flow | unchanged: complies |
+| `httpapi/workspace.go:465,481` | API docs | `inbox/takeover/`, `inbox/ask/`, then `task api` |
+| `ports/envport/envport.go:213` | port doc | the D4 table |
+| `adapters/workspace/adapter.go:962-994` | resolve, guard | D4 |
+| `adapters/codex/codex.go:60` `.apothecary/agents` | comment on the retired repo contract | unchanged |
+| `workspace/shim/journal.go:13,63,69` | shim writer | `/apothecary/run/journal`, constant duplicated with a test |
+| `workspace/shim/askhuman.go:316,362` | tool description | the D3 forms |
+| `workspace/shim/browser.go:379` `save` | screenshot path | relative `artifacts/…` resolves under the run directory |
+| `workspace/shim/jq.go:8` | comment | unchanged: an example |
+| `cpui/src/lib/pings/PingCard.svelte:337` | brief path | `/apothecary/run/briefs/<stage>.md` |
+| `cpui/src/lib/i18n/locales/en/routes.ts:547`, `misc.ts:1113` | text | the new folders |
+| `cpui/src/lib/core/urls.ts:103` | comment on excluded `artifacts/` | rewritten |
+| `cpui/src/lib/flow/PortRows.svelte:48,216`, `inspector/CommandStage.svelte:78,88`, `inspector/ActionStage.svelte:73` | placeholders, defaults | unchanged: logical |
+| `cpui/src/lib/i18n/locales/en/misc.ts:1569` | the library's `artifacts/` folder | unchanged: another thing |
+| `platform/filestore/filetest`, `flow/testdata`, CPUI fixtures | tests | follow the code |

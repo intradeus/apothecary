@@ -42,7 +42,7 @@ func TestBuiltinConflictResolverTemplateRuns(t *testing.T) {
 			git.markers = nil // the resolver edits the markers away
 			git.mu.Unlock()
 			// It departed from nothing: its notes file says so.
-			if err := ph.envp.WriteFile(ctx, call.Env, "artifacts/journal-notes.yaml", []byte("notes: []\n"), 0o644); err != nil {
+			if err := ph.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/journal-notes.yaml", []byte("notes: []\n"), 0o644); err != nil {
 				return agentport.AgentResult{}, err
 			}
 		}

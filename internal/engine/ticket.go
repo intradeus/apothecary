@@ -213,7 +213,7 @@ func (x *exec) actionTicketComment(st *flow.Stage) (bool, error) {
 		}
 	}
 	path := inputPath(st, "body")
-	data, rerr := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path)
+	data, rerr := x.readFile(path)
 	if rerr != nil && !absent(rerr) {
 		return x.infraFail(st, unreadable(path, rerr).Error())
 	}
@@ -273,7 +273,7 @@ func (x *exec) actionTicketSetField(st *flow.Stage) (bool, error) {
 	field := strings.TrimSpace(st.Setting("field", ""))
 	var value string
 	if path := inputPath(st, "value"); path != "" {
-		data, rerr := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path)
+		data, rerr := x.readFile(path)
 		if rerr != nil && !absent(rerr) {
 			return x.infraFail(st, unreadable(path, rerr).Error())
 		}

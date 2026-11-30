@@ -12,7 +12,9 @@ package engine
 // partial outputs are exactly what the human debugging it wants (§4).
 
 import (
+	"errors"
 	"path"
+	"time"
 
 	"apothecary/internal/flow"
 	"apothecary/internal/flow/agentspec"
@@ -71,7 +73,7 @@ func (x *exec) publishOutputs(st *flow.Stage, iter int, bindings []flow.Port) {
 			x.publishDir(st, iter, b)
 			continue
 		}
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, b.Value)
+		data, err := x.readFile(b.Value)
 		if err != nil {
 			continue // never written: the output contract reports it
 		}
@@ -102,7 +104,7 @@ func (x *exec) publishDir(st *flow.Stage, iter int, b flow.Port) {
 			x.e.log.WarnContext(x.bg, "file too large to capture", logs.RunID, x.rs.RunID, logs.StageID, st.ID, "path", f.Path, "size", f.Size)
 			continue
 		}
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, f.Path)
+		data, err := x.readFile(f.Path)
 		if err != nil {
 			continue
 		}
@@ -174,14 +176,19 @@ func (x *exec) publishProvisionLog(envName string) {
 // is pinned to WHAT THE HUMAN WAS SHOWN — the agent resumes the moment the
 // ping is answered and must not retroactively change the document a decision
 // was recorded against.
+//
+// This is the file's only capture: one that fails leaves the ping showing
+// "not captured" for good, its document unreviewable. So each file is read
+// up to pingFileTries times (readPingFile) before it is given up on.
 func (x *exec) publishPingFiles(p *Ping, stageID string) {
 	if x.e.snapshots == nil || x.rs.EnvID == "" {
 		return
 	}
 	for _, ref := range p.Files {
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, ref)
+		data, err := x.readPingFile(ref)
 		if err != nil {
-			x.e.log.WarnContext(x.bg, "snapshotting ping file", logs.RunID, x.rs.RunID, "ping", p.ID, "ref", ref, "err", err)
+			x.e.log.WarnContext(x.bg, "snapshotting ping file", logs.RunID, x.rs.RunID, "ping", p.ID, "ref", ref,
+				"tries", pingFileTries, "err", err)
 			continue
 		}
 		x.capture(filestore.Snapshot{
@@ -189,4 +196,35 @@ func (x *exec) publishPingFiles(p *Ping, stageID string) {
 			Path: ref, Filename: path.Base(ref),
 		}, data)
 	}
+}
+
+// pingFileTries bounds the reads of one ping file at its capture.
+const pingFileTries = 10
+
+// readPingFile reads a ping's file for its capture, up to pingFileTries
+// times, Config.PingFileRetry apart. Every failure but an escape is tried
+// again — "not there" included: a gate's file was just checked written by
+// the stage before it, and a workspace that answers badly can say a file is
+// missing that is there (run 01M8PP1ZZ5MH43G5SZT7ST6WKT's plan.html). An
+// escape is the path's own answer, the same each time. Each read is itself
+// tried again by the adapter when the workspace does not answer at all.
+func (x *exec) readPingFile(ref string) ([]byte, error) {
+	var err error
+	for try := range pingFileTries {
+		if try > 0 {
+			select {
+			case <-x.ctx.Done():
+				return nil, err
+			case <-time.After(x.e.cfg.PingFileRetry):
+			}
+		}
+		var data []byte
+		if data, err = x.readFile(ref); err == nil {
+			return data, nil
+		}
+		if errors.Is(err, envport.ErrOutsideCheckout) {
+			return nil, err
+		}
+	}
+	return nil, err
 }

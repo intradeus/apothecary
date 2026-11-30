@@ -17,6 +17,7 @@ import (
 	"apothecary/internal/flow/agentspec"
 	"apothecary/internal/flow/harnessspec"
 	"apothecary/internal/flow/signalspec"
+	"apothecary/internal/workspace/rundir"
 )
 
 // CurrentVersion is the grammar this build speaks. Every document declares
@@ -151,14 +152,28 @@ func FeedSource(edgeKind string) string {
 	return SourceFailure
 }
 
-// FilePath is the workspace path a file source names — repo: stripped — or
-// "" for a value the engine provides.
+// FilePath is the file a source names, as the engine carries it — or ""
+// for a value the engine provides. A path some stage writes is a run file,
+// under the run directory (artifacts/plan.md); a repo: file is the primary
+// checkout's, repo: stripped (docs/design.md) — but kept when the path
+// would otherwise read as a run file (repo:artifacts/fixture.json), so the
+// two never meet.
 func FilePath(v string) string {
 	if IsEngineSource(v) {
 		return ""
 	}
-	return strings.TrimPrefix(v, RepoPrefix)
+	p, ok := strings.CutPrefix(v, RepoPrefix)
+	if ok && rundir.IsRunRef(p) {
+		return v
+	}
+	return p
 }
+
+// OutputDir is the folder every path a stage writes starts with: outputs
+// live in the run directory, never in the checkout (D3 of the run-directory
+// plan). A file of the repository is read with repo:, and is never an
+// output.
+const OutputDir = rundir.Artifacts + "/"
 
 // IsParamRef reports whether v reads a parameter: $name, lowercase.
 func IsParamRef(v string) bool { return paramRefRe.MatchString(v) }

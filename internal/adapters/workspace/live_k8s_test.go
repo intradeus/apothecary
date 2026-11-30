@@ -52,6 +52,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -355,6 +356,7 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	if got, err := a.ReadFile(ctx, env, "/apothecary/rt.bin"); err != nil || string(got) != string(blob) {
 		t.Fatalf("read back %q %v", got, err)
 	}
+	liveRunDir(ctx, t, a, env, spec)
 	if got := a.AppPorts(ctx, env); custom && len(got) != 0 {
 		t.Errorf("AppPorts = %v: a custom workspace declares none", got)
 	} else if !custom && (len(got) != 1 || got[0] != 3000) {
@@ -698,6 +700,54 @@ echo "a compose project came up"
 		t.Fatalf("nesting under userns (exit %d, %v):\n%s%s", code, err, out, stderr)
 	}
 	t.Logf("userns nesting: %s", strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "; "))
+}
+
+// liveRunDir: the run directory (the run-directory plan's C2 and C3) is
+// there, at /apothecary/run, the remote user's; every process the engine
+// starts is told it (APOTHECARY_RUN_DIR); a run file written there is held
+// inside it and kept by a rebuild — a devcontainer's mount of the run
+// volume's folder, a custom workspace's link made again after the
+// rebuild's sweep of the run's state — and the checkout shows none of it.
+func liveRunDir(ctx context.Context, t *testing.T, a *Adapter, env envport.EnvID, spec envport.EnvSpec) {
+	t.Helper()
+	check := `test -d /apothecary/run && test -w /apothecary/run && test "$APOTHECARY_RUN_DIR" = /apothecary/run && ` +
+		`test -O /apothecary/run/. && echo run-dir-ok`
+	if res, err := a.Exec(ctx, env, envport.Command{Script: check}); err != nil || !strings.Contains(res.Output, "run-dir-ok") {
+		t.Fatalf("the run directory: %+v %v", res, err)
+	}
+	plan := []byte("# the plan\n")
+	if err := a.WriteFile(ctx, env, "/apothecary/run/artifacts/plan.md", plan, 0o644); err != nil {
+		t.Fatalf("write a run file: %v", err)
+	}
+	// An additional checkout (bootstrap clones them into ~/repos) with work
+	// not pushed anywhere — a file stands in for a commit, which is a file
+	// in .git (the live image has no git): a rebuild must keep it (Phase 2).
+	extra := `mkdir -p ~/repos/extra/.git && echo kept-by-rebuild > ~/repos/extra/.git/unpushed && cat ~/repos/extra/.git/unpushed`
+	if res, err := a.Exec(ctx, env, envport.Command{Script: extra}); err != nil || !strings.Contains(res.Output, "kept-by-rebuild") {
+		t.Fatalf("work in an additional checkout: %+v %v", res, err)
+	}
+	// A link out of the run directory is refused, like one out of the checkout.
+	if res, err := a.Exec(ctx, env, envport.Command{Script: "ln -sfn /apothecary/run.env /apothecary/run/artifacts/leak.md"}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("plant a link: %+v %v", res, err)
+	}
+	if _, err := a.ReadFile(ctx, env, "/apothecary/run/artifacts/leak.md"); !errors.Is(err, envport.ErrOutsideCheckout) {
+		t.Errorf("a link out of the run directory was read: %v", err)
+	}
+	if res, err := a.Exec(ctx, env, envport.Command{Script: `test -z "$(git status --porcelain --ignored)" && echo clean`, Dir: "repo"}); err != nil || !strings.Contains(res.Output, "clean") {
+		t.Errorf("the checkout shows the run's files: %+v %v", res, err)
+	}
+	if err := a.Rebuild(ctx, spec); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if got, err := a.ReadFile(ctx, env, "/apothecary/run/artifacts/plan.md"); err != nil || string(got) != string(plan) {
+		t.Fatalf("after a rebuild the run file is %q, %v", got, err)
+	}
+	if res, err := a.Exec(ctx, env, envport.Command{Script: `test -L ~/repos && cat ~/repos/extra/.git/unpushed`}); err != nil || !strings.Contains(res.Output, "kept-by-rebuild") {
+		t.Fatalf("after a rebuild the additional checkout's work is gone: %+v %v", res, err)
+	}
+	if res, err := a.Exec(ctx, env, envport.Command{Script: check}); err != nil || !strings.Contains(res.Output, "run-dir-ok") {
+		t.Fatalf("the run directory after a rebuild: %+v %v", res, err)
+	}
 }
 
 // liveSleepWake: the run sleeps (its pod deleted, its claim kept) and wakes

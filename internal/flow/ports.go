@@ -290,7 +290,10 @@ func (p *parser) buildPort(pr DocPortPair, dir portDir, st StageType, stage stri
 			return port, errors.New(why)
 		}
 		if strings.HasPrefix(d.To, RepoPrefix) || IsEngineSource(d.To) || !validPortPath(d.To) {
-			return port, fmt.Errorf("to: %q must be a repo-relative path (no repo:, no leading /, no . or .. segments)", d.To)
+			return port, fmt.Errorf("to: %q must be a relative path under %s (no repo:, no leading /, no . or .. segments)", d.To, OutputDir)
+		}
+		if !strings.HasPrefix(d.To, OutputDir) {
+			return port, fmt.Errorf("to: %q is not under %s: a stage's outputs live in the run directory, outside the checkout — write to: %s%s (a file of the repository is never an output; the stage changes it, and the commit takes it)", d.To, OutputDir, OutputDir, d.To)
 		}
 		port.Value = d.To
 		return port, structuredPathRule(port, d.To)

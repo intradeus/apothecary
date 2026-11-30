@@ -72,7 +72,7 @@ func TestTicketAttachmentsReachEveryRun(t *testing.T) {
 	if err := att.ClaimForTicket(context.Background(), "", []string{up.ID}, "tk-shared"); err != nil {
 		t.Fatal(err)
 	}
-	wantPath := ".apothecary/attachments/ticket/design.md"
+	wantPath := "inbox/ticket/design.md"
 
 	for attempt := 1; attempt <= 2; attempt++ {
 		runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{
@@ -88,7 +88,7 @@ func TestTicketAttachmentsReachEveryRun(t *testing.T) {
 			t.Errorf("attempt %d: prompt missing the ticket attachment:\n%s", attempt, p)
 		}
 		env := h.view(t, runID).EnvID
-		data, err := h.envp.ReadFile(context.Background(), envport.EnvID(env), wantPath)
+		data, err := h.envp.ReadFile(context.Background(), envport.EnvID(env), wsPath(wantPath))
 		if err != nil || string(data) != "# Design" {
 			t.Errorf("attempt %d: ticket artifact not delivered: %q, %v", attempt, data, err)
 		}

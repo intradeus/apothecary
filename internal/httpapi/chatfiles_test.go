@@ -113,7 +113,7 @@ func TestSendMessageWithFiles(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("files alone = %d: %s", resp.StatusCode, data)
 	}
-	if text := <-got; !strings.HasSuffix(text, "- .apothecary/attachments/takeover/notes.txt") {
+	if text := <-got; !strings.HasSuffix(text, "- /apothecary/run/inbox/takeover/notes.txt") {
 		t.Errorf("delivered %q", text)
 	}
 	x.e.Wait(runID)
@@ -170,7 +170,7 @@ func TestAskWithFiles(t *testing.T) {
 		t.Errorf("claimed = %+v", a)
 	}
 	env := envport.EnvID(run.Reduce(runLog(t, x, id)).EnvID)
-	if data, err := x.envp.ReadFile(context.Background(), env, ".apothecary/attachments/ask/notes.txt"); err != nil || string(data) != "contents of notes.txt" {
+	if data, err := x.envp.ReadFile(context.Background(), env, "/apothecary/run/inbox/ask/notes.txt"); err != nil || string(data) != "contents of notes.txt" {
 		t.Errorf("delivered = %q, %v", data, err)
 	}
 	waitFor(t, "the answer", func() bool {

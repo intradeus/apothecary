@@ -73,7 +73,7 @@ func (x *exec) attachmentFiles(st *flow.Stage) (files []envport.FileEntry, route
 func (x *exec) attach(body string, files []envport.FileEntry, upload func(name, contentType string, data []byte) (repoport.Attachment, error)) (string, error) {
 	linked := make([]linkedFile, 0, len(files))
 	for _, f := range files {
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, f.Path)
+		data, err := x.readFile(f.Path)
 		if err != nil {
 			return "", fmt.Errorf("reading attachment %s: %w", f.Path, err)
 		}
@@ -119,7 +119,9 @@ func (f linkedFile) markdown() string {
 }
 
 // linkAttachments points the body at its uploads. Where the body names a
-// file by its workspace path (artifacts/shots/home.png, or ./artifacts/…):
+// file by its path — logical (artifacts/shots/home.png, or ./artifacts/…)
+// or where the agent wrote it (/apothecary/run/artifacts/shots/home.png),
+// the prompt having shown it that one:
 //   - as a markdown link or image target — ![home](artifacts/shots/home.png)
 //     — the target becomes the upload's;
 //   - anywhere else, bare or in backticks, the path becomes the upload's
@@ -130,10 +132,16 @@ func (f linkedFile) markdown() string {
 func linkAttachments(body string, files []linkedFile) string {
 	var shots, others []string
 	for _, f := range files {
-		var n, m int
-		body, n = replaceLinkTargets(body, f.path, f.att.Target())
-		body, m = replaceBarePaths(body, f.path, f.markdown())
-		if n+m > 0 {
+		n := 0
+		// The longest spelling first: the physical path ends in the
+		// logical one.
+		for _, p := range spellings(f.path) {
+			var k, m int
+			body, k = replaceLinkTargets(body, p, f.att.Target())
+			body, m = replaceBarePaths(body, p, f.markdown())
+			n += k + m
+		}
+		if n > 0 {
 			continue
 		}
 		if f.image {
@@ -150,6 +158,16 @@ func linkAttachments(body string, files []linkedFile) string {
 		body += "\n\n## Attachments\n\n" + strings.Join(others, "\n")
 	}
 	return body + "\n"
+}
+
+// spellings are the ways a body may name a file of ref: where it lives in
+// the workspace, then the ref itself — repo: dropped.
+func spellings(ref string) []string {
+	out := []string{wsPath(ref)}
+	if p := strings.TrimPrefix(ref, flow.RepoPrefix); p != out[0] {
+		out = append(out, p)
+	}
+	return out
 }
 
 // replaceLinkTargets rewrites markdown link and image targets naming p —

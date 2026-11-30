@@ -308,7 +308,7 @@ func newWatcherHarnessDocWith(t *testing.T, doc string, opt harnessOpt) *watcher
 				rh.git.mu.Unlock()
 			}
 		case "builder":
-			if data, err := ph.envp.ReadFile(ctx, call.Env, "artifacts/threads.yaml"); err == nil && strings.Contains(call.In.Prompt, "# SUBJECT") {
+			if data, err := ph.envp.ReadFile(ctx, call.Env, "/apothecary/run/artifacts/threads.yaml"); err == nil && strings.Contains(call.In.Prompt, "# SUBJECT") {
 				rh.mu2.Lock()
 				rh.review = append(rh.review, string(data))
 				rh.mu2.Unlock()

@@ -264,7 +264,7 @@ outcomes:
 func redactWorld(h *harness) {
 	scriptAgents(h, func(_ *Engine, env envport.EnvID, agent string) {
 		if agent == "redactor" {
-			h.envp.WriteFile(context.Background(), env, "artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
 		}
 	})
 }
@@ -347,7 +347,7 @@ outcomes:
 func overrideWorld(h *harness) {
 	scriptAgents(h, func(e *Engine, env envport.EnvID, agent string) {
 		if agent == "redactor" {
-			h.envp.WriteFile(context.Background(), env, "artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
 			return
 		}
 		ids, _ := h.store.RunIDs(context.Background())
@@ -397,9 +397,9 @@ func reviewWorld(h *harness) {
 	scriptAgents(h, func(_ *Engine, env envport.EnvID, agent string) {
 		switch agent {
 		case "redactor":
-			h.envp.WriteFile(context.Background(), env, "artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
 		case "replier":
-			h.envp.WriteFile(context.Background(), env, "artifacts/replies.yaml", []byte("- { thread: d1, did: fixed, reply: renamed }\n"), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/replies.yaml", []byte("- { thread: d1, did: fixed, reply: renamed }\n"), 0o644) //nolint:errcheck
 		}
 	})
 }
@@ -415,7 +415,7 @@ func shipWorld(h *harness) {
 		defer mu.Unlock()
 		switch agent {
 		case "planner":
-			h.envp.WriteFile(context.Background(), env, "artifacts/plan.md", []byte("the plan\n"), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/plan.md", []byte("the plan\n"), 0o644) //nolint:errcheck
 		case "builder":
 			fixed = failed
 			addressed = rejected
@@ -425,9 +425,9 @@ func shipWorld(h *harness) {
 				rejected = true
 				v = `{"verdict":"REJECT","summary":"not yet"}`
 			}
-			h.envp.WriteFile(context.Background(), env, "artifacts/verdict.json", []byte(v), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/verdict.json", []byte(v), 0o644) //nolint:errcheck
 		case "redactor":
-			h.envp.WriteFile(context.Background(), env, "artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
+			h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/mr.md", []byte("# Crash\n"), 0o644) //nolint:errcheck
 		}
 	}
 	scriptAgents(h, act)

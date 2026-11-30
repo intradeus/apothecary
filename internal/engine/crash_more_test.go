@@ -48,7 +48,7 @@ func trackerWorld(tracker **fake.TicketSource) func(h *harness) {
 		*tracker = h.tickets.remote
 		scriptAgents(h, func(_ *Engine, env envport.EnvID, _ string) {
 			for path, body := range map[string]string{"artifacts/note.md": "the note\n", "artifacts/value.txt": "the value\n", "artifacts/mr.md": "# Crash\n"} {
-				h.envp.WriteFile(context.Background(), env, path, []byte(body), 0o644) //nolint:errcheck
+				h.envp.WriteFile(context.Background(), env, wsPath(path), []byte(body), 0o644) //nolint:errcheck
 			}
 		})
 	}
@@ -187,7 +187,7 @@ func moreCrashScenarios() []crashScenario {
 					return envport.ExecResult{}, nil
 				}
 				scriptAgents(h, func(_ *Engine, env envport.EnvID, _ string) {
-					h.envp.WriteFile(context.Background(), env, "artifacts/commit.yaml", []byte("subject: fix the thing\n"), 0o644) //nolint:errcheck
+					h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/commit.yaml", []byte("subject: fix the thing\n"), 0o644) //nolint:errcheck
 				})
 			},
 			drive: func(*harness, string, []event.Event) {},
@@ -206,7 +206,7 @@ func moreCrashScenarios() []crashScenario {
 			world: func(h *harness) {
 				h.repoHost.AddOpenMR("alice", "Add caching", "feature/cache", "main", "a1")
 				scriptAgents(h, func(_ *Engine, env envport.EnvID, _ string) {
-					h.envp.WriteFile(context.Background(), env, "artifacts/review.yaml", []byte(noteA), 0o644) //nolint:errcheck
+					h.envp.WriteFile(context.Background(), env, "/apothecary/run/artifacts/review.yaml", []byte(noteA), 0o644) //nolint:errcheck
 				})
 			},
 			input: func(*harness) runinput.Input { return runinput.Input{MR: &runinput.MR{IID: 1}} },

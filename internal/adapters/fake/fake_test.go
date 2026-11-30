@@ -24,10 +24,10 @@ func TestEnvLifecycleAndFiles(t *testing.T) {
 		t.Errorf("status = %s", st)
 	}
 
-	if err := p.WriteFile(ctx, id, "artifacts/plan.md", []byte("plan"), 0o600); err != nil {
+	if err := p.WriteFile(ctx, id, "/apothecary/run/artifacts/plan.md", []byte("plan"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := p.ReadFile(ctx, id, "artifacts/plan.md")
+	data, err := p.ReadFile(ctx, id, "/apothecary/run/artifacts/plan.md")
 	if err != nil || string(data) != "plan" {
 		t.Errorf("read = %q, %v", data, err)
 	}
@@ -48,6 +48,57 @@ func TestEnvLifecycleAndFiles(t *testing.T) {
 	}
 	if st, _ := p.Status(ctx, id); st != envport.EnvAbsent {
 		t.Errorf("status after destroy = %s", st)
+	}
+}
+
+// A run file named by a relative path is refused, so a caller that forgot
+// the run directory fails its test; a folder the repository declares is
+// the checkout's own. The engine's guarded remove deletes like a bare one.
+func TestRunFilesAreNeverRelative(t *testing.T) {
+	ctx := context.Background()
+	p := NewEnvProvisioner()
+	id, _ := p.Provision(ctx, envport.EnvSpec{})
+	for _, path := range []string{"artifacts/plan.md", "./artifacts/plan.md", "inbox/ticket/a.png", ".apothecary/journal/run.md", ".apothecary/attachments/a", ".apothecary/manual/qa.md"} {
+		if err := p.WriteFile(ctx, id, path, nil, 0o644); err == nil {
+			t.Errorf("write %s was let through", path)
+		}
+		if _, err := p.ReadFile(ctx, id, path); err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("read %s = %v, want a refusal", path, err)
+		}
+		if _, err := p.ListFiles(ctx, id, path); err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("list %s = %v, want a refusal", path, err)
+		}
+	}
+	for _, path := range []string{".apothecary/config.yaml", "docs/artifacts/a.md", "artifactsx/a"} {
+		if err := p.WriteFile(ctx, id, path, nil, 0o644); err != nil {
+			t.Errorf("write %s: %v", path, err)
+		}
+	}
+	if _, err := p.Exec(ctx, id, envport.Command{Script: "rm -rf -- .apothecary/journal"}); err == nil {
+		t.Error("a script naming an old folder was let through")
+	}
+	p.RepoDirs = []string{"artifacts"}
+	if err := p.WriteFile(ctx, id, "artifacts/fixture.json", []byte("{}"), 0o644); err != nil {
+		t.Errorf("a declared repository folder: %v", err)
+	}
+
+	for _, f := range []string{"/apothecary/run/artifacts/a.md", "/apothecary/run/artifacts/it's.md", "/apothecary/run/artifacts/shots/1.png", "/apothecary/run/artifacts/keep.md"} {
+		if err := p.WriteFile(ctx, id, f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "__root=$(cd /apothecary/run 2>/dev/null && pwd -P) || exit 0\nfor __p in '/apothecary/run/artifacts/a.md' '/apothecary/run/artifacts/it'\\''s.md'; do\n  rm -f -- \"$__p\"\ndone\n"
+	if _, err := p.Exec(ctx, id, envport.Command{Script: script}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Exec(ctx, id, envport.Command{Script: "for __p in '/apothecary/run/artifacts/shots'; do\n  rm -rf -- \"$__p\" && mkdir -p -- \"$__p\"\ndone\n"}); err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]bool{"/apothecary/run/artifacts/a.md": false, "/apothecary/run/artifacts/it's.md": false,
+		"/apothecary/run/artifacts/shots/1.png": false, "/apothecary/run/artifacts/keep.md": true} {
+		if _, err := p.ReadFile(ctx, id, f); (err == nil) != want {
+			t.Errorf("%s there = %v, want %v", f, err == nil, want)
+		}
 	}
 }
 

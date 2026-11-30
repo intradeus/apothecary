@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // customDef is the workshop's own definition (envport.DefinitionCustom):
@@ -73,7 +75,11 @@ func (customDef) Detect(context.Context, sandboxFS, string) bool { return false 
 
 // Up: the sandbox container is the workspace, already up with the pod. A
 // rebuild (removeExisting) starts the home and the run's state afresh (the
-// pod is new already, ensurePod): the checkout alone is kept.
+// pod is new already, ensurePod): the checkout, the run directory and the
+// additional checkouts are kept. Those two are reached through the run's
+// state (/apothecary -> state/, run -> rundir/, repos -> repos/), so their
+// links are made on every up: the rebuild's sweep of the state removes them,
+// never what they point at.
 func (d customDef) Up(ctx context.Context, e defEnv, _ envport.EnvSpec, o upOptions) (Workspace, error) {
 	run := filepath.Dir(e.src)
 	script := fmt.Sprintf(`set -e
@@ -90,8 +96,15 @@ chown -R %[3]s:%[3]s %[1]s
 find %[2]s -mindepth 1 -delete
 `, shell.Quote(filepath.Join(run, "home")), shell.Quote(filepath.Join(run, "state")), customUser)
 		if o.plog != nil {
-			o.plog("→ rebuilding the workspace: a fresh home and run state; the checkout is kept\n")
+			o.plog("→ rebuilding the workspace: a fresh home and run state; the checkouts and the run directory are kept\n")
 		}
+	}
+	// ln -sfn over a real directory would make the link inside it, and the
+	// files would keep landing in the state a rebuild sweeps: whatever such
+	// a directory holds is merged into the kept folder first, then it gives
+	// way to the link.
+	for _, l := range [][2]string{{runDirFolder, rundir.Dir}, {reposFolder, reposDir}} {
+		script += keptLink(filepath.Join(run, l[0]), filepath.Join(run, "state", path.Base(l[1])))
 	}
 	argv := append(d.EnterArgs(e.name, true, false), "sh", "-c", script)
 	_, stderr, code, err := e.run(ctx, argv[0], argv[1:], nil, nil)
@@ -102,6 +115,15 @@ find %[2]s -mindepth 1 -delete
 		return Workspace{}, fmt.Errorf("workspace %s: exit %d: %s", e.name, code, shell.Tail(string(stderr), 1024))
 	}
 	return Workspace{ContainerID: e.name, RemoteUser: customUser, WorkspaceFolder: e.src}, nil
+}
+
+// keptLink makes link a link onto folder, a kept folder of the run's
+// volume. ln -sfn over a real directory would make the link inside it, and
+// what is written there would land in what a rebuild sweeps: such a
+// directory's files are merged into folder first, then it gives way.
+func keptLink(folder, link string) string {
+	return fmt.Sprintf("mkdir -p %[1]s\nif [ -d %[2]s ] && [ ! -L %[2]s ]; then cp -a %[2]s/. %[1]s/ && rm -rf %[2]s; fi\nln -sfn %[1]s %[2]s\n",
+		shell.Quote(folder), shell.Quote(link))
 }
 
 // RunUserCommands runs the workshop's scripts: the root one once per

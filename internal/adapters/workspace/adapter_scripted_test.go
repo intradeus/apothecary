@@ -216,6 +216,11 @@ func TestProvisionUpsAndInits(t *testing.T) {
 		// Harness entries load the run's provider.env (a human's terminal
 		// omp/codex gets the keys); the editor does not.
 		". /apothecary/provider.env", `exec %s "$@"`, "= code-server ]",
+		// The run directory and the additional checkouts, the user's; the
+		// home's repos a link onto the kept folder, never over a real one.
+		"chown 'vscode' /apothecary /apothecary/code-server /apothecary/run /apothecary/repos",
+		"chown -R -h 'vscode': /apothecary/run/. /apothecary/repos/.",
+		homeReposScript("vscode", "/apothecary/repos"),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("root-init missing %q: %v", want, init.args)
@@ -727,7 +732,14 @@ func TestStartEditor(t *testing.T) {
 			"cs=/opt/apothecary/code-server",
 			"addr=127.0.0.1:8471",
 			`if ! apothecary-shim probe "$addr"; then`,
-			`exec "$cs" --auth none --disable-telemetry --bind-addr "$addr" --extensions-dir "$state/extensions" "$HOME/repo"`,
+			// Every checkout and the run directory, whatever folder the
+			// editor last opened.
+			`ws="$state/run.code-workspace"`,
+			`set -- "$HOME/repo"`,
+			`for d in "$HOME"/repos/*/; do [ -d "$d" ] && set -- "$@" "${d%/}"; done`,
+			`set -- "$@" /apothecary/run`,
+			`apothecary-shim jq -n '{folders: [$ARGS.positional[] | {path: .}]}' --args "$@" > "$ws"`,
+			`exec "$cs" --auth none --disable-telemetry --bind-addr "$addr" --extensions-dir "$state/extensions" --ignore-last-opened "$ws"`,
 			`</dev/null >>"$state/code-server.log" 2>&1 &`,
 			`apothecary-shim probe --wait 20s "$addr"`,
 			`"workbench.colorTheme": "Monokai"`,

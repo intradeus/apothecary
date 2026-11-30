@@ -58,6 +58,7 @@ import (
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/egressport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // idLabel is the docker label key that ties a container to its apothecary
@@ -306,6 +307,23 @@ func WorkspaceName(runID string) string {
 	return "apothecary-" + id
 }
 
+// runDirFolder is the run directory's folder in the run folder, beside the
+// checkout (srcDir): mounted at rundir.Dir in a devcontainer, linked there
+// in a custom workspace. Workspace names start apo-, so it never collides
+// with the checkout's folder.
+const runDirFolder = "rundir"
+
+// reposFolder is where the run's additional checkouts live in the run
+// folder, beside the primary's: on the run's volume, so a rebuild keeps
+// them and their unpushed commits as it keeps the primary. It is mounted
+// (devcontainer) or linked (custom) at reposDir, and $HOME/repos — where
+// bootstrap clones them and the agent finds them — is a link onto that,
+// made on every up (rootInit): a rebuilt workspace's home is new.
+const (
+	reposFolder = "repos"
+	reposDir    = "/apothecary/repos"
+)
+
 func (a *Adapter) folderFor(name string) string {
 	base := a.cfg.RunsDir
 	if base == "" {
@@ -460,6 +478,8 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	opts := upOptions{
 		shimDir:        p.shimDir,
 		toolsDir:       p.toolsDir,
+		runDir:         p.runDir,
+		reposDir:       p.reposDir,
 		gwIP:           p.gwIP,
 		project:        spec.Project,
 		removeExisting: removeExisting,
@@ -793,7 +813,9 @@ func (a *Adapter) projectFor(name string) string {
 
 // rootInit performs the one-time (idempotent) root-level setup the §11
 // contract needs inside an arbitrary user image: the /apothecary state dir
-// (and the editor's state under it) owned by the remote user, the $HOME/repo
+// (and the editor's state under it, and the run directory's and the
+// additional checkouts' mounts or links, rundir.Dir and reposDir) owned by
+// the remote user, the $HOME/repo and $HOME/repos
 // symlink onto the mounted workspace folder, and the tools bundle's entries
 // linked into /opt/apothecary — the libc variant the image can run, picked by
 // probing for musl's loader; the links are absolute container paths into the
@@ -831,16 +853,22 @@ func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace) erro
 	if user != "root" {
 		own = fmt.Sprintf("chgrp \"$(id -g %[1]s)\" /opt/apothecary\nchmod g+w /opt/apothecary\n", shell.Quote(user))
 		if res.WorkspaceFolder != "" {
-			own += fmt.Sprintf("chown -R %s: %s\n", shell.Quote(user), shell.Quote(res.WorkspaceFolder))
+			own += fmt.Sprintf("chown -R -h %s: %s\n", shell.Quote(user), shell.Quote(res.WorkspaceFolder))
 		}
+		// What the run's volume kept from an earlier container — its
+		// files, the additional checkouts — is this user's too: a rebuild
+		// may change the user, or its uid. -h, and the roots named with /.:
+		// the trees are walked, a link in them is never followed (this runs
+		// as root, and the agent can plant one).
+		own += fmt.Sprintf("chown -R -h %s: %s/. %s/.\n", shell.Quote(user), rundir.Dir, reposDir)
 	}
 	script := fmt.Sprintf(`set -e
-mkdir -p /apothecary %[3]s
-chown %[1]s /apothecary %[3]s
+mkdir -p /apothecary %[3]s %[5]s %[6]s
+chown %[1]s /apothecary %[3]s %[5]s %[6]s
 %[4]sH="$(getent passwd %[1]s | cut -d: -f6)"
 [ -n "$H" ] || H=/root
 ln -sfn %[2]s "$H/repo"
-libc=gnu
+%[7]slibc=gnu
 if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then libc=musl; fi
 for f in /opt/apothecary/tools/$libc/bin/*; do
   [ -e "$f" ] || continue
@@ -853,7 +881,7 @@ for f in /opt/apothecary/tools/$libc/bin/*; do
   printf '#!/bin/sh\nset -a\n[ -r /apothecary/provider.env ] && . /apothecary/provider.env\nset +a\nexec %%s "$@"\n' "$f" > "$b"
   chmod 0755 "$b"
 done
-true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own)
+true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir, homeReposScript(user, reposDir))
 	argv := append(a.defFor(name).EnterArgs(res.ContainerID, true, false), "sh", "-c", script)
 	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {
@@ -863,6 +891,26 @@ true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own
 		return fmt.Errorf("workspace init: exit %d: %s", code, shell.Tail(string(stderr), 1024))
 	}
 	return nil
+}
+
+// homeReposScript makes $H/repos (H: the user's home, set before) a link
+// onto dir, the additional checkouts' folder on the run's volume. A real
+// $H/repos — a workspace from before, or the image's — is moved onto the
+// volume first, entry by entry, so nothing is left where a rebuild loses
+// it; an entry both hold stops the script (exit 4) rather than pick one.
+func homeReposScript(user, dir string) string {
+	return fmt.Sprintf(`if [ -d "$H/repos" ] && [ ! -L "$H/repos" ]; then
+  for e in "$H/repos"/* "$H/repos"/.[!.]* "$H/repos"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    t=%[2]s/"$(basename "$e")"
+    if [ -e "$t" ] || [ -L "$t" ]; then echo "workspace init: $e and $t both exist: keep one by hand" >&2; exit 4; fi
+    mv "$e" "$t"
+  done
+  rmdir "$H/repos"
+fi
+ln -sfn %[2]s "$H/repos"
+chown -h %[1]s "$H/repos"
+`, shell.Quote(user), shell.Quote(dir))
 }
 
 // waitReady probes until exec answers AND the engine answers at the URL the
@@ -959,8 +1007,9 @@ func (a *Adapter) exec(ctx context.Context, env envport.EnvID, cmd envport.Comma
 	return envport.ExecResult{ExitCode: code, Output: output}, nil
 }
 
-// resolvePath applies the port's path convention: relative = repo-root.
-// Shell-quoted — repo-controlled names must never be interpretable.
+// resolvePath applies the port's path convention (envport.EnvProvisioner):
+// relative = the primary checkout, absolute = itself. Shell-quoted —
+// repo-controlled names must never be interpretable.
 func resolvePath(path string) string {
 	if strings.HasPrefix(path, "/") {
 		return shell.Quote(path)
@@ -968,29 +1017,61 @@ func resolvePath(path string) string {
 	return `"$HOME"/repo/` + shell.Quote(path)
 }
 
-// escapeExit is the exit code the containment guard uses for a repo-relative
-// path that resolves outside the checkout.
+// escapeExit is the exit code the containment guard uses for a path that
+// resolves outside the root it was given in.
 const escapeExit = 45
 
-// containmentGuard emits a shell prelude that refuses a repo-relative path
-// whose RESOLVED location escapes the checkout (PLAN5 M22). The flow parser's
-// path rules are lexical — they stop "../" but not a symlink, and an agent
-// writes into the repo, so `artifacts/plan.md -> /apothecary/run.env` would
-// otherwise hand the run token to a prompt or a gate.
+// guardRoot is the root a path is held inside, as a shell word: the
+// checkout for a relative path, the run directory for one under it, none
+// ("") for any other absolute path — the engine's own (/apothecary/run.env),
+// never derived from a flow.
+func guardRoot(path string) string {
+	switch {
+	case !strings.HasPrefix(path, "/"):
+		return `"$HOME"/repo`
+	case strings.HasPrefix(path, rundir.Dir+"/"):
+		return rundir.Dir
+	}
+	return ""
+}
+
+// containmentGuard emits a shell prelude that refuses a path whose RESOLVED
+// location escapes its root (PLAN5 M22): the checkout for a relative path,
+// the run directory for one under it. The flow parser's path rules are
+// lexical — they stop "../" but not a symlink, and an agent writes in both
+// places, so `artifacts/plan.md -> /apothecary/run.env` would otherwise
+// hand the run token to a prompt or a gate. The root is resolved too: the
+// run directory is reached through links in a custom workspace.
 //
-// Absolute paths are engine-controlled (/apothecary/...) and pass through.
+// Other absolute paths are engine-controlled (/apothecary/...) and pass
+// through.
 func containmentGuard(path string) string {
-	if strings.HasPrefix(path, "/") {
+	root := guardRoot(path)
+	if root == "" {
 		return ""
 	}
 	p := resolvePath(path)
-	// readlink -f resolves every symlink in the path and does not require the
-	// leaf to exist, so this guards writes as well as reads.
+	// readlink -f resolves every symlink in the path, the leaf need not
+	// exist, but every folder above it must: a write two folders deep into
+	// nothing (artifacts/review/verdict.yaml before review/ is made) would
+	// fail it. So the path's deepest existing ancestor is resolved instead —
+	// what does not exist yet is no link, and mkdir -p makes it a folder
+	// under that ancestor. The ancestor may be the root itself.
 	return fmt.Sprintf(
-		`__root=$(cd "$HOME"/repo 2>/dev/null && pwd -P) || exit %[1]d; `+
-			`__real=$(readlink -f -- %[2]s) || exit %[1]d; `+
-			`case "$__real" in "$__root"/*) ;; *) exit %[1]d ;; esac; `,
-		escapeExit, p)
+		`__root=$(cd %[3]s 2>/dev/null && pwd -P) || exit %[1]d; `+
+			`__p=%[2]s; until __real=$(readlink -f -- "$__p"); do __n=$(dirname -- "$__p"); [ "$__n" != "$__p" ] || exit %[1]d; __p=$__n; done; `+
+			`case "$__real" in "$__root"|"$__root"/*) ;; *) exit %[1]d ;; esac; `,
+		escapeExit, p, root)
+}
+
+// escaped is the error for a path the guard refused: it names the root
+// that was escaped.
+func escaped(op, path string) error {
+	root := "the repository checkout"
+	if guardRoot(path) == rundir.Dir {
+		root = "the run directory " + rundir.Dir
+	}
+	return fmt.Errorf("%s %s: resolves outside %s (%w)", op, path, root, envport.ErrOutsideCheckout)
 }
 
 // readRetryDelays are the waits before a read's second and third tries,
@@ -1045,7 +1126,7 @@ func (a *Adapter) readFile(ctx context.Context, env envport.EnvID, path string) 
 		return nil, fmt.Errorf("%s: %w", path, fs.ErrNotExist)
 	}
 	if code == escapeExit {
-		return nil, fmt.Errorf("read %s: %w", path, envport.ErrOutsideCheckout)
+		return nil, escaped("read", path)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("read %s: exit %d: %s", path, code, shell.Tail(string(stderr), 512))
@@ -1081,7 +1162,7 @@ func (a *Adapter) listFiles(ctx context.Context, env envport.EnvID, dir string) 
 		return nil, fmt.Errorf("%s: %w", dir, fs.ErrNotExist)
 	}
 	if code == escapeExit {
-		return nil, fmt.Errorf("list %s: %w", dir, envport.ErrOutsideCheckout)
+		return nil, escaped("list", dir)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("list %s: exit %d: %s", dir, code, shell.Tail(string(stderr), 512))
@@ -1117,7 +1198,7 @@ func (a *Adapter) WriteFile(ctx context.Context, env envport.EnvID, path string,
 		return err
 	}
 	if code == escapeExit {
-		return fmt.Errorf("write %s: %w", path, envport.ErrOutsideCheckout)
+		return escaped("write", path)
 	}
 	if code != 0 {
 		return fmt.Errorf("write %s: exit %d: %s", path, code, shell.Tail(string(stderr), 512))

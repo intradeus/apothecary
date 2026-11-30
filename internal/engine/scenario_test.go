@@ -235,7 +235,7 @@ func newHarnessSourceOn(t *testing.T, store func(*event.MemStore) event.Store, s
 	// internal tracker). Tests assert on h.tickets and its fake remote.
 	h.tickets = newTicketWorld(t, newTracker()).wire(h.res)
 	h.settings = &varSettings{L: Limits{}.withDefaults()}
-	cfg := Config{MRPollInterval: 5 * time.Millisecond}
+	cfg := Config{MRPollInterval: 5 * time.Millisecond, PingFileRetry: time.Millisecond}
 	var es event.Store = h.store
 	if store != nil {
 		es = store(h.store)
@@ -292,8 +292,19 @@ func (h *harness) services() *services.Control {
 	return services.New(&run.Reader{Store: h.store}, resolution.StaticResolver{R: h.res}, h.e, h.e.runPorts, nil)
 }
 
-// writeFile writes into a fake env through the port (lock-safe).
+// writeFile writes a ref (artifacts/plan.md) into a fake env through the
+// port (lock-safe), where the engine finds it (wsPath).
 func (h *harness) writeFile(t *testing.T, env envport.EnvID, path, content string) {
+	t.Helper()
+	if err := h.envp.WriteFile(context.Background(), env, wsPath(path), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeRepoFile writes a file of the checkout itself, by its relative
+// path, in a folder the test's repository declares as its own (RepoDirs):
+// what repo: reads.
+func (h *harness) writeRepoFile(t *testing.T, env envport.EnvID, path, content string) {
 	t.Helper()
 	if err := h.envp.WriteFile(context.Background(), env, path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -496,7 +507,7 @@ func TestHappyPathFullV4Flow(t *testing.T) {
 			builderPrompt = c.In.Prompt
 		}
 	}
-	for _, want := range []string{"# TASK\nAdd login", "Users must log in", "# INPUT: plan", "(file: artifacts/plan.md)", "## Plan"} {
+	for _, want := range []string{"# TASK\nAdd login", "Users must log in", "# INPUT: plan", "(file: /apothecary/run/artifacts/plan.md)", "## Plan"} {
 		if !strings.Contains(builderPrompt, want) {
 			t.Errorf("builder prompt missing %q:\n%s", want, builderPrompt)
 		}
@@ -567,7 +578,7 @@ main:
 	}
 	// First pass: named input section, nothing fed yet — the edge.failure binding
 	// renders nothing at all rather than an empty section.
-	if !strings.Contains(builds[0], "# INPUT: plan — the approved implementation plan to execute (file: artifacts/plan.md)") {
+	if !strings.Contains(builds[0], "# INPUT: plan — the approved implementation plan to execute (file: /apothecary/run/artifacts/plan.md)") {
 		t.Errorf("build[0] missing named INPUT section:\n%s", builds[0])
 	}
 	if strings.Contains(builds[0], "# INPUT: what_broke") {
@@ -1129,7 +1140,7 @@ func TestAMergeWhileTheEngineWasDownFiresTheOutcome(t *testing.T) {
 version: 2
 parameters: { harness: fake, model: fake/model }
 main:
-  - { id: mr,   type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } }, on_success: gate }
+  - { id: mr,   type: action, action: create_mr, input: { body: { from: repo:docs/mr.md, type: file } }, on_success: gate }
   - { id: gate, type: human_gate, question: "Merge when ready.", input: { mr: { from: run.mr.url, type: link } }, on_success: done }
 outcomes:
   - { id: shipped, on: mr_merged, then: done }
@@ -1189,7 +1200,7 @@ version: 2
 parameters: { harness: fake, model: fake/model }
 main:
   - { id: prep, type: agent, harness: $harness, model: $model, agent: builder }
-  - { id: mr,   type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } } }
+  - { id: mr,   type: action, action: create_mr, input: { body: { from: repo:docs/mr.md, type: file } } }
   - { id: gate, type: human_gate, question: "Merge when ready.", input: { mr: { from: run.mr.url, type: link } } }
 outcomes:
   - { id: shipped, on: mr_merged, then: done }
@@ -1197,7 +1208,7 @@ outcomes:
 	h := newHarness(t, mustFlow(t, doc))
 	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
 		"builder": func(c fake.RunCall) (agentport.AgentResult, error) {
-			h.writeFile(t, c.Env, "artifacts/mr.md", "# T\n\nbody")
+			h.writeFile(t, c.Env, "docs/mr.md", "# T\n\nbody")
 			return agentport.AgentResult{TurnsUsed: 1}, nil
 		},
 	})
@@ -2328,8 +2339,8 @@ func TestCommandDeclaredInputPrecondition(t *testing.T) {
 version: 2
 parameters: { harness: fake, model: fake/model }
 main:
-  - { id: commit, type: command, run: "git commit -F artifacts/commit.md",
-      input: { f0: { from: repo:artifacts/commit.md, type: file } }, on_success: done,
+  - { id: commit, type: command, run: "git commit -F docs/commit.md",
+      input: { f0: { from: repo:docs/commit.md, type: file } }, on_success: done,
       on_fail: { to: rescue, max: -1 } }
   - { id: rescue, type: human_gate, question: "Fix it.", input: { workspace: { from: run.workspace, type: link } },
       on_success: commit, on_reject: abort }
@@ -2355,13 +2366,13 @@ main:
 	if !ok || sf.Reason != event.ReasonInputMissing {
 		t.Fatalf("stage_failed = %+v, want reason %q", sf, event.ReasonInputMissing)
 	}
-	if !strings.Contains(sf.Error, "artifacts/commit.md") {
+	if !strings.Contains(sf.Error, "docs/commit.md") {
 		t.Errorf("failure does not name the missing path: %q", sf.Error)
 	}
 
 	// Supply the artifact by hand (what a human at the gate would do) and
 	// approve: the same stage re-runs and now passes its precondition.
-	h.writeFile(t, "env-1", "artifacts/commit.md", "feat: x")
+	h.writeFile(t, "env-1", "docs/commit.md", "feat: x")
 	if err := h.e.AnswerPing(p.ID, PingAnswer{Answer: "approve"}); err != nil {
 		t.Fatal(err)
 	}
@@ -2527,7 +2538,7 @@ func TestCreateMRActionMissingBody(t *testing.T) {
 version: 2
 parameters: { harness: fake, model: fake/model }
 main:
-  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } } }
+  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:docs/mr.md, type: file } } }
 `
 	h := newHarness(t, mustFlow(t, doc))
 	runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "actmiss", testProject)
@@ -2835,7 +2846,7 @@ func TestCreateMRReconcilesAfterCrashInRecordWindow(t *testing.T) {
 version: 2
 parameters: { harness: fake, model: fake/model }
 main:
-  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } }, on_success: done }
+  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:docs/mr.md, type: file } }, on_success: done }
 `
 	fl := mustFlow(t, doc)
 	h := newHarness(t, fl)
@@ -2884,7 +2895,7 @@ func TestCreateMRReconcileFailureDoesNotDuplicate(t *testing.T) {
 version: 2
 parameters: { harness: fake, model: fake/model }
 main:
-  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:artifacts/mr.md, type: file } }, on_success: done }
+  - { id: mr, type: action, action: create_mr, input: { body: { from: repo:docs/mr.md, type: file } }, on_success: done }
 `
 	fl := mustFlow(t, doc)
 	h := newHarness(t, fl)

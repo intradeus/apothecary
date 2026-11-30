@@ -49,7 +49,7 @@ func TestDefinitionUpFlags(t *testing.T) {
 	ok := `{"outcome":"success","containerId":"c","remoteUser":"u","remoteWorkspaceFolder":"/wf"}` + "\n"
 	r := &ruleRunner{rules: []rule{{match: "up", resp: response{stdout: "log line\n" + ok}}}}
 	var said []string
-	o := upOptions{shimDir: "/s", toolsDir: "/t", removeExisting: true, noCache: true, plog: func(f string, _ ...any) { said = append(said, f) }}
+	o := upOptions{shimDir: "/s", toolsDir: "/t", runDir: "/r", reposDir: "/p", removeExisting: true, noCache: true, plog: func(f string, _ ...any) { said = append(said, f) }}
 	ws, err := d.upOnce(context.Background(), devEnv(t, "/src", r), envport.EnvSpec{Project: "P1"}, o)
 	if err != nil || ws != (Workspace{ContainerID: "c", RemoteUser: "u", WorkspaceFolder: "/wf"}) {
 		t.Fatalf("ws=%+v err=%v", ws, err)
@@ -57,7 +57,8 @@ func TestDefinitionUpFlags(t *testing.T) {
 	line := r.lines()[0]
 	for _, want := range []string{"--remove-existing-container", "--build-no-cache", "--id-label apothecary.project=P1",
 		"--skip-post-create", "--skip-post-attach", // the hooks run after root-init (RunUserCommands)
-		"--mount type=bind,source=/s,target=/opt/apothecary", "--mount type=bind,source=/t,target=/opt/apothecary/tools"} {
+		"--mount type=bind,source=/s,target=/opt/apothecary", "--mount type=bind,source=/t,target=/opt/apothecary/tools",
+		"--mount type=bind,source=/r,target=/apothecary/run", "--mount type=bind,source=/p,target=/apothecary/repos"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("up missing %q: %s", want, line)
 		}

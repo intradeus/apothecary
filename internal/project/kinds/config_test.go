@@ -808,7 +808,7 @@ func newFakeHarness(t *testing.T) (Harness, *fake.EnvProvisioner, envport.EnvID)
 func TestFakeHarnessWritesWhatTheContractAsks(t *testing.T) {
 	h, envp, id := newFakeHarness(t)
 	ctx := context.Background()
-	prompt := "you MUST write these files (relative to repo root):\n- artifacts/plan.md — plan: the plan\n\nrest"
+	prompt := "you MUST write these files, at exactly these paths — in the run directory (/apothecary/run), never in the checkout:\n- /apothecary/run/artifacts/plan.md — plan: the plan\n\nrest"
 	res, err := h.Run(ctx, id, agentport.AgentSpec{Agent: "dev"}, agentport.AgentInput{Prompt: prompt})
 	if err != nil {
 		t.Fatal(err)
@@ -816,7 +816,7 @@ func TestFakeHarnessWritesWhatTheContractAsks(t *testing.T) {
 	if res.TurnsUsed != 3 || res.Usage.CostUSD == 0 {
 		t.Errorf("result = %+v", res)
 	}
-	data, err := envp.ReadFile(ctx, id, "artifacts/plan.md")
+	data, err := envp.ReadFile(ctx, id, "/apothecary/run/artifacts/plan.md")
 	if err != nil || !strings.Contains(string(data), `agent "dev"`) {
 		t.Errorf("artifact = %q, %v", data, err)
 	}
@@ -869,7 +869,7 @@ func TestDeclaredOutputsEdges(t *testing.T) {
 	if got := declaredOutputs("no contract here"); got != nil {
 		t.Errorf("no contract = %+v", got)
 	}
-	head := "you MUST write these files (relative to repo root):\n"
+	head := "you MUST write these files, at exactly these paths — in the run directory (/apothecary/run), never in the checkout:\n"
 	got := declaredOutputs(head + "-  stray\n- a.md\n- b.yaml — x (not_a_type): y\n- c.yaml — x (verdict\nthe end")
 	want := []declaredOutput{{path: "a.md"}, {path: "b.yaml"}, {path: "c.yaml"}}
 	if !reflect.DeepEqual(got, want) {
