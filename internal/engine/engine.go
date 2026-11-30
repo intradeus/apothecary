@@ -244,9 +244,13 @@ type runHandle struct {
 	// from the decision until the next invocation, or until it is gone. It
 	// takes no delivery in between; liveLoop waits to see which way it went.
 	parking atomic.Bool
-	// leaving (under Engine.mu) is the loop past reading its cancel cause: a
-	// cancel can no longer change how it exits (cancelLoop).
+	// leaving (under Engine.mu) is the loop past reading its cancel cause, or
+	// committed to an end of its own (exec.commitEnd): a cancel can no longer
+	// change how it exits (cancelLoop).
 	leaving bool
+	// cause (under Engine.mu) is the cancellation the loop exits on: the
+	// first one sent (cancelLoop, Shutdown), as the run context reads it.
+	cause error
 	// archiveOnExit (under Engine.mu): an abort asked for the run to be
 	// archived once its loop has abandoned it (Abort, runLoop).
 	archiveOnExit bool
@@ -1734,9 +1738,10 @@ func (e *Engine) startLocked(runID string) {
 }
 
 // cancelLoop cancels the run's loop with cause and reports whether the loop
-// will act on it. A loop already past reading its cause is leaving for good:
-// this waits it out and reports false, as for a run with no loop, whose log
-// is then settled for the caller's dormant path. orElse runs under e.mu when
+// will act on it. A loop already past reading its cause is leaving for good,
+// and one another cause reached first exits on that one: either way this
+// waits it out and reports false, as for a run with no loop, whose log is
+// then settled for the caller's dormant path. orElse runs under e.mu when
 // there is no loop, onLoop under e.mu when the loop will act on the cause.
 func (e *Engine) cancelLoop(runID string, cause error, orElse func(), onLoop func(*runHandle)) bool {
 	for {
@@ -1749,13 +1754,16 @@ func (e *Engine) cancelLoop(runID string, cause error, orElse func(), onLoop fun
 			e.mu.Unlock()
 			return false
 		}
-		h.cancel(cause)
-		leaving := h.leaving
-		if !leaving && onLoop != nil {
+		if !h.leaving && h.cause == nil {
+			h.cause = cause
+			h.cancel(cause)
+		}
+		acts := !h.leaving && errors.Is(h.cause, cause)
+		if acts && onLoop != nil {
 			onLoop(h)
 		}
 		e.mu.Unlock()
-		if !leaving {
+		if acts {
 			return true
 		}
 		<-h.done
@@ -1789,10 +1797,13 @@ func (e *Engine) liveLoop(runID string) *runHandle {
 // Abort cancels the run context, kills any in-flight exec and ABANDONS the
 // run (§2). The environment is kept, unless archive: then the abandoned run
 // is archived (Archive) — by its loop on its way out, after the terminal
-// scrub, or here for a run without one. Runs without a live goroutine
-// (paused, or still queued pending) are aborted directly: they are dequeued
-// and the terminal event is appended here — safe, no writer goroutine
-// exists.
+// scrub, or here for a run without one. An abort the loop takes is how the
+// run ends, whatever the loop was ending on (exec.commitEnd, runLoop); one
+// that comes after the loop committed to its own end, or after a pause or a
+// shutdown reached it, waits the loop out and acts on the run it left. Runs
+// without a live goroutine (paused, or still queued pending) are aborted
+// directly: they are dequeued and the terminal event is appended here —
+// safe, no writer goroutine exists.
 //
 // Abandoned rather than failed (PLAN5 M24): `failed` is reserved for the
 // engine's own faults — infrastructure, an unresolvable project, a flow that
@@ -1923,6 +1934,11 @@ func (e *Engine) Shutdown() {
 	e.closing = true
 	hs := make([]*runHandle, 0, len(e.handles))
 	for _, h := range e.handles {
+		// The cause a verb then finds is this one: it waits the loop out
+		// and acts on the run it left (cancelLoop).
+		if h.cause == nil {
+			h.cause = errShutdown
+		}
 		hs = append(hs, h)
 	}
 	e.mu.Unlock()

@@ -32,6 +32,23 @@ terminal.
   - One archive path: `RunArchived`, then `reclaimEnv`, then the uploads.
     A destroy that fails is on the timeline, the reaper retries it, and
     **Destroy workspace** stays, exactly as for a manual archive.
+- An abort taken is an abort kept. `cancelLoop` used to report "the loop
+  will act on it" while a pause had already reached the loop (the context
+  keeps the first cause) or while the loop was writing an end of its own
+  (`run_completed` set no `leaving`): the 202 then abandoned nothing, and
+  with the archive asked it archived a completed run. So:
+  - the handle records the cause that reached the loop first
+    (`runHandle.cause`, set by `cancelLoop` and `Shutdown` under
+    `Engine.mu`); a verb whose cause lost waits the loop out and takes the
+    dormant path (abort after a pause: abandoned and archived at once;
+    pause after an abort: refused);
+  - the loop commits to an end of its own (`run_completed`, `run_failed`,
+    `run_abandoned`, `env_failed`) under the same lock as it writes it
+    (`exec.commitEnd`): an abort after that waits and gets 409; one the
+    loop took before writes `run_abandoned` ("aborted by user") in place
+    of the loop's end (`env_failed` is kept, its leftovers matter);
+  - a loop that exits on anything else with an abort taken (an outcome,
+    a budget pause, a fault) ends the run abandoned in its terminal defer.
 - A run already terminal still answers 409 (`ErrRunNotActive`) and is not
   archived: the abort is refused before the archive is considered.
 - The intent is not persisted. An engine restart between `RunAbandoned` and
@@ -58,7 +75,9 @@ terminal.
   paused and a queued run each end abandoned and archived, the workspace
   scrubbed then destroyed; without the archive the workspace stays and
   retry works; a failed destroy stays on record; a finished run is refused
-  and not archived.
+  and not archived; an abort while the loop is writing `run_completed` is
+  refused, one taken just before it ends the run; abort after a pause
+  waits and ends the paused run; pause after an abort is refused.
 - `internal/httpapi/server_test.go` `TestAbortCanArchive` and
   `TestAbortAndArchiveAndCapacity`: no body, `{}` and `{"archive": true}`.
 - CPUI: `confirm.svelte.test.ts`, `ConfirmHost.test.ts`, `Modal.test.ts`,
