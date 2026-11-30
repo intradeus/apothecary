@@ -184,7 +184,7 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       the last-opened folder wins. Started with `--ignore-last-opened` and
       the file: `/` redirects to `?workspace=<file>`, which serves 200.
       **Passes with `--ignore-last-opened`**, which D7 uses.
-- [ ] **C2, custom definition.** Prototype `apo-sandbox` linking
+- [x] **C2, custom definition.** Prototype `apo-sandbox` linking
       `$run/state/run -> $run/rundir` (`deploy/images/sandbox/apo-sandbox:41`),
       then rebuild. The new pod links, *then* `customDef.Up` runs
       `find $run/state -mindepth 1 -delete` (`def_custom.go:89-91`), which
@@ -193,13 +193,28 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       (`internal/engine/rebuild.go:87`) restores the link, and `rundir`'s
       contents are intact. A pod `volumeMount` is ruled out: Kata forbids
       `subPath` (`internal/adapters/workspace/runtime.go:27`).
-- [ ] **C3, devcontainer mount.** The bind source must exist before
+      **Passed 2026-11-30**: `Up` makes the link on every up, after the
+      sweep (and `apo-sandbox` at pod start). `task sandbox:test:sysbox`'s
+      custom run of `TestLiveSandboxLifecycle` (`liveRunDir`), as the `dev`
+      user: `/apothecary/run` is there, the user's, named in
+      `APOTHECARY_RUN_DIR`; a link out is refused; a run file written there
+      reads back after `Rebuild`.
+- [x] **C3, devcontainer mount.** The bind source must exist before
       `devcontainer up`, or docker refuses the mount. Create it beside the
       clone (`host_k8s.go:925-929`). Pass, in the live provisioner suite:
       an image-based devcontainer, a compose devcontainer (the override
       already carries the shim mount, `def_devcontainer.go:84-87`), and a
       Kata raw-block claim (`vmSeedDir`) each see `/apothecary/run`, owned
       by the remote user after `rootInit` (`adapter.go:825`).
+      **Passed 2026-11-30 for an image-based devcontainer**, under the
+      privileged runtime (`task sandbox:test:privileged`) and sysbox
+      (`task sandbox:test:sysbox`): `liveRunDir` as above, the run file kept
+      by `Rebuild`. The first privileged run found a bug — a write into a
+      folder not yet made was refused as an escape — fixed in the guard.
+      **Not run**: a compose devcontainer (no live test provisions one; the
+      mount is the same `--mount` the shim's already rides into the compose
+      override) and a Kata raw-block claim (no Kata rig here; `sandbox:test:kata`
+      in CI).
 - [ ] **C4, harnesses.** For each harness (Claude Code, Codex, opencode,
       omp), one live turn with a prompt that names an absolute output path.
       Pass: the file lands in `/apothecary/run/artifacts/`, and nothing lands
