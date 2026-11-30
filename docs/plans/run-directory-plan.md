@@ -1,7 +1,10 @@
 # Plan: run files live outside the checkouts
 
 Status: proposed (2026-11-29), reviewed against the code (2026-11-30).
-Nothing built. Phase 0 gates everything after it.
+Phase 0 and Phase 1 built on `feat/run-directory` (2026-11-30); what each
+check found is under it, and the note is
+`docs/notes/2026-11-30-run-files-live-outside-the-checkouts.md`. C4 was not
+run (below). Phase 2 is not built.
 Owner: the agent implementing it. Read `AGENTS.md` first; every rule there
 applies (conventional commits, no model ids, `task fmt`, `task check`, a note
 in `docs/notes/` with the change).
@@ -167,12 +170,20 @@ and O1–O2 are settled. A failed check changes the decision it names first.
 
 ### Checks
 
-- [ ] **C1, editor.** code-server (the bundled version) opens a
+- [x] **C1, editor.** code-server (the bundled version) opens a
       `.code-workspace` path given as its positional argument, and keeps
       doing so for a state directory that last opened `$HOME/repo`. If it
       doesn't, add `--ignore-last-opened` or pass `?workspace=`. On failure,
       D7 stays single-folder and the run directory is added as a second
       folder some other way.
+      **2026-11-30**: the bundle's code-server (`apothecary/tools:dde74f3881cc7e14`,
+      4.143.1) in a Debian container, one user-data dir, `GET /` read for its
+      redirect. Opened on `/root/repo` and visited, its state records
+      `{"query":{"folder":"/root/repo"}}`. Then started on a workspace file
+      as its positional argument: `/` redirects to `?folder=/root/repo` —
+      the last-opened folder wins. Started with `--ignore-last-opened` and
+      the file: `/` redirects to `?workspace=<file>`, which serves 200.
+      **Passes with `--ignore-last-opened`**, which D7 uses.
 - [ ] **C2, custom definition.** Prototype `apo-sandbox` linking
       `$run/state/run -> $run/rundir` (`deploy/images/sandbox/apo-sandbox:41`),
       then rebuild. The new pod links, *then* `customDef.Up` runs
@@ -194,12 +205,31 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       Pass: the file lands in `/apothecary/run/artifacts/`, and nothing lands
       in the checkout. Note any harness that drifts to a relative
       `artifacts/` write; that data decides O2.
-- [ ] **C5, opencode read-only agents.** With opencode 1.17.8,
+      **Not run (2026-11-30)**: a live turn needs a real model and its
+      credentials. O2 was settled without its data, on the side that holds
+      whatever a harness does (a warning, and a missing output that says
+      where it was looked for). To run before release: a `builder` run per
+      harness, then `ls ~/repo/artifacts` (want: no such folder).
+- [x] **C5, opencode read-only agents.** With opencode 1.17.8,
       `readOnlyPermission` (`internal/adapters/opencode/opencode.go:199`)
       takes absolute `edit` patterns, and an `external_directory` allow
       covers `/apothecary/run`. Pass: a read-only agent writes its output
       and is refused an edit in the checkout.
-- [ ] **C6, caller inventory.** Make a complete list of every place that
+      **Passed 2026-11-30**, with a change of shape. opencode's source (read
+      in the 1.19.6 binary, then run against 1.17.8) checks an edit against
+      the file's path *relative to the worktree* (`../../apothecary/run/…`),
+      not an absolute one, and checks `external_directory` against the
+      file's folder + `/*`; a pattern's `*` matches across `/`. So an output's
+      allow is `*../apothecary/run/<path>`, and the global config allows
+      `external_directory` `/apothecary/run/*` for every agent (reads of the
+      inbox included). Run: `TestOpencodeConformance` (the pinned 1.17.8 of
+      the bundle, its ACP face against a fake Anthropic) in `golang:1.26.4`
+      with the bundle mounted, as `task sandbox:test:harness` runs it. The
+      read-only reviewer wrote `/apothecary/run/artifacts/review.md` and
+      `…/shots/nested/a.md` and was refused `…/other.md`, `…/shots.md`, the
+      checkout's own `artifacts/review.md`, `src/main.go` and an edit of
+      `README.md`; the builder, the control, wrote all of them.
+- [x] **C6, caller inventory.** Make a complete list of every place that
       names a flow path or one of the old folders, and append it to this
       plan as a table (file:line, kind, change). The greps must cover at
       least:
@@ -230,12 +260,12 @@ and O1–O2 are settled. A failed check changes the decision it names first.
 
 ### Decisions to settle
 
-- [ ] **O1, the human files' folder.** `attachments/` would sit beside the
+- [x] **O1, the human files' folder.** `attachments/` would sit beside the
       `actionspec` default `artifacts/attachments/` (files to attach to an
       MR or ticket comment, `internal/flow/actionspec/actionspec.go:205,306`).
       Recommended: `inbox/` for the human's files. The action default keeps
-      its name.
-- [ ] **O2, stray relative writes.** With no exclude lines, an agent or a
+      its name. **Settled: `inbox/`.**
+- [x] **O2, stray relative writes.** With no exclude lines, an agent or a
       user's command that still writes a relative `artifacts/x` creates an
       untracked folder in the checkout. The commit takes it, the output
       port reports the file missing, and hand edits list it. Recommended: the
@@ -243,7 +273,10 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       any new top-level `artifacts/` that the source branch doesn't track,
       and the output contract's "missing" error says where the file was
       expected. Warn, don't fail: a repository may legitimately gain an
-      `artifacts/` folder.
+      `artifacts/` folder. **Settled as recommended**: the note is an
+      `agent_notice` on the commit stage, for a new untracked top-level
+      `artifacts/` or `inbox/`; the missing-output error reads
+      `artifacts/plan.md (expected at /apothecary/run/artifacts/plan.md)`.
 
 ## Phase 1: the run directory
 
