@@ -177,12 +177,12 @@ func (m *Manager) ensure(ctx context.Context, person string, st *personState, ho
 	st.standing = hosts
 	busy := st.busy > 0
 	m.mu.Unlock()
-	img, running, found, err := m.Host.Inspect(ctx, person)
+	info, err := m.Host.Inspect(ctx, person)
 	if err != nil {
 		return err
 	}
-	stale := found && img != m.Image
-	if !found || !running || (stale && !busy) {
+	stale := info.Found && info.Image != m.Image
+	if !info.Found || !info.Running || (stale && !busy) {
 		// Unchecked from here: a start that fails half-way may leave a new
 		// pod the next one finds running.
 		m.mu.Lock()
@@ -235,7 +235,7 @@ func (m *Manager) Status(ctx context.Context, person string) (assistantport.Stat
 	if m.Host == nil {
 		return assistantport.Status{State: assistantport.PodAbsent, Error: assistantport.ErrNoHost.Error()}, nil
 	}
-	_, running, found, err := m.Host.Inspect(ctx, person)
+	info, err := m.Host.Inspect(ctx, person)
 	if err != nil {
 		return assistantport.Status{}, err
 	}
@@ -244,9 +244,15 @@ func (m *Manager) Status(ctx context.Context, person string) (assistantport.Stat
 	failed, confined, tries := st.err, st.confined, st.tries
 	m.mu.Unlock()
 	switch {
-	case !found:
+	case !info.Found:
 		return assistantport.Status{State: assistantport.PodAbsent, Error: failed}, nil
-	case !running:
+	case !info.Running:
+		// A pod stuck says so even with no failed start on record (a start
+		// still waiting on it, or one before this engine started): the
+		// next start makes it again.
+		if failed == "" && info.Stuck != "" {
+			failed = "the assistant's pod cannot start: " + info.Stuck
+		}
 		return assistantport.Status{State: assistantport.PodStarting, Error: failed}, nil
 	}
 	// A failed start whose pod came up since (its agent host was slow, the
@@ -592,7 +598,7 @@ func (m *Manager) Sweep(ctx context.Context) {
 			continue
 		}
 		unlock := m.lock(person)
-		if _, _, found, err := m.Host.Inspect(ctx, person); err == nil && !found {
+		if info, err := m.Host.Inspect(ctx, person); err == nil && !info.Found {
 			if err := m.Host.DeleteVolume(ctx, person); err != nil {
 				m.log().Warn("assistant: delete an old volume", "person", person, "err", err)
 			}

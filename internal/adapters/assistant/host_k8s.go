@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os/exec"
 	"strconv"
@@ -26,9 +28,8 @@ type Host interface {
 	// created when absent, recreated when replace. It returns once the pod
 	// is ready.
 	Ensure(ctx context.Context, person string, tn tunnel, replace bool) error
-	// Inspect reports the pod's image and whether it runs (found false:
-	// absent).
-	Inspect(ctx context.Context, person string) (image string, running, found bool, err error)
+	// Inspect reports the pod: its image, whether it runs, why it is stuck.
+	Inspect(ctx context.Context, person string) (podInfo, error)
 	// Stop removes the pod; its volume stays.
 	Stop(ctx context.Context, person string) error
 	// Running lists the persons whose pod runs.
@@ -47,12 +48,46 @@ type Host interface {
 	Token(ctx context.Context, person string) (string, error)
 }
 
+// podInfo is a person's pod as Inspect reads it.
+type podInfo struct {
+	Found, Running bool
+	// Image is the agent container's.
+	Image string
+	// Stuck is why the pod will not come up by waiting, "" when it may
+	// (kube.PodStatus.Stuck), with what to do about it when that is known.
+	Stuck string
+}
+
+// Waits' defaults (K8sHost's fields set them in tests).
+const (
+	// defaultReadyTimeout bounds a wait for a pod to come Ready.
+	defaultReadyTimeout = 5 * time.Minute
+	// defaultStuckFor is how long a pod stays stuck before a wait gives up
+	// on it; stuckRestarts restarts of a stuck container end it sooner (a
+	// start the runtime refuses repeats in seconds, then backs off).
+	defaultStuckFor = 30 * time.Second
+	stuckRestarts   = 2
+	// defaultProbeTimeout bounds the WireGuard probe (its image may be
+	// pulled first).
+	defaultProbeTimeout = 2 * time.Minute
+	defaultPollEvery    = 2 * time.Second
+)
+
 // K8sHost runs pods with kubectl, as the rest of the Kubernetes adapters do.
 type K8sHost struct {
 	Config
+	// Log says which tunnel mode the probe chose (nil: slog's default).
+	Log    *slog.Logger
 	mu     sync.Mutex
 	tokens map[string]string
 	fwds   map[string]*kube.Forward
+
+	// probeMu holds the WireGuard probe's answer (TunnelAuto) until a
+	// tunnel fails: nil, not probed.
+	probeMu  sync.Mutex
+	kernelWG *bool
+
+	readyTimeout, stuckFor, probeTimeout, pollEvery time.Duration
 }
 
 // NewK8sHost makes a host from its configuration.
@@ -84,7 +119,10 @@ func (h *K8sHost) Ensure(ctx context.Context, person string, tn tunnel, replace 
 	}
 	if found {
 		ended := pod.Status.Phase == "Failed" || pod.Status.Phase == "Succeeded"
-		if !ended && !replace {
+		// A stuck pod is made again: waiting on it would only time out, and
+		// one made by an older engine (another tunnel shape) may start now.
+		stuck := pod.Status.Stuck() != ""
+		if !ended && !replace && !stuck {
 			return h.waitReady(ctx, name)
 		}
 		if err := h.Kube.Delete(ctx, "pod", name, true); err != nil {
@@ -92,19 +130,112 @@ func (h *K8sHost) Ensure(ctx context.Context, person string, tn tunnel, replace 
 		}
 		h.forget(person)
 	}
-	if err := h.Kube.Create(ctx, h.podManifest(person, tn)); err != nil {
+	userspace, err := h.userspace(ctx)
+	if err != nil {
 		return err
 	}
-	return h.waitReady(ctx, name)
+	if err := h.Kube.Create(ctx, h.podManifest(person, tn, userspace)); err != nil {
+		return err
+	}
+	err = h.waitReady(ctx, name)
+	var se *stuckError
+	if errors.As(err, &se) && strings.Contains(se.why, tunnelContainer+":") {
+		// The tunnel failed: the probe's answer may not hold for this node.
+		h.forgetProbe()
+	}
+	return err
 }
 
-// waitReady waits for the pod; one that does not come Ready says why with
-// its newest warning (a node that cannot make the pod's user namespace
-// leaves it at Init with only an event to say so).
+// stuckError is a pod that will not come up by waiting.
+type stuckError struct{ pod, why string }
+
+func (e *stuckError) Error() string {
+	return fmt.Sprintf("pod %s cannot start: %s", e.pod, withHint(e.why))
+}
+
+// withHint adds what to do to a stuck pod's reason, when the reason is one
+// the assistant knows: a node that will not mount its TUN device into a
+// user-namespaced pod (devtmpfs takes no ID-mapped mount).
+func withHint(why string) string {
+	if strings.Contains(why, tunDevice) && strings.Contains(strings.ToLower(why), "idmap") {
+		why += " — this node will not mount its TUN device into a user-namespaced pod: give it the wireguard kernel module " +
+			"(the tunnel then needs no device; tunnel mode auto or kernel), or hand the device in through a device plugin " +
+			"(assistant.tunResource); see docs/kubernetes.md, \"The assistant's tunnel\""
+	}
+	return why
+}
+
+func (h *K8sHost) every() time.Duration {
+	if h.pollEvery > 0 {
+		return h.pollEvery
+	}
+	return defaultPollEvery
+}
+
+// await reads the pod every poll until over says it is done (with its
+// error), within limit. A pod stuck (kube.PodStatus.Stuck) for stuckFor, or
+// through stuckRestarts restarts, ends the wait at once with why: a
+// container the runtime refuses to make crash-loops quietly forever.
+func (h *K8sHost) await(ctx context.Context, name string, limit time.Duration, over func(kube.Pod) (bool, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	stuckFor := h.stuckFor
+	if stuckFor <= 0 {
+		stuckFor = defaultStuckFor
+	}
+	var since time.Time
+	for {
+		var pod kube.Pod
+		found, err := h.Kube.Get(ctx, "pod", name, &pod)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			return err
+		case err == nil && !found:
+			return fmt.Errorf("pod %s is gone", name)
+		case err == nil:
+			if done, err := over(pod); done {
+				return err
+			}
+			why := pod.Status.Stuck()
+			switch {
+			case why == "":
+				since = time.Time{}
+			case since.IsZero():
+				since = time.Now()
+			}
+			if why != "" && (pod.Status.StuckRestarts() >= stuckRestarts || time.Since(since) >= stuckFor) {
+				return &stuckError{pod: name, why: why}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("pod %s did not come up within %s: %w", name, limit, ctx.Err())
+		case <-time.After(h.every()):
+		}
+	}
+}
+
+// waitReady waits for the pod to come Ready. One stuck says why at once
+// (await); one that only never comes Ready says why with its newest warning
+// (a node that cannot make the pod's user namespace leaves it at Init with
+// only an event to say so).
 func (h *K8sHost) waitReady(ctx context.Context, name string) error {
-	err := h.Kube.WaitReady(ctx, name, 5*time.Minute)
-	if err == nil {
-		return nil
+	limit := h.readyTimeout
+	if limit <= 0 {
+		limit = defaultReadyTimeout
+	}
+	err := h.await(ctx, name, limit, func(p kube.Pod) (bool, error) {
+		switch {
+		case p.Status.Ready():
+			return true, nil
+		case p.Status.Phase == "Failed" || p.Status.Phase == "Succeeded":
+			return true, fmt.Errorf("pod %s ended (%s)", name, p.Status.Phase)
+		}
+		return false, nil
+	})
+	var se *stuckError
+	if err == nil || errors.As(err, &se) {
+		return err
 	}
 	// The wait may have used up ctx: the question gets a moment of its own.
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -115,19 +246,118 @@ func (h *K8sHost) waitReady(ctx context.Context, name string) error {
 	return err
 }
 
-func (h *K8sHost) Inspect(ctx context.Context, person string) (string, bool, bool, error) {
+// userspace is whether a new pod's tunnel gets a TUN device: the mode's
+// answer, or in TunnelAuto the WireGuard probe's, asked once and kept until
+// a tunnel fails.
+func (h *K8sHost) userspace(ctx context.Context) (bool, error) {
+	switch h.Tunnel {
+	case TunnelKernel:
+		return false, nil
+	case TunnelUserspace:
+		return true, nil
+	}
+	h.probeMu.Lock()
+	defer h.probeMu.Unlock()
+	if h.kernelWG != nil {
+		return !*h.kernelWG, nil
+	}
+	kernel, why, err := h.probeKernelWG(ctx)
+	if err != nil {
+		return false, fmt.Errorf("the assistant's WireGuard probe: %w", err)
+	}
+	h.kernelWG = &kernel
+	log := h.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	if kernel {
+		log.Info("assistant: tunnels use the kernel's WireGuard (probed): no TUN device in the pod")
+	} else {
+		log.Warn("assistant: the kernel makes no WireGuard link in a user-namespaced pod (probed); tunnels run wireguard-go on a TUN device",
+			"probe", why, "device", map[bool]string{true: h.TunResource, false: "hostPath " + tunDevice}[h.TunResource != ""])
+	}
+	return !kernel, nil
+}
+
+func (h *K8sHost) forgetProbe() {
+	h.probeMu.Lock()
+	h.kernelWG = nil
+	h.probeMu.Unlock()
+}
+
+// probeKernelWG runs the WireGuard probe pod to its end: kernel true when
+// the kernel made the link; false with the probe's words when it made none.
+// A probe that could not run at all is an error: the tunnel, of the same
+// shape, would not run either. The pod is deleted whatever happens.
+func (h *K8sHost) probeKernelWG(ctx context.Context) (kernel bool, why string, err error) {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	name := "apo-assistant-wg-probe-" + hex.EncodeToString(b)
+	if err := h.Kube.Create(ctx, h.wgProbePod(name)); err != nil {
+		return false, "", fmt.Errorf("the cluster refused its pod: %w", err)
+	}
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = h.Kube.Delete(dctx, "pod", name, false)
+	}()
+	limit := h.probeTimeout
+	if limit <= 0 {
+		limit = defaultProbeTimeout
+	}
+	var end kube.PodStatus
+	err = h.await(ctx, name, limit, func(p kube.Pod) (bool, error) {
+		end = p.Status
+		return p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed", nil
+	})
+	if err != nil {
+		var se *stuckError
+		if !errors.As(err, &se) {
+			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if w, werr := h.Kube.LastWarning(wctx, name); werr == nil && w != "" {
+				err = fmt.Errorf("%w; the pod's last warning: %s", err, w)
+			}
+		}
+		return false, "", err
+	}
+	if end.Phase == "Succeeded" {
+		return true, "", nil
+	}
+	for _, c := range end.ContainerStatuses {
+		if t := c.State.Terminated; t != nil && t.ExitCode == wgProbeNoKernel {
+			return false, strings.TrimSpace(t.Message), nil
+		}
+	}
+	return false, "", fmt.Errorf("its pod failed: %s", probeEnd(end))
+}
+
+// probeEnd is how the probe's container ended, for an error.
+func probeEnd(s kube.PodStatus) string {
+	for _, c := range s.ContainerStatuses {
+		if t := c.State.Terminated; t != nil {
+			return strings.TrimSpace(fmt.Sprintf("exit %d %s %s", t.ExitCode, t.Reason, t.Message))
+		}
+	}
+	return "no container status"
+}
+
+func (h *K8sHost) Inspect(ctx context.Context, person string) (podInfo, error) {
 	var pod kube.Pod
 	found, err := h.Kube.Get(ctx, "pod", podName(person), &pod)
 	if err != nil || !found {
-		return "", false, false, err
+		return podInfo{}, err
 	}
-	img := ""
+	info := podInfo{Found: true, Running: pod.Status.Phase == "Running"}
 	for _, c := range pod.Spec.Containers {
 		if c.Name == agentContainer {
-			img = c.Image
+			info.Image = c.Image
 		}
 	}
-	return img, pod.Status.Phase == "Running", true, nil
+	if why := pod.Status.Stuck(); why != "" {
+		info.Stuck = withHint(why)
+	}
+	return info, nil
 }
 
 func (h *K8sHost) Stop(ctx context.Context, person string) error {

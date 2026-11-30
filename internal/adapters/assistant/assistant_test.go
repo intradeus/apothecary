@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +26,7 @@ import (
 
 var testCfg = Config{
 	Image: "apo/assistant:v1", ShimImage: "apo/shim:v1", ToolsImage: "apo/tools:v1", TunnelImage: "apo/egress-gw:v1",
-	EnginePort: 8080, SessionIdle: 5 * time.Minute,
+	EnginePort: 8080, SessionIdle: 5 * time.Minute, Tunnel: TunnelKernel,
 }
 
 var testTunnel = tunnel{GatewayIP: "10.200.0.1", Endpoint: "10.43.0.9:51820", EndpointIP: "10.43.0.9", Secret: "apo-wg-assistant-usr1", EngineIP: "10.43.0.2"}
@@ -35,7 +36,7 @@ var testTunnel = tunnel{GatewayIP: "10.200.0.1", Endpoint: "10.43.0.9:51820", En
 // runtime's seccomp, a read-only root, no service account token; the agent
 // reads the repositories and never sees a credential.
 func TestPodManifest(t *testing.T) {
-	pod := testCfg.podManifest("usr1", testTunnel)
+	pod := testCfg.podManifest("usr1", testTunnel, false)
 	sp := pod.Spec
 	if sp.HostUsers == nil || *sp.HostUsers {
 		t.Error("the pod shares the host's user namespace")
@@ -151,20 +152,29 @@ func TestPodManifest(t *testing.T) {
 	if strings.Contains(tunnelScript, "sysctl") {
 		t.Error("the tunnel writes sysctls a non-privileged container cannot")
 	}
-	// On a node without the WireGuard module the tunnel is wireguard-go, on
-	// the node's TUN device: the one path of the node's in the pod, the
-	// tunnel's alone.
+	// On a node without the WireGuard module the tunnel is wireguard-go —
+	// only on a TUN device handed in: with none, it fails and says why.
 	if !strings.Contains(tunnelScript, "falling back to wireguard-go") || !strings.Contains(tunnelScript, "ln -s /etc/wireguard/run /run/wireguard") {
 		t.Error("the tunnel has no wireguard-go fallback, or its socket is out of wg's reach")
 	}
+	if !strings.Contains(tunnelScript, "[ ! -c /dev/net/tun ]") || !strings.Contains(tunnelScript, "no TUN device for wireguard-go") {
+		t.Error("the tunnel falls back to wireguard-go with no TUN device to run it on")
+	}
+	// Kernel mode: nothing of the node's in the pod. A user-namespaced pod
+	// on runc ID-maps every volume, and devtmpfs takes no ID-mapped mount:
+	// a /dev/net/tun hostPath would keep the pod from ever starting.
 	for _, v := range sp.Volumes {
-		if v.HostPath != nil && (v.Name != "tun" || *v.HostPath != (kube.HostPathVolumeSource{Path: "/dev/net/tun", Type: "CharDevice"})) {
-			t.Errorf("host path %s = %+v", v.Name, *v.HostPath)
+		if v.HostPath != nil {
+			t.Errorf("kernel mode mounts the node's %s", v.HostPath.Path)
 		}
 	}
 	for _, c := range all {
-		if m := mount(c.Name, tunDevice); (m != nil) != (c.Name == tunnelContainer) {
-			t.Errorf("%s mounts the TUN device: %v", c.Name, m != nil)
+		if mount(c.Name, tunDevice) != nil || c.Resources != nil && c.Name != agentContainer {
+			t.Errorf("kernel mode hands %s a TUN device", c.Name)
+		}
+		// A failed container's status carries its log's tail: why it is stuck.
+		if c.TerminationMessagePolicy != "FallbackToLogsOnError" {
+			t.Errorf("%s: termination message policy %q", c.Name, c.TerminationMessagePolicy)
 		}
 	}
 	if m := mount(tunnelContainer, "/run"); m == nil || m.Name != "tunnel-run" {
@@ -178,6 +188,87 @@ func TestPodManifest(t *testing.T) {
 	}
 	if pod.Metadata.Name != "apo-assistant-usr1" || pod.Metadata.Labels[labelAssistant] != "usr1" {
 		t.Errorf("metadata = %+v", pod.Metadata)
+	}
+}
+
+// Userspace mode hands the tunnel, alone, a TUN device: the node's as a
+// hostPath of type CharDevice, or a device plugin's resource, never both.
+func TestPodManifestTunDevice(t *testing.T) {
+	tunnelOf := func(p kube.Pod) kube.Container {
+		for _, c := range p.Spec.InitContainers {
+			if c.Name == tunnelContainer {
+				return c
+			}
+		}
+		t.Fatal("no tunnel")
+		return kube.Container{}
+	}
+	hostPaths := func(p kube.Pod) []kube.HostPathVolumeSource {
+		var out []kube.HostPathVolumeSource
+		for _, v := range p.Spec.Volumes {
+			if v.HostPath != nil {
+				out = append(out, *v.HostPath)
+			}
+		}
+		return out
+	}
+	pod := testCfg.podManifest("usr1", testTunnel, true)
+	if hp := hostPaths(pod); len(hp) != 1 || hp[0] != (kube.HostPathVolumeSource{Path: "/dev/net/tun", Type: "CharDevice"}) {
+		t.Errorf("host paths = %+v", hp)
+	}
+	for _, c := range append(slices.Clone(pod.Spec.InitContainers), pod.Spec.Containers...) {
+		mounts := false
+		for _, m := range c.VolumeMounts {
+			mounts = mounts || m.MountPath == tunDevice
+		}
+		if mounts != (c.Name == tunnelContainer) {
+			t.Errorf("%s mounts the TUN device: %v", c.Name, mounts)
+		}
+	}
+	if tunnelOf(pod).Resources != nil {
+		t.Errorf("the tunnel asks for %+v", tunnelOf(pod).Resources)
+	}
+	plugin := testCfg
+	plugin.TunResource = "squat.ai/tun"
+	pod = plugin.podManifest("usr1", testTunnel, true)
+	if hp := hostPaths(pod); len(hp) != 0 {
+		t.Errorf("a device plugin's TUN device, and host paths %+v", hp)
+	}
+	if r := tunnelOf(pod).Resources; r == nil || r.Limits["squat.ai/tun"] != "1" {
+		t.Errorf("the tunnel's resources = %+v", r)
+	}
+	// The plugin's resource is userspace's alone.
+	if r := tunnelOf(plugin.podManifest("usr1", testTunnel, false)).Resources; r != nil {
+		t.Errorf("kernel mode asks for %+v", r)
+	}
+}
+
+// The probe is the tunnel's shape with no TUN device, and tells the kernel
+// refusing the link (its own exit code) from anything else failing.
+func TestWGProbePod(t *testing.T) {
+	p := testCfg.wgProbePod("apo-assistant-wg-probe-x")
+	tunnel := testCfg.podManifest("usr1", testTunnel, false).Spec.InitContainers[2]
+	c := p.Spec.Containers[0]
+	if p.Spec.HostUsers == nil || *p.Spec.HostUsers || p.Spec.RestartPolicy != "Never" || len(p.Spec.Volumes) != 0 ||
+		c.Image != tunnel.Image || !reflect.DeepEqual(c.SecurityContext, tunnel.SecurityContext) {
+		t.Errorf("probe = %+v", p.Spec)
+	}
+	if p.Metadata.Labels[labelAssistant] != "" {
+		t.Error("the probe passes for a person's pod")
+	}
+	if !strings.Contains(wgProbeScript, "ip link add wg0 type wireguard || exit 3") || wgProbeNoKernel != 3 {
+		t.Errorf("probe script = %q", wgProbeScript)
+	}
+}
+
+func TestParseTunnelMode(t *testing.T) {
+	for in, want := range map[string]TunnelMode{"": TunnelAuto, "auto": TunnelAuto, " kernel ": TunnelKernel, "userspace": TunnelUserspace} {
+		if got, err := ParseTunnelMode(in); err != nil || got != want {
+			t.Errorf("ParseTunnelMode(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := ParseTunnelMode("wireguard-go"); err == nil {
+		t.Error("an unknown mode parsed")
 	}
 }
 
@@ -261,6 +352,8 @@ type fakeHost struct {
 	hold      chan struct{}
 	ensureCtx context.Context
 	ensureE   error
+	// stuck is why a person's pod will not start (Inspect's).
+	stuck map[string]string
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -329,11 +422,11 @@ func (h *fakeHost) Ensure(ctx context.Context, person string, tn tunnel, replace
 	return nil
 }
 
-func (h *fakeHost) Inspect(_ context.Context, person string) (string, bool, bool, error) {
+func (h *fakeHost) Inspect(_ context.Context, person string) (podInfo, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	img, ok := h.pods[person]
-	return img, h.running[person], ok, nil
+	return podInfo{Found: ok, Running: h.running[person], Image: img, Stuck: h.stuck[person]}, nil
 }
 
 func (h *fakeHost) Stop(_ context.Context, person string) error {
@@ -955,5 +1048,32 @@ func TestSweepWaitsForAFetch(t *testing.T) {
 	end()
 	if len(h.stopped) != 0 {
 		t.Errorf("a pod with a fetch in flight was stopped: %v", h.stopped)
+	}
+}
+
+// A pod stuck with no failed start on record (a start still waiting on it,
+// or one from before this engine started) says why in the panel, not only
+// "starting"; a failed start's own error stays the one shown.
+func TestStatusSaysWhyThePodIsStuck(t *testing.T) {
+	m, h, _ := newManager(t)
+	ctx := context.Background()
+	h.pods["usr1"] = testCfg.Image
+	h.stuck = map[string]string{"usr1": "tunnel: CrashLoopBackOff; its last start: StartError (exit 128): failed to set MOUNT_ATTR_IDMAP on /dev/net/tun"}
+	st, err := m.Status(ctx, "usr1")
+	if err != nil || st.State != assistantport.PodStarting ||
+		st.Error != "the assistant's pod cannot start: "+h.stuck["usr1"] {
+		t.Errorf("status = %+v, %v", st, err)
+	}
+	m.state("usr1").err = "the assistant's pod: pod apo-assistant-usr1 cannot start: …"
+	if st, _ := m.Status(ctx, "usr1"); st.Error != "the assistant's pod: pod apo-assistant-usr1 cannot start: …" {
+		t.Errorf("status = %+v", st)
+	}
+	// A pod waiting, not stuck: starting, and nothing to say.
+	if st, _ := m.Status(ctx, "usr2"); st.State != assistantport.PodAbsent || st.Error != "" {
+		t.Errorf("status = %+v", st)
+	}
+	h.pods["usr3"] = testCfg.Image
+	if st, _ := m.Status(ctx, "usr3"); st.State != assistantport.PodStarting || st.Error != "" {
+		t.Errorf("status = %+v", st)
 	}
 }

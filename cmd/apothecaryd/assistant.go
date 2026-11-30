@@ -85,12 +85,18 @@ func wireAssistant(ctx context.Context, boot *config.Boot, store assistant.Store
 		return config.DefaultImage(name, version)
 	}
 	forward := k.Transport == "portforward"
+	tunnelMode, err := assistantpod.ParseTunnelMode(boot.Assistant.Tunnel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("config: APOTHECARY_ASSISTANT_TUNNEL: %w", err)
+	}
 	host := assistantpod.NewK8sHost(assistantpod.Config{
 		Kube: kc, Image: img(boot.Assistant.Image, "assistant"), ShimImage: img(k.ShimImage, "shim"),
 		ToolsImage: img(k.ToolsImage, "tools"), TunnelImage: img(k.GatewayImage, "egress-gw"), PullPolicy: k.PullPolicy,
 		StorageClass: boot.Assistant.StorageClass, VolumeSize: boot.Assistant.VolumeSize,
 		EngineNamespace: k.EngineNamespace, EnginePort: enginePort, Forward: forward,
+		Tunnel: tunnelMode, TunResource: boot.Assistant.TunResource,
 	})
+	host.Log = log
 	gateways := egressgw.NewManager(&egressgw.K8sHost{Kube: kc, Image: img(k.GatewayImage, "egress-gw"), PullPolicy: k.PullPolicy,
 		ProtectCIDRs: k.ProtectCIDRs, EngineNamespace: k.EngineNamespace, Forward: forward})
 	pods := &assistantpod.Manager{

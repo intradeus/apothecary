@@ -192,6 +192,18 @@ assistant:
   volumeSize: 10Gi
   # -- Storage class of those volumes; empty for the cluster default.
   storageClass: ""
+  # -- How each pod's tunnel to its gateway gets WireGuard. `auto` probes
+  # the cluster once with a throwaway pod: the kernel's module when it makes
+  # a link in a user-namespaced pod, else `wireguard-go` on a TUN device.
+  # `kernel` never hands the pod a device; `userspace` always does (the
+  # kernel's link is still tried first). See docs/kubernetes.md, "The
+  # assistant's tunnel".
+  tunnel: auto
+  # -- In userspace mode, an extended resource a device plugin serves that
+  # hands the tunnel `/dev/net/tun` as a device (e.g. `squat.ai/tun`). Empty
+  # mounts the node's device as a hostPath, which a runc node refuses for a
+  # user-namespaced pod when its `/dev` is devtmpfs.
+  tunResource: ""
 
 # The engine is one pod (strategy Recreate): it holds in-process state (runs'
 # loops, live tunnels, the SSH door, the cache of tracker reads) and owns the

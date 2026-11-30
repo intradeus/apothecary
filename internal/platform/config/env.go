@@ -158,6 +158,13 @@ type Assistant struct {
 	// (APOTHECARY_ASSISTANT_VOLUME_SIZE, default 10Gi;
 	// APOTHECARY_ASSISTANT_STORAGE_CLASS, default the cluster's).
 	VolumeSize, StorageClass string
+	// Tunnel is how a pod's tunnel gets its WireGuard link
+	// (APOTHECARY_ASSISTANT_TUNNEL: auto, the default, probes the cluster;
+	// kernel; userspace). TunResource is the extended resource that hands
+	// the tunnel a TUN device in userspace mode
+	// (APOTHECARY_ASSISTANT_TUN_RESOURCE; "" mounts the node's
+	// /dev/net/tun).
+	Tunnel, TunResource string
 }
 
 // K8s is the Kubernetes part of the boot configuration.
@@ -460,6 +467,16 @@ func (b *Boot) assistantFromEnv() error {
 		VolumeAfter:  30 * 24 * time.Hour,
 		VolumeSize:   getenvDefault("APOTHECARY_ASSISTANT_VOLUME_SIZE", "10Gi"),
 		StorageClass: strings.TrimSpace(os.Getenv("APOTHECARY_ASSISTANT_STORAGE_CLASS")),
+		Tunnel:       getenvDefault("APOTHECARY_ASSISTANT_TUNNEL", "auto"),
+		TunResource:  strings.TrimSpace(os.Getenv("APOTHECARY_ASSISTANT_TUN_RESOURCE")),
+	}
+	switch a.Tunnel {
+	case "auto", "kernel", "userspace":
+	default:
+		return fmt.Errorf("config: APOTHECARY_ASSISTANT_TUNNEL must be auto, kernel or userspace, got %q", a.Tunnel)
+	}
+	if a.TunResource != "" && !strings.Contains(a.TunResource, "/") {
+		return fmt.Errorf("config: APOTHECARY_ASSISTANT_TUN_RESOURCE must be an extended resource's domain-qualified name (e.g. squat.ai/tun), got %q", a.TunResource)
 	}
 	switch v := strings.TrimSpace(os.Getenv("APOTHECARY_ASSISTANT")); v {
 	case "":

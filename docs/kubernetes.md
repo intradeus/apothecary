@@ -38,11 +38,11 @@ itself, in a namespace of its own:
   each run `wireguard-go` instead, on their own, with no privilege beyond
   their existing manifests: it needs a TUN device, which they make with
   the runtime's default `CAP_MKNOD` when none is handed out. An assistant
-  pod's tunnel does the same on the node's own `/dev/net/tun`, mounted in
-  (a `hostPath` of type `CharDevice`: in its user namespace no device can
-  be made), so its nodes need that device. The gateway carries all of a
-  project's runs, so userspace costs it CPU and throughput the module does
-  not: keep the module where the nodes can have it.
+  pod cannot make one (its user namespace refuses `mknod`), so it needs the
+  module, or a TUN device handed in: see
+  [The assistant's tunnel](#the-assistants-tunnel). The gateway carries all
+  of a project's runs, so userspace costs it CPU and throughput the module
+  does not: keep the module where the nodes can have it.
 - Nodes may confine `/usr/bin/wg` with AppArmor (Ubuntu 26.04 ships
   `/etc/apparmor.d/wg`, which also attaches to a privileged container's `wg`):
   nothing to do, the tunnel reads its key from `/etc/wireguard`, the one place
@@ -146,7 +146,9 @@ itself, in a namespace of its own:
   question is refused with the reason, rather than run unconfined. A
   person's pod stops after `assistant.idle` unused (default 30m) and their
   volume is deleted after `assistant.volumeDays` unused (default 30; 0
-  never). Turn it off with `--set assistant.enabled=false`.
+  never). Turn it off with `--set assistant.enabled=false`. Its tunnel
+  wants the `wireguard` module on the node:
+  [The assistant's tunnel](#the-assistants-tunnel).
 - A **local or block storage class** for workspace volumes: the inner docker
   daemon cannot run on NFS.
 - Clusters whose pod or service ranges differ from k3s's defaults:
@@ -171,6 +173,45 @@ itself, in a namespace of its own:
     starts. Not tried yet: check that a Kata pod reaches ClusterIP services
     (sandboxes reach the engine and their gateway that way) before relying
     on it.
+
+### The assistant's tunnel
+
+An assistant pod's only way out is a WireGuard link to the person's
+gateway, made by its `tunnel` container: the kernel's `wireguard` module
+when the node has it, else `wireguard-go`, which needs a TUN device. The
+pod is user-namespaced (`hostUsers: false`), so it cannot make that device
+itself, and on a plain runc node it cannot mount the node's either: the
+runtime ID-maps every volume of a user-namespaced pod, a devtmpfs `/dev`
+takes no ID-mapped mount, and the pod never starts (`StartError: … failed
+to set MOUNT_ATTR_IDMAP on /dev/net/tun`). So the pod gets a device only
+when it needs one. `assistant.tunnel` chooses how:
+
+- **`auto`** (the default): the first time it starts a pod, the engine runs
+  one short-lived pod shaped like the tunnel, with no device, that asks the
+  kernel for a WireGuard link. If the kernel makes the link, pods get no
+  device. If not, they are built as in `userspace`. The engine keeps the
+  answer until a tunnel fails, then asks again. On a cluster whose nodes
+  differ (some with the module, some without), choose the mode yourself.
+- **`kernel`**: never a device. A node without the module fails the tunnel,
+  and the assistant panel says why.
+- **`userspace`**: always a device. The kernel's link is still tried first.
+  The device is the node's `/dev/net/tun` as a `hostPath`, which works
+  where the runtime does not ID-map it (a node whose `/dev` is a tmpfs,
+  such as a k3d node) and fails on a runc node as above. Or, with
+  `assistant.tunResource`, a device plugin hands it in: the tunnel then
+  asks for one unit of that extended resource, the runtime creates the
+  device, and no volume is mounted. For example,
+  [generic-device-plugin](https://github.com/squat/generic-device-plugin)
+  with `--device '{"name": "tun", "groups": [{"paths": [{"path":
+  "/dev/net/tun"}]}]}'` serves `squat.ai/tun`, and
+  `--set assistant.tunnel=userspace --set assistant.tunResource=squat.ai/tun`
+  uses it. This path has not been tried on runc 1.4 with containerd 2.3
+  yet. Check it on one node first.
+
+A pod that cannot start (a container the runtime refuses, an image it
+cannot pull, a crash loop) fails its start within about a minute, and the
+assistant panel shows the runtime's message, rather than staying on
+"starting your assistant".
 
 ## Sandbox runtimes
 
