@@ -96,6 +96,10 @@ type EnvProvisioner struct {
 	// sandbox is being stopped or started.
 	SleepHook func(id envport.EnvID)
 	WakeHook  func(id envport.EnvID)
+	// ReadErr, when set, is asked before every ReadFile and ListFiles: a
+	// non-nil error is returned instead (a workspace that does not answer).
+	// Set it before the run starts.
+	ReadErr func(path string) error
 }
 
 func (p *EnvProvisioner) CanSleep(envport.Runtime) error { return p.CannotSleep }
@@ -309,6 +313,11 @@ func (p *EnvProvisioner) ReadFile(_ context.Context, id envport.EnvID, path stri
 	if err != nil {
 		return nil, err
 	}
+	if p.ReadErr != nil {
+		if err := p.ReadErr(path); err != nil {
+			return nil, err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	data, ok := e.Files[path]
@@ -324,6 +333,11 @@ func (p *EnvProvisioner) ListFiles(_ context.Context, id envport.EnvID, dir stri
 	e, err := p.get(id)
 	if err != nil {
 		return nil, err
+	}
+	if p.ReadErr != nil {
+		if err := p.ReadErr(dir); err != nil {
+			return nil, err
+		}
 	}
 	prefix := strings.TrimSuffix(dir, "/") + "/"
 	p.mu.Lock()

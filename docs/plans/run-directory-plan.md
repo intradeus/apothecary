@@ -81,7 +81,7 @@ exclude line and makes no link (D8).
   `Physical(logical) string` and `Logical(path) (string, bool)`. Every path
   going into the port goes through `Physical`. Every path coming back from
   it goes through `Logical`: `ListFiles` returns `dir + "/" + name`
-  (`devcontainer.go:1052`), so physical in means physical out. `Logical`
+  (`adapter.go:1094`), so physical in means physical out. `Logical`
   cleans the path first (`path.Clean`) and refuses one that still leaves
   the run directory, so `/apothecary/run/../run.env` never becomes a
   logical path.
@@ -115,7 +115,7 @@ Rules:
 | absolute, under `/apothecary/run/` | itself | **`/apothecary/run`** (new) |
 | any other absolute path | itself; engine-owned, never derived from a flow | — (unchanged) |
 
-Today every absolute path skips the guard (`devcontainer.go:985-997`). The
+Today every absolute path skips the guard (`adapter.go:982-994`). The
 new middle row is the one that matters: a link `artifacts/plan.md ->
 /apothecary/run.env` must still be refused. Engine scripts that `rm` or
 `mkdir` a flow path (`clearOutputs`, `clearJournalFiles`) get the same guard.
@@ -188,7 +188,7 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       an image-based devcontainer, a compose devcontainer (the override
       already carries the shim mount, `def_devcontainer.go:84-87`), and a
       Kata raw-block claim (`vmSeedDir`) each see `/apothecary/run`, owned
-      by the remote user after `rootInit` (`devcontainer.go:828`).
+      by the remote user after `rootInit` (`adapter.go:825`).
 - [ ] **C4, harnesses.** For each harness (Claude Code, Codex, opencode,
       omp), one live turn with a prompt that names an absolute output path.
       Pass: the file lands in `/apothecary/run/artifacts/`, and nothing lands
@@ -263,7 +263,7 @@ C6's table, the last is the note.
 - [ ] Every C6 entry goes through `Physical` on the way in and `Logical` on
       the way out. `repo:` paths and checkout-relative paths stay as they
       are.
-- [ ] `resolvePath` / `containmentGuard` (`devcontainer.go:967-997`): the
+- [ ] `resolvePath` / `containmentGuard` (`adapter.go:964-994`): the
       D4 table. Error texts (`:1012`, `:1042`) name the root that was
       escaped, not "the repository checkout".
 - [ ] `clearOutputs`, `clearJournalFiles` and attachment delivery's scripts:

@@ -214,6 +214,9 @@ func (x *exec) actionTicketComment(st *flow.Stage) (bool, error) {
 	}
 	path := inputPath(st, "body")
 	data, rerr := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path)
+	if rerr != nil && !absent(rerr) {
+		return x.infraFail(st, unreadable(path, rerr).Error())
+	}
 	if rerr != nil {
 		return x.actionFail(st, event.ReasonInputMissing, fmt.Sprintf("comment body %s not readable: %v", path, rerr))
 	}
@@ -271,6 +274,9 @@ func (x *exec) actionTicketSetField(st *flow.Stage) (bool, error) {
 	var value string
 	if path := inputPath(st, "value"); path != "" {
 		data, rerr := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path)
+		if rerr != nil && !absent(rerr) {
+			return x.infraFail(st, unreadable(path, rerr).Error())
+		}
 		if rerr != nil {
 			return x.actionFail(st, event.ReasonInputMissing, fmt.Sprintf("field value %s not readable: %v", path, rerr))
 		}

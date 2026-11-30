@@ -114,7 +114,7 @@ Make the runtime one named value the pod builder consults.
     namespaces inside. Data only in this phase; phase 3 reads them;
   - fields phase 5 fills: block volumes and no `subPath`, an entrypoint
     prelude, limits required, pod annotations.
-- `podManifest` and `devcontainer.go:549` read traits; no `if` on a
+- `podManifest` and `adapter.go:549` read traits; no `if` on a
   runtime's name outside the table.
 - `KubeConfig` takes `Runtime string`. The Kubernetes integration
   (`internal/project/kinds/kubernetes.go`) gains a `runtime` field. The

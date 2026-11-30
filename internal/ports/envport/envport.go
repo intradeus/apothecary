@@ -8,6 +8,7 @@ package envport
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net"
 	"strings"
@@ -143,9 +144,11 @@ type EnvSpec struct {
 
 type Command struct {
 	Script string // executed `bash -eo pipefail` by the adapter
-	// Dir is the working directory relative to the workspace home
-	// ("" = home, "repo" = the checkout). Command stages run in the repo
-	// root (§3); bootstrap's clone step runs in home.
+	// Dir is the working directory relative to the workspace home ("repo"
+	// = the checkout). "" leaves it where the definition's exec starts (a
+	// devcontainer's workspace folder, a custom workspace's checkout), not
+	// the home: a script that means the home enters "$HOME" itself, as
+	// bootstrap's clone steps do. Command stages run in the repo root (§3).
 	Dir     string
 	Timeout time.Duration
 	// Marker tags the command's process tree (as APOTHECARY_CMD in its
@@ -193,6 +196,11 @@ const (
 	EnvUnknown EnvStatus = "unknown"
 )
 
+// ErrOutsideCheckout is a repo-relative path whose resolved location (a
+// symlink followed) is outside the checkout: refused, like a file that is
+// not there.
+var ErrOutsideCheckout = errors.New("resolves outside the repository checkout (symlink escape)")
+
 type EnvProvisioner interface {
 	// Provision blocks until the environment is ready; 1 internal retry.
 	// On failure it returns, with the error, the id of whatever it left
@@ -203,6 +211,10 @@ type EnvProvisioner interface {
 	Exec(ctx context.Context, env EnvID, cmd Command) (ExecResult, error)
 	// ReadFile/WriteFile paths: relative = repo-root-relative
 	// (artifacts/plan.md), absolute = absolute (/apothecary/run.env).
+	// ReadFile and ListFiles answer about the file with fs.ErrNotExist (it
+	// is not there) or ErrOutsideCheckout (it escapes the checkout); any
+	// other error is the workspace failing to answer, which says nothing
+	// about the file.
 	ReadFile(ctx context.Context, env EnvID, path string) ([]byte, error)
 	WriteFile(ctx context.Context, env EnvID, path string, data []byte, mode fs.FileMode) error
 	// WriteTree replaces the ABSOLUTE directory dir with exactly files, in

@@ -73,10 +73,7 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 		// it. Upstream wiring, not this stage's work. Checked before the
 		// outputs are cleared, as a command's are — inputs must survive.
 		if reason, msg := x.checkStructuredInputs(st); reason != "" {
-			if err := x.append(&event.StageFailed{StageID: st.ID, Reason: reason, Error: msg}); err != nil {
-				return err
-			}
-			return x.takeEdge(st, flow.EdgeFail, msg)
+			return x.inputsFailed(st, reason, msg, msg)
 		}
 		// A fresh attempt starts from a clean slate, so the output contract
 		// below cannot be satisfied by an earlier attempt's file (M18), and
@@ -358,14 +355,23 @@ func (x *exec) observeAttempt(st *flow.Stage, inv invocation) (runcore.AttemptOb
 	}
 	// Output contract (§3): every effective output (decl defaults overlaid
 	// with stage rebinds) must exist.
-	if o.Missing = x.missingPaths(st.Outputs); len(o.Missing) > 0 {
+	var err error
+	if o.Missing, err = x.missingPaths(st.Outputs); err != nil {
+		o.Missing, o.Unreadable = nil, err.Error()
+		return o, nil
+	}
+	if len(o.Missing) > 0 {
 		return o, nil
 	}
 	// Every output with a structure — a built-in type's schema, a flow schema
 	// — is checked first, all violations at once, in the words the agent
 	// read in its OUTPUT CONTRACT: a shape error is reported as one, never as
 	// a parser's complaint about a field it could not read.
-	if o.Invalid = x.checkStructuredOutputs(st); o.Invalid != "" {
+	if o.Invalid, err = x.checkStructuredOutputs(st); err != nil {
+		o.Invalid, o.Unreadable = "", err.Error()
+		return o, nil
+	}
+	if o.Invalid != "" {
 		return o, nil
 	}
 	// A verdict-typed output had its existence and shape checked above, so
@@ -414,6 +420,11 @@ func (x *exec) failAttempt(st *flow.Stage, f *runcore.AttemptFailure, spend atte
 		if stop, err := x.checkBudget(st); stop || err != nil {
 			return err
 		}
+	}
+	if f.Reason == event.ReasonInfra {
+		// Nothing is known about what the attempt left: no edge decides on
+		// it. A retry runs the stage again.
+		return x.fail("infrastructure error: " + f.Error)
 	}
 	return x.takeEdge(st, f.EdgeKind, f.Feed)
 }

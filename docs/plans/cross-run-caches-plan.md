@@ -87,7 +87,7 @@ the trust question open:
   root (the remote user gets the checkout and the shim directory), then
   `devcontainer run-user-commands`, the spec's lifecycle hooks
   (`internal/adapters/workspace/def_devcontainer.go`,
-  `internal/adapters/workspace/devcontainer.go`). The restore fits between the
+  `internal/adapters/workspace/adapter.go`). The restore fits between the
   clone and `up` with no change to that order.
 - A custom definition runs `on_sandbox_start.as_root`, then
   `on_workspace_create.as_user`, in the sandbox itself.
@@ -326,7 +326,7 @@ The note records the proof-of-concept result and the numbers.
 
 `workspace/gateway/registry.go` (the gateway's registries) ·
 `internal/adapters/egressgw/manager.go` (the build-cache refs) ·
-`internal/adapters/workspace/def_devcontainer.go` and `devcontainer.go`
+`internal/adapters/workspace/def_devcontainer.go` and `adapter.go`
 (`up`, `rootInit`, `run-user-commands`) · `docs/flow-language.md`
 (*Parameters*) · `docs/notes/2026-08-29-the-devcontainer-build-cache.md` ·
 `docs/notes/2026-11-13-no-run-reaches-another-through-the-gateway.md`
