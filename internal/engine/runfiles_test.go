@@ -157,7 +157,7 @@ func TestRunDirGuardMakesNoFolderOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := []string{
-		rundir.Dir + "/inbox/build#3/decision#1/shot.png", // through the planted link
+		rundir.Dir + "/inbox/build#3/decision#1/shot.png",  // through the planted link
 		rundir.Dir + "/artifacts/review/deep/verdict.yaml", // folders not made yet
 	}
 	script := strings.ReplaceAll(runDirGuard(`mkdir -p -- "$(dirname -- "$__p")" && rm -f -- "$__p"`, paths), rundir.Dir, run)
