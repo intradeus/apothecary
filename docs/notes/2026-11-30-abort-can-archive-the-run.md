@@ -1,0 +1,67 @@
+# Abort can archive the run
+
+## Why
+
+Aborting a run used to only abandon it: freeing its workspace took a second
+visit, once the run had settled, to click **Archive** and confirm again.
+The abort dialog now offers both, checked by default, and the Runs list's
+Finished tab archives every run it shows in one go.
+
+The abort's archive cannot be a second call from the UI. `Engine.Abort`
+cancels an active run's loop and answers 202 before the loop has ended, and
+`Engine.Archive` refuses a run whose loop still runs ("still active; abort
+it first") or that is not terminal. So the server archives, once the run is
+terminal.
+
+## What now
+
+- `POST /api/runs/{id}/abort` takes an optional body `{"archive": true}`
+  (`httpapi.AbortRequest`). No body, or `{}`, aborts as before: the terminal
+  client and older clients are unchanged. The MCP `abort_run` tool gains the
+  optional `archive` argument.
+- `Engine.Abort(runID, archive)`:
+  - a run without a loop (queued, paused, parked on a human) is abandoned
+    and scrubbed there and then, then archived through `Archive`;
+  - a run with a live loop is marked (`runHandle.archiveOnExit`, under
+    `Engine.mu`, in the same critical section as the cancel, and only when
+    the loop will act on the abort: `cancelLoop`'s `onLoop`). The loop's
+    terminal defer, after the secrets scrub and the services' stop, takes
+    the same archive step (`Engine.archive`, which `Archive` calls past its
+    guard against a live loop). It runs before `finish`, so until it is done
+    the run stays active to every other verb and `Engine.Wait` covers it.
+  - One archive path: `RunArchived`, then `reclaimEnv`, then the uploads.
+    A destroy that fails is on the timeline, the reaper retries it, and
+    **Destroy workspace** stays, exactly as for a manual archive.
+- A run already terminal still answers 409 (`ErrRunNotActive`) and is not
+  archived: the abort is refused before the archive is considered.
+- The intent is not persisted. An engine restart between `RunAbandoned` and
+  `RunArchived` leaves the run abandoned with its workspace kept — what an
+  abort without the archive leaves — and the person archives it by hand.
+  Persisting it would need an event field and recovery work out of
+  proportion.
+- **Archive all** (`ArchiveAllButton`, `archiveAll.ts`) is client-only: N
+  calls of the existing `POST /api/runs/{id}/archive`, 4 at a time, each
+  under its own `authz.RunOperate`; a failure is counted, never stops the
+  rest. It archives the runs the Finished tab shows (workshop, search and
+  outcome/archived filters applied) that are not archived **and** sit in a
+  workshop where the person may `run:operate` (the owner's "operable"
+  decision): a run they could not archive is not counted, so the count is
+  what will be archived.
+- The confirm dialog takes an optional checkbox (`ConfirmOptions.check`,
+  `confirmWithCheck` resolving `{ ok, checked }`; its `body` replaces the
+  dialog's while checked). `confirmDialog` still resolves a boolean. Focus
+  still rests on the action (`Modal`'s new `initial`).
+
+## Tests
+
+- `internal/engine/verbs_test.go` `TestAbortCanArchive`: an active, a
+  paused and a queued run each end abandoned and archived, the workspace
+  scrubbed then destroyed; without the archive the workspace stays and
+  retry works; a failed destroy stays on record; a finished run is refused
+  and not archived.
+- `internal/httpapi/server_test.go` `TestAbortCanArchive` and
+  `TestAbortAndArchiveAndCapacity`: no body, `{}` and `{"archive": true}`.
+- CPUI: `confirm.svelte.test.ts`, `ConfirmHost.test.ts`, `Modal.test.ts`,
+  `RunControls.test.ts`, `StartRunPanel.test.ts`, `api/index.test.ts`,
+  `archiveAll.test.ts`, `ArchiveAllButton.test.ts`, and the runs page's
+  `routes/runs/page.test.ts`.

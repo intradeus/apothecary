@@ -1,7 +1,8 @@
 <!-- Runs list (DESIGN 7.4). Runs start from tickets, so "New run" picks one.
      Reads the shared fleet poll (4s); the workshop filter, the tab and the
      Finished tab's filters mirror ?project=, ?tab=, ?outcome= and ?archived=
-     so links from a workshop land pre-filtered. -->
+     so links from a workshop land pre-filtered. The Finished tab archives
+     what it shows in one go: its unarchived runs the person may operate. -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -18,6 +19,7 @@
 	import Updated from '$lib/ui/Updated.svelte';
 	import SearchInput from '$lib/ui/SearchInput.svelte';
 	import NewRunDialog from '$lib/run/NewRunDialog.svelte';
+	import ArchiveAllButton from '$lib/run/ArchiveAllButton.svelte';
 	import RunTable from '$lib/run/RunTable.svelte';
 	import FinishedFilters from '$lib/run/FinishedFilters.svelte';
 	import {
@@ -74,6 +76,9 @@
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 	);
 	const shown = $derived(tab === 'active' ? active : finished);
+	const archivable = $derived(
+		finished.filter((r) => !r.archivedAt && fleet.can(r.projectId, 'run:operate'))
+	);
 	const projectName = $derived(projectFilter ? fleet.projectName(projectFilter) : '');
 </script>
 
@@ -118,6 +123,7 @@
 		/>
 		{#if tab === 'finished'}
 			<FinishedFilters value={filter} onchange={(f) => setParams({ filter: f })} />
+			<ArchiveAllButton runs={archivable} />
 		{/if}
 	</div>
 

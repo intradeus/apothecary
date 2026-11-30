@@ -1066,7 +1066,7 @@ func (s *Server) standDown(ctx context.Context, userID string) {
 	if views, err := s.runViews(ctx); err == nil {
 		for _, v := range views {
 			if v.UserID == userID && !v.State.Terminal() {
-				if err := s.Runs.Abort(v.RunID); err != nil {
+				if err := s.Runs.Abort(v.RunID, false); err != nil {
 					s.Log.Warn("disable user: abort run", logs.UserID, userID, logs.RunID, v.RunID, "err", err)
 				}
 			}

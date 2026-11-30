@@ -344,7 +344,7 @@ main:
 			t.Fatal(err)
 		}
 		<-entered
-		if err := h.e.Abort(id); err != nil {
+		if err := h.e.Abort(id, false); err != nil {
 			t.Fatal(err)
 		}
 		close(aborted)

@@ -824,13 +824,54 @@ func TestAbortAndArchiveAndCapacity(t *testing.T) {
 	// An aborted run is ABANDONED: a person stopping the work is a decision,
 	// not an engine fault (PLAN5 M24).
 	_, data = x.do(t, "GET", "/api/runs/"+id3, nil, nil)
-	if !strings.Contains(string(data), `"state":"abandoned"`) {
+	if !strings.Contains(string(data), `"state":"abandoned"`) || strings.Contains(string(data), `"archived_at"`) {
 		t.Errorf("aborted run detail: %s", data)
 	}
 
 	// Archiving a non-terminal (never-started) run → 409; unknown → 404.
 	if resp, _ := x.do(t, "POST", "/api/runs/nope/archive", nil, nil); resp.StatusCode != 404 {
 		t.Errorf("archive unknown = %d, want 404", resp.StatusCode)
+	}
+}
+
+// The abort's body is optional; asking for the archive in it archives the
+// run once its loop has abandoned it, and destroys its workspace.
+func TestAbortCanArchive(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	if _, err := x.reg.Add(testUser, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name     string
+		body     any
+		archive  bool
+		destroys int
+	}{
+		{"an empty body", map[string]any{}, false, 0},
+		{"archive", map[string]any{"archive": true}, true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			block := make(chan struct{})
+			x.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+				close(block)
+				<-ctx.Done()
+				return agentport.AgentResult{}, ctx.Err()
+			}
+			id := x.createTicket(t, c.name)
+			<-block
+			destroyed := len(x.envp.Destroyed)
+			if resp, data := x.do(t, "POST", "/api/runs/"+id+"/abort", c.body, nil); resp.StatusCode != http.StatusAccepted {
+				t.Fatalf("abort = %d: %s", resp.StatusCode, data)
+			}
+			x.e.Wait(id)
+			_, data := x.do(t, "GET", "/api/runs/"+id, nil, nil)
+			if !strings.Contains(string(data), `"state":"abandoned"`) || strings.Contains(string(data), `"archived_at"`) != c.archive {
+				t.Errorf("aborted run detail: %s", data)
+			}
+			if got := len(x.envp.Destroyed) - destroyed; got != c.destroys {
+				t.Errorf("destroyed %d workspaces", got)
+			}
+		})
 	}
 }
 

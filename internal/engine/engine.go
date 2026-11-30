@@ -247,6 +247,9 @@ type runHandle struct {
 	// leaving (under Engine.mu) is the loop past reading its cancel cause: a
 	// cancel can no longer change how it exits (cancelLoop).
 	leaving bool
+	// archiveOnExit (under Engine.mu): an abort asked for the run to be
+	// archived once its loop has abandoned it (Abort, runLoop).
+	archiveOnExit bool
 	// relaunch: the loop left for an outcome's chain, and the next one runs
 	// it (finish). Set and read on the loop's own goroutine.
 	relaunch bool
@@ -1100,6 +1103,13 @@ func (e *Engine) Archive(ctx context.Context, runID string) error {
 	if active {
 		return fmt.Errorf("run %s is still active; abort it first", runID)
 	}
+	return e.archive(ctx, runID)
+}
+
+// archive is Archive past its guard against a live loop: the one archive
+// path, which the run loop also takes, before it lets go of the run, for an
+// abort that asked for it (Abort).
+func (e *Engine) archive(ctx context.Context, runID string) error {
 	v, err := e.runs.View(ctx, runID)
 	if err != nil {
 		return err
@@ -1727,8 +1737,8 @@ func (e *Engine) startLocked(runID string) {
 // will act on it. A loop already past reading its cause is leaving for good:
 // this waits it out and reports false, as for a run with no loop, whose log
 // is then settled for the caller's dormant path. orElse runs under e.mu when
-// there is no loop.
-func (e *Engine) cancelLoop(runID string, cause error, orElse func()) bool {
+// there is no loop, onLoop under e.mu when the loop will act on the cause.
+func (e *Engine) cancelLoop(runID string, cause error, orElse func(), onLoop func(*runHandle)) bool {
 	for {
 		e.mu.Lock()
 		h := e.handles[runID]
@@ -1741,6 +1751,9 @@ func (e *Engine) cancelLoop(runID string, cause error, orElse func()) bool {
 		}
 		h.cancel(cause)
 		leaving := h.leaving
+		if !leaving && onLoop != nil {
+			onLoop(h)
+		}
 		e.mu.Unlock()
 		if !leaving {
 			return true
@@ -1774,23 +1787,29 @@ func (e *Engine) liveLoop(runID string) *runHandle {
 }
 
 // Abort cancels the run context, kills any in-flight exec and ABANDONS the
-// run (§2). The environment is kept. Runs without a live goroutine (paused,
-// or still queued pending) are aborted directly: they are dequeued and the
-// terminal event is appended here — safe, no writer goroutine exists.
+// run (§2). The environment is kept, unless archive: then the abandoned run
+// is archived (Archive) — by its loop on its way out, after the terminal
+// scrub, or here for a run without one. Runs without a live goroutine
+// (paused, or still queued pending) are aborted directly: they are dequeued
+// and the terminal event is appended here — safe, no writer goroutine
+// exists.
 //
 // Abandoned rather than failed (PLAN5 M24): `failed` is reserved for the
 // engine's own faults — infrastructure, an unresolvable project, a flow that
 // no longer parses. A person deliberately stopping a run is a decision, and
 // reporting it as a failure both misstates the history and makes the two
 // spellings of "abort" (this verb and the flow's `abort` terminal) land in
-// opposite states. Resumability is unchanged: RetryRun accepts both.
-func (e *Engine) Abort(runID string) error {
+// opposite states. Resumability is unchanged: RetryRun accepts both, as long
+// as the run is not archived.
+func (e *Engine) Abort(runID string, archive bool) error {
 	// Not active: dequeue under the lock so scheduleLocked can never start
 	// it between our check and the append.
 	cancelled := e.cancelLoop(runID, errAborted, func() {
 		if i := slices.Index(e.queue, runID); i >= 0 {
 			e.queue = append(e.queue[:i], e.queue[i+1:]...)
 		}
+	}, func(h *runHandle) {
+		h.archiveOnExit = h.archiveOnExit || archive
 	})
 	if cancelled {
 		return nil
@@ -1814,6 +1833,9 @@ func (e *Engine) Abort(runID string) error {
 	// matters.
 	v.State = run.Abandoned
 	e.ScrubWorkspaceSecrets(ctx, v)
+	if archive {
+		return e.Archive(ctx, runID)
+	}
 	return nil
 }
 
@@ -1823,7 +1845,7 @@ func (e *Engine) Abort(runID string) error {
 // inspection; an in-flight agent attempt is cancelled and re-entered on
 // play via its recorded session, exactly like crash recovery.
 func (e *Engine) Pause(runID string) error {
-	if e.cancelLoop(runID, errPaused, nil) {
+	if e.cancelLoop(runID, errPaused, nil, nil) {
 		return nil
 	}
 	// No loop: a run parked on a human is still pausable, and pausing it is

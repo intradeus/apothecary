@@ -136,7 +136,7 @@ func TestAbortDuringProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-entered
-	if err := h.e.Abort(id); err != nil {
+	if err := h.e.Abort(id, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(id)
@@ -159,7 +159,7 @@ func TestAbortDuringProvisioningRecordsTheLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-entered
-	if err := h.e.Abort(id); err != nil {
+	if err := h.e.Abort(id, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(id)

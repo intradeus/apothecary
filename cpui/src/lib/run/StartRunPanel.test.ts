@@ -4,7 +4,7 @@ import { createRawSnippet } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
-import { confirmDialog } from '$lib/ui/confirm.svelte';
+import { confirmWithCheck } from '$lib/ui/confirm.svelte';
 import { aFlow, aWorkshop, bindable } from '$test/fixtures/app.svelte';
 import { aRun, aViewerProject } from '$test/fixtures';
 import StartRunPanel from './StartRunPanel.svelte';
@@ -18,7 +18,7 @@ vi.mock('$lib/api', () => ({
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
-vi.mock('$lib/ui/confirm.svelte', () => ({ confirmDialog: vi.fn() }));
+vi.mock('$lib/ui/confirm.svelte', () => ({ confirmWithCheck: vi.fn() }));
 
 const reviewer = aFlow({ name: 'reviewer', operatesOn: 'merge_request' });
 const builder = aFlow({ name: 'builder' });
@@ -109,17 +109,44 @@ describe('StartRunPanel', () => {
 			);
 		});
 
-		it('stops it once confirmed, and clears the alert', async () => {
-			vi.mocked(confirmDialog).mockResolvedValue(true);
-			vi.mocked(api.runs.abort).mockResolvedValue(undefined as never);
-			const props = setup({ busyRun: busy });
+		it('asks with the archive checked, its body naming the workspace destroyed', async () => {
+			fleet.runs = [aRun({ id: busy, projectId: 'p1', envId: 'env-9' })];
+			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
+			setup({ busyRun: busy });
 			await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));
-			expect(api.runs.abort).toHaveBeenCalledWith(busy);
-			await waitFor(() => expect(props.busyRun).toBe(''));
+			const { body, check } = vi.mocked(confirmWithCheck).mock.calls[0][0];
+			expect(check).toMatchObject({
+				label: 'Also archive the run and destroy its workspace',
+				checked: true
+			});
+			expect(body).toContain('retry');
+			expect(check.body).toContain('env-9');
+			expect(check.body).toContain('destroyed');
 		});
 
+		it('says the workspace is destroyed when the run is not listed', async () => {
+			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
+			setup({ busyRun: busy });
+			await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));
+			expect(vi.mocked(confirmWithCheck).mock.calls[0][0].check.body).toContain(
+				'Its workspace is <b>destroyed</b>'
+			);
+		});
+
+		it.each([true, false])(
+			'stops it once confirmed, archiving it: %s, and clears the alert',
+			async (archive) => {
+				vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: archive });
+				vi.mocked(api.runs.abort).mockResolvedValue(undefined as never);
+				const props = setup({ busyRun: busy });
+				await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));
+				expect(api.runs.abort).toHaveBeenCalledExactlyOnceWith(busy, { archive });
+				await waitFor(() => expect(props.busyRun).toBe(''));
+			}
+		);
+
 		it('leaves it when the stop is not confirmed', async () => {
-			vi.mocked(confirmDialog).mockResolvedValue(false);
+			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
 			setup({ busyRun: busy });
 			await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));
 			expect(api.runs.abort).not.toHaveBeenCalled();
@@ -135,7 +162,7 @@ describe('StartRunPanel', () => {
 		});
 
 		it('says why a stop failed', async () => {
-			vi.mocked(confirmDialog).mockResolvedValue(true);
+			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: true });
 			vi.mocked(api.runs.abort).mockRejectedValue(new Error('gone'));
 			const props = setup({ busyRun: busy });
 			await userEvent.click(screen.getByRole('button', { name: 'Abort run' }));

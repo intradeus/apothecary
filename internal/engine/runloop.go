@@ -89,11 +89,21 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 	// Whichever way the loop ends, a run that ended for good gives up its
 	// credentials — one place, so completion, abandonment, failure, abort and
 	// a failed env are all covered (see secrets.go). bg, not ctx: an abort has
-	// already cancelled ctx by the time we get here.
+	// already cancelled ctx by the time we get here. An abort that asked for
+	// the archive gets it here too, before finish lets go of the run: until
+	// then the run stays active to every other verb, and Wait covers it.
 	defer func() {
 		if x.rs != nil && x.rs.View.State.Terminal() {
 			e.ScrubWorkspaceSecrets(bg, x.rs.View)
 			e.stopRunServices(bg, x.rs)
+			e.mu.Lock()
+			archive := h.archiveOnExit
+			e.mu.Unlock()
+			if archive {
+				if err := e.archive(bg, runID); err != nil {
+					e.log.ErrorContext(bg, "run loop: archiving the aborted run", logs.RunID, runID, "err", err)
+				}
+			}
 		}
 	}()
 

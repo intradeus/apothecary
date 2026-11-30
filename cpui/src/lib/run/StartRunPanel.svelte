@@ -16,7 +16,7 @@
 	import { t, th } from '$lib/i18n/index.svelte';
 	import FlowSelect from '$lib/flow/FlowSelect.svelte';
 	import TransportIcon from '$lib/ui/TransportIcon.svelte';
-	import { confirmDialog } from '$lib/ui/confirm.svelte';
+	import { confirmWithCheck } from '$lib/ui/confirm.svelte';
 	import StartRunOptions from './StartRunOptions.svelte';
 
 	let {
@@ -72,14 +72,22 @@
 
 	async function abortBusy() {
 		const id = busyRun;
-		const ok = await confirmDialog({
+		const env = fleet.runById.get(id)?.envId;
+		const { ok, checked } = await confirmWithCheck({
 			title: t('run.stop.title', { id: shortId(id) }),
 			body: `${th('run.stop.lead')} ${t('run.stop.kept')}`,
-			action: t('run.stop.action')
+			action: t('run.stop.action'),
+			check: {
+				label: t('run.stop.alsoArchive'),
+				checked: true,
+				body: `${th('run.stop.leadArchive')} ${
+					env ? th('run.archive.envDestroyed', { env }) : th('run.stop.envDestroyedUnknown')
+				} ${t('run.stop.kept')}`
+			}
 		});
 		if (!ok) return;
 		try {
-			await api.runs.abort(id);
+			await api.runs.abort(id, { archive: checked });
 			busyRun = '';
 			void fleet.refresh();
 		} catch (e) {

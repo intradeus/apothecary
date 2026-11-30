@@ -10,7 +10,7 @@
 	import { I } from '$lib/design/icons';
 	import { toast } from '$lib/ui/toast.svelte';
 	import GlassGroup from '$lib/ui/GlassGroup.svelte';
-	import { confirmDialog } from '$lib/ui/confirm.svelte';
+	import { confirmDialog, confirmWithCheck } from '$lib/ui/confirm.svelte';
 	import TransportIcon from '$lib/ui/TransportIcon.svelte';
 	import type { RunStore } from '../store.svelte';
 	import type { HeaderAct, HeaderActions } from './actions.svelte';
@@ -44,14 +44,23 @@
 	);
 
 	async function stop() {
-		const ok = await confirmDialog({
+		const kept = t('run.stop.kept');
+		const { ok, checked } = await confirmWithCheck({
 			title: t('run.stop.title', { id: sid }),
 			body: `${th('run.stop.lead')}<br><br>${
 				run.envId ? th('run.stop.envUp', { env: run.envId }) : t('run.stop.noEnv')
-			} ${t('run.stop.kept')}`,
-			action: t('run.stop.action')
+			} ${kept}`,
+			action: t('run.stop.action'),
+			check: {
+				label: t('run.stop.alsoArchive'),
+				checked: true,
+				body: `${th('run.stop.leadArchive')}<br><br>${
+					run.envId ? th('run.archive.envDestroyed', { env: run.envId }) : t('run.archive.noEnv')
+				} ${kept}`
+			}
 		});
-		if (ok) await act('stop', () => api.runs.abort(run.id));
+		if (ok && (await act('stop', () => api.runs.abort(run.id, { archive: checked }))) && checked)
+			archived();
 	}
 
 	async function archive() {
@@ -62,12 +71,16 @@
 			}`,
 			action: t('run.archive.action')
 		});
-		if (ok && (await act('archive', () => api.runs.archive(run.id))))
-			toast(t('run.archive.done', { id: sid }), {
-				action: run.ticketId
-					? { label: t('run.archive.openTicket'), run: () => goto(rs.ticketHref) }
-					: undefined
-			});
+		if (ok && (await act('archive', () => api.runs.archive(run.id)))) archived();
+	}
+
+	/** The run is archived (by Archive, or by an abort that asked for it). */
+	function archived() {
+		toast(t('run.archive.done', { id: sid }), {
+			action: run.ticketId
+				? { label: t('run.archive.openTicket'), run: () => goto(rs.ticketHref) }
+				: undefined
+		});
 	}
 
 	// Archiving an archived run that still has a workspace is the destroy's

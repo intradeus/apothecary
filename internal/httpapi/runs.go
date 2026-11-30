@@ -88,7 +88,12 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postAbort(w http.ResponseWriter, r *http.Request) {
-	err := s.Runs.Abort(r.PathValue("id"))
+	// The body is optional: an older client, or the terminal one, that sends
+	// nothing aborts without archiving, as before.
+	var body AbortRequest
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+
+	err := s.Runs.Abort(r.PathValue("id"), body.Archive)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "not found"):
 		writeErr(w, http.StatusNotFound, err.Error())
@@ -296,8 +301,11 @@ func (s *Server) runRoutes() []Route {
 			Handler: s.getWorkspaceLog, Returns: WorkspaceLog{}, Scope: ScopeRun, Action: authz.RunRead},
 
 		{Method: "POST", Path: "/api/runs/{id}/abort", ID: "abortRun", Tag: tagRuns,
-			Summary: "Stop a run for good", Handler: s.postAbort, Status: http.StatusAccepted, Scope: ScopeRun, Action: authz.RunOperate,
-			Tool: &Tool{Name: "abort_run", Doc: "Stop a run for good. It cannot be resumed; its workspace stays until it is archived.", Args: map[string]string{"id": "The run's id, from list_runs or start_run."}, Destructive: true}},
+			Summary: "Stop a run for good",
+			Doc:     "archive archives the run too once it is abandoned, destroying its workspace; without it the workspace stays until the run is archived. A body is optional.",
+			Handler: s.postAbort, Body: AbortRequest{}, Status: http.StatusAccepted, Scope: ScopeRun, Action: authz.RunOperate,
+			Tool: &Tool{Name: "abort_run", Doc: "Stop a run for good. It cannot be resumed; its workspace stays until it is archived, unless archive asks for that too.",
+				Args: map[string]string{"id": "The run's id, from list_runs or start_run.", "archive": "Also archive the run once it is abandoned, destroying its workspace (default false)."}, Destructive: true}},
 		{Method: "GET", Path: "/api/runs/{id}/phases", ID: "getRunPhases", Tag: tagRuns,
 			Summary: "Every phase of the run's flow: what opens it, its runs per merge request, its live run and the signals holding for it",
 			Handler: s.getRunPhases, Returns: []engine.PhaseInfo{}, Scope: ScopeRun, Action: authz.RunRead},

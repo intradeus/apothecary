@@ -220,7 +220,7 @@ func TestPauseWhileParkingPausesTheRun(t *testing.T) {
 func TestAbortWhileParkingAbandonsTheRun(t *testing.T) {
 	s, store := stallAt(event.TypeRunPaused)
 	h, runID := parkOnQuestion(t, store)
-	if err := inWindow(t, s, func() error { return h.e.Abort(runID) }); err != nil {
+	if err := inWindow(t, s, func() error { return h.e.Abort(runID, false) }); err != nil {
 		t.Fatalf("abort: %v", err)
 	}
 	h.e.Wait(runID)

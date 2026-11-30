@@ -63,7 +63,6 @@ const UNTESTED_ROUTES = [
 	'merge-requests/+page.svelte',
 	'merge-requests/[project]/[iid]/+page.svelte',
 	'notices/+page.svelte',
-	'runs/+page.svelte',
 	'runs/[runId]/+page.svelte',
 	'skills/+layout.svelte',
 	'skills/+page.svelte',

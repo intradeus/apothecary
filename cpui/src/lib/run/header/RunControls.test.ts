@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fleet } from '$lib/app/fleet.svelte';
 import { goto } from '$app/navigation';
 import { api } from '$lib/api';
-import { confirmDialog } from '$lib/ui/confirm.svelte';
+import { confirmDialog, confirmWithCheck } from '$lib/ui/confirm.svelte';
 import { toast } from '$lib/ui/toast.svelte';
 import type { RunEvent } from '$lib/domain';
 import type { RunStore } from '$lib/run/store.svelte';
@@ -16,7 +16,7 @@ import RunControls from './RunControls.svelte';
 vi.mock('$lib/api', () => ({
 	api: { runs: { pause: vi.fn(), play: vi.fn(), retry: vi.fn(), abort: vi.fn(), archive: vi.fn() } }
 }));
-vi.mock('$lib/ui/confirm.svelte', () => ({ confirmDialog: vi.fn() }));
+vi.mock('$lib/ui/confirm.svelte', () => ({ confirmDialog: vi.fn(), confirmWithCheck: vi.fn() }));
 vi.mock('$lib/ui/toast.svelte', () => ({ toast: vi.fn() }));
 
 const ARCHIVED = '2026-10-31T12:00:00Z';
@@ -96,20 +96,65 @@ describe('RunControls', () => {
 
 // Stop and archive are destructive: each asks first, and the question names
 // the workspace that is kept (stop) or destroyed (archive) when there is one.
+// Stop offers to archive too, checked from the start: its body then says the
+// workspace is destroyed instead.
 describe('RunControls: stop', () => {
-	it('asks, naming the workspace it keeps, then aborts', async () => {
-		vi.mocked(confirmDialog).mockResolvedValue(true);
+	const asked = () => vi.mocked(confirmWithCheck).mock.calls[0][0];
+
+	it('asks with the archive checked, naming the workspace either way', async () => {
+		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
 		setup({ state: 'running', envId: 'env-1' });
 		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
-		expect(vi.mocked(confirmDialog).mock.calls[0][0].body).toContain('env-1');
-		expect(api.runs.abort).toHaveBeenCalledOnce();
+		const { body, check } = asked();
+		expect(check).toMatchObject({
+			label: 'Also archive the run and destroy its workspace',
+			checked: true
+		});
+		expect(body).toContain('stays up');
+		expect(body).toContain('env-1');
+		expect(check.body).toContain('env-1');
+		expect(check.body).toContain('destroyed');
+		expect(check.body).toContain('archived');
+	});
+
+	it('aborts and archives when the box stays checked, then says so with the ticket', async () => {
+		fleet.projects = [aProject({ id: 'p1' })];
+		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: true });
+		setup(
+			{ state: 'running', envId: 'env-1', ticketId: 'tk-1', projectId: 'p1' },
+			{ ticketHref: '/w/p1/tickets/K-1' }
+		);
+		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
+		expect(api.runs.abort).toHaveBeenCalledExactlyOnceWith(expect.any(String), { archive: true });
+
+		const [text, opts] = vi.mocked(toast).mock.calls[0];
+		expect(text).toMatch(/archived/);
+		opts!.action!.run();
+		expect(goto).toHaveBeenCalledWith('/w/p1/tickets/K-1');
+	});
+
+	it('only aborts when the box is unchecked', async () => {
+		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: false });
+		setup({ state: 'running', envId: 'env-1' });
+		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
+		expect(api.runs.abort).toHaveBeenCalledExactlyOnceWith(expect.any(String), { archive: false });
+		expect(toast).not.toHaveBeenCalled();
+	});
+
+	it('says no archive when the engine refused the abort', async () => {
+		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: true });
+		vi.mocked(api.runs.abort).mockRejectedValueOnce(new Error('nope'));
+		setup({ state: 'running' });
+		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
+		expect(toast).not.toHaveBeenCalled();
 	});
 
 	it('says there is no workspace, and does nothing when the person backs out', async () => {
-		vi.mocked(confirmDialog).mockResolvedValue(false);
+		vi.mocked(confirmWithCheck).mockResolvedValue({ ok: false, checked: true });
 		setup({ state: 'running' });
 		await userEvent.click(screen.getByRole('button', { name: /abort/i }));
-		expect(vi.mocked(confirmDialog).mock.calls[0][0].body).not.toContain('env-');
+		expect(asked().body).not.toContain('env-');
+		expect(asked().check.body).toContain('no workspace left');
 		expect(api.runs.abort).not.toHaveBeenCalled();
 	});
 });

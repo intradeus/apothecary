@@ -320,7 +320,10 @@ export const runs = {
 	mrStatus: async (id: string): Promise<MergeRequestLive[]> =>
 		many(await unwrap(gen.getRunMrStatus({ path: { id } })), map.toMergeRequestLive),
 
-	abort: (id: string) => unwrapVoid(gen.abortRun({ path: { id } })),
+	/** Stop the run for good. archive archives it too once it is abandoned,
+	 *  destroying its workspace; without it the workspace stays (retry works). */
+	abort: (id: string, { archive = false }: { archive?: boolean } = {}) =>
+		unwrapVoid(gen.abortRun({ path: { id }, body: { archive } })),
 	/** Park the run: the workspace stays up and nothing moves until play. */
 	pause: (id: string) => unwrapVoid(gen.pauseRun({ path: { id } })),
 	/** Continue mid-stage, like crash recovery; retry budgets are untouched. */

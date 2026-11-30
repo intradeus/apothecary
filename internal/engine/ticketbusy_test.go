@@ -57,7 +57,7 @@ func TestConcurrentStartsOnOneTicketCreateOneRun(t *testing.T) {
 		}
 	}
 	<-entered
-	if err := h.e.Abort(ids[0]); err != nil {
+	if err := h.e.Abort(ids[0], false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(ids[0])

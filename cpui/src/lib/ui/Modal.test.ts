@@ -166,6 +166,15 @@ describe('Modal', () => {
 			expect(screen.getByRole('button', { name: 'Stop' })).toHaveFocus();
 		});
 
+		it('focuses what it is told to first, over the first field', async () => {
+			setup({
+				children: fields,
+				footer: buttons,
+				initial: () => screen.getByRole('button', { name: 'Cancel' })
+			});
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+		});
+
 		describe('with an opener', () => {
 			const opener = document.createElement('button');
 			afterEach(() => opener.remove());

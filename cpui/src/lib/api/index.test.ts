@@ -248,7 +248,13 @@ describe('a call that may have nothing to say', () => {
 
 describe('what each call sends', () => {
 	it.each<[string, () => Promise<unknown>, SdkName, unknown]>([
-		['abort', () => runs.abort('r'), 'abortRun', { path: { id: 'r' } }],
+		['abort', () => runs.abort('r'), 'abortRun', { path: { id: 'r' }, body: { archive: false } }],
+		[
+			'an abort that archives',
+			() => runs.abort('r', { archive: true }),
+			'abortRun',
+			{ path: { id: 'r' }, body: { archive: true } }
+		],
 		['pause', () => runs.pause('r'), 'pauseRun', { path: { id: 'r' } }],
 		['play', () => runs.play('r'), 'playRun', { path: { id: 'r' } }],
 		['archive', () => runs.archive('r'), 'archiveRun', { path: { id: 'r' } }],

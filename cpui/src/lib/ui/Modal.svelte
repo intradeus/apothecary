@@ -18,6 +18,7 @@
 		size,
 		children,
 		footer,
+		initial,
 		onclose
 	}: {
 		open: boolean;
@@ -30,6 +31,9 @@
 		size?: 'large';
 		children: Snippet;
 		footer?: Snippet;
+		/** What to focus first (trap's `initial`): by default the first field,
+		 *  else the last button. */
+		initial?: () => HTMLElement | null | undefined;
 		onclose?: () => void;
 	} = $props();
 
@@ -48,7 +52,7 @@
 		onpointerdown={(e) => e.target === e.currentTarget && close()}
 	>
 		<div
-			use:trap={{ onescape: close }}
+			use:trap={{ onescape: close, initial }}
 			transition:materialize={{ y: 10 }}
 			class="dlg island"
 			class:large={size === 'large'}

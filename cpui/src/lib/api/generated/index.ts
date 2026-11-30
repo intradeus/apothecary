@@ -264,6 +264,7 @@ export {
 	warmAssistant
 } from './sdk.gen';
 export type {
+	AbortRequest,
 	AbortRunData,
 	AbortRunErrors,
 	AbortRunResponses,

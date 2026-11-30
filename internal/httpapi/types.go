@@ -477,6 +477,14 @@ type RebuildRequest struct {
 	NoCache bool `json:"no_cache,omitempty"`
 }
 
+// AbortRequest stops a run for good. Archive archives it too, once it is
+// abandoned, and destroys its workspace (as archiving it would): the person
+// never has to wait for the run to settle to free it. Without it the
+// workspace stays until the run is archived.
+type AbortRequest struct {
+	Archive bool `json:"archive,omitempty"`
+}
+
 // BuildCacheInfo is the project's devcontainer build cache: what it holds, and
 // whether the provisioner keeps one at all. It is what makes a second run of a
 // project fast, and the one piece of derived state worth a delete button.
