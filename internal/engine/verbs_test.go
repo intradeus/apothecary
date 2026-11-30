@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"apothecary/internal/adapters/fake"
@@ -453,6 +454,22 @@ func (p *heldScrub) Exec(ctx context.Context, id envport.EnvID, cmd envport.Comm
 	return p.EnvProvisioner.Exec(ctx, id, cmd)
 }
 
+// staleRead stalls the first read of a run's log once armed, with what it
+// read in hand: that reader goes on with a view that may be stale by then;
+// the reads after it pass.
+type staleRead struct {
+	*stallStore
+	armed atomic.Bool
+}
+
+func (s *staleRead) Events(ctx context.Context, runID string, afterSeq int64) ([]event.Event, error) {
+	evs, err := s.stallStore.Events(ctx, runID, afterSeq)
+	if s.armed.CompareAndSwap(true, false) {
+		s.stall()
+	}
+	return evs, err
+}
+
 // An abort that asks for the archive leaves the run abandoned AND archived,
 // its workspace scrubbed then destroyed, whether or not the run had a loop.
 func TestAbortCanArchive(t *testing.T) {
@@ -715,6 +732,43 @@ func TestAbortCanArchive(t *testing.T) {
 		}
 		if v := h.view(t, id); v.State != run.Abandoned || v.ArchivedAt == nil {
 			t.Errorf("view = %s archived %v", v.State, v.ArchivedAt)
+		}
+	})
+	t.Run("a pause of a parked run that read it first cannot take it back", func(t *testing.T) {
+		// Pause has read the parked run, not yet written run_paused, when
+		// the abort comes: the abort waits for the pause, then abandons and
+		// archives the paused run — never the other way round, a run_paused
+		// after the abandon.
+		st := &stallStore{reached: make(chan struct{}), letGo: make(chan struct{})}
+		s := &staleRead{stallStore: st}
+		h := newHarnessOn(t, func(m *event.MemStore) event.Store { st.Store = m; return s }, mustFlow(t, loopFlowDoc))
+		env, err := h.envp.Provision(ctx, envport.EnvSpec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.seed(t, "r1", created(testProject), &event.EnvReady{EnvID: string(env)},
+			&event.StageStarted{StageID: "build", Attempt: 1},
+			&event.PingRaised{PingID: "p1", Type: "clarification", Question: "?"},
+			&event.RunPaused{StageID: "build", Reason: event.PauseWaiting})
+		s.armed.Store(true)
+		paused := make(chan error, 1)
+		go func() { paused <- h.e.Pause("r1") }()
+		if err := inWindowParked(t, st, "(*Engine).abandonDormant", func() error { return h.e.Abort("r1", true) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-paused; err != nil {
+			t.Fatalf("pause: %v", err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q: %v", v.State, v.ArchivedAt, v.EnvID, eventTypes(h.events(t, "r1")))
+		}
+		if !slices.Contains(h.envp.Destroyed, env) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if evs := h.events(t, "r1"); countType(evs, event.TypeRunPaused) != 2 || countType(evs, event.TypeRunAbandoned) != 1 {
+			t.Errorf("events = %v: the pause, then the abandon", eventTypes(evs))
 		}
 	})
 }

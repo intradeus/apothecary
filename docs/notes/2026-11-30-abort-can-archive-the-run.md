@@ -28,7 +28,11 @@ terminal.
     instead. Until the archive is done the run sits in `Engine.settling`,
     and `RetryRun` refuses it as still active: a retry between the
     abandon and the archive would otherwise start a loop the archive then
-    refuses, leaving the run running and unarchived;
+    refuses, leaving the run running and unarchived. `Pause` of a parked
+    run reads and judges the run under the same guard as it appends
+    `run_paused`: read before the abandon and written after it, that
+    `run_paused` would take the abandoned (even archived) run back to
+    paused;
   - a run with a live loop is marked (`runHandle.archiveOnExit`, under
     `Engine.mu`, in the same critical section as the cancel, and only when
     the loop will act on the abort: `cancelLoop`'s `onLoop`). The loop's
@@ -86,7 +90,9 @@ terminal.
   refused, one taken just before it ends the run; abort after a pause
   waits and ends the paused run; pause after an abort is refused; a retry
   held between the abandon and the archive is refused and the run archived;
-  a play that got in first is aborted as a loop.
+  a play that got in first is aborted as a loop; a pause of a parked run
+  that read it before the abort is waited for, and the run still ends
+  abandoned and archived.
 - `internal/httpapi/server_test.go` `TestAbortCanArchive` and
   `TestAbortAndArchiveAndCapacity`: no body, `{}` and `{"archive": true}`.
 - CPUI: `confirm.svelte.test.ts`, `ConfirmHost.test.ts`, `Modal.test.ts`,

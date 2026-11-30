@@ -1896,8 +1896,13 @@ func (e *Engine) Pause(runID string) error {
 	}
 	// No loop: a run parked on a human is still pausable, and pausing it is
 	// meaningful — it says "do not pick this up when the answer lands". The
-	// answer is still recorded; the run just will not wake on it.
+	// answer is still recorded; the run just will not wake on it. The view
+	// is read and judged under wakeMu, with the append: an abort's dormant
+	// path (abandonDormant) between the read and the append would otherwise
+	// be followed by a run_paused that takes the abandoned run back.
 	ctx := context.Background()
+	e.wakeMu.Lock()
+	defer e.wakeMu.Unlock()
 	evs, err := e.store.Events(ctx, runID, 0)
 	if err != nil {
 		return err
@@ -1909,8 +1914,6 @@ func (e *Engine) Pause(runID string) error {
 	if v.State == run.Paused {
 		return fmt.Errorf("run %s: %w (already paused)", runID, ErrRunNotActive)
 	}
-	e.wakeMu.Lock()
-	defer e.wakeMu.Unlock()
 	return e.AppendEvents(ctx, runID, &event.RunPaused{StageID: v.CurrentStage, Reason: event.PauseUser})
 }
 
