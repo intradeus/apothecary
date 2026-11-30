@@ -35,12 +35,11 @@ type Props = {
 	mode?: 'browse' | 'pick';
 	picked?: SnapshotRow[];
 	maxPick?: number;
-	onopen?: (row: SnapshotRow, rows: SnapshotRow[]) => void;
-	rows?: SnapshotRow[];
+	href?: (row: SnapshotRow) => string;
 };
 
 async function setup(over: Props = {}) {
-	const props = bound<Props>({ query: {}, picked: [], rows: [], ...over });
+	const props = bound<Props>({ query: {}, picked: [], ...over });
 	const view = render(ArtifactsBrowser, { props });
 	await settled();
 	return { props, ...view };
@@ -110,28 +109,32 @@ describe('ArtifactsBrowser', () => {
 			expect(cells[5]).toHaveTextContent('Write it');
 		});
 
-		it('opens a row with the rows loaded', async () => {
-			const onopen = vi.fn();
-			const rows = [aSnapshotRow(), aSnapshotRow({ id: 'snap-2', filename: 'b.md' })];
-			snapshots.mockResolvedValue(page(rows));
-			const { props } = await setup({ onopen });
-			expect(props.rows).toEqual(rows);
-			await userEvent.click(screen.getByRole('button', { name: 'b.md' }));
-			expect(onopen).toHaveBeenCalledWith(rows[1], rows);
+		it('links each row to the page href gives it', async () => {
+			snapshots.mockResolvedValue(
+				page([aSnapshotRow(), aSnapshotRow({ id: 'snap-2', filename: 'b.md' })])
+			);
+			await setup({ href: (r) => `/artifacts-library/${r.id}` });
+			expect(screen.getByRole('link', { name: 'plan.md' })).toHaveAttribute(
+				'href',
+				'/artifacts-library/snap-1'
+			);
+			expect(screen.getByRole('link', { name: 'b.md' })).toHaveAttribute(
+				'href',
+				'/artifacts-library/snap-2'
+			);
 		});
 
-		it('shows a gone row as gone, and never opens it', async () => {
-			const onopen = vi.fn();
+		it('shows a gone row as gone, and never links it', async () => {
 			snapshots.mockResolvedValue(page([aSnapshotRow({ stored: false })]));
-			await setup({ onopen });
+			await setup({ href: (r) => `/artifacts-library/${r.id}` });
 			expect(screen.getByText('gone')).toBeInTheDocument();
-			expect(screen.queryByRole('button', { name: 'plan.md' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('link', { name: 'plan.md' })).not.toBeInTheDocument();
 			expect(screen.getAllByRole('row')[1]).toHaveClass('gone');
 		});
 
-		it('offers no open without an onopen', async () => {
+		it('links no row without an href', async () => {
 			await setup();
-			expect(screen.queryByRole('button', { name: 'plan.md' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('link', { name: 'plan.md' })).not.toBeInTheDocument();
 			expect(screen.getByText('plan.md')).toBeInTheDocument();
 		});
 	});
@@ -509,37 +512,26 @@ describe('ArtifactsBrowser', () => {
 			snapshots
 				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
 				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'snap-2', filename: 'two.md' })], ''));
-			const { props } = await setup({ query: { q: 'x' } });
+			await setup({ query: { q: 'x' } });
 			await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
 			await settled();
 			expect(lastQuery()).toEqual({ q: 'x', cursor: 'c2' });
 			expect(screen.getByText('plan.md')).toBeInTheDocument();
 			expect(screen.getByText('two.md')).toBeInTheDocument();
-			expect(props.rows?.map((r) => r.id)).toEqual(['snap-1', 'snap-2']);
 			expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
 		});
 
-		it('loads more on request, once at a time, and says when there is no more', async () => {
+		it('holds Load more while a page loads', async () => {
 			const more = deferred<SnapshotPage>();
 			snapshots
 				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
 				.mockReturnValueOnce(more.promise);
-			const { component } = await setup();
-			const a = component.loadMore();
-			const b = component.loadMore();
-			await tick();
+			await setup();
+			await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
 			expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled();
-			more.resolve(page([aSnapshotRow({ id: 'snap-2' })], ''));
-			expect(await a).toBe(true);
-			expect(await b).toBe(true);
-			expect(snapshots).toHaveBeenCalledTimes(2);
-			expect(await component.loadMore()).toBe(false);
-		});
-
-		it('says nothing more while the first page loads', async () => {
-			snapshots.mockReturnValue(new Promise(() => {}));
-			const { component } = await setup();
-			expect(await component.loadMore()).toBe(false);
+			more.resolve(page([aSnapshotRow({ id: 'snap-2', filename: 'two.md' })], 'c3'));
+			await settled();
+			expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled();
 		});
 
 		it('shows a failed page, and retries it', async () => {
@@ -547,8 +539,8 @@ describe('ArtifactsBrowser', () => {
 				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
 				.mockRejectedValueOnce(new Error('boom'))
 				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'snap-2', filename: 'two.md' })], ''));
-			const { component } = await setup();
-			expect(await component.loadMore()).toBe(false);
+			await setup();
+			await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
 			await settled();
 			expect(screen.getByRole('alert')).toHaveTextContent('boom');
 			await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
@@ -556,95 +548,19 @@ describe('ArtifactsBrowser', () => {
 			expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 			expect(screen.getByText('two.md')).toBeInTheDocument();
 		});
-
-		it('drops a page, or its failure, that lands after the filters changed', async () => {
-			const late = deferred<SnapshotPage>();
-			const lateFail = deferred<SnapshotPage>();
-			snapshots
-				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
-				.mockReturnValueOnce(late.promise)
-				.mockResolvedValueOnce(page([aSnapshotRow()], 'c3'))
-				.mockReturnValueOnce(lateFail.promise);
-			const { component, props } = await setup();
-			const a = component.loadMore();
-			props.query = { q: 'other' };
-			await settled();
-			late.resolve(page([aSnapshotRow({ id: 'stale', filename: 'stale.md' })], ''));
-			expect(await a).toBe(false);
-			expect(screen.queryByText('stale.md')).not.toBeInTheDocument();
-
-			const b = component.loadMore();
-			props.query = { q: 'third' };
-			await settled();
-			lateFail.reject(new Error('late'));
-			expect(await b).toBe(false);
-			await settled();
-			expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-		});
-
-		it('fetches its own next page while an older list’s page is still in flight', async () => {
-			const stale = deferred<SnapshotPage>();
-			const fresh = deferred<SnapshotPage>();
-			snapshots
-				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
-				.mockReturnValueOnce(stale.promise)
-				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'new-1' })], 'n2'))
-				.mockReturnValueOnce(fresh.promise);
-			const { component, props } = await setup();
-			const a = component.loadMore();
-			props.query = { q: 'other' };
-			await settled();
-			const b = component.loadMore();
-			expect(b).not.toBe(a);
-			expect(lastQuery()).toEqual({ q: 'other', cursor: 'n2' });
-
-			// The older page lands first: dropped, and this list's still loads.
-			stale.resolve(page([aSnapshotRow({ id: 'stale', filename: 'stale.md' })], ''));
-			expect(await a).toBe(false);
-			await settled();
-			expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled();
-
-			fresh.resolve(page([aSnapshotRow({ id: 'new-2', filename: 'new2.md' })], ''));
-			expect(await b).toBe(true);
-			await settled();
-			expect(props.rows?.map((r) => r.id)).toEqual(['new-1', 'new-2']);
-			expect(screen.getByText('new2.md')).toBeInTheDocument();
-			expect(screen.queryByText('stale.md')).not.toBeInTheDocument();
-		});
-
-		it('drops an older list’s page that lands after this list’s', async () => {
-			const stale = deferred<SnapshotPage>();
-			snapshots
-				.mockResolvedValueOnce(page([aSnapshotRow()], 'c2'))
-				.mockReturnValueOnce(stale.promise)
-				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'new-1' })], 'n2'))
-				.mockResolvedValueOnce(page([aSnapshotRow({ id: 'new-2' })], 'n3'));
-			const { component, props } = await setup();
-			const a = component.loadMore();
-			props.query = { q: 'other' };
-			await settled();
-			expect(await component.loadMore()).toBe(true);
-			stale.resolve(page([aSnapshotRow({ id: 'stale' })], ''));
-			expect(await a).toBe(false);
-			await settled();
-			expect(props.rows?.map((r) => r.id)).toEqual(['new-1', 'new-2']);
-			expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled();
-		});
 	});
 
 	describe('pick mode', () => {
 		it('ticks rows into the selection and back out', async () => {
 			const rows = [aSnapshotRow(), aSnapshotRow({ id: 'snap-2', filename: 'two.md' })];
 			snapshots.mockResolvedValue(page(rows));
-			const onopen = vi.fn();
-			const { props } = await setup({ mode: 'pick', onopen });
-			expect(screen.queryByRole('button', { name: 'plan.md' })).not.toBeInTheDocument();
+			const { props } = await setup({ mode: 'pick', href: (r) => `/a/${r.id}` });
+			expect(screen.queryByRole('link', { name: 'plan.md' })).not.toBeInTheDocument();
 			await userEvent.click(screen.getByRole('checkbox', { name: 'two.md' }));
 			await userEvent.click(screen.getByRole('checkbox', { name: 'plan.md' }));
 			expect(props.picked?.map((p) => p.id)).toEqual(['snap-2', 'snap-1']);
 			await userEvent.click(screen.getByRole('checkbox', { name: 'two.md' }));
 			expect(props.picked?.map((p) => p.id)).toEqual(['snap-1']);
-			expect(onopen).not.toHaveBeenCalled();
 		});
 
 		it('stops at maxPick, still letting a ticked row go', async () => {

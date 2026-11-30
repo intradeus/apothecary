@@ -44,6 +44,15 @@ describe('to', () => {
 			to.workshopArtifacts('p1', new URLSearchParams({ project: 'p2', tab: 'runs', q: 'x' })),
 			'/w/p1?tab=artifacts&q=x'
 		],
+		[to.artifact('a'), '/artifacts-library/a'],
+		[to.artifact('a', ''), '/artifacts-library/a'],
+		[to.artifact('a', 'ext=png'), '/artifacts-library/a?ext=png'],
+		[to.artifact('a', '?run=r1&kind=output,log'), '/artifacts-library/a?run=r1&kind=output,log'],
+		[to.workshopArtifact('p1', 'a'), '/w/p1/artifact/a'],
+		[
+			to.workshopArtifact('p1', 'a', new URLSearchParams({ project: 'p2', tab: 'runs', q: 'x' })),
+			'/w/p1/artifact/a?q=x'
+		],
 		[to.flow('p1', 'builder'), '/w/p1/flows/builder'],
 		[to.system(), '/system/integrations'],
 		[to.system('provisioner'), '/system/provisioner'],

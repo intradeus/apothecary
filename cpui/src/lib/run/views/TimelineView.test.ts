@@ -82,9 +82,12 @@ describe('TimelineView', () => {
 					attempt: 1
 				})
 			]);
-			const link = screen.getByRole('link', { name: /open/ });
-			expect(link).toHaveAttribute('href', '/snap/snap-1');
-			expect(link).toHaveAttribute('target', '_blank');
+			const link = screen.getByRole('link', { name: 'open' });
+			expect(link).toHaveAttribute(
+				'href',
+				`/artifacts-library/snap-1?run=${RUN}&kind=output,log,ping_file&order=asc`
+			);
+			expect(link).not.toHaveAttribute('target');
 		});
 		it('names the attempt a row is about, and copies it', async () => {
 			const user = userEvent.setup();

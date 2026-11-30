@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { SnapshotQuery } from '$lib/domain';
-import { defaultOrder, fromLocalInput, fromParams, isTime, toLocalInput, toParams } from './query';
+import {
+	defaultOrder,
+	fromLocalInput,
+	fromParams,
+	isTime,
+	runRecord,
+	toLocalInput,
+	toParams
+} from './query';
 
 const params = (s: string) => new URLSearchParams(s);
 
@@ -90,5 +98,13 @@ describe('defaultOrder', () => {
 		expect(defaultOrder('created_at')).toBe('desc');
 		expect(defaultOrder('filename')).toBe('asc');
 		expect(defaultOrder('run')).toBe('asc');
+	});
+});
+
+describe('runRecord', () => {
+	it('lists every kind of the run’s snapshots, oldest first', () => {
+		expect(toParams(runRecord('r1')).toString()).toBe(
+			'run=r1&kind=output%2Clog%2Cping_file&order=asc'
+		);
 	});
 });

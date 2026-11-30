@@ -5,7 +5,8 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import { api } from '$lib/api';
 	import { fmtAbs, fmtTime } from '$lib/core/format';
-	import { I } from '$lib/design/icons';
+	import { to } from '$lib/core/urls';
+	import { runRecord, toParams } from '$lib/artifacts-ui/query';
 	import Loading from '$lib/ui/Loading.svelte';
 	import StatusMark from '$lib/ui/StatusMark.svelte';
 	import RefChip from '$lib/ui/RefChip.svelte';
@@ -14,6 +15,9 @@
 
 	let { rs }: { rs: RunStore } = $props();
 
+	// A captured file opens on the artifact's page, listed as the run's Record
+	// lists its snapshots.
+	const record = $derived(toParams(runRecord(rs.runId)));
 	const refs = $derived(attemptRefs(rs.events));
 	const rows = $derived(
 		rs.events
@@ -64,9 +68,7 @@
 					>
 				{/if}
 				{#if d.snapshot}
-					<a class="brand" href={api.files.snapshotUrl(d.snapshot)} target="_blank" rel="noreferrer"
-						>{t('runview.timeline.open')} {I.external}</a
-					>
+					<a class="brand" href={to.artifact(d.snapshot, record)}>{t('runview.timeline.open')}</a>
 				{/if}
 			</span>
 		</div>

@@ -1616,12 +1616,15 @@ export default {
 	'artifacts.empty.title': 'No artifacts yet',
 	'artifacts.empty.text': 'The files runs produce land here.',
 	'artifacts.empty.filtered': 'No artifacts match these filters.',
-	// review/ArtifactsLibrary
+	// review/ArtifactPage
 	'artifacts.viewer.prev': 'Previous artifact',
 	'artifacts.viewer.next': 'Next artifact',
 	'artifacts.viewer.download': 'Download',
 	'artifacts.viewer.run': 'Open its run',
-	'artifacts.viewer.close': 'Close the viewer',
+	'artifacts.viewer.back': 'Back to artifacts',
+	'artifacts.viewer.missing': 'This artifact can’t be shown',
+	'artifacts.viewer.missingText':
+		'Its content has expired, or the artifacts these filters list no longer hold it.',
 	// review/FileViewer
 	'viewer.noFiles': 'no files to show'
 } as const;

@@ -87,10 +87,24 @@ export const to = {
 		const s = qs(query);
 		return `/artifacts-library${s ? `?${s}` : ''}`;
 	},
+	/** One artifact on a page of its own; `query` holds the library filters
+	 *  its previous / next walk through. */
+	artifact: (snapshotId: string, query?: URLSearchParams | string) => {
+		const s = qs(query);
+		return `/artifacts-library/${snapshotId}${s ? `?${s}` : ''}`;
+	},
 	/** One workshop's artifacts tab: its filters, never a `project`. */
 	workshopArtifacts: (projectId: string, query?: URLSearchParams | string) => {
 		const s = qs(query, ['project', 'tab']);
 		return `/w/${projectId}?tab=artifacts${s ? `&${s}` : ''}`;
+	},
+	/** One artifact through a workshop's tab: its filters, never a `project`.
+	 *  `artifact`, singular: an Apothecary workspace keeps every directory
+	 *  named `artifacts/` out of git (`.git/info/exclude`), so a route there
+	 *  would never reach a run's commit. */
+	workshopArtifact: (projectId: string, snapshotId: string, query?: URLSearchParams | string) => {
+		const s = qs(query, ['project', 'tab']);
+		return `/w/${projectId}/artifact/${snapshotId}${s ? `?${s}` : ''}`;
 	},
 	flow: (projectId: string, name: string) => `/w/${projectId}/flows/${encodeURIComponent(name)}`,
 	system: (section: SystemSection = 'integrations') => `/system/${section}`,
