@@ -331,7 +331,7 @@ The note records the proof-of-concept result and the numbers.
 (*Parameters*) · `docs/notes/2026-08-29-the-devcontainer-build-cache.md` ·
 `docs/notes/2026-11-13-no-run-reaches-another-through-the-gateway.md`
 
-## First: two checks before any code
+## First: three checks before any code
 
 Both feed Phase 0, and neither changes the tree.
 
@@ -353,3 +353,5 @@ Both feed Phase 0, and neither changes the tree.
    cluster: the gateway → sandbox throughput over the tunnel, and the size of
    a real `GOCACHE` and package store after setup. These decide whether
    Phase 1 is worth building, and which paths it should recommend.
+
+3. SHOULD WE ADD A GIT REPO CACHE ?? Cloning can take a while (some projects take 1-2 min)
