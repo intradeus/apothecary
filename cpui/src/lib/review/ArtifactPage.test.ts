@@ -169,6 +169,32 @@ describe('ArtifactPage', () => {
 			expect(screen.getByRole('button', { name: 'Next artifact' })).toBeDisabled();
 		});
 
+		it('loads on past pages with nothing to open to the next stored artifact', async () => {
+			snapshots
+				.mockResolvedValueOnce(page1([A, B], 'c2'))
+				.mockResolvedValueOnce(page1([GONE], 'c3'))
+				.mockResolvedValueOnce(page1([], 'c4'))
+				.mockResolvedValueOnce(page1([C], ''));
+			await setup('/artifacts-library/b');
+			await userEvent.click(screen.getByRole('button', { name: 'Next artifact' }));
+			await settled();
+			expect(snapshots).toHaveBeenCalledTimes(4);
+			expect(snapshots).toHaveBeenLastCalledWith({ cursor: 'c4' });
+			expect(lastUrl()).toBe('/artifacts-library/c');
+			await settled();
+			expect(shown()).toBe('/api/snapshots/c');
+		});
+
+		it('stays on the last stored artifact when the list ends in gone ones', async () => {
+			snapshots.mockResolvedValueOnce(page1([A, B], 'c2')).mockResolvedValueOnce(page1([GONE], ''));
+			await setup('/artifacts-library/b');
+			await userEvent.click(screen.getByRole('button', { name: 'Next artifact' }));
+			await settled();
+			expect(navigate).not.toHaveBeenCalled();
+			expect(shown()).toBe('/api/snapshots/b');
+			expect(screen.getByRole('button', { name: 'Next artifact' })).toBeDisabled();
+		});
+
 		it('stays put when the next page fails, and tries it again', async () => {
 			snapshots
 				.mockResolvedValueOnce(page1([A, B], 'c2'))

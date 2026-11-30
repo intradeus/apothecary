@@ -65,9 +65,12 @@
 		!pages.loading && !pages.error && (listed ? !row : !pages.next && !pages.moreError)
 	);
 
+	// Next past the loaded rows loads on (pages of gone rows only included)
+	// until a stored one follows, the list ends, a page fails, or the id moves.
 	async function step(d: 1 | -1) {
-		if (d === 1 && last && !(await pages.loadMore())) return;
-		const next = openable[at + d];
+		const from = id;
+		if (d === 1) while (id === from && last) if (!(await pages.loadMore())) return;
+		const next = id === from ? openable[at + d] : undefined;
 		if (next) open(next.id);
 	}
 
