@@ -308,7 +308,8 @@ func agentConfigScript(agentsMDPath string) string {
 	return script
 }
 
-// gitConfigScript stamps the commit author identity. name/email come from the
+// gitConfigScript stamps the commit author identity and pins what a plain
+// `git push` does (checkout.PushConfig). name/email come from the
 // repository host integration; each empty field falls back to the generic
 // default so a run always has a valid identity (a commit with no user.email
 // fails).
@@ -319,8 +320,8 @@ func gitConfigScript(name, email string) string {
 	if email == "" {
 		email = "apothecary@local"
 	}
-	return fmt.Sprintf("git config user.name %s && git config user.email %s",
-		shell.Quote(name), shell.Quote(email))
+	return fmt.Sprintf("git config user.name %s && git config user.email %s && %s",
+		shell.Quote(name), shell.Quote(email), checkout.PushConfig)
 }
 
 // encodeEnvFile renders a KEY=value env file (sorted keys, shell-quoted

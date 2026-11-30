@@ -13,6 +13,7 @@ import (
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/run/event"
 	"apothecary/internal/skills"
+	"apothecary/internal/workspace/checkout"
 )
 
 type fixture struct {
@@ -157,7 +158,7 @@ func TestRunBootstrapExtras(t *testing.T) {
 	for _, want := range []string{
 		"cd \"$HOME\" && mkdir -p 'repos' && { [ -e 'repos/lib'/.git ] || git clone \"https://git.example/acme/lib.git\" 'repos/lib'; }",
 		"cd \"$HOME\" && mkdir -p 'repos' && { [ -e 'repos/other'/.git ] || git clone \"https://other.example/o.git\" 'repos/other'; }",
-		`git switch -c 'feat/x' 'origin/develop'`,
+		`git switch --no-track -c 'feat/x' 'origin/develop' && git config 'branch.feat/x.remote' origin`,
 		"git fetch origin 'refs/merge-requests/4/head' && git switch -c 'feat/x' FETCH_HEAD",
 	} {
 		if !strings.Contains(all, want) {
@@ -170,6 +171,16 @@ func TestRunBootstrapExtras(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(dirs, ","), "repos/other") {
 		t.Errorf("no step ran inside the extra checkout: %v", dirs)
+	}
+	// Every checkout pins its push: the primary and each extra, in its own dir.
+	var pinned []string
+	for _, c := range f.envp.Execs() {
+		if strings.Contains(c.Cmd.Script, checkout.PushConfig) {
+			pinned = append(pinned, c.Cmd.Dir)
+		}
+	}
+	if got, want := strings.Join(pinned, ","), "repo,repos/lib,repos/other"; got != want {
+		t.Errorf("push config ran in %q, want %q", got, want)
 	}
 }
 
@@ -451,7 +462,7 @@ func TestAgentConfigScript(t *testing.T) {
 }
 
 func TestGitConfigScript(t *testing.T) {
-	if got, want := gitConfigScript("", ""), "git config user.name 'Apothecary' && git config user.email 'apothecary@local'"; got != want {
+	if got, want := gitConfigScript("", ""), "git config user.name 'Apothecary' && git config user.email 'apothecary@local' && git config push.default simple && git config push.autoSetupRemote true"; got != want {
 		t.Errorf("defaults = %q", got)
 	}
 	if got := gitConfigScript("O'Brien", "o@x"); !strings.Contains(got, `'O'\''Brien'`) || !strings.Contains(got, "'o@x'") {

@@ -568,7 +568,7 @@ func TestK8sEnsureCheckout(t *testing.T) {
 		want string
 	}{
 		{envport.EnvSpec{Branch: "feat/x", SourceBranch: "develop"},
-			`git clone -- 'https://git.test/r.git' '/src' && cd '/src' && { git switch 'feat/x' 2>/dev/null || git switch -c 'feat/x' 'origin/develop'; }; rc=$?; rm -f "$f"`},
+			`git clone -- 'https://git.test/r.git' '/src' && cd '/src' && { git switch 'feat/x' 2>/dev/null || git switch --no-track -c 'feat/x' 'origin/develop' && git config 'branch.feat/x.remote' origin && git config 'branch.feat/x.merge' 'refs/heads/feat/x'; }; rc=$?; rm -f "$f"`},
 		{envport.EnvSpec{Branch: "feat/x", SourceBranch: "main", Fetch: "refs/merge-requests/4/head", GitPass: "tok"},
 			`git clone -- 'https://git.test/r.git' '/src' && cd '/src' && { git switch 'feat/x' 2>/dev/null || { git fetch origin 'refs/merge-requests/4/head' && git switch -c 'feat/x' FETCH_HEAD; }; }; rc=$?; rm -f "$f"`},
 	} {
