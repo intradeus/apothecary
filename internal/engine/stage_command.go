@@ -43,21 +43,17 @@ func (x *exec) stageCommand(st *flow.Stage) error {
 	// Declared inputs are a precondition (FLOWLANG §4): a script whose input
 	// is missing usually fails in a confusing way (or worse, succeeds having
 	// done nothing). Checking first names the real problem — upstream wiring.
-	if missing := x.missingPaths(st.Inputs); len(missing) > 0 {
-		if aerr := x.append(&event.StageFailed{StageID: st.ID, Reason: event.ReasonInputMissing,
-			Error: fmt.Sprintf("declared input(s) not readable: %s", strings.Join(missing, ", "))}); aerr != nil {
-			return aerr
-		}
-		return x.takeEdge(st, flow.EdgeFail, "")
+	if missing, err := x.missingPaths(st.Inputs); err != nil {
+		return x.inputsFailed(st, event.ReasonInfra, err.Error(), "")
+	} else if len(missing) > 0 {
+		return x.inputsFailed(st, event.ReasonInputMissing,
+			fmt.Sprintf("declared input(s) not readable: %s", strings.Join(missing, ", ")), "")
 	}
 	// What it reads with a schema must hold it (FLOWLANG §4): a script fed a
 	// malformed file fails in a confusing way, or succeeds having done
 	// nothing.
 	if reason, msg := x.checkStructuredInputs(st); reason != "" {
-		if aerr := x.append(&event.StageFailed{StageID: st.ID, Reason: reason, Error: msg}); aerr != nil {
-			return aerr
-		}
-		return x.takeEdge(st, flow.EdgeFail, msg)
+		return x.inputsFailed(st, reason, msg, msg)
 	}
 
 	// Every execution starts from a clean slate, so the output check below
@@ -122,8 +118,12 @@ func (x *exec) stageCommand(st *flow.Stage) error {
 		// A command that exits 0 without writing what it declared has not done
 		// its job — the same contract agent stages carry. And what it writes
 		// with a schema must hold it, before anything reads it.
-		if obs.Missing = x.missingPaths(st.Outputs); len(obs.Missing) == 0 {
-			obs.Invalid = x.checkStructuredOutputs(st)
+		var rerr error
+		if obs.Missing, rerr = x.missingPaths(st.Outputs); rerr == nil && len(obs.Missing) == 0 {
+			obs.Invalid, rerr = x.checkStructuredOutputs(st)
+		}
+		if rerr != nil {
+			obs.Missing, obs.Invalid, obs.Unreadable = nil, "", rerr.Error()
 		}
 	}
 	if f := runcore.ClassifyAttempt(st, obs); f != nil {
@@ -143,7 +143,7 @@ func (x *exec) stageCommand(st *flow.Stage) error {
 // starts (see envport.Command.Marker).
 func commandMarker(runID, stageID string) string { return runID + ":" + stageID }
 
-func (x *exec) missingPaths(ports []flow.Port) []string {
+func (x *exec) missingPaths(ports []flow.Port) ([]string, error) {
 	var missing []string
 	for _, b := range ports {
 		// An engine source is no file; an optional input may be absent.
@@ -153,16 +153,23 @@ func (x *exec) missingPaths(ports []flow.Port) []string {
 		path := flow.FilePath(b.Value)
 		if b.Type == agentspec.TypeFiles {
 			// A directory, there when it holds a file.
-			if held, _ := x.dirFiles(path); len(held) == 0 {
+			held, err := x.dirFiles(path)
+			if err != nil && !absent(err) {
+				return nil, unreadable(path, err)
+			}
+			if len(held) == 0 {
 				missing = append(missing, emptyDir(path))
 			}
 			continue
 		}
 		if _, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, path); err != nil {
+			if !absent(err) {
+				return nil, unreadable(path, err)
+			}
 			missing = append(missing, path)
 		}
 	}
-	return missing
+	return missing, nil
 }
 
 // clearOutputs deletes a stage's declared outputs before a FRESH attempt

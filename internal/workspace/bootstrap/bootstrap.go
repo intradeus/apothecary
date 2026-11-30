@@ -180,8 +180,8 @@ func RunBootstrap(ctx context.Context, envp envport.EnvProvisioner, id envport.E
 		// whole sequence against the same workspace. An existing clone is
 		// kept (it may hold agent commits); an existing branch is re-entered,
 		// never recreated.
-		step{"clone", "", fmt.Sprintf("[ -e repo/.git ] || git clone %q repo",
-			spec.RepoURL)},
+		step{"clone", "", inHome(fmt.Sprintf("[ -e repo/.git ] || git clone %q repo",
+			spec.RepoURL))},
 		// The provisioner ran the same step before the devcontainer build
 		// (checkout.BranchScript); here it re-enters the branch.
 		step{"branch", "repo", checkout.BranchScript(spec.Branch, spec.SourceBranch, spec.Fetch)},
@@ -194,8 +194,8 @@ func RunBootstrap(ctx context.Context, envp envport.EnvProvisioner, id envport.E
 	// branch forked from its own source. Idempotent like the primary.
 	for _, x := range spec.Extras {
 		steps = append(steps,
-			step{"clone:" + x.Name, "", fmt.Sprintf("mkdir -p %s && { [ -e %s/.git ] || git clone %q %s; }",
-				shell.Quote(filepath.Dir(x.Dir)), shell.Quote(x.Dir), x.URL, shell.Quote(x.Dir))},
+			step{"clone:" + x.Name, "", inHome(fmt.Sprintf("mkdir -p %s && { [ -e %s/.git ] || git clone %q %s; }",
+				shell.Quote(filepath.Dir(x.Dir)), shell.Quote(x.Dir), x.URL, shell.Quote(x.Dir)))},
 			step{"branch:" + x.Name, x.Dir, checkout.BranchScript(x.Branch, x.Source, x.Fetch)},
 			step{"git-config:" + x.Name, x.Dir, gitConfigScript(spec.GitName, spec.GitEmail)},
 		)
@@ -232,6 +232,13 @@ func RunBootstrap(ctx context.Context, envp envport.EnvProvisioner, id envport.E
 	}
 	return nil
 }
+
+// inHome runs a home-relative script from the workspace home. A command with
+// no Dir starts wherever the definition's exec lands — a devcontainer's
+// workspace folder, a custom workspace's checkout — not the home, so a clone
+// into "repo" or "repos/<name>" would land inside the checkout and the next
+// step, which enters "$HOME/<dir>", would not find it.
+func inHome(script string) string { return `cd "$HOME" && ` + script }
 
 // skillsManifest is what bootstrap writes beside the skill trees: which
 // skillset versions the run pinned and which skills they amounted to.

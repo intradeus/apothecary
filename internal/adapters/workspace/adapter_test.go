@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -348,6 +349,95 @@ func TestExecFailures(t *testing.T) {
 			t.Errorf("script = %q", stdin)
 		}
 	})
+}
+
+// A read the workspace failed to answer is tried again; an answer about
+// the file (not there, escaping the checkout) is not. The waits are the
+// package's own (zero under test, fixtures_test.go).
+func TestReadsRetryWhenTheWorkspaceDoesNotAnswer(t *testing.T) {
+	ctx := context.Background()
+	payload := base64.StdEncoding.EncodeToString([]byte("body")) + "\n"
+	t.Run("a blip, then the file", func(t *testing.T) {
+		r := &scriptRunner{responses: []response{
+			{code: 1, stderr: "error: stream reset"}, // kubectl, no exit code of the command
+			{stdout: "aGVsbG"},                       // cut mid-file
+			{stdout: payload},
+		}}
+		a := newTestAdapter(t, r)
+		if data, err := a.ReadFile(ctx, "w", "artifacts/mr.md"); err != nil || string(data) != "body" {
+			t.Fatalf("data=%q err=%v", data, err)
+		}
+		if len(r.calls) != 3 {
+			t.Errorf("tries = %d, want 3", len(r.calls))
+		}
+	})
+	t.Run("a listing too", func(t *testing.T) {
+		r := &scriptRunner{responses: []response{{code: 1}, {stdout: "3 ./a.png\n"}}}
+		a := newTestAdapter(t, r)
+		if files, err := a.ListFiles(ctx, "w", "shots"); err != nil || len(files) != 1 {
+			t.Fatalf("files=%v err=%v", files, err)
+		}
+	})
+	t.Run("it never answers", func(t *testing.T) {
+		r := &ruleRunner{rules: []rule{{match: "bash", resp: response{code: 1, stderr: "error: stream reset"}}}}
+		a := newTestAdapter(t, r)
+		if _, err := a.ReadFile(ctx, "w", "f"); err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("err = %v", err)
+		}
+		if n := reads(r); n != 1+len(readRetryDelays) {
+			t.Errorf("tries = %d, want %d", n, 1+len(readRetryDelays))
+		}
+	})
+	// An exec that never ran is runWith's to try again, not the read's too.
+	t.Run("the exec fails", func(t *testing.T) {
+		r := &ruleRunner{rules: []rule{{match: "bash", resp: response{err: errors.New("x")}}}}
+		a := newTestAdapter(t, r)
+		_, err := a.ReadFile(ctx, "w", "f")
+		var ef execFailed
+		if err == nil || errors.As(err, &ef) {
+			t.Fatalf("err = %v", err)
+		}
+		if n := reads(r); n != 3 {
+			t.Errorf("tries = %d, want runWith's 3", n)
+		}
+	})
+	for name, resp := range map[string]response{"not there": {code: 44}, "escape": {code: escapeExit}} {
+		t.Run(name+" is an answer", func(t *testing.T) {
+			r := &ruleRunner{rules: []rule{{match: "bash", resp: resp}}}
+			a := newTestAdapter(t, r)
+			_, err := a.ReadFile(ctx, "w", "f")
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, envport.ErrOutsideCheckout) {
+				t.Errorf("err = %v", err)
+			}
+			if n := reads(r); n != 1 {
+				t.Errorf("tries = %d, want 1", n)
+			}
+		})
+	}
+	t.Run("a cancelled context stops trying", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		r := &ruleRunner{rules: []rule{{match: "bash", resp: response{err: errors.New("x")}}}}
+		a := newTestAdapter(t, r)
+		if _, err := a.ReadFile(cctx, "w", "f"); err == nil {
+			t.Fatal("no error")
+		}
+		if n := reads(r); n != 1 {
+			t.Errorf("tries = %d, want 1", n)
+		}
+	})
+}
+
+// reads counts the file reads r was asked to run, beside the adapter's own
+// probes.
+func reads(r *ruleRunner) int {
+	n := 0
+	for _, c := range r.snapshot() {
+		if strings.Contains(string(c.stdin), "base64 <") {
+			n++
+		}
+	}
+	return n
 }
 
 func TestFileOpsFailures(t *testing.T) {

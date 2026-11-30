@@ -247,7 +247,7 @@ No behaviour change. Today the adapter finds the workspace as a docker
 container everywhere: `containerID`, `relayTarget`, `ScanSiblingPorts`,
 `startPortScan`, `ExposePort` (`bridge.go`), `rootInit`,
 `workspaceState`, `ownsContainer`, `renameContainer`, `pushBuildCache`
-(`devcontainer.go`) and `resetSandbox` (`host_k8s.go`). They move behind
+(`adapter.go`) and `resetSandbox` (`host_k8s.go`). They move behind
 the definition:
 
 - run a script as root; run a command as the user; start a detached

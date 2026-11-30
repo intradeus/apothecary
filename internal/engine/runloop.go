@@ -601,6 +601,11 @@ func (x *exec) routeAfterFail(st *flow.Stage) error {
 	feed := ""
 	kind := flow.EdgeFail
 	if x.rs.LastFailure != nil {
+		if x.rs.LastFailure.Reason == event.ReasonInfra {
+			// An infra failure takes no edge: the run fails (the crash hit
+			// before its run_failed was recorded).
+			return x.fail("infrastructure error: " + x.rs.LastFailure.Error)
+		}
 		feed = x.rs.LastFailure.Error
 		kind = runcore.FailEdgeKind(st, x.rs.LastFailure.Reason)
 	}

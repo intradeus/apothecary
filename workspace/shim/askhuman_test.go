@@ -82,7 +82,7 @@ func TestAskHumanAnsweredInBand(t *testing.T) {
 	writeTestEnv(t, srv.URL, "tok1")
 
 	field := json.RawMessage(`{"id":"db","type":"string","options":["postgres","mysql"]}`)
-	got, err := askHuman(askArgs{Type: "clarification", Question: "which db?", Fields: []json.RawMessage{field}}, nil, nil)
+	got, err := askHuman(t.Context(), askArgs{Type: "clarification", Question: "which db?", Fields: []json.RawMessage{field}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestAskHumanWaitsForTheAnswer(t *testing.T) {
 	writeTestEnv(t, srv.URL, "t")
 
 	var ticks atomic.Int32
-	got, err := askHuman(askArgs{Type: "clarification", Question: "which db?"}, nil, func() { ticks.Add(1) })
+	got, err := askHuman(t.Context(), askArgs{Type: "clarification", Question: "which db?"}, nil, func() { ticks.Add(1) })
 	if err != nil || got.Text != "use postgres" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -158,7 +158,7 @@ func TestAskHumanParked(t *testing.T) {
 	}))
 	defer srv.Close()
 	writeTestEnv(t, srv.URL, "t")
-	got, err := askHuman(askArgs{Type: "blocker", Question: "q"}, nil, nil)
+	got, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, nil, nil)
 	if err != nil || !got.Parked || !strings.Contains(got.Text, "parked") || !strings.Contains(got.Text, "p3") {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -176,7 +176,7 @@ func TestAskHumanCancelled(t *testing.T) {
 	writeTestEnv(t, srv.URL, "t")
 	done := make(chan struct{})
 	go func() { time.Sleep(30 * time.Millisecond); close(done) }()
-	_, err := askHuman(askArgs{Type: "blocker", Question: "q"}, done, nil)
+	_, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, done, nil)
 	if !errors.Is(err, errCancelled) {
 		t.Fatalf("err = %v, want cancelled", err)
 	}
@@ -206,7 +206,7 @@ func TestAskHumanRetryKeepsKey(t *testing.T) {
 	}))
 	defer srv.Close()
 	writeTestEnv(t, srv.URL, "t")
-	got, err := askHuman(askArgs{Type: "blocker", Question: "q"}, nil, nil)
+	got, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, nil, nil)
 	if err != nil || got.Text != "ok" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -226,7 +226,7 @@ func TestAskHumanReturnsTheFormAnswer(t *testing.T) {
 	}))
 	defer srv.Close()
 	writeTestEnv(t, srv.URL, "t")
-	got, err := askHuman(askArgs{Type: "blocker", Question: "q"}, nil, nil)
+	got, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, nil, nil)
 	if err != nil || got.Text != "db: pg\nn: 2" || got.Answer != "accept" || got.Content["db"] != "pg" || got.Content["n"] != 2.0 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -257,7 +257,7 @@ func TestAskHumanRereadsEnvOn401(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 		writeTestEnv(t, srv.URL, "fresh")
 	}()
-	got, err := askHuman(askArgs{Type: "blocker", Question: "q"}, nil, nil)
+	got, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, nil, nil)
 	<-done
 	if err != nil || got.Text != "ok" || !rotated.Load() {
 		t.Fatalf("got=%+v err=%v rotated=%v", got, err, rotated.Load())
@@ -267,7 +267,7 @@ func TestAskHumanRereadsEnvOn401(t *testing.T) {
 func TestAskHumanUnreachableGivesToolError(t *testing.T) {
 	fastProtocol(t)
 	writeTestEnv(t, "http://127.0.0.1:1", "t") // nothing listens on port 1
-	_, err := askHuman(askArgs{Type: "blocker", Question: "q"}, nil, nil)
+	_, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "ask_human unavailable") {
 		t.Fatalf("want unavailable error, got %v", err)
 	}
@@ -281,34 +281,22 @@ func TestServeMCPFraming(t *testing.T) {
 	defer srv.Close()
 	writeTestEnv(t, srv.URL, "t")
 
-	var out bytes.Buffer
-	oldOut := mcpOut
-	mcpOut = &out
-	defer func() { mcpOut = oldOut }()
-
-	in := strings.Join([]string{
+	// A pipe session: EOF cancels a call still open, so the input stays open
+	// until all four replies are in (the session's cleanup closes it).
+	s := newMCPSession(t, true)
+	for _, line := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-01-01"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`, // notification: no reply
 		`{"jsonrpc":"2.0","id":"two","method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask_human","arguments":{"type":"blocker","question":"q"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"nope"}`,
-	}, "\n") + "\n"
-	serveMCP(strings.NewReader(in), true)
-	// tools/call replies from its own goroutine (send() holds stdoutMu while
-	// writing mcpOut), so every read of the shared buffer must take the same
-	// lock — otherwise it races the in-flight write.
-	readOut := func() string {
-		stdoutMu.Lock()
-		defer stdoutMu.Unlock()
-		return out.String()
+	} {
+		s.send(line)
 	}
-	// tools/call replies async; wait briefly for the 4th reply.
-	deadline := time.Now().Add(5 * time.Second)
-	for strings.Count(readOut(), "\n") < 4 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
+	// tools/call replies async; wait for the 4th reply.
+	waitFor(t, func() bool { return strings.Count(s.out.String(), "\n") >= 4 })
 
-	final := readOut()
+	final := s.out.String()
 	byID := map[string]map[string]any{}
 	sc := bufio.NewScanner(strings.NewReader(final))
 	for sc.Scan() {
@@ -348,16 +336,11 @@ func mustJSON(v any) []byte {
 // name is refused without reaching the engine.
 func TestServeMCPToollessOutsideAnAgent(t *testing.T) {
 	var out bytes.Buffer
-	oldOut := mcpOut
-	mcpOut = &out
-	defer func() { mcpOut = oldOut }()
-	serveMCP(strings.NewReader(strings.Join([]string{
+	newAskServer(false).serve(strings.NewReader(strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_human","arguments":{"type":"blocker","question":"q"}}}`,
-	}, "\n")+"\n"), false)
-	stdoutMu.Lock()
+	}, "\n")+"\n"), &out)
 	got := out.String()
-	stdoutMu.Unlock()
 	if !strings.Contains(got, `"tools":[]`) {
 		t.Errorf("tools/list outside an agent offers a tool: %s", got)
 	}
@@ -435,7 +418,7 @@ func TestAskHumanCancelledMidWait(t *testing.T) {
 			close(done)
 			return respond()
 		})
-		if _, err := askHuman(askArgs{Type: "blocker", Question: "q"}, done, nil); !errors.Is(err, errCancelled) {
+		if _, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, done, nil); !errors.Is(err, errCancelled) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
@@ -445,7 +428,7 @@ func TestAskHumanCancelledMidWait(t *testing.T) {
 	})
 	closed := make(chan struct{})
 	close(closed)
-	if _, err := askHuman(askArgs{Type: "blocker", Question: "q"}, closed, nil); !errors.Is(err, errCancelled) {
+	if _, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, closed, nil); !errors.Is(err, errCancelled) {
 		t.Errorf("before asking: err = %v", err)
 	}
 }
@@ -463,7 +446,7 @@ func TestAskHumanEngineFailures(t *testing.T) {
 		{"bad answer", engineReply(200, "{nope"), "bad engine response"},
 	} {
 		withEngine(t, func(*http.Request) (*http.Response, error) { return c.res, nil })
-		if _, err := askHuman(askArgs{Type: "blocker", Question: "q"}, nil, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := askHuman(t.Context(), askArgs{Type: "blocker", Question: "q"}, nil, nil); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
 		}
 	}
@@ -491,17 +474,17 @@ func TestAskHumanArtifacts(t *testing.T) {
 			sent = string(body.Artifacts)
 			return engineReply(200, `{"text":"ok"}`), nil
 		})
-		if _, err := askHuman(c.args, nil, nil); err != nil || sent != c.want {
+		if _, err := askHuman(t.Context(), c.args, nil, nil); err != nil || sent != c.want {
 			t.Errorf("artifacts = %s, %v, want %s", sent, err, c.want)
 		}
 	}
 }
 
 func TestCallEngineRefusesWhatItCannotSend(t *testing.T) {
-	if _, err := callEngine("POST", "/x", make(chan int), nil); err == nil {
+	if _, err := callEngine(t.Context(), "POST", "/x", make(chan int), nil); err == nil {
 		t.Error("a body that does not marshal was sent")
 	}
-	if _, err := callEngine("POST", "/x", nil, map[string]string{"APOTHECARY_ENGINE_URL": "http://bad host"}); err == nil {
+	if _, err := callEngine(t.Context(), "POST", "/x", nil, map[string]string{"APOTHECARY_ENGINE_URL": "http://bad host"}); err == nil {
 		t.Error("a url that does not parse was dialled")
 	}
 }
@@ -546,31 +529,49 @@ func TestUnderAgentGivesUpOnBadProc(t *testing.T) {
 	}
 }
 
-// mcpSession serves MCP in process, on a pipe the test writes to.
+// lockedBuffer is a server's output, read while its calls still write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// mcpSession serves MCP in process, on a pipe the test writes to, with an
+// output and a registry of its own.
 type mcpSession struct {
-	t   *testing.T
-	in  *io.PipeWriter
-	out *bytes.Buffer
+	t      *testing.T
+	in     *io.PipeWriter
+	out    *lockedBuffer
+	calls  *inflight
+	served chan struct{}
 }
 
 func newMCPSession(t *testing.T, offered bool) *mcpSession {
 	t.Helper()
 	inR, inW := io.Pipe()
-	out := &bytes.Buffer{}
-	stdoutMu.Lock()
-	oldOut := mcpOut
-	mcpOut = out
-	stdoutMu.Unlock()
-	served := make(chan struct{})
-	go func() { serveMCP(inR, offered); close(served) }()
-	t.Cleanup(func() {
-		inW.Close()
-		<-served
-		stdoutMu.Lock()
-		mcpOut = oldOut
-		stdoutMu.Unlock()
-	})
-	return &mcpSession{t: t, in: inW, out: out}
+	srv := newAskServer(offered)
+	s := &mcpSession{t: t, in: inW, out: &lockedBuffer{}, calls: srv.calls, served: make(chan struct{})}
+	go func() { srv.serve(inR, s.out); close(s.served) }()
+	t.Cleanup(s.close)
+	return s
+}
+
+// close ends the input and waits for the server, and so for every call it
+// started.
+func (s *mcpSession) close() {
+	s.in.Close()
+	<-s.served
 }
 
 func (s *mcpSession) send(line string) {
@@ -581,9 +582,7 @@ func (s *mcpSession) send(line string) {
 }
 
 func (s *mcpSession) frames() []map[string]any {
-	stdoutMu.Lock()
 	data := s.out.String()
-	stdoutMu.Unlock()
 	var out []map[string]any
 	for line := range strings.Lines(data) {
 		var m map[string]any
@@ -667,10 +666,75 @@ func TestServeMCPProgressAndCancel(t *testing.T) {
 			t.Errorf("a cancelled call was answered: %v", f)
 		}
 	}
-	calls.mu.Lock()
-	defer calls.mu.Unlock()
-	if _, ok := calls.m["5"]; ok {
+	s.calls.mu.Lock()
+	defer s.calls.mu.Unlock()
+	if _, ok := s.calls.m["5"]; ok {
 		t.Error("the cancelled call is still registered")
+	}
+}
+
+// A client may reuse an id once its call is over. The earlier call, ending
+// late, must not unregister the newer one: its cancellation would find
+// nothing, and it would wait (and tick) on.
+func TestInflightRemoveKeepsANewerCallWithTheSameID(t *testing.T) {
+	f := &inflight{m: map[string]chan struct{}{}}
+	first := f.add("5")
+	f.cancel("5")
+	second := f.add("5")
+	f.remove("5", first)
+	f.mu.Lock()
+	got := f.m["5"]
+	f.mu.Unlock()
+	if got != second {
+		t.Fatal("a finished call unregistered a newer call with its id")
+	}
+	f.cancel("5")
+	select {
+	case <-second:
+	default:
+		t.Error("the newer call's cancellation found nothing")
+	}
+}
+
+// The client is gone at EOF: the server cancels its open calls, aborts their
+// engine requests and returns once they have stopped, saying nothing more.
+func TestServeMCPEOFEndsTheServersCalls(t *testing.T) {
+	fastProtocol(t)
+	var ended atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			w.Header().Set("X-Ping-Id", "p1")
+			w.WriteHeader(204)
+			return
+		}
+		<-r.Context().Done() // the long-poll the human never answers
+		ended.Store(true)
+	}))
+	// Before the session, so it closes after it: srv.Close waits for the
+	// held request, which only the session's end lets go.
+	t.Cleanup(srv.Close)
+	writeTestEnv(t, srv.URL, "t")
+
+	s := newMCPSession(t, true)
+	s.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask_human","arguments":{"type":"blocker","question":"q"},"_meta":{"progressToken":"tok"}}}`)
+	waitFor(t, func() bool { return strings.Contains(s.out.String(), "notifications/progress") })
+
+	start := time.Now()
+	s.close()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("serve returned %v after EOF, with the engine still holding the call", took)
+	}
+	returned := len(s.frames())
+	waitFor(t, ended.Load) // the engine saw the long-poll cancelled
+	time.Sleep(3 * progressInterval)
+	frames := s.frames()
+	if len(frames) != returned {
+		t.Errorf("frames after serve returned: %v", frames[returned:])
+	}
+	for _, f := range frames {
+		if f["id"] == 7.0 {
+			t.Errorf("a call ended by EOF was answered: %v", f)
+		}
 	}
 }
 

@@ -109,6 +109,12 @@ func TestRunBootstrapOrderAndFiles(t *testing.T) {
 	if !strings.Contains(scripts[1], "[ -e repo/.git ] ||") {
 		t.Errorf("clone is not idempotent: %s", scripts[1])
 	}
+	// The clone runs from the home, whatever cwd the definition's exec
+	// starts in (a custom workspace's is the checkout): the branch step
+	// enters "$HOME/repo".
+	if !strings.HasPrefix(scripts[1], `cd "$HOME" && `) {
+		t.Errorf("clone does not start from the home: %s", scripts[1])
+	}
 	calls := f.envp.Execs()
 	if calls[2].Cmd.Dir != "repo" || calls[1].Cmd.Dir != "" {
 		t.Errorf("step dirs: clone %q, branch %q", calls[1].Cmd.Dir, calls[2].Cmd.Dir)
@@ -149,7 +155,8 @@ func TestRunBootstrapExtras(t *testing.T) {
 	}
 	all := strings.Join(f.scripts(), "\n")
 	for _, want := range []string{
-		"mkdir -p 'repos' && { [ -e 'repos/lib'/.git ] || git clone \"https://git.example/acme/lib.git\" 'repos/lib'; }",
+		"cd \"$HOME\" && mkdir -p 'repos' && { [ -e 'repos/lib'/.git ] || git clone \"https://git.example/acme/lib.git\" 'repos/lib'; }",
+		"cd \"$HOME\" && mkdir -p 'repos' && { [ -e 'repos/other'/.git ] || git clone \"https://other.example/o.git\" 'repos/other'; }",
 		`git switch -c 'feat/x' 'origin/develop'`,
 		"git fetch origin 'refs/merge-requests/4/head' && git switch -c 'feat/x' FETCH_HEAD",
 	} {

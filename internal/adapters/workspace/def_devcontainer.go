@@ -21,7 +21,13 @@ import (
 // running against the sandbox's docker daemon. Image, Dockerfile and compose
 // configurations all work, compose siblings included. Nothing of apothecary's
 // is injected into the repo's build: the harnesses and code-server arrive as
-// the bind-mounted tools bundle (/opt/apothecary/tools), like the shim.
+// the bind-mounted tools bundle (/opt/apothecary/tools), like the shim. A
+// repo without one cannot use this definition.
+//
+// The CLI has no stop/list/delete and holds no state beyond docker labels
+// (`--id-label`): status, destroy, links and IP/gateway discovery go through
+// the docker CLI on the same label. Exec rides `devcontainer exec` (script on
+// stdin), which propagates exit codes and keeps stdout/stderr apart.
 type devcontainerDef struct {
 	bin    string // the devcontainer CLI
 	docker string // the docker CLI, for what the devcontainer CLI hands to compose ("" = docker)

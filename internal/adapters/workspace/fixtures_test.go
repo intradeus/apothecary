@@ -34,6 +34,10 @@ type rule struct {
 // ruleRunner is scriptRunner keyed by what a call says instead of by its
 // position, so a test states the one step it cares about. Anything no rule
 // matches succeeds silently.
+// Reads retry at once under test: the waits are the production pacing, the
+// tries what the tests pin.
+func init() { readRetryDelays = []time.Duration{0, 0} }
+
 type ruleRunner struct {
 	mu    sync.Mutex
 	calls []call

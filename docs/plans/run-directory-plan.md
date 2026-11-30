@@ -21,11 +21,14 @@ with `.git/info/exclude` lines (`internal/workspace/bootstrap/bootstrap.go:288-3
 
 An exclude line hides untracked files only, which breaks three things:
 
-1. **Files are lost from commits, or deleted.** In a repository with its own
-   `artifacts/`, a file the agent adds there never reaches `git add -A`
-   (`internal/engine/structured.go:143`, `internal/engine/sync.go:109`).
-   Tracked files there get mixed in with run outputs, and `clearOutputs`
-   (`internal/engine/stage_command.go:177`) runs `rm` on them.
+1. **Files are lost from commits, deleted, or replaced.** In a repository
+   with its own `artifacts/`, a file the agent adds there never reaches
+   `git add -A` (`internal/engine/structured.go:143`,
+   `internal/engine/sync.go:109`). Tracked files there get mixed in with run
+   outputs, and `clearOutputs` (`internal/engine/stage_command.go:177`) runs
+   `rm` on them. A repository that tracks its own `AGENTS.md` while the
+   project's guide is set elsewhere has that file **replaced** by the link
+   (`ln -sf`), and `git add -A` commits the file turned into a symlink.
 2. **A repository can't keep apothecary config in `.apothecary/`.**
 3. **Multi-repo is lopsided.** Outputs live in the primary checkout, so a
    chain scoped to another checkout has to address them as
@@ -44,11 +47,13 @@ It isn't under `$HOME` for three reasons:
   with nothing secret under it.
 
 `/apothecary/run` is a folder on the run's volume, `folderFor(name)/rundir`,
-next to the checkout. It survives stop, wake and rebuild, exactly like the
-checkout. The engine's own files (`run.env`, `provider.env`,
-`git-credentials`, sockets) stay where they are, outside the guard's root.
-Workspace names are `apo-<slug>-<suffix>` (`internal/workspace/wsname`), so
-`rundir` never collides with the checkout folder.
+next to the checkout, mounted (devcontainer) or linked (custom definition)
+at that path. It survives stop, wake and rebuild exactly like the checkout,
+and is gone when the workspace is destroyed. The engine's own files
+(`run.env`, `provider.env`, `git-credentials`, sockets) stay where they are,
+outside the guard's root. Workspace names are `apo-<slug>-<suffix>`
+(`internal/workspace/wsname`), so `rundir` never collides with the checkout
+folder.
 
 ### D2. Layout
 
@@ -62,8 +67,8 @@ Workspace names are `apo-<slug>-<suffix>` (`internal/workspace/wsname`), so
 ```
 
 Phase 0 decision O1 names the human files' folder. Checkouts hold the
-repository and nothing else: bootstrap creates no folder in them and writes
-no exclude line.
+repository and nothing else: bootstrap creates no folder in them, writes no
+exclude line and makes no link (D8).
 
 ### D3. Logical paths are recorded; physical paths appear in one place
 
@@ -76,7 +81,10 @@ no exclude line.
   `Physical(logical) string` and `Logical(path) (string, bool)`. Every path
   going into the port goes through `Physical`. Every path coming back from
   it goes through `Logical`: `ListFiles` returns `dir + "/" + name`
-  (`devcontainer.go:1052`), so physical in means physical out.
+  (`adapter.go:1094`), so physical in means physical out. `Logical`
+  cleans the path first (`path.Clean`) and refuses one that still leaves
+  the run directory, so `/apothecary/run/../run.env` never becomes a
+  logical path.
 
 Rules:
 
@@ -84,7 +92,10 @@ Rules:
   error that names the fix. `from:` inherits the rule, because a path no
   stage writes is already an error (`internal/flow/flow.go:61`). In a flow,
   `artifacts/…` **always** means the run directory, and a repository file is
-  written `repo:`.
+  written `repo:`. Every built-in flow complies (checked 2026-11-30).
+- This is a deliberate loss: a flow can no longer declare a repository file
+  (an ADR, a CHANGELOG) as an output the engine checks for. A project flow
+  that does fails to parse with the fix in the error; nothing rewrites it.
 - **Agent-supplied references** (`ask_human`'s `artifacts`; MR-body links)
   take three forms:
   - `artifacts/…`, the human files' folder, or `/apothecary/run/…`: a run
@@ -93,7 +104,8 @@ Rules:
     (`engine.go:2019` accepts `docs/design.md`);
   - any other absolute path: refused.
 
-  Agents don't write `repo:`, and requiring it would break them.
+  Agents don't write `repo:`, and requiring it would break them. The cost:
+  a repository's own `artifacts/` file can't be passed back.
 
 ### D4. The port's path convention
 
@@ -103,12 +115,15 @@ Rules:
 | absolute, under `/apothecary/run/` | itself | **`/apothecary/run`** (new) |
 | any other absolute path | itself; engine-owned, never derived from a flow | — (unchanged) |
 
-Today every absolute path skips the guard (`devcontainer.go:985-997`). The
+Today every absolute path skips the guard (`adapter.go:982-994`). The
 new middle row is the one that matters: a link `artifacts/plan.md ->
 /apothecary/run.env` must still be refused. Engine scripts that `rm` or
 `mkdir` a flow path (`clearOutputs`, `clearJournalFiles`) get the same guard.
+The guard's root is resolved the way the checkout's is
+(`cd /apothecary/run && pwd -P`): under the custom definition the path goes
+through two links (`/apothecary` → `state/`, `run` → `rundir/`).
 
-### D5. Environment
+### D5. `APOTHECARY_RUN_DIR`
 
 Every process the engine starts gets `APOTHECARY_RUN_DIR=/apothecary/run`
 through `workspaceEnv` (`internal/adapters/workspace/wsenv.go:143`), and the
@@ -128,6 +143,22 @@ The engine writes `/apothecary/code-server/run.code-workspace`, listing every
 checkout and `/apothecary/run`. code-server opens it instead of `$HOME/repo`
 (`internal/adapters/workspace/bridge.go:218`). Check C1 gates this decision.
 
+### D8. The agent guide is named in the prompt, never linked
+
+The `AGENTS.md` link goes, with its exclude line, in Phase 1. The prompt
+already names the guide (`guideSection`, `internal/engine/prompt.go:174`)
+whenever the project sets one and the checkout holds it; that is the only
+mechanism. No harness gets a user-level guide file. Check C7 covers the Ask
+pane.
+
+## Rollout
+
+No migration code. A run in flight across the upgrade has no
+`/apothecary/run`, and its earlier outputs are in its checkout: it fails on
+missing outputs and is rerun. The release notes say to let runs finish (or
+drain them) before upgrading. Project flows with a `to:` outside
+`artifacts/` fail to parse (D3) and are fixed by their owner.
+
 ## Phase 0: checks and decisions (no production code)
 
 Each check gets a pass criterion. Record each result here, under the check,
@@ -143,20 +174,21 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       D7 stays single-folder and the run directory is added as a second
       folder some other way.
 - [ ] **C2, custom definition.** Prototype `apo-sandbox` linking
-      `$run/state/run -> $run/rundir`, then rebuild. The new pod links,
-      *then* `customDef.Up` runs `find $run/state -mindepth 1 -delete`
-      (`def_custom.go:89-91`), which removes the link but not the data.
-      Pass: after a rebuild, the re-run bootstrap (`internal/engine/rebuild.go:87`)
-      or `Up` itself restores the link, and `rundir`'s contents are intact.
-      A pod `volumeMount` is ruled out: Kata forbids `subPath`
-      (`internal/adapters/workspace/runtime.go:27`).
+      `$run/state/run -> $run/rundir` (`deploy/images/sandbox/apo-sandbox:41`),
+      then rebuild. The new pod links, *then* `customDef.Up` runs
+      `find $run/state -mindepth 1 -delete` (`def_custom.go:89-91`), which
+      removes the link but not the data. Pass: after a rebuild, `Up` itself
+      (`ln -sfn`, after the `find`) or the re-run bootstrap
+      (`internal/engine/rebuild.go:87`) restores the link, and `rundir`'s
+      contents are intact. A pod `volumeMount` is ruled out: Kata forbids
+      `subPath` (`internal/adapters/workspace/runtime.go:27`).
 - [ ] **C3, devcontainer mount.** The bind source must exist before
       `devcontainer up`, or docker refuses the mount. Create it beside the
       clone (`host_k8s.go:925-929`). Pass, in the live provisioner suite:
       an image-based devcontainer, a compose devcontainer (the override
       already carries the shim mount, `def_devcontainer.go:84-87`), and a
       Kata raw-block claim (`vmSeedDir`) each see `/apothecary/run`, owned
-      by the remote user after `rootInit` (`devcontainer.go:828`).
+      by the remote user after `rootInit` (`adapter.go:825`).
 - [ ] **C4, harnesses.** For each harness (Claude Code, Codex, opencode,
       omp), one live turn with a prompt that names an absolute output path.
       Pass: the file lands in `/apothecary/run/artifacts/`, and nothing lands
@@ -174,15 +206,19 @@ and O1–O2 are settled. A failed check changes the decision it names first.
       - `Envp\.(ReadFile|ListFiles|WriteFile)` in all of `internal/`, not
         only the engine: `internal/project/kinds/fake.go:225`,
         `internal/workspace/envcheck`;
-      - `Envp\.Exec` scripts that name a flow path:
-        `stage_command.go:204` `clearOutputs`, `journal.go:778`
-        `clearJournalFiles`;
+      - `Exec` scripts that name a flow path or an old folder:
+        `stage_command.go:204` `clearOutputs`, `journal.go:779`
+        `clearJournalFiles`, attachment delivery's `mkdir -p … && rm -f`
+        and cleanup (`deliver.go:146`, `deliver.go:267`);
       - consumers of `ListFiles` results: snapshots in `capture.go`, MR
         links in `attach.go:122-175`;
       - the literals `artifacts/` and `.apothecary/` in Go, YAML, Svelte,
         TS and the i18n catalogues.
 
       Pass: every entry has a planned change or a reason to leave it alone.
+- [ ] **C7, the Ask pane's guide.** D8 relies on the prompt naming the
+      guide. Pass: the Ask pane's session prompt names it as a stage prompt
+      does; if it doesn't, Phase 1 adds `guideSection`'s text to it.
 
 ### Decisions to settle
 
@@ -203,9 +239,9 @@ and O1–O2 are settled. A failed check changes the decision it names first.
 
 ## Phase 1: the run directory
 
-One branch, one PR. Outputs, attachments, journal and briefs move together:
-a half-moved state would have two conventions. The first commit is C6's
-table, the last is the note.
+One branch, one PR. Outputs, the human's files, journal and briefs move
+together: a half-moved state would have two conventions. The first commit is
+C6's table, the last is the note.
 
 ### Mounts
 
@@ -213,7 +249,10 @@ table, the last is the note.
 - [ ] Devcontainer: `--mount type=bind,source=<folder>/rundir,target=/apothecary/run`
       next to the shim and tools mounts (`def_devcontainer.go:84-87`).
       `rootInit` chowns it to the remote user.
-- [ ] Custom definition: the link from C2, restored after a rebuild.
+- [ ] Custom definition: the link from C2, with `rundir/` beside `state/`,
+      never inside it. `apo-sandbox` makes it at pod start, and
+      `customDef.Up` makes it again after the rebuild's `find`; without that
+      a rebuild leaves no `/apothecary/run` until the next pod.
 - [ ] Bootstrap creates the four subfolders (idempotent).
 
 ### Path layer
@@ -224,13 +263,17 @@ table, the last is the note.
 - [ ] Every C6 entry goes through `Physical` on the way in and `Logical` on
       the way out. `repo:` paths and checkout-relative paths stay as they
       are.
-- [ ] `resolvePath` / `containmentGuard` (`devcontainer.go:967-997`): the
+- [ ] `resolvePath` / `containmentGuard` (`adapter.go:964-994`): the
       D4 table. Error texts (`:1012`, `:1042`) name the root that was
       escaped, not "the repository checkout".
-- [ ] `clearOutputs` and `clearJournalFiles`: physical paths, under the
-      guard.
-- [ ] `linkAttachments` (`attach.go`) matches both the logical and the
-      physical form of each file.
+- [ ] `clearOutputs`, `clearJournalFiles` and attachment delivery's scripts:
+      physical paths, under the guard. Missing `clearOutputs` would let
+      attempt 2 pass on attempt 1's stale outputs, the bug it exists to
+      prevent.
+- [ ] `linkAttachments` (`attach.go:130`) matches each file under all its
+      spellings: `artifacts/…`, `./artifacts/…` and `/apothecary/run/…`.
+      Prompts now show the physical path, so agents will write it in the
+      body.
 - [ ] `flow.ValidArtifactPath` (`internal/flow/parse.go:3014`) and the `to:`
       check (`internal/flow/ports.go:293`): the D3 rule.
 - [ ] `ask_human`: the D3 reference rule, in both the engine check
@@ -240,11 +283,14 @@ table, the last is the note.
       `WriteFile` and `Exec` refuse a relative path starting with
       `artifacts/`, `.apothecary/attachments/`, `.apothecary/journal/` or
       `.apothecary/manual/`. A repository may now own `.apothecary/` itself,
-      so the fake must not refuse that folder as a whole.
+      so the fake must not refuse that folder as a whole. A test whose
+      repository really has an `artifacts/` folder (read through `repo:`)
+      declares it on the fake env (`RepoDirs`), which lifts the refusal for
+      that folder only.
 
 ### Writers
 
-- [ ] Attachments (`deliver.go:31`), journal (`journal.go:769` and the
+- [ ] The human's files (`deliver.go:31`), journal (`journal.go:769` and the
       shim's `workspace/shim/journal.go:68`), briefs (`stage_manual.go:127`),
       threads (`review_round.go:158`): physical paths. The shim can't import
       `internal/`, so it duplicates the constant, with a test that fails
@@ -258,12 +304,13 @@ table, the last is the note.
 
 ### Bootstrap and git
 
-- [ ] `agentConfigScript` (`bootstrap.go:288`): drop the `mkdir` and both
-      exclude lines. The `AGENTS.md` symlink stays until phase 2.
+- [ ] `agentConfigScript` (`bootstrap.go:288`): drop the `mkdir`, both
+      exclude lines, and the `AGENTS.md` link with its exclude line (D8).
+      The step then does nothing; remove it.
+- [ ] The Ask pane's prompt names the guide, if C7 found it doesn't.
 - [ ] `handedits.go`: drop the excluded-folders mention in its header.
 - [ ] O2's run note.
-- [ ] Existing workspaces: nothing to migrate (unreleased). A workspace
-      provisioned before the change gets rebuilt or rerun.
+- [ ] Existing workspaces: see Rollout.
 
 ### Prompts, flows, harnesses
 
@@ -296,16 +343,21 @@ table, the last is the note.
 - [ ] `docs/flow-language.md`:
   - §2: the browser paragraph and *On a subject* (drop
     `$HOME/repo/artifacts/…`);
-  - command examples: `"${APOTHECARY_RUN_DIR:?}"/artifacts/` inside `run:`;
+  - command examples (lines 929, 948, 1869, 1874):
+    `"${APOTHECARY_RUN_DIR:?}"/artifacts/` inside `run:`;
   - the Sources table row for `artifacts/plan.md`;
+  - the `to:` rule and the loss it brings (D3);
+  - the forms an agent may pass back (D3);
   - the §5 terminology box;
   - §9 `journal_read`;
   - hand edits;
   - the read-only agent note: read-only on every checkout, writable only in
     `/apothecary/run/artifacts`, not enforced.
+- [ ] Code comments that describe the old layout: `workspace/shim/journal.go:13`,
+      `handedits.go:9`, `stage_manual.go:125`, `deliver.go:29`.
 - [ ] A note, `docs/notes/<commit date>-run-files-live-outside-the-checkouts.md`
-      (first line `# Run files live outside the checkouts`): why, D1–D7,
-      what each Phase 0 check found, and the tests below.
+      (first line `# Run files live outside the checkouts`): why, D1–D8, the
+      rollout, what each Phase 0 check found, and the tests below.
 
 ### Tests
 
@@ -315,9 +367,17 @@ table, the last is the note.
       holds exactly the agent's changes and not `plan.md`; the port reads
       `plan.md`; and `clearOutputs` on a retry leaves the tracked files
       alone.
+- [ ] A repository with a tracked `AGENTS.md` and the project's guide set
+      elsewhere: after bootstrap the file is unchanged, `git status
+      --porcelain` is empty, and `.git/info/exclude` is untouched, in every
+      checkout.
+- [ ] A retry doesn't pass on stale outputs: attempt 1 writes
+      `artifacts/plan.md` and fails; attempt 2 writes nothing; the output
+      contract fails attempt 2.
 - [ ] Rebuild keeps outputs: write `artifacts/plan.md`, rebuild, read it back
       (devcontainer, compose and custom definitions, in the live provisioner
-      suite).
+      suite). The custom one is the test for the link made again after the
+      rebuild's `find`.
 - [ ] Containment: `artifacts/plan.md` as a link to `/apothecary/run.env` is
       refused on read, write, list and `clearOutputs`; the same through a
       linked `artifacts/` directory.
@@ -330,43 +390,36 @@ table, the last is the note.
 - [ ] Parser: `to: plan.md` is refused, with the fix spelled out.
       `task flows:check` binds every built-in flow clean.
 - [ ] `ask_human`: `/apothecary/run/artifacts/x.md` records `artifacts/x.md`;
-      `docs/x.md` stays a repository file; `/etc/passwd` is refused.
+      `docs/x.md` stays a repository file; `/etc/passwd` and
+      `/apothecary/run/../run.env` are refused.
 - [ ] A command stage sees `APOTHECARY_RUN_DIR`.
 - [ ] Prompt goldens show absolute paths.
-- [ ] `envcheck`'s `rw_relative` (`internal/workspace/envcheck/envcheck.go:301`)
-      round-trips in the run directory, and a second step checks the
-      checkout is untouched.
+- [ ] `envcheck` (`internal/workspace/envcheck/envcheck.go:301`): a new
+      `rw_rundir` round-trips through `/apothecary/run/artifacts/`. The
+      relative round trip stays, since repository files still use the
+      checkout, on a path that leaves `git status` clean (under `.git/`),
+      and a last step checks the checkout is untouched.
 
-## Phase 2: no apothecary file in any checkout
+## Phase 2: every checkout on the volume (multi-write groundwork)
 
-Starts with its own check:
-
-- [ ] **C7.** Each harness reads a user-level guide (Codex
-      `~/.codex/AGENTS.md`, Claude Code `~/.claude/CLAUDE.md`, opencode
-      `~/.config/opencode/AGENTS.md`, omp's equivalent), and a project-level
-      one still wins over it.
-
-Then:
-
-- [ ] Drop the `AGENTS.md` symlink and its exclude line (`bootstrap.go:298-300`).
-      Each harness's `Prepare` writes a one-line pointer to the repository's
-      guide. `prompt.go:182` already names the guide.
-- [ ] Test: after bootstrap, `git status --porcelain` is empty and
-      `.git/info/exclude` is untouched, in every checkout.
-
-## Phase 3: every checkout on the volume
-
-Additional repositories are cloned into the container's `~/repos/<name>`
-(`bootstrap.go:193-201`). A devcontainer rebuild deletes them, and with them
-any unpushed commits.
+Additional repositories are cloned into `~/repos/<name>`
+(`bootstrap.go:193-201`). A rebuild deletes them, and with them any unpushed
+commits, under both definitions: a devcontainer's home is in the container,
+and the custom definition empties `home/` on rebuild (`def_custom.go:83-92`).
+Only the primary checkout is on the volume and kept. Several writable
+repositories make this a data-loss bug.
 
 - [ ] Clone each one in the sandbox, on the volume, as the primary is
-      (`host_k8s.go:925-929`), to `<folder>/repos/<name>`. Mount it there,
-      and keep `$HOME/repos/<name>` as a symlink.
-- [ ] List and fix anything else that still treats the primary specially,
-      beyond the default working directory and the editor's first folder.
+      (`host_k8s.go:925-929`), to `<folder>/repos/<name>`; mount it
+      (devcontainer) or leave it in place (custom), and keep
+      `$HOME/repos/<name>` as a link so the agent-facing contract is
+      unchanged. The home is new after a rebuild, so the links are made on
+      every up, as `rootInit` does `$HOME/repo` today.
+- [ ] "Primary" then means only the default working directory and the first
+      folder in the editor workspace. List anything else that still treats it
+      specially and fix it here.
 - [ ] Test: a multi-repo run commits in an additional repository, rebuilds,
-      and the commit is still there.
+      and the commit is still there, under both definitions.
 
 ## Out of scope
 
@@ -374,6 +427,8 @@ any unpushed commits.
 - Enforcing read-only agents through filesystem permissions.
 - Repository-level apothecary configuration in `.apothecary/` (this plan
   only frees the name).
+- Desktop VS Code through the SSH door opens `$HOME/repo` and doesn't see
+  the run directory; the user adds the folder by hand.
 - Cross-run caches: a separate, gateway-owned volume per project.
 
 ## Done when
@@ -384,6 +439,7 @@ any unpushed commits.
   deletes any of it.
 - After bootstrap, `git status` is clean and `.git/info/exclude` is
   untouched.
+- A retry never passes on an earlier attempt's outputs.
 - A rebuild keeps every output and every checkout's commits.
 - `task check` and `task flows:check` pass, and the live provisioner suite
   passes in CI.
