@@ -167,10 +167,16 @@ type Engine struct {
 	snapshots   SnapshotStore
 	skillLib    SkillStore
 	pingIndex   PingLookup
-	// wakeMu serializes the dormant answer path: two humans answering the
-	// two questions of one parked run must not both decide they were the
-	// last, append, and wake it twice.
+	// wakeMu serializes the writes to a dormant run's log from outside its
+	// goroutine that decide whether it gets a loop again: the dormant answer
+	// path (two humans answering the two questions of one parked run must
+	// not both decide they were the last, append, and wake it twice), the
+	// other wakes, Play, RetryRun, Pause and Abort's dormant path.
 	wakeMu sync.Mutex
+	// settling (under wakeMu): runs Abort abandoned without a loop and is
+	// still scrubbing and archiving; RetryRun refuses them as still active,
+	// so no retry can slip in between the abandon and the archive.
+	settling map[string]bool
 	// projectSecrets re-reads a project's secrets when an agent stage opens
 	// its MCP servers; browser is the project browser, warmed for a run that
 	// will use it (mcp.go). nil = off.
@@ -618,6 +624,7 @@ func New(d Deps) *Engine {
 		notices:        d.Notices,
 		use:            idle.NewAt(d.Clock),
 		handles:        map[string]*runHandle{},
+		settling:       map[string]bool{},
 		pings:          map[string]*Ping{},
 		tokens:         map[string]string{},
 	}
@@ -1254,10 +1261,12 @@ func (e *Engine) Rerun(ctx context.Context, runID string, in runinput.Input) (st
 // stage, or its workspace is gone — except a run that failed provisioning
 // its workspace: retrying it provisions the workspace again.
 func (e *Engine) RetryRun(ctx context.Context, runID string) error {
+	e.wakeMu.Lock()
+	defer e.wakeMu.Unlock()
 	e.mu.Lock()
 	_, active := e.handles[runID]
 	e.mu.Unlock()
-	if active {
+	if active || e.settling[runID] {
 		return fmt.Errorf("run %s is still active", runID)
 	}
 	v, err := e.runs.View(ctx, runID)
@@ -1741,16 +1750,13 @@ func (e *Engine) startLocked(runID string) {
 // will act on it. A loop already past reading its cause is leaving for good,
 // and one another cause reached first exits on that one: either way this
 // waits it out and reports false, as for a run with no loop, whose log is
-// then settled for the caller's dormant path. orElse runs under e.mu when
-// there is no loop, onLoop under e.mu when the loop will act on the cause.
-func (e *Engine) cancelLoop(runID string, cause error, orElse func(), onLoop func(*runHandle)) bool {
+// then settled for the caller's dormant path. onLoop runs under e.mu when
+// the loop will act on the cause.
+func (e *Engine) cancelLoop(runID string, cause error, onLoop func(*runHandle)) bool {
 	for {
 		e.mu.Lock()
 		h := e.handles[runID]
 		if h == nil {
-			if orElse != nil {
-				orElse()
-			}
 			e.mu.Unlock()
 			return false
 		}
@@ -1813,41 +1819,70 @@ func (e *Engine) liveLoop(runID string) *runHandle {
 // opposite states. Resumability is unchanged: RetryRun accepts both, as long
 // as the run is not archived.
 func (e *Engine) Abort(runID string, archive bool) error {
-	// Not active: dequeue under the lock so scheduleLocked can never start
-	// it between our check and the append.
-	cancelled := e.cancelLoop(runID, errAborted, func() {
-		if i := slices.Index(e.queue, runID); i >= 0 {
-			e.queue = append(e.queue[:i], e.queue[i+1:]...)
-		}
-	}, func(h *runHandle) {
-		h.archiveOnExit = h.archiveOnExit || archive
-	})
-	if cancelled {
-		return nil
-	}
-
 	ctx := context.Background()
-	v, err := e.runs.View(ctx, runID)
-	if err != nil {
-		return err
+	for {
+		if e.cancelLoop(runID, errAborted, func(h *runHandle) {
+			h.archiveOnExit = h.archiveOnExit || archive
+		}) {
+			return nil
+		}
+		v, again, err := e.abandonDormant(ctx, runID, archive)
+		if err != nil {
+			return err
+		}
+		if again {
+			continue // a loop started since: it is the one to abort
+		}
+		// Aborting an INACTIVE run (queued, or parked by pause) never enters
+		// the run loop, so its terminal scrub has to happen here. A paused
+		// run has a live workspace full of credentials, which is exactly the
+		// case that matters.
+		e.ScrubWorkspaceSecrets(ctx, v)
+		if !archive {
+			return nil
+		}
+		defer func() {
+			e.wakeMu.Lock()
+			delete(e.settling, runID)
+			e.wakeMu.Unlock()
+		}()
+		return e.Archive(ctx, runID)
+	}
+}
+
+// abandonDormant is Abort's dormant path: under wakeMu, which every
+// admission of a dormant run holds (RetryRun, Play, the wakes), it looks
+// again for a loop — again, when one started since cancelLoop looked — and
+// otherwise dequeues the run, so scheduleLocked can never start it, and
+// abandons it. A run to be archived stays in settling until Abort has
+// archived it, so no retry takes the abandoned run back before.
+func (e *Engine) abandonDormant(ctx context.Context, runID string, archive bool) (v run.View, again bool, err error) {
+	e.wakeMu.Lock()
+	defer e.wakeMu.Unlock()
+	e.mu.Lock()
+	_, again = e.handles[runID]
+	if i := slices.Index(e.queue, runID); !again && i >= 0 {
+		e.queue = append(e.queue[:i], e.queue[i+1:]...)
+	}
+	e.mu.Unlock()
+	if again {
+		return v, true, nil
+	}
+	if v, err = e.runs.View(ctx, runID); err != nil {
+		return v, false, err
 	}
 	if v.State.Terminal() {
-		return fmt.Errorf("run %s is already %s: %w", runID, v.State, ErrRunNotActive)
+		return v, false, fmt.Errorf("run %s is already %s: %w", runID, v.State, ErrRunNotActive)
 	}
 	if err := e.AppendEvents(ctx, runID, &event.RunAbandoned{
 		StalledAt: v.CurrentStage, Reason: "aborted by user"}); err != nil {
-		return err
+		return v, false, err
 	}
-	// Aborting an INACTIVE run (queued, or parked by pause) never enters the
-	// run loop, so its terminal scrub has to happen here. A paused run has a
-	// live workspace full of credentials, which is exactly the case that
-	// matters.
-	v.State = run.Abandoned
-	e.ScrubWorkspaceSecrets(ctx, v)
 	if archive {
-		return e.Archive(ctx, runID)
+		e.settling[runID] = true
 	}
-	return nil
+	v.State = run.Abandoned
+	return v, false, nil
 }
 
 // Pause parks an active run: its goroutine exits cleanly (a controlled
@@ -1856,7 +1891,7 @@ func (e *Engine) Abort(runID string, archive bool) error {
 // inspection; an in-flight agent attempt is cancelled and re-entered on
 // play via its recorded session, exactly like crash recovery.
 func (e *Engine) Pause(runID string) error {
-	if e.cancelLoop(runID, errPaused, nil, nil) {
+	if e.cancelLoop(runID, errPaused, nil) {
 		return nil
 	}
 	// No loop: a run parked on a human is still pausable, and pausing it is
@@ -1884,6 +1919,8 @@ func (e *Engine) Pause(runID string) error {
 // from RetryRun ("try again"): play resets no retry budgets — the run
 // simply continues.
 func (e *Engine) Play(ctx context.Context, runID string) error {
+	e.wakeMu.Lock()
+	defer e.wakeMu.Unlock()
 	e.mu.Lock()
 	_, active := e.handles[runID]
 	e.mu.Unlock()

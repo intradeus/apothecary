@@ -21,7 +21,14 @@ terminal.
   optional `archive` argument.
 - `Engine.Abort(runID, archive)`:
   - a run without a loop (queued, paused, parked on a human) is abandoned
-    and scrubbed there and then, then archived through `Archive`;
+    and scrubbed there and then, then archived through `Archive`. The
+    abandon happens under `Engine.wakeMu`, which every admission of a
+    dormant run now holds (`RetryRun` and `Play` joined the wakes): a loop
+    one of them started since `cancelLoop` looked is aborted as a loop
+    instead. Until the archive is done the run sits in `Engine.settling`,
+    and `RetryRun` refuses it as still active: a retry between the
+    abandon and the archive would otherwise start a loop the archive then
+    refuses, leaving the run running and unarchived;
   - a run with a live loop is marked (`runHandle.archiveOnExit`, under
     `Engine.mu`, in the same critical section as the cancel, and only when
     the loop will act on the abort: `cancelLoop`'s `onLoop`). The loop's
@@ -77,7 +84,9 @@ terminal.
   retry works; a failed destroy stays on record; a finished run is refused
   and not archived; an abort while the loop is writing `run_completed` is
   refused, one taken just before it ends the run; abort after a pause
-  waits and ends the paused run; pause after an abort is refused.
+  waits and ends the paused run; pause after an abort is refused; a retry
+  held between the abandon and the archive is refused and the run archived;
+  a play that got in first is aborted as a loop.
 - `internal/httpapi/server_test.go` `TestAbortCanArchive` and
   `TestAbortAndArchiveAndCapacity`: no body, `{}` and `{"archive": true}`.
 - CPUI: `confirm.svelte.test.ts`, `ConfirmHost.test.ts`, `Modal.test.ts`,

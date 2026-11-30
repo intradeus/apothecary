@@ -95,7 +95,7 @@ func (e *Engine) fireOutcome(ctx context.Context, v run.View) error {
 		return nil
 	}
 	if h != nil {
-		e.cancelLoop(v.RunID, outcomeFired{phase: a.Phase.ID, subject: a.Subject, key: a.Key}, nil, nil)
+		e.cancelLoop(v.RunID, outcomeFired{phase: a.Phase.ID, subject: a.Subject, key: a.Key}, nil)
 		return nil
 	}
 	return e.wakeForOutcome(ctx, v.RunID, a)

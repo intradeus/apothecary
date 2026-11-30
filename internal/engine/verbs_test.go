@@ -438,6 +438,21 @@ func scrubbed(h *harness) bool {
 	return false
 }
 
+// heldScrub is the fake provisioner with the terminal credential scrub held:
+// entered is closed when the scrub starts, and it runs once release is.
+type heldScrub struct {
+	*fake.EnvProvisioner
+	entered, release chan struct{}
+}
+
+func (p *heldScrub) Exec(ctx context.Context, id envport.EnvID, cmd envport.Command) (envport.ExecResult, error) {
+	if strings.HasPrefix(strings.TrimSpace(cmd.Script), "rm -f") {
+		close(p.entered)
+		<-p.release
+	}
+	return p.EnvProvisioner.Exec(ctx, id, cmd)
+}
+
 // An abort that asks for the archive leaves the run abandoned AND archived,
 // its workspace scrubbed then destroyed, whether or not the run had a loop.
 func TestAbortCanArchive(t *testing.T) {
@@ -533,6 +548,65 @@ func TestAbortCanArchive(t *testing.T) {
 			t.Fatalf("retry: %v", err)
 		}
 		h.e.Wait("r1")
+	})
+	t.Run("a retry between the abandon and the archive is refused", func(t *testing.T) {
+		// A paused run is abandoned, then scrubbed, then archived: a retry
+		// of the abandoned run in between must not take it back, or the
+		// archive would find a live loop and the run would go on unarchived.
+		h := newHarness(t, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		held := &heldScrub{EnvProvisioner: h.envp, entered: make(chan struct{}), release: make(chan struct{})}
+		h.res.Envp = held
+		aborted := make(chan error, 1)
+		go func() { aborted <- h.e.Abort("r1", true) }()
+		<-held.entered
+		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is still active")
+		close(held.release)
+		if err := <-aborted; err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if countType(h.events(t, "r1"), event.TypeRunRetried) != 0 {
+			t.Errorf("a refused retry reached the log: %v", eventTypes(h.events(t, "r1")))
+		}
+		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is archived")
+	})
+	t.Run("a play that got in first is aborted as a loop", func(t *testing.T) {
+		// Abort found no loop, but a play already holding the guard was
+		// about to start one: the abort waits for it and ends that loop.
+		s, store := stallAt(event.TypeRunUnpaused)
+		h := newHarnessOn(t, store, mustFlow(t, loopFlowDoc))
+		env := pausedWithEnv(t, h)
+		h.runner.RunFunc = func(ctx context.Context, _ fake.RunCall) (agentport.AgentResult, error) {
+			<-ctx.Done()
+			return agentport.AgentResult{}, ctx.Err()
+		}
+		played := make(chan error, 1)
+		go func() { played <- h.e.Play(ctx, "r1") }()
+		if err := inWindowParked(t, s, "(*Engine).abandonDormant", func() error { return h.e.Abort("r1", true) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-played; err != nil {
+			t.Fatalf("play: %v", err)
+		}
+		h.e.Wait("r1")
+		v := h.view(t, "r1")
+		if v.State != run.Abandoned || v.ArchivedAt == nil || v.EnvID != "" {
+			t.Fatalf("view = %s archived %v env %q", v.State, v.ArchivedAt, v.EnvID)
+		}
+		if !slices.Contains(h.envp.Destroyed, envport.EnvID(env)) {
+			t.Errorf("destroyed = %v", h.envp.Destroyed)
+		}
+		if evs := h.events(t, "r1"); countType(evs, event.TypeRunAbandoned) != 1 {
+			t.Errorf("events = %v", eventTypes(evs))
+		}
 	})
 	t.Run("a workspace that won't go stays on record", func(t *testing.T) {
 		h := newHarness(t, mustFlow(t, loopFlowDoc))
