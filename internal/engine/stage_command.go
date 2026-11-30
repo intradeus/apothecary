@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -162,11 +163,11 @@ func (x *exec) missingPaths(ports []flow.Port) ([]string, error) {
 			}
 			continue
 		}
-		if _, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, path); err != nil {
+		if _, err := x.readFile(path); err != nil {
 			if !absent(err) {
 				return nil, unreadable(path, err)
 			}
-			missing = append(missing, path)
+			missing = append(missing, expectedAt(path))
 		}
 	}
 	return missing, nil
@@ -187,30 +188,36 @@ func (x *exec) clearOutputs(bindings []flow.Port) {
 		if b.Value == "" || flow.IsEngineSource(b.Value) {
 			continue
 		}
+		// Without its slash: a symlink planted where the directory goes is
+		// removed itself, never followed into what it points at.
+		p := strings.TrimSuffix(wsPath(b.Value), "/")
 		if b.Type == agentspec.TypeFiles {
-			// Without its slash: a symlink planted where the directory goes
-			// is removed itself, never followed into what it points at.
-			dirs = append(dirs, shell.Quote(strings.TrimSuffix(b.Value, "/")))
+			dirs = append(dirs, p)
 			continue
 		}
-		paths = append(paths, shell.Quote(b.Value))
+		paths = append(paths, p)
 	}
+	// Each under the run directory's guard: a path whose folder a link
+	// carries out of the run directory is left alone (runDirGuard).
 	var scripts []string
 	if len(paths) > 0 {
-		scripts = append(scripts, "rm -f -- "+strings.Join(paths, " "))
+		scripts = append(scripts, runDirGuard(`rm -f -- "$__p"`, paths))
 	}
 	if len(dirs) > 0 {
 		// A files output starts empty, and there: the attempt only writes
-		// into it.
-		list := strings.Join(dirs, " ")
-		scripts = append(scripts, "rm -rf -- "+list+" && mkdir -p -- "+list)
+		// into it. Its parent is made first, so the guard can resolve it.
+		mk := make([]string, len(dirs))
+		for i, d := range dirs {
+			mk[i] = shell.Quote(path.Dir(d))
+		}
+		scripts = append(scripts, "mkdir -p -- "+strings.Join(mk, " ")+"\n"+
+			runDirGuard(`rm -rf -- "$__p" && mkdir -p -- "$__p"`, dirs))
 	}
 	// Best-effort: a workspace that cannot delete is not a stage failure —
 	// the output contract still has the final say.
 	for _, script := range scripts {
 		if _, err := x.res.Envp.Exec(x.ctx, x.rs.EnvID, envport.Command{
 			Script:  script,
-			Dir:     "repo",
 			Timeout: time.Minute,
 		}); err != nil {
 			x.e.log.WarnContext(x.bg, "clearing declared outputs failed", logs.RunID, x.rs.RunID, "err", err)

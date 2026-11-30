@@ -53,7 +53,7 @@ func (x *exec) checkReviewReplies(st *flow.Stage) string {
 	if p == "" {
 		return ""
 	}
-	data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, p)
+	data, err := x.readFile(p)
 	if err != nil {
 		return at(p, err)
 	}
@@ -163,7 +163,7 @@ func (x *exec) actionLoadReviewComments(st *flow.Stage) (bool, error) {
 	if err != nil {
 		return x.infraFail(st, "rendering "+path+": "+err.Error())
 	}
-	if err := x.res.Envp.WriteFile(x.ctx, rs.EnvID, path, data, 0o644); err != nil {
+	if err := x.writeFile(path, data, 0o644); err != nil {
 		return x.infraFail(st, "writing "+path+": "+err.Error())
 	}
 	return false, nil
@@ -317,7 +317,7 @@ func (x *exec) actionReplyReviewComments(st *flow.Stage) (bool, error) {
 		return x.infraFail(st, err.Error())
 	}
 	path := inputPath(st, "replies")
-	data, err := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path)
+	data, err := x.readFile(path)
 	if err != nil {
 		return x.infraFail(st, fmt.Sprintf("replies %s not readable: %v", path, err))
 	}

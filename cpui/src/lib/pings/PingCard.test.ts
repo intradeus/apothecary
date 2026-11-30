@@ -585,7 +585,7 @@ describe('a manual stage', () => {
 		expect(screen.getByText('Build it')).toBeInTheDocument();
 		expect(btn(/open editor/i)).toBeEnabled();
 		expect(container).toHaveTextContent(
-			'The brief is also in the workspace: .apothecary/manual/work.md'
+			'The brief is also in the workspace: /apothecary/run/briefs/work.md'
 		);
 	});
 

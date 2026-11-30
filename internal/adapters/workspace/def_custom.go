@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // customDef is the workshop's own definition (envport.DefinitionCustom):
@@ -73,7 +75,10 @@ func (customDef) Detect(context.Context, sandboxFS, string) bool { return false 
 
 // Up: the sandbox container is the workspace, already up with the pod. A
 // rebuild (removeExisting) starts the home and the run's state afresh (the
-// pod is new already, ensurePod): the checkout alone is kept.
+// pod is new already, ensurePod): the checkout and the run directory are
+// kept. The run directory is reached through the run's state
+// (/apothecary -> state/, run -> rundir/), so its link is made on every up:
+// the rebuild's sweep of the state removes it, never what it points at.
 func (d customDef) Up(ctx context.Context, e defEnv, _ envport.EnvSpec, o upOptions) (Workspace, error) {
 	run := filepath.Dir(e.src)
 	script := fmt.Sprintf(`set -e
@@ -90,9 +95,11 @@ chown -R %[3]s:%[3]s %[1]s
 find %[2]s -mindepth 1 -delete
 `, shell.Quote(filepath.Join(run, "home")), shell.Quote(filepath.Join(run, "state")), customUser)
 		if o.plog != nil {
-			o.plog("→ rebuilding the workspace: a fresh home and run state; the checkout is kept\n")
+			o.plog("→ rebuilding the workspace: a fresh home and run state; the checkout and the run directory are kept\n")
 		}
 	}
+	script += fmt.Sprintf("mkdir -p %[1]s\nln -sfn %[1]s %[2]s\n",
+		shell.Quote(filepath.Join(run, runDirFolder)), shell.Quote(filepath.Join(run, "state", path.Base(rundir.Dir))))
 	argv := append(d.EnterArgs(e.name, true, false), "sh", "-c", script)
 	_, stderr, code, err := e.run(ctx, argv[0], argv[1:], nil, nil)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"apothecary/internal/adapters/egressgw"
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // The engine bridge: engine ports are exposed INSIDE the workspace at the
@@ -128,6 +129,10 @@ const (
 	codeServerBin    = "/opt/apothecary/code-server"
 	codeServerState  = "/apothecary/code-server"
 	codeServerExtDir = codeServerState + "/extensions"
+	// codeServerWorkspace is the editor's multi-root workspace file, in its
+	// state: every checkout and the run directory (D7 of the run-directory
+	// plan).
+	codeServerWorkspace = "run.code-workspace"
 	// codeServerMissingExit is what the start script exits with when the
 	// image has no code-server link (a musl image).
 	codeServerMissingExit = 61
@@ -140,7 +145,11 @@ const (
 // the given loopback port, ready to be exposed. Lazy + idempotent: the script
 // probes the port (image-agnostic, via the static shim) and leaves a listening
 // code-server alone; otherwise it starts it detached and waits for the
-// listener. It opens $HOME/repo (the checkout symlink).
+// listener. It opens a multi-root workspace (codeServerWorkspace): every
+// checkout — $HOME/repo, then each of $HOME/repos — and the run directory,
+// listed afresh on each call. --ignore-last-opened: code-server prefers the
+// folder a browser last opened to its command line, and an editor that once
+// opened $HOME/repo alone would never show the run directory.
 //
 // It runs through Exec — `devcontainer exec` semantics: the remote user, the
 // definition's containerEnv/remoteEnv, the probed login PATH plus
@@ -213,9 +222,15 @@ if [ "$(cat "$state/extensions.installed" 2>/dev/null)" != "$want" ]; then
   printf '%%s' "$want" > "$state/extensions.installed"
 fi
 `, shell.Quote(strings.Join(exts, "\n")))
+	fmt.Fprintf(&b, `ws="$state/%s"
+set -- "$HOME/repo"
+for d in "$HOME"/repos/*/; do [ -d "$d" ] && set -- "$@" "${d%%/}"; done
+set -- "$@" %s
+apothecary-shim jq -n '{folders: [$ARGS.positional[] | {path: .}]}' --args "$@" > "$ws"
+`, codeServerWorkspace, rundir.Dir)
 	b.WriteString(`if ! apothecary-shim probe "$addr"; then
   echo "apothecary: starting code-server on $addr"
-  ( exec "$cs" --auth none --disable-telemetry --bind-addr "$addr" --extensions-dir "$state/extensions" "$HOME/repo" ) </dev/null >>"$state/code-server.log" 2>&1 &
+  ( exec "$cs" --auth none --disable-telemetry --bind-addr "$addr" --extensions-dir "$state/extensions" --ignore-last-opened "$ws" ) </dev/null >>"$state/code-server.log" 2>&1 &
 fi
 apothecary-shim probe --wait 20s "$addr"
 `)

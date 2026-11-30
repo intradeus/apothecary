@@ -289,6 +289,14 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 	if err := h.ensureCheckout(ctx, name, src, spec, plog); err != nil {
 		return prep{}, err
 	}
+	// The run directory, beside the checkout on the run's volume: there
+	// before `devcontainer up` binds it, or docker refuses the mount.
+	runDir := filepath.Join(folder, runDirFolder)
+	if _, stderr, code, err := h.runInner(ctx, name, "mkdir", []string{"-p", runDir}, nil, nil); err != nil {
+		return prep{}, err
+	} else if code != 0 {
+		return prep{}, fmt.Errorf("run directory %s: exit %d: %s", runDir, code, shell.Tail(string(stderr), 512))
+	}
 	plog("→ checking the shim and tools bundle seeded into the pod\n")
 	def, err := detect(ctx, src)
 	if err != nil {
@@ -300,7 +308,7 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 	if err := h.checkTools(ctx, name); err != nil {
 		return prep{}, err
 	}
-	return prep{src: src, shimDir: filepath.Join(folder, "shim"), toolsDir: filepath.Join(folder, "tools"), gwIP: att.GatewayIP, def: def, limits: limits}, nil
+	return prep{src: src, shimDir: filepath.Join(folder, "shim"), toolsDir: filepath.Join(folder, "tools"), runDir: runDir, gwIP: att.GatewayIP, def: def, limits: limits}, nil
 }
 
 // relayToken is the run's dial-in token (Secret apo-run-<name>), created once.

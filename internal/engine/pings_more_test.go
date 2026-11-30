@@ -40,7 +40,10 @@ func TestRaiseQuestionRefusals(t *testing.T) {
 		want string
 	}{
 		{"a type nobody reads", Question{Type: "gossip", Question: "?"}, `invalid ask_human ping type "gossip"`},
-		{"a path outside the repo", Question{Type: "blocker", Question: "?", Artifacts: []string{"/etc/passwd"}}, `artifact "/etc/passwd" must be a repo-relative path`},
+		{"a path outside the repo", Question{Type: "blocker", Question: "?", Artifacts: []string{"/etc/passwd"}}, `artifact "/etc/passwd": an absolute path must be a file under /apothecary/run/artifacts/`},
+		{"out of the run directory", Question{Type: "blocker", Question: "?", Artifacts: []string{"/apothecary/run/../run.env"}}, `artifact "/apothecary/run/../run.env": an absolute path must be a file under`},
+		{"the journal's folder", Question{Type: "blocker", Question: "?", Artifacts: []string{"/apothecary/run/journal/run.md"}}, `an absolute path must be a file under`},
+		{"a climb out of the checkout", Question{Type: "blocker", Question: "?", Artifacts: []string{"../run.env"}}, `artifact "../run.env" must be a relative path`},
 		{"too many artifacts", Question{Type: "blocker", Question: "?", Artifacts: strings.Split("a b c d e f g h i", " ")}, "at most 8 artifacts (got 9)"},
 		{"a form it cannot show", Question{Type: "blocker", Question: "?", Fields: []event.Field{{ID: "", Type: event.FieldString}}}, "ask_human:"},
 	}

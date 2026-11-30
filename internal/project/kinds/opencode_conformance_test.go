@@ -27,6 +27,7 @@ import (
 	opencodeadapter "apothecary/internal/adapters/opencode"
 	"apothecary/internal/flow/agentspec"
 	"apothecary/internal/ports/agentport"
+	"apothecary/internal/workspace/rundir"
 )
 
 func TestOpencodeConformance(t *testing.T) {
@@ -167,13 +168,26 @@ func TestOpencodeConformance(t *testing.T) {
 		// carry. Its calls must carry the key from the engine's auth.json and
 		// the prompt of the agent the mode selected. It answers the read-only
 		// reviewer by writing its two outputs and three files it may not —
-		// and then, the control, the builder by writing those three.
-		writes := map[string]bool{ // repo path → may the reviewer write it
-			"artifacts/review.md":         true,
-			"artifacts/shots/nested/a.md": true,
-			"artifacts/other.md":          false,
-			"artifacts/shots.md":          false,
-			"src/main.go":                 false,
+		// and then, the control, the builder by writing those three. The
+		// outputs are run files, in the run directory outside the checkout,
+		// where the prompt names them; the reviewer may edit nothing of the
+		// checkout.
+		if err := os.MkdirAll(rundir.Physical(rundir.Artifacts), 0o755); err != nil {
+			t.Fatalf("the run directory (the test runs in a container): %v", err)
+		}
+		writes := map[string]bool{ // path (relative: the checkout's) → may the reviewer write it
+			rundir.Physical("artifacts/review.md"):         true,
+			rundir.Physical("artifacts/shots/nested/a.md"): true,
+			rundir.Physical("artifacts/other.md"):          false,
+			rundir.Physical("artifacts/shots.md"):          false,
+			"artifacts/review.md":                          false, // the checkout's own artifacts/
+			"src/main.go":                                  false,
+		}
+		where := func(p string) string {
+			if filepath.IsAbs(p) {
+				return p
+			}
+			return filepath.Join(project, p)
 		}
 		var mu sync.Mutex
 		var calls []string
@@ -198,7 +212,7 @@ func TestOpencodeConformance(t *testing.T) {
 				var uses [][2]string
 				for p, allowed := range writes {
 					if all || !allowed {
-						in, _ := json.Marshal(map[string]string{"filePath": filepath.Join(project, p), "content": "written by " + marker + "\n"})
+						in, _ := json.Marshal(map[string]string{"filePath": where(p), "content": "written by " + marker + "\n"})
 						uses = append(uses, [2]string{"write", string(in)})
 					}
 				}
@@ -252,7 +266,7 @@ func TestOpencodeConformance(t *testing.T) {
 			t.Errorf("the reviewer's turn ended %q saying %q, want end_turn", stop, said)
 		}
 		for p, allowed := range writes {
-			_, err := os.Stat(filepath.Join(project, p))
+			_, err := os.Stat(where(p))
 			switch {
 			case allowed && err != nil:
 				t.Errorf("the read-only reviewer could not write its output %s: %v", p, err)
@@ -272,7 +286,7 @@ func TestOpencodeConformance(t *testing.T) {
 			t.Errorf("the builder's turn ended %q saying %q, want end_turn", stop, said)
 		}
 		for p, allowed := range writes {
-			if _, err := os.Stat(filepath.Join(project, p)); !allowed && err != nil {
+			if _, err := os.Stat(where(p)); !allowed && err != nil {
 				t.Errorf("the builder could not write %s either: the reviewer's refusal proves nothing (%v)", p, err)
 			}
 		}

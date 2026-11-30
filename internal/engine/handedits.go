@@ -6,8 +6,9 @@ package engine
 // diff: a fingerprint of each checkout's working copy as the run parks, one
 // as they continue, and the paths that differ. Taken without touching the
 // person's files, index or stash: a temporary index stages everything
-// (uncommitted and new files; git-ignored and git-excluded ones —
-// artifacts/, .apothecary/ — left out) and writes it as a tree. Best effort:
+// (uncommitted and new files; git-ignored ones left out — the run's own
+// files are outside the checkout, in the run directory) and writes it as a
+// tree. Best effort:
 // a workspace recreated while parked, or git failing, gives no list, and the
 // record says so.
 

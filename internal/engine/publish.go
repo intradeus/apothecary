@@ -98,7 +98,7 @@ func (x *exec) actionCreateMR(st *flow.Stage) (bool, error) {
 	}
 
 	bodyPath := inputPath(st, "body")
-	body, err := x.res.Envp.ReadFile(x.ctx, rs.EnvID, bodyPath)
+	body, err := x.readFile(bodyPath)
 	if err != nil && !absent(err) {
 		return x.infraFail(st, unreadable(bodyPath, err).Error())
 	}

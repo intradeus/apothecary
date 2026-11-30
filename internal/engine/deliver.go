@@ -1,9 +1,9 @@
 package engine
 
 // Delivery: attachments → workspace (DESIGN-FILES §5.2). The human's files
-// (ticket, run goal, ping answers, the run's chats) are materialized under
-// the git-excluded .apothecary/ tree — kept SEPARATE from the agent's own
-// artifacts/ output so a cleanup step can't delete human inputs. The other
+// (ticket, run goal, ping answers, the run's chats) are materialized in the
+// run directory's inbox/ — kept SEPARATE from the agent's own artifacts/
+// output so a cleanup step can't delete human inputs. The other
 // direction (workspace → record) lives in capture.go; snapshots have no
 // delivery path, so the old "agent snapshot re-delivered as a human file"
 // bug is untypeable.
@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -22,13 +23,14 @@ import (
 	"apothecary/internal/platform/logs"
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 const attachmentDeliverTimeout = 30 * time.Second
 
-// attachmentsDir is where the human's files are delivered, in the primary
-// checkout.
-const attachmentsDir = ".apothecary/attachments"
+// attachmentsDir is where the human's files are delivered: the run
+// directory's inbox, by its logical name (a ref).
+const attachmentsDir = rundir.Inbox
 
 // ticketFolder holds the task's files: the ticket's, and those a person
 // attached to the run's own direction.
@@ -53,8 +55,8 @@ func attachmentFolder(a filestore.Attachment, pingRef func(pingID string) string
 	return a.PingID
 }
 
-// attachmentPaths is the repo-relative path each attachment is delivered
-// to, in the order given: attachmentsDir/<folder>/<name>. A chat's file is
+// attachmentPaths is the ref each attachment is delivered to, in the order
+// given: attachmentsDir/<folder>/<name>. A chat's file is
 // delivered as the ChatName its claim gave it, for good. Any other keeps its
 // stored name, a second file with the same name in one folder name-2.ext:
 // names are given in the order the files were created (then by id), so a
@@ -100,7 +102,7 @@ func (x *exec) pingRef(pingID string) string {
 }
 
 // deliverAttachments writes each attachment into the live workspace
-// (best-effort) and returns their repo-relative paths. Paths are
+// (best-effort) and returns their refs. Paths are
 // deterministic from the log and the files (attachmentPaths), so they are
 // safe to reference even before the workspace exists (EnvID == ""):
 // ensureEnv re-delivers on the ready/recovery path.
@@ -128,23 +130,18 @@ func (x *exec) writeAttachments(atts []filestore.Attachment, paths []string) {
 // Files land 0444 read-only: the human's words must not be rewritten in
 // place by a prompt-injected agent that then "quotes" them. Re-delivery
 // removes the old copy first, since the workspace user cannot overwrite a
-// read-only file.
+// read-only file — under the run directory's guard, like the write itself.
 func writeAttachmentFiles(ctx context.Context, envp envport.EnvProvisioner, envID envport.EnvID, store AttachmentStore, atts []filestore.Attachment, paths []string) error {
 	dirs := map[string]struct{}{}
 	for _, p := range paths {
-		dirs[path.Dir(p)] = struct{}{}
+		dirs[path.Dir(wsPath(p))] = struct{}{}
 	}
 	mk := make([]string, 0, len(dirs))
-	for d := range dirs {
+	for _, d := range slices.Sorted(maps.Keys(dirs)) {
 		mk = append(mk, shell.Quote(d))
 	}
-	rm := make([]string, 0, len(paths))
-	for _, p := range paths {
-		rm = append(rm, shell.Quote(p))
-	}
 	if _, err := envp.Exec(ctx, envID, envport.Command{
-		Script:  "mkdir -p " + strings.Join(mk, " ") + " && rm -f -- " + strings.Join(rm, " "),
-		Dir:     "repo",
+		Script:  "mkdir -p -- " + strings.Join(mk, " ") + "\n" + runDirGuard(`rm -f -- "$__p"`, physical(paths)),
 		Timeout: attachmentDeliverTimeout,
 	}); err != nil {
 		return fmt.Errorf("attachment mkdir: %w", err)
@@ -153,7 +150,7 @@ func writeAttachmentFiles(ctx context.Context, envp envport.EnvProvisioner, envI
 	for i, a := range atts {
 		data, _, err := store.Bytes(ctx, a.ID)
 		if err == nil {
-			err = envp.WriteFile(ctx, envID, paths[i], data, 0o444)
+			err = envp.WriteFile(ctx, envID, wsPath(paths[i]), data, 0o444)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("attachment %s: %w", a.ID, err))
@@ -217,6 +214,15 @@ func (x *exec) takeOverAttachments(ids []string) ([]filestore.Attachment, []stri
 	return atts, paths
 }
 
+// physical is where each of refs lives in the workspace (wsPath).
+func physical(refs []string) []string {
+	out := make([]string, len(refs))
+	for i, r := range refs {
+		out[i] = wsPath(r)
+	}
+	return out
+}
+
 // errAttachmentsOff refuses files where this engine keeps none.
 var errAttachmentsOff = errors.New("attachments are off on this server")
 
@@ -259,13 +265,8 @@ func (e *Engine) undeliverAskFiles(ctx context.Context, envp envport.EnvProvisio
 	ctx, cancel := context.WithTimeout(ctx, attachmentDeliverTimeout)
 	defer cancel()
 	if len(paths) > 0 {
-		rm := make([]string, 0, len(paths))
-		for _, p := range paths {
-			rm = append(rm, shell.Quote(p))
-		}
 		if _, err := envp.Exec(ctx, envID, envport.Command{
-			Script:  "rm -f -- " + strings.Join(rm, " "),
-			Dir:     "repo",
+			Script:  runDirGuard(`rm -f -- "$__p"`, physical(paths)),
 			Timeout: attachmentDeliverTimeout,
 		}); err != nil {
 			e.log.WarnContext(ctx, "ask files: removing a refused question's files", logs.RunID, runID, "err", err)
@@ -380,7 +381,8 @@ func answerFilesOf(atts []filestore.Attachment, paths []string) []answerFile {
 	return out
 }
 
-// attachedFilesNote renders paths as a markdown block for feedback delivery.
+// attachedFilesNote renders paths (refs) as a markdown block for feedback
+// delivery, each where the agent finds it.
 func attachedFilesNote(paths []string) string {
 	if len(paths) == 0 {
 		return ""
@@ -388,7 +390,7 @@ func attachedFilesNote(paths []string) string {
 	var b strings.Builder
 	b.WriteString("\n\nThe human attached these files — read them with your tools:\n")
 	for _, p := range paths {
-		b.WriteString("- " + p + "\n")
+		b.WriteString("- " + wsPath(p) + "\n")
 	}
 	return b.String()
 }

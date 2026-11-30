@@ -97,7 +97,7 @@ func TestPrepareEnvGeneratesConfigs(t *testing.T) {
 	// permission (edit, write and patch alike), denied, then allowed per
 	// output path — a files output's whole directory. The last match wins.
 	for _, want := range []string{"mode: primary", "bash: false", "Plan carefully.", "# ASKING THE HUMAN", "listed as ask_human_ask_human",
-		"permission:\n  edit:\n    \"*\": deny\n    \"artifacts/plan.md\": allow\n    \"artifacts/shots/*\": allow\n---\n"} {
+		"permission:\n  edit:\n    \"*\": deny\n    \"*../apothecary/run/artifacts/plan.md\": allow\n    \"*../apothecary/run/artifacts/shots/*\": allow\n---\n"} {
 		if !strings.Contains(string(planner), want) {
 			t.Errorf("planner.md missing %q:\n%s", want, planner)
 		}

@@ -106,6 +106,7 @@ func (x *exec) continueSync(st *flow.Stage, dir, op, target, targetTip string, g
 			"taking %s in: conflict markers remain in: %s. Resolve them in the working tree (edit the files, run no git), then retry this stage.",
 			target, strings.Join(files, ", ")))
 	}
+	x.noteStrayRunFolders(st, dir)
 	script := "git add -A && git commit --no-edit"
 	if op == actionspec.StrategyRebase {
 		// --skip when the resolution emptied the commit being replayed.

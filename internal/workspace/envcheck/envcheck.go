@@ -24,6 +24,7 @@ import (
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/project/resolution"
 	"apothecary/internal/workspace/bootstrap"
+	"apothecary/internal/workspace/rundir"
 	"apothecary/internal/workspace/wsname"
 
 	"github.com/oklog/ulid/v2"
@@ -191,7 +192,6 @@ func check(ctx context.Context, res *resolution.Resolution, runID string, opts O
 		RepoURL:      res.RepoRef.URL,
 		SourceBranch: res.RepoRef.DefaultBranch,
 		Branch:       branch,
-		AgentsMDPath: res.AgentsMDPath,
 		ProviderEnv:  res.ProviderEnv,
 		SeedAuth:     res.SeedAuth,
 		GitUser:      res.GitUser,
@@ -298,7 +298,15 @@ func check(ctx context.Context, res *resolution.Resolution, runID string, opts O
 
 	blob := []byte("round-trip \x00\x01\xfe binary ok\n")
 	step("rw_absolute", rwRoundTrip(ctx, envp, env, "/apothecary/roundtrip.bin", blob), "")
-	step("rw_relative", rwRoundTrip(ctx, envp, env, "artifacts/roundtrip.txt", []byte("hello apothecary\n")), "")
+	// A repository file is relative to the checkout: the trip goes under
+	// .git/, which leaves `git status` as it was.
+	step("rw_relative", rwRoundTrip(ctx, envp, env, ".git/apothecary-roundtrip.txt", []byte("hello apothecary\n")), "")
+	// A run's files live in the run directory, outside the checkout.
+	step("rw_rundir", rwRoundTrip(ctx, envp, env, rundir.Physical(rundir.Artifacts+"/roundtrip.txt"), []byte("hello run directory\n")), "")
+	// Last: nothing the check did shows in the checkout (no folder, no
+	// exclude line, no link of the engine's), so a commit would take none.
+	step("checkout_clean", execExpect(ctx, envp, env,
+		`test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }`, "repo", true), "")
 
 	mu.Lock()
 	defer mu.Unlock()

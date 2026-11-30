@@ -296,7 +296,7 @@ func TestPortShapeErrors(t *testing.T) {
 		{"ticket value", agent("input: { plan: ticket }"), "(ticket is now run.ticket)"},
 		{"bad input path", agent("input: { plan: { from: /abs, type: file } }"), "must be a path some stage writes, repo:<path>"},
 		{"non-scalar value", agent("input: { plan: { from: [a, b], type: file } }"), "from must be a single value"},
-		{"bad output path", agent("output: { p: { to: /abs, type: file } }"), "must be a repo-relative path"},
+		{"bad output path", agent("output: { p: { to: /abs, type: file } }"), "must be a relative path under artifacts/"},
 		{"bad port name", agent("input: { Bad Name: { from: repo:a.md, type: file } }"), "lowercase slug"},
 		// One form everywhere: a bare value or a list is a shape error whose
 		// message says what to do instead.
@@ -480,7 +480,7 @@ func TestValidationErrors(t *testing.T) {
 		{"bad input path", header + "main:\n  - { id: s, type: command, run: x, input: { p: { from: /etc/passwd, type: file } } }\n",
 			"must be a path some stage writes", 5},
 		{"dotdot output", header + "main:\n  - { id: s, type: command, run: x, output: { o: { to: ../out.md, type: file } } }\n",
-			"must be a repo-relative path", 5},
+			"must be a relative path under artifacts/", 5},
 		{"action missing action", header + "main:\n  - { id: s, type: action }\n",
 			"action is required", 5},
 		{"unknown action", header + "main:\n  - { id: s, type: action, action: send_carrier_pigeon }\n",
@@ -489,7 +489,7 @@ func TestValidationErrors(t *testing.T) {
 			`requires input "body"`, 5},
 		{"action unknown input", header + "main:\n  - { id: s, type: action, action: create_mr, input: { body: { from: repo:a.md, type: file }, subject: { from: repo:b.md, type: file } } }\n",
 			`input "subject" is not an input of action`, 5},
-		{"action unknown output", header + "main:\n  - { id: s, type: action, action: create_mr, input: { body: { from: repo:a.md, type: file } }, output: { x: { to: x.md, type: file } } }\n",
+		{"action unknown output", header + "main:\n  - { id: s, type: action, action: create_mr, input: { body: { from: repo:a.md, type: file } }, output: { x: { to: artifacts/x.md, type: file } } }\n",
 			`output "x" is not an output of action "create_mr"`, 5},
 		{"output on a gate", header + "main:\n  - { id: s, type: human_gate, output: { x: { to: x.md, type: file } } }\n",
 			`field "output" does not apply to type human_gate`, 5},

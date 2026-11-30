@@ -424,7 +424,7 @@ func declNames[T agentspec.InputDecl | agentspec.OutputDecl](ds []T) string {
 //     edge can fill is a mistake, not a precaution;
 //   - run.mr.url: a merge request is opened on every route (a warning — a
 //     run started on one has it anyway);
-//   - repo:path: nothing in the flow writes it (else it is a flow file);
+//   - repo:path: the checkout's file, which no stage writes;
 //   - a path: some stage writes it; every writer states the same shape, and
 //     that shape satisfies the port; and unless the port is optional, a
 //     writer runs on every route that reaches the stage.
@@ -467,10 +467,8 @@ func sourceHolds(f *Flow, st *Stage, in Port, warnf func(string, ...any)) error 
 	case IsEngineSource(in.Value):
 		return nil
 	case strings.HasPrefix(in.Value, RepoPrefix):
-		path := FilePath(in.Value)
-		if ws := writersOf(f, path); len(ws) > 0 {
-			return fmt.Errorf("stage %q writes %s — read it as from: %s (repo: is a file nothing in the flow writes)", ws[0].stage.ID, path, path)
-		}
+		// The checkout's own file: never one a stage writes, which is in
+		// the run directory.
 		return nil
 	}
 	ws := writersOf(f, in.Value)

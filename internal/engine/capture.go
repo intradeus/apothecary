@@ -71,7 +71,7 @@ func (x *exec) publishOutputs(st *flow.Stage, iter int, bindings []flow.Port) {
 			x.publishDir(st, iter, b)
 			continue
 		}
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, b.Value)
+		data, err := x.readFile(b.Value)
 		if err != nil {
 			continue // never written: the output contract reports it
 		}
@@ -102,7 +102,7 @@ func (x *exec) publishDir(st *flow.Stage, iter int, b flow.Port) {
 			x.e.log.WarnContext(x.bg, "file too large to capture", logs.RunID, x.rs.RunID, logs.StageID, st.ID, "path", f.Path, "size", f.Size)
 			continue
 		}
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, f.Path)
+		data, err := x.readFile(f.Path)
 		if err != nil {
 			continue
 		}
@@ -179,7 +179,7 @@ func (x *exec) publishPingFiles(p *Ping, stageID string) {
 		return
 	}
 	for _, ref := range p.Files {
-		data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, ref)
+		data, err := x.readFile(ref)
 		if err != nil {
 			x.e.log.WarnContext(x.bg, "snapshotting ping file", logs.RunID, x.rs.RunID, "ping", p.ID, "ref", ref, "err", err)
 			continue

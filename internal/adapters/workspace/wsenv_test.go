@@ -137,7 +137,7 @@ func TestExecCarriesTheWorkspaceEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(execArgs(t, r), " ")
-	want := "exec --id-label apothecary.env=w --remote-env APOTHECARY_CMD=m1 env APO_CPUS=4 APO_MEMORY_MIB=8192 JEST_MAX_WORKERS=2 NX_PARALLEL=4 bash -eo pipefail -s"
+	want := "exec --id-label apothecary.env=w --remote-env APOTHECARY_CMD=m1 env APO_CPUS=4 APO_MEMORY_MIB=8192 JEST_MAX_WORKERS=2 NX_PARALLEL=4 APOTHECARY_RUN_DIR=/apothecary/run bash -eo pipefail -s"
 	if got != want {
 		t.Errorf("exec argv =\n%s\nwant\n%s", got, want)
 	}
@@ -147,7 +147,7 @@ func TestExecCarriesTheWorkspaceEnv(t *testing.T) {
 	if _, err := a.ReadFile(ctx, "w", "README.md"); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(execArgs(t, r), " "); !strings.Contains(got, " env APO_CPUS=4 APO_MEMORY_MIB=8192 JEST_MAX_WORKERS=1 bash -s") {
+	if got := strings.Join(execArgs(t, r), " "); !strings.Contains(got, " env APO_CPUS=4 APO_MEMORY_MIB=8192 JEST_MAX_WORKERS=1 APOTHECARY_RUN_DIR=/apothecary/run bash -s") {
 		t.Errorf("after the change: %s", got)
 	}
 
@@ -156,12 +156,24 @@ func TestExecCarriesTheWorkspaceEnv(t *testing.T) {
 	if _, err := a.Exec(ctx, "w", envport.Command{Script: "true"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(execArgs(t, r), " "); !strings.Contains(got, "JEST_MAX_WORKERS=1 bash") {
+	if got := strings.Join(execArgs(t, r), " "); !strings.Contains(got, "JEST_MAX_WORKERS=1 APOTHECARY_RUN_DIR=/apothecary/run bash") {
 		t.Errorf("store down: %s", got)
 	}
 }
 
-// No limit, no hint; nothing at all, no `env`.
+// A project variable of the same name never moves the run directory: it
+// comes last, and the last wins in `env`.
+func TestRunDirWinsOverAProjectVariable(t *testing.T) {
+	r := &ruleRunner{}
+	vars := map[string]string{"APOTHECARY_RUN_DIR": "/tmp/elsewhere"}
+	a := envAdapter(t, r, envport.SandboxSize{}, &vars)
+	got := a.workspaceEnv(context.Background(), "w")
+	if len(got) == 0 || got[len(got)-1] != "APOTHECARY_RUN_DIR=/apothecary/run" {
+		t.Fatalf("env = %q, want the run directory last", got)
+	}
+}
+
+// No limit, no hint; nothing of the project's, the run directory alone.
 func TestExecWithoutLimitsOrVars(t *testing.T) {
 	r := &ruleRunner{}
 	vars := map[string]string{"NX_PARALLEL": "${APO_CPUS}"}
@@ -169,7 +181,7 @@ func TestExecWithoutLimitsOrVars(t *testing.T) {
 	if _, err := a.Exec(context.Background(), "w", envport.Command{Script: "true"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(execArgs(t, r), " "); !strings.HasSuffix(got, "--id-label apothecary.env=w env NX_PARALLEL= bash -eo pipefail -s") {
+	if got := strings.Join(execArgs(t, r), " "); !strings.HasSuffix(got, "--id-label apothecary.env=w env NX_PARALLEL= APOTHECARY_RUN_DIR=/apothecary/run bash -eo pipefail -s") {
 		t.Errorf("no limits: %s", got)
 	}
 
@@ -177,14 +189,15 @@ func TestExecWithoutLimitsOrVars(t *testing.T) {
 	if _, err := a.Exec(context.Background(), "w", envport.Command{Script: "true"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(execArgs(t, r), " "); got != "exec --id-label apothecary.env=w bash -eo pipefail -s" {
+	if got := strings.Join(execArgs(t, r), " "); got != "exec --id-label apothecary.env=w env APOTHECARY_RUN_DIR=/apothecary/run bash -eo pipefail -s" {
 		t.Errorf("nothing to set: %s", got)
 	}
 
-	// An env provisioned before the environment existed has no source.
+	// An env provisioned before the environment existed has no source: the
+	// run directory alone.
 	b := newTestAdapter(t, r)
 	b.cfg.ProjectEnv = a.cfg.ProjectEnv
-	if got := b.workspaceEnv(context.Background(), "old"); len(got) != 0 {
+	if got := b.workspaceEnv(context.Background(), "old"); !slices.Equal(got, []string{"APOTHECARY_RUN_DIR=/apothecary/run"}) {
 		t.Errorf("no source: %q", got)
 	}
 }
@@ -197,7 +210,7 @@ func TestEnvSourceSurvivesARestart(t *testing.T) {
 	a := envAdapter(t, r, envport.SandboxSize{MilliCPU: 2000}, &vars)
 	b := NewWithRunner(Config{RunsDir: a.cfg.RunsDir, ProjectEnv: a.cfg.ProjectEnv}, r)
 	b.host = newTestHost(b)
-	if got := b.workspaceEnv(context.Background(), "w"); !slices.Equal(got, []string{"APO_CPUS=2"}) {
+	if got := b.workspaceEnv(context.Background(), "w"); !slices.Equal(got, []string{"APO_CPUS=2", "APOTHECARY_RUN_DIR=/apothecary/run"}) {
 		t.Errorf("after a restart: %q", got)
 	}
 }
@@ -339,7 +352,7 @@ func TestSidecarIsToldTheWorkspaceEnv(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := map[string]string{"APO_CPUS": "3", "NX_PARALLEL": "3"}
+	want := map[string]string{"APO_CPUS": "3", "NX_PARALLEL": "3", "APOTHECARY_RUN_DIR": "/apothecary/run"}
 	if got := f.sets(); len(got) != 1 || !equalMaps(got[0], want) {
 		t.Fatalf("told %v, want once %v", got, want)
 	}
@@ -347,7 +360,7 @@ func TestSidecarIsToldTheWorkspaceEnv(t *testing.T) {
 	if _, err := a.Sidecar(ctx, "w"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.sets(); len(got) != 2 || !equalMaps(got[1], map[string]string{"APO_CPUS": "3"}) {
+	if got := f.sets(); len(got) != 2 || !equalMaps(got[1], map[string]string{"APO_CPUS": "3", "APOTHECARY_RUN_DIR": "/apothecary/run"}) {
 		t.Errorf("after the change: %v", got)
 	}
 

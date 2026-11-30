@@ -347,7 +347,7 @@ func TestJournalOfNamesAttachedFiles(t *testing.T) {
 	}
 	// Under the ping's reference, as it was delivered.
 	if got := renderLedger(j, "journal", ""); !strings.Contains(got, "Decided:\n> (note: this one)\n") ||
-		!strings.Contains(got, "> - .apothecary/attachments/run/decision#1/logo.png\n") {
+		!strings.Contains(got, "> - /apothecary/run/inbox/run/decision#1/logo.png\n") {
 		t.Errorf("the attached file is not named:\n%s", got)
 	}
 	if _, err := (&Engine{store: unreadableLog{}}).journalOf(ctx, "r1", nil); err == nil {
@@ -483,7 +483,7 @@ func TestJournalRead(t *testing.T) {
 		"# RUN JOURNAL — review#1\n\n### review#1 — attempt 1 of review\n",
 		"Ended: completed; verdict REJECT, 1 comment(s); then on_reject → impasse\nTurns: 2\nDecisions in it: review#1/decision#1, review#1/decision#2\n",
 		"\n## Output: verdict — artifacts/verdict.json (verdict), 33 bytes\n\nREJECT\n- rename the cart service\n",
-		"\n## Output: shot — artifacts/shot.png (file), 10 bytes\n\nNot text (image/png): written beside this file, as .apothecary/journal/review#1/shot.png — open it with your own tools.\n",
+		"\n## Output: shot — artifacts/shot.png (file), 10 bytes\n\nNot text (image/png): written beside this file, as /apothecary/run/journal/review#1/shot.png — open it with your own tools.\n",
 		"\n## Output: notes — artifacts/notes.md, 0 bytes\n\n(no longer kept)\n",
 		"\n## Log (14 bytes)\n\nturn 1\nturn 2\n",
 	} {
@@ -587,8 +587,8 @@ func TestNonTextOutputsBesideTheAttempt(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Output: shots — artifacts/shots/gone.png, 10 bytes\n\n(not text — image/png: no longer kept)\n",
-		"as .apothecary/journal/review#1/home-1.png — ",
-		"as .apothecary/journal/review#1/home-1-2.png — ",
+		"as /apothecary/run/journal/review#1/home-1.png — ",
+		"as /apothecary/run/journal/review#1/home-1-2.png — ",
 	} {
 		if !strings.Contains(got.Text, want) {
 			t.Errorf("attempt file missing %q:\n%s", want, got.Text)
@@ -894,7 +894,7 @@ func runNoted(t *testing.T, notes []byte) (*harness, string, []event.Event) {
 	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Attachments, d.Snapshots = att, snaps }, mustFlow(t, notesFlowDoc))
 	h.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
 		if call.Spec.Agent == "builder" && notes != nil {
-			if err := h.envp.WriteFile(ctx, call.Env, "artifacts/journal-notes.yaml", notes, 0o644); err != nil {
+			if err := h.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/journal-notes.yaml", notes, 0o644); err != nil {
 				return agentport.AgentResult{}, err
 			}
 		}
@@ -934,11 +934,11 @@ func TestAgentNotesReachTheJournal(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"Before finishing you MUST write these files (relative to repo root):\n- artifacts/journal-notes.yaml — notes (journal_notes): what you did differently\n",
-		"artifacts/journal-notes.yaml holds your notes for the run journal: only the significant departures from your direction",
+		"Before finishing you MUST write these files, at exactly these paths — in the run directory (/apothecary/run), never in the checkout:\n- /apothecary/run/artifacts/journal-notes.yaml — notes (journal_notes): what you did differently\n",
+		"/apothecary/run/artifacts/journal-notes.yaml holds your notes for the run journal: only the significant departures from your direction",
 		"Not the choices any work makes within its direction (a name, a helper, the order of the steps): most attempts have no note, and then you still write the file, holding notes: [] — it is how the run knows you considered it.",
 		"Not what a person answered you",
-		"artifacts/journal-notes.yaml must be YAML satisfying this JSON Schema",
+		"/apothecary/run/artifacts/journal-notes.yaml must be YAML satisfying this JSON Schema",
 	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("builder prompt missing %q:\n%s", want, build)
@@ -976,15 +976,15 @@ func TestJournalFilesClearedEachAttempt(t *testing.T) {
 	h := newHarness(t, mustFlow(t, notesFlowDoc))
 	var found []string
 	h.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
-		for _, f := range []string{".apothecary/journal/run.md", ".apothecary/other"} {
+		for _, f := range []string{"/apothecary/run/journal/run.md", "/apothecary/run/other"} {
 			if _, err := h.envp.ReadFile(ctx, call.Env, f); err == nil {
 				found = append(found, call.Spec.Agent+" found "+f)
 			}
 		}
-		// What the tool, and something else under .apothecary/, leave behind.
-		files := map[string]string{".apothecary/journal/run.md": "stale", ".apothecary/other": "kept"}
+		// What the tool, and something else in the run directory, leave behind.
+		files := map[string]string{"/apothecary/run/journal/run.md": "stale", "/apothecary/run/other": "kept"}
 		if call.Spec.Agent == "builder" {
-			files["artifacts/journal-notes.yaml"] = "notes: []\n"
+			files["/apothecary/run/artifacts/journal-notes.yaml"] = "notes: []\n"
 		}
 		for f, body := range files {
 			if err := h.envp.WriteFile(ctx, call.Env, f, []byte(body), 0o644); err != nil {
@@ -998,15 +998,15 @@ func TestJournalFilesClearedEachAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.e.Wait(id)
-	if got := strings.Join(found, "; "); got != "looker found .apothecary/other" {
+	if got := strings.Join(found, "; "); got != "looker found /apothecary/run/other" {
 		t.Errorf("found = %q, want only the file outside the journal", got)
 	}
 	var cleared bool
 	for _, c := range h.envp.ExecCalls {
-		cleared = cleared || (c.Cmd.Script == "rm -rf -- "+journalFilesDir && c.Cmd.Dir == event.PrimaryCheckoutDir)
+		cleared = cleared || c.Cmd.Script == runDirGuard(`rm -rf -- "$__p" && mkdir -p -- "$__p"`, []string{"/apothecary/run/journal"})
 	}
 	if !cleared {
-		t.Error("the journal's folder was never cleared in the primary checkout")
+		t.Error("the journal's folder was never cleared in the run directory")
 	}
 }
 
@@ -1200,7 +1200,7 @@ main:
                 shots: { to: artifacts/shots/, type: files, optional: true } } }
 `))
 	h.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
-		return agentport.AgentResult{TurnsUsed: 1}, h.envp.WriteFile(ctx, call.Env, "artifacts/plan.md", []byte("p"), 0o644)
+		return agentport.AgentResult{TurnsUsed: 1}, h.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/plan.md", []byte("p"), 0o644)
 	}
 	id, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "opt", testProject)
 	if err != nil {
@@ -1209,9 +1209,9 @@ main:
 	h.e.Wait(id)
 	got := lastPrompt(h)
 	for _, want := range []string{
-		"Before finishing you MUST write these files (relative to repo root):\n- artifacts/plan.md — plan: the plan\n",
-		"You MAY also write these, only when they apply — leaving one out is fine, but one you write must hold its shape:\n- artifacts/extra.md — extra: anything worth keeping\n- artifacts/shots/ — shots: screenshots\n",
-		"artifacts/shots/ is a directory: write one or more files into it (it starts empty), or none.\n",
+		"Before finishing you MUST write these files, at exactly these paths — in the run directory (/apothecary/run), never in the checkout:\n- /apothecary/run/artifacts/plan.md — plan: the plan\n",
+		"You MAY also write these, only when they apply — leaving one out is fine, but one you write must hold its shape:\n- /apothecary/run/artifacts/extra.md — extra: anything worth keeping\n- /apothecary/run/artifacts/shots/ — shots: screenshots\n",
+		"/apothecary/run/artifacts/shots/ is a directory: write one or more files into it (it starts empty), or none.\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("contract missing %q:\n%s", want, got)

@@ -2136,10 +2136,11 @@ func (e *Engine) RaiseQuestion(runID string, q Question) (*Ping, error) {
 		if a = strings.TrimSpace(a); a == "" {
 			continue
 		}
-		if !flow.ValidArtifactPath(a) {
-			return nil, fmt.Errorf("ask_human: artifact %q must be a repo-relative path", a)
+		ref, err := agentRef(a)
+		if err != nil {
+			return nil, fmt.Errorf("ask_human: %w", err)
 		}
-		refs = append(refs, a)
+		refs = append(refs, ref)
 	}
 	if len(refs) > 8 {
 		return nil, fmt.Errorf("ask_human: at most 8 artifacts (got %d)", len(refs))

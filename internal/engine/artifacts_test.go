@@ -110,7 +110,7 @@ func TestGoalAttachmentsDeliveredAndPrompted(t *testing.T) {
 		t.Fatalf("attachment not claimed for the run: %+v (%v)", got, err)
 	}
 
-	wantPath := ".apothecary/attachments/ticket/spec.pdf"
+	wantPath := "inbox/ticket/spec.pdf"
 	// The builder prompt lists the attachment (path + filename + mime).
 	var prompt string
 	for _, c := range h.runner.RunCalls {
@@ -121,7 +121,7 @@ func TestGoalAttachmentsDeliveredAndPrompted(t *testing.T) {
 	}
 	// The file was actually written into the workspace.
 	env := h.view(t, runID).EnvID
-	data, err := h.envp.ReadFile(context.Background(), envport.EnvID(env), wantPath)
+	data, err := h.envp.ReadFile(context.Background(), envport.EnvID(env), wsPath(wantPath))
 	if err != nil || string(data) != "%PDF-1.4" {
 		t.Errorf("attachment not delivered into workspace: %q, %v", data, err)
 	}

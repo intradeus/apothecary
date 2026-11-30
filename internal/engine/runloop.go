@@ -814,7 +814,7 @@ func (x *exec) readVerdict(st *flow.Stage) (*Verdict, error) {
 	if path == "" {
 		return nil, fmt.Errorf("stage %s: agent %q declares no verdict output", st.ID, st.Agent)
 	}
-	data, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, path)
+	data, err := x.readFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("stage %s: %s missing", st.ID, path)

@@ -129,7 +129,8 @@ func TestPortShapeRules(t *testing.T) {
 			`mark the port optional: true`},
 		{"a command reading the engine", cmd("t: { from: run.ticket, type: ticket }", ""), `a command reads files; run.ticket is a value the engine provides`},
 		{"a gate shown a changeset", "  - id: g\n    type: human_gate\n    input: { c: { from: run.git.status, type: changeset } }\n", `a gate shows a file or a link`},
-		{"a destination in the repo namespace", cmd("", "plan: { to: repo:a.md, type: file }"), `must be a repo-relative path (no repo:`},
+		{"a destination in the repo namespace", cmd("", "plan: { to: repo:a.md, type: file }"), `must be a relative path under artifacts/ (no repo:`},
+		{"a destination in the checkout", cmd("", "plan: { to: docs/plan.md, type: file }"), `to: "docs/plan.md" is not under artifacts/: a stage's outputs live in the run directory, outside the checkout — write to: artifacts/docs/plan.md`},
 		{"a parameter as a source", cmd("plan: { from: $plan, type: file }", ""), `is a parameter, and this field reads none`},
 	}
 	for _, tt := range tests {
@@ -153,7 +154,7 @@ func TestAgentPortContract(t *testing.T) {
 			`agent "reader" requires input "plan"`},
 		{"a port the agent lacks", writeStage + "  - id: r\n    type: agent\n    harness: $harness\n    model: $model\n    agent: reader\n    input: { plan: { from: artifacts/plan.md, type: file }, extra: { from: repo:x.md, type: file } }\n",
 			`input "extra" is not an input of agent "reader" (inputs: plan, rejection)`},
-		{"an output of another type", "  - id: w\n    type: agent\n    harness: $harness\n    model: $model\n    agent: writer\n    input: { ticket: { from: run.ticket, type: ticket } }\n    output: { plan: { to: a.json, type: verdict } }\n",
+		{"an output of another type", "  - id: w\n    type: agent\n    harness: $harness\n    model: $model\n    agent: writer\n    input: { ticket: { from: run.ticket, type: ticket } }\n    output: { plan: { to: artifacts/a.json, type: verdict } }\n",
 			""},
 		{"an on_reject with no verdict port", writeStage + "  - id: r\n    type: agent\n    harness: $harness\n    model: $model\n    agent: reader\n    input: { plan: { from: artifacts/plan.md, type: file } }\n    on_reject: { to: write, max: 1 }\n",
 			`on_reject can never fire: agent "reader" writes no verdict`},
@@ -177,6 +178,26 @@ func TestAgentPortContract(t *testing.T) {
 }
 
 // Every input agrees with what feeds it.
+// A repo: file is the checkout's own, and a stage's output is in the run
+// directory: the two may share a name and are different files.
+func TestRepoSourceBesideAWrittenFile(t *testing.T) {
+	err := parsePorts(t, writeStage+"  - id: r\n    type: agent\n    harness: $harness\n    model: $model\n    agent: reader\n    input: { plan: { from: repo:artifacts/plan.md, type: file } }\n")
+	if err != nil {
+		t.Fatalf("repo:artifacts/plan.md beside a stage writing artifacts/plan.md: %v", err)
+	}
+	for in, want := range map[string]string{
+		"repo:artifacts/plan.md": "repo:artifacts/plan.md",
+		"repo:inbox/a.md":        "repo:inbox/a.md",
+		"repo:docs/plan.md":      "docs/plan.md",
+		"artifacts/plan.md":      "artifacts/plan.md",
+		"run.ticket":             "",
+	} {
+		if got := FilePath(in); got != want {
+			t.Errorf("FilePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestPortSources(t *testing.T) {
 	tests := []struct {
 		name, stages, want string
@@ -184,8 +205,6 @@ func TestPortSources(t *testing.T) {
 		{"nothing writes it", readStage, `nothing in this flow writes "artifacts/plan.md" — a file of the repository is from: repo:artifacts/plan.md`},
 		{"a mistyped engine source", "  - id: c\n    type: command\n    run: \"true\"\n    input: { t: { from: run.tiket, type: file } }\n",
 			""},
-		{"repo: on a file the flow writes", writeStage + "  - id: r\n    type: agent\n    harness: $harness\n    model: $model\n    agent: reader\n    input: { plan: { from: repo:artifacts/plan.md, type: file } }\n",
-			`stage "write" writes artifacts/plan.md — read it as from: artifacts/plan.md`},
 		{"a writer of another shape", "  - id: a\n    type: command\n    run: \"true\"\n    output: { r: { to: artifacts/r.json, type: file } }\n  - id: b\n    type: command\n    run: \"true\"\n    input: { r: { from: artifacts/r.json, type: verdict } }\n",
 			`stage "a" writes "artifacts/r.json" as a file; the port reads a verdict`},
 		{"two writers disagree", "  - id: a\n    type: command\n    run: \"true\"\n    output: { r: { to: artifacts/r.json, type: file } }\n  - id: b\n    type: command\n    run: \"true\"\n    output: { r: { to: artifacts/r.json, type: verdict } }\n  - id: c\n    type: command\n    run: \"true\"\n    input: { r: { from: artifacts/r.json, type: file } }\n",

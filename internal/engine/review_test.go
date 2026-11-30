@@ -171,12 +171,13 @@ func TestGateReviewsAFolderAndCarriesTheReview(t *testing.T) {
 	if !strings.HasSuffix(g.Ref, "/decision#1") {
 		t.Errorf("gate ping ref = %q", g.Ref)
 	}
-	attDir := ".apothecary/attachments/" + g.Ref + "/"
+	// Named where the writer finds them: the run directory's inbox.
+	attDir := "/apothecary/run/inbox/" + g.Ref + "/"
 	for _, part := range []string{
 		"REJECTED at gate gate.\n\nClose, two things.\n\n2 comments, on 2 files:\n",
 		// In the order the gate showed the files, whatever order they were made in.
-		"\nartifacts/plan.md\n1. [§ Plan, lines 3–4]\n   > Step one.\n   > Step two.\n   say what each step changes\n   attached: " + attDir + "step.txt\n",
-		"\nartifacts/shots/home.png\n2. [the whole image]\n   the header is cut off\n",
+		"\n/apothecary/run/artifacts/plan.md\n1. [§ Plan, lines 3–4]\n   > Step one.\n   > Step two.\n   say what each step changes\n   attached: " + attDir + "step.txt\n",
+		"\n/apothecary/run/artifacts/shots/home.png\n2. [the whole image]\n   the header is cut off\n",
 		// What no comment names is listed after them.
 		"read them with your tools:\n- " + attDir + "general.txt\n",
 	} {
@@ -188,7 +189,7 @@ func TestGateReviewsAFolderAndCarriesTheReview(t *testing.T) {
 		t.Errorf("the first attempt has no decision to read:\n%s", writes[0])
 	}
 	builds := rr.promptsOf("builder")
-	if len(builds) != 1 || !strings.Contains(builds[0], "APPROVED at gate gate.\n\n1 comment, on 1 file:\n\nartifacts/plan.md\n1. [the whole file]\n   keep step two small") {
+	if len(builds) != 1 || !strings.Contains(builds[0], "APPROVED at gate gate.\n\n1 comment, on 1 file:\n\n/apothecary/run/artifacts/plan.md\n1. [the whole file]\n   keep step two small") {
 		t.Errorf("the approval the builder reads:\n%s", builds)
 	}
 
@@ -304,9 +305,11 @@ func TestAnAnswerCarriesItsReview(t *testing.T) {
 	got := composeAnswerText(event.AnswerForm, form, PingAnswer{Answer: "accept", Content: map[string]any{AnswerField: "Mostly right."},
 		Review: []event.ReviewComment{{Path: "docs/a.md", StartLine: 2, EndLine: 2, Body: "this is wrong", AttachmentIDs: []string{"a1"}}}},
 		[]string{"docs/a.md"},
-		[]answerFile{{id: "a1", path: ".apothecary/attachments/review#1/decision#1/fix.txt"}, {id: "a2", path: ".apothecary/attachments/review#1/decision#1/more.txt"}})
-	want := "Mostly right.\n\n1 comment, on 1 file:\n\ndocs/a.md\n1. [line 2]\n   this is wrong\n   attached: .apothecary/attachments/review#1/decision#1/fix.txt" +
-		"\n\nThe human attached these files — read them with your tools:\n- .apothecary/attachments/review#1/decision#1/more.txt\n"
+		[]answerFile{{id: "a1", path: "inbox/review#1/decision#1/fix.txt"}, {id: "a2", path: "inbox/review#1/decision#1/more.txt"}})
+	// A repository file keeps its relative path; the human's files are named
+	// where the agent finds them.
+	want := "Mostly right.\n\n1 comment, on 1 file:\n\ndocs/a.md\n1. [line 2]\n   this is wrong\n   attached: /apothecary/run/inbox/review#1/decision#1/fix.txt" +
+		"\n\nThe human attached these files — read them with your tools:\n- /apothecary/run/inbox/review#1/decision#1/more.txt\n"
 	if got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
 	}
@@ -320,7 +323,7 @@ func TestAPassageWithoutLinesIsPlacedByItsQuote(t *testing.T) {
 		{Path: "artifacts/plan.html", Heading: "Plan", Quote: "Step one.", Body: "too big"},
 		{Path: "artifacts/plan.html", Quote: "A loose line.", Body: "drop it"},
 	}, nil)
-	want := "2 comments, on 1 file:\n\nartifacts/plan.html\n1. [§ Plan]\n   > Step one.\n   too big\n2.\n   > A loose line.\n   drop it\n"
+	want := "2 comments, on 1 file:\n\n/apothecary/run/artifacts/plan.html\n1. [§ Plan]\n   > Step one.\n   too big\n2.\n   > A loose line.\n   drop it\n"
 	if got := b.String(); got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
 	}

@@ -216,7 +216,7 @@ func TestImpasseSkip(t *testing.T) {
 		t.Errorf("review attempts = %v, want the skip as attempt 3", reviewIters)
 	}
 	ready, _ := findPayload[*event.EnvReady](evs)
-	if _, held := h.envp.Env(envport.EnvID(ready.EnvID)).Files["artifacts/verdict.json"]; held {
+	if _, held := h.envp.Env(envport.EnvID(ready.EnvID)).Files["/apothecary/run/artifacts/verdict.json"]; held {
 		t.Error("the stale REJECT verdict is still in the workspace after the skip")
 	}
 	afterRan := false

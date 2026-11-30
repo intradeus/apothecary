@@ -329,8 +329,8 @@ func TestAttachmentsFromSnapshots(t *testing.T) {
 	}
 	env := envport.EnvID(run.Reduce(runLog(t, x.env, runID)).EnvID)
 	for path, want := range map[string]string{
-		".apothecary/attachments/ticket/plan.md":      "# the plan",
-		".apothecary/attachments/ticket/verdict.json": `{"verdict":"APPROVE"}`,
+		"/apothecary/run/inbox/ticket/plan.md":      "# the plan",
+		"/apothecary/run/inbox/ticket/verdict.json": `{"verdict":"APPROVE"}`,
 	} {
 		if data, err := x.envp.ReadFile(ctx, env, path); err != nil || string(data) != want {
 			t.Errorf("%s in the workspace = %q, %v", path, data, err)

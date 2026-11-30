@@ -510,7 +510,7 @@ func startHeldHarnessOn(t *testing.T, store func(*event.MemStore) event.Store, s
 		attempt := n
 		calls.Unlock()
 		if skip == nil || !skip(attempt) {
-			_ = h.envp.WriteFile(ctx, env, "artifacts/plan.md", []byte("# plan"), 0o644)
+			_ = h.envp.WriteFile(ctx, env, "/apothecary/run/artifacts/plan.md", []byte("# plan"), 0o644)
 		}
 		r.turn(in, "a first draft", nil)
 		return r.drive(ctx, in)
@@ -1526,7 +1526,7 @@ func TestRecoveredStartHoldFollowsTheOpeningTurn(t *testing.T) {
 				&event.AgentPrompted{StageID: "plan", Attempt: 1, Kind: event.PromptStage, Text: "plan it with me"},
 				&event.AgentSession{StageID: "plan", Attempt: 1, SessionID: "s"},
 			)
-			if err := h.envp.WriteFile(context.Background(), envID, "artifacts/plan.md", []byte("# plan"), 0o644); err != nil {
+			if err := h.envp.WriteFile(context.Background(), envID, "/apothecary/run/artifacts/plan.md", []byte("# plan"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := h.e.Recover(context.Background()); err != nil {

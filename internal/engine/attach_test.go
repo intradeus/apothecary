@@ -54,7 +54,7 @@ func TestFilesOutputLeftEmptyFailsTheStage(t *testing.T) {
 	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Attachments, d.Snapshots = att, snaps }, mustFlow(t, shotsDoc))
 	h.envp.ExecFunc = func(e *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 		if cmd.Script == "leave-a-stale-shot" {
-			e.Files["artifacts/shots/stale.png"] = []byte(png)
+			e.Files["/apothecary/run/artifacts/shots/stale.png"] = []byte(png)
 		}
 		return envport.ExecResult{}, nil
 	}
@@ -92,10 +92,10 @@ func TestFilesOutputLeftEmptyFailsTheStage(t *testing.T) {
 		!strings.Contains(fails[0].Error, "artifacts/shots/ (no file in it)") {
 		t.Fatalf("failures = %+v", fails)
 	}
-	if len(shooter) != 2 || !strings.Contains(shooter[0], "artifacts/shots/ is a directory: write one or more files into it") {
+	if len(shooter) != 2 || !strings.Contains(shooter[0], "/apothecary/run/artifacts/shots/ is a directory: write one or more files into it") {
 		t.Errorf("the contract does not say it is a directory:\n%s", shooter[0])
 	}
-	if !strings.Contains(viewer, "(files: artifacts/shots/)\n- artifacts/shots/home.png (18 B)\n") || strings.Contains(viewer, "stale.png") {
+	if !strings.Contains(viewer, "(files: /apothecary/run/artifacts/shots/)\n- /apothecary/run/artifacts/shots/home.png (18 B)\n") || strings.Contains(viewer, "stale.png") {
 		t.Errorf("the reader's listing:\n%s", viewer)
 	}
 	var captured []filestore.Snapshot
@@ -149,7 +149,7 @@ func TestFilesOutputIsEmptiedBetweenAttempts(t *testing.T) {
 	if v := h.view(t, runID); v.State != run.Completed || attempts != 2 {
 		t.Fatalf("state = %s after %d attempts, events %v", v.State, attempts, eventTypes(h.events(t, runID)))
 	}
-	want := "(files: artifacts/shots/)\n- artifacts/shots/sc3.png (18 B)\n- artifacts/shots/sc4.png (18 B)\n"
+	want := "(files: /apothecary/run/artifacts/shots/)\n- /apothecary/run/artifacts/shots/sc3.png (18 B)\n- /apothecary/run/artifacts/shots/sc4.png (18 B)\n"
 	if !strings.Contains(viewer, want) || strings.Contains(viewer, "sc1.png") || strings.Contains(viewer, "sc2.png") {
 		t.Errorf("the reader's listing:\n%s", viewer)
 	}
@@ -164,6 +164,8 @@ func TestFilesOutputIsEmptiedBetweenAttempts(t *testing.T) {
 	}
 }
 
+// attachDoc's screenshots are the repository's own: it has an artifacts/
+// folder (RepoDirs), read through repo:, apart from the run's outputs.
 const attachDoc = `name: at
 version: 2
 parameters: { harness: fake, model: fake/model }
@@ -179,13 +181,14 @@ main:
 // listed after it.
 func TestCreateMRUploadsAndLinksAttachments(t *testing.T) {
 	h := newHarness(t, mustFlow(t, attachDoc))
+	h.envp.RepoDirs = []string{"artifacts/shots"}
 	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
 		"redactor": func(c fake.RunCall) (agentport.AgentResult, error) {
 			h.writeFile(t, c.Env, "artifacts/mr.md", "# Add the home page\n\n![home](artifacts/shots/home.png)\n\nLogging in: `./artifacts/shots/login.png`.\n")
 			for _, f := range []string{"home.png", "login.png", "extra.png"} {
-				h.writeFile(t, c.Env, "artifacts/shots/"+f, png)
+				h.writeRepoFile(t, c.Env, "artifacts/shots/"+f, png)
 			}
-			h.writeFile(t, c.Env, "artifacts/shots/notes.txt", "timings")
+			h.writeRepoFile(t, c.Env, "artifacts/shots/notes.txt", "timings")
 			return agentport.AgentResult{}, nil
 		},
 	})
@@ -225,6 +228,7 @@ func TestCreateMRUploadsAndLinksAttachments(t *testing.T) {
 // merge request opens with its body as written.
 func TestCreateMRWithoutAttachmentsKeepsTheBody(t *testing.T) {
 	h := newHarness(t, mustFlow(t, attachDoc))
+	h.envp.RepoDirs = []string{"artifacts/shots"}
 	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
 		"redactor": func(c fake.RunCall) (agentport.AgentResult, error) {
 			h.writeFile(t, c.Env, "artifacts/mr.md", "# Fix\n\nNo screenshots.")
@@ -251,11 +255,12 @@ func TestCreateMRWithoutAttachmentsKeepsTheBody(t *testing.T) {
 // on_fail to route.
 func TestCreateMRRefusesTooManyAttachments(t *testing.T) {
 	h := newHarness(t, mustFlow(t, attachDoc))
+	h.envp.RepoDirs = []string{"artifacts/shots"}
 	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
 		"redactor": func(c fake.RunCall) (agentport.AgentResult, error) {
 			h.writeFile(t, c.Env, "artifacts/mr.md", "# Fix\n")
 			for i := range attachmentMaxFiles + 1 {
-				h.writeFile(t, c.Env, "artifacts/shots/"+string(rune('a'+i))+".png", png)
+				h.writeRepoFile(t, c.Env, "artifacts/shots/"+string(rune('a'+i))+".png", png)
 			}
 			return agentport.AgentResult{}, nil
 		},
@@ -286,10 +291,11 @@ main:
       attachments: { from: repo:artifacts/shots/, type: files } } }
 `
 	h, tracker := trackerHarness(t, doc)
+	h.envp.RepoDirs = []string{"artifacts/shots"}
 	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
 		"redactor": func(c fake.RunCall) (agentport.AgentResult, error) {
 			h.writeFile(t, c.Env, "artifacts/ticket_comment.md", "Deployed: artifacts/shots/home.png\n")
-			h.writeFile(t, c.Env, "artifacts/shots/home.png", png)
+			h.writeRepoFile(t, c.Env, "artifacts/shots/home.png", png)
 			return agentport.AgentResult{}, nil
 		},
 	})
@@ -339,5 +345,18 @@ func TestLinkAttachmentsRules(t *testing.T) {
 		att: repoport.Attachment{URL: "https://h/-/project/1/uploads/s/x.png", Link: "/uploads/s/x.png", Markdown: "![x](/uploads/s/x.png)"}}
 	if got := linkAttachments("![x](a/x.png) a/x.png", []linkedFile{f}); got != "![x](/uploads/s/x.png) ![x](/uploads/s/x.png)\n" {
 		t.Errorf("got %q", got)
+	}
+	// A run file is named the way the agent saw it in its prompt — under
+	// the run directory — or by its logical path: both get the upload.
+	shot := img("artifacts/shots/a.png", "U")
+	for body, want := range map[string]string{
+		"![a](artifacts/shots/a.png)":                  "![a](U)\n",
+		"![a](/apothecary/run/artifacts/shots/a.png)":  "![a](U)\n",
+		"see `/apothecary/run/artifacts/shots/a.png`.": "see ![a.png](U).\n",
+		"see ./artifacts/shots/a.png":                  "see ![a.png](U)\n",
+	} {
+		if got := linkAttachments(body, []linkedFile{shot}); got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
 	}
 }

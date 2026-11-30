@@ -44,18 +44,18 @@ func TestAttachmentPaths(t *testing.T) {
 	refs := map[string]string{"p": "build#3/decision#1", "q": "run/decision#2"}
 	pingRef := func(id string) string { return refs[id] }
 	want := []string{
-		".apothecary/attachments/ticket/spec-2.md",
-		".apothecary/attachments/ticket/spec.md",
-		".apothecary/attachments/build#3/decision#1/shot-2.png",
-		".apothecary/attachments/build#3/decision#1/shot.png",
-		".apothecary/attachments/build#3/decision#1/notes-1.txt",
-		".apothecary/attachments/run/decision#2/shot.png",
-		".apothecary/attachments/unknown/file",
-		".apothecary/attachments/build#3/decision#1/shot-3.png",
-		".apothecary/attachments/takeover/image.png",
-		".apothecary/attachments/takeover/image-2.png",
-		".apothecary/attachments/ask/image.png",
-		".apothecary/attachments/ticket/image.png",
+		"inbox/ticket/spec-2.md",
+		"inbox/ticket/spec.md",
+		"inbox/build#3/decision#1/shot-2.png",
+		"inbox/build#3/decision#1/shot.png",
+		"inbox/build#3/decision#1/notes-1.txt",
+		"inbox/run/decision#2/shot.png",
+		"inbox/unknown/file",
+		"inbox/build#3/decision#1/shot-3.png",
+		"inbox/takeover/image.png",
+		"inbox/takeover/image-2.png",
+		"inbox/ask/image.png",
+		"inbox/ticket/image.png",
 	}
 	got := attachmentPaths(atts, pingRef)
 	if !slices.Equal(got, want) {

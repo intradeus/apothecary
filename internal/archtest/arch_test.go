@@ -74,9 +74,10 @@ var rules = []rule{
 	{pkg: "internal/ports/assistantport", mayImport: []string{}},
 	// Notices are a domain of their own: they reach channels only through the port.
 	{pkg: "internal/notices", mayImport: []string{"internal/ports/notifyport"}},
-	// The language stands alone.
-	{pkg: "internal/flow", mayImport: []string{"internal/flow/"}},
-	{pkg: "internal/flow/", mayImport: []string{"internal/flow", "internal/flow/"}},
+	// The language stands alone, but for the run directory's folder names:
+	// a flow output is always a run file (D3 of the run-directory plan).
+	{pkg: "internal/flow", mayImport: []string{"internal/flow/", "internal/workspace/rundir"}},
+	{pkg: "internal/flow/", mayImport: []string{"internal/flow", "internal/flow/", "internal/workspace/rundir"}},
 	// Building blocks with no domain knowledge.
 	{pkg: "internal/platform/", mayImport: []string{"internal/platform/"}},
 	// The terminal client speaks to the engine over its API and nothing
@@ -86,6 +87,9 @@ var rules = []rule{
 		importedOnlyBy: []string{"internal/client/", "cmd/apothecary"}},
 	{pkg: "cmd/apothecary", mayImport: []string{"internal/client/"}},
 	{pkg: "internal/workspace/wsname", mayImport: []string{"internal/run"}},
+	// The run directory's path and its two spellings, logical and physical:
+	// a leaf anything may read.
+	{pkg: "internal/workspace/rundir", mayImport: []string{}},
 	// The git steps a checkout is set up with, shared by the provisioners
 	// (before the devcontainer build) and bootstrap (inside the workspace).
 	{pkg: "internal/workspace/checkout", mayImport: []string{"internal/platform/shell"}},
@@ -94,7 +98,7 @@ var rules = []rule{
 	{pkg: "internal/workspace/customdef", mayImport: []string{"internal/ports/envport"}},
 	{pkg: "internal/workspace/bootstrap", mayImport: []string{
 		"internal/flow/agentspec", "internal/run/event", "internal/ports/", "internal/platform/shell", "internal/skills",
-		"internal/workspace/checkout",
+		"internal/workspace/checkout", "internal/workspace/rundir",
 	}},
 	{pkg: "internal/engine/modelcheck", mayImport: []string{"internal/flow", "internal/ports/", "internal/project/resolution"}},
 	{pkg: "internal/engine/redact", mayImport: []string{"internal/project/resolution"}},
@@ -108,11 +112,13 @@ var rules = []rule{
 	{pkg: "internal/workspace/envcheck", mayImport: []string{
 		"internal/flow/agentspec", "internal/workspace/bootstrap", "internal/flow", "internal/engine/modelcheck",
 		"internal/ports/", "internal/project/resolution", "internal/platform/shell", "internal/workspace/wsname",
+		"internal/workspace/rundir",
 	}},
 	{pkg: "internal/engine/egress", mayImport: []string{"internal/ports/", "internal/project/resolution", "internal/run", "internal/workspace/wsname"}},
 	{pkg: "internal/engine/ask", mayImport: []string{
 		"internal/flow/agentspec", "internal/flow", "internal/engine/modelcheck", "internal/ports/",
 		"internal/engine/redact", "internal/project/resolution", "internal/run", "internal/run/event", "internal/platform/logs",
+		"internal/workspace/rundir",
 	}},
 	{pkg: "internal/engine/authsink", mayImport: []string{"internal/ports/", "internal/engine/redact", "internal/project/resolution", "internal/run", "internal/platform/logs"}},
 	{pkg: "internal/workspace/runports", mayImport: []string{"internal/run/event", "internal/workspace/portrelay", "internal/ports/", "internal/project/resolution", "internal/run", "internal/platform/logs"}},

@@ -93,7 +93,7 @@ func schema() obj {
 	portOut := obj{
 		"type": "object", "additionalProperties": false, "required": []string{"to"}, "anyOf": typeOrSchema,
 		"properties": obj{
-			"to":          str("the path it is written to, relative to the workspace"),
+			"to":          str("the path it is written to: artifacts/<name> — outputs live in the run directory, never in the checkout"),
 			"type":        stringsOf("what the file is", agentspec.FileTypes...),
 			"schema":      str("a schema declared under schemas, which the file holds"),
 			"description": str("what it is for — documentation"),

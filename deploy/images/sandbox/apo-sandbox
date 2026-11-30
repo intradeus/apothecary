@@ -11,8 +11,9 @@
 #
 # Everything a stop must keep lives in the run folder, and the paths the
 # workspace knows are links into it: the home (/home/dev), the run's state
-# (/apothecary), and the shim and tools (/opt/apothecary). Links, not mounts:
-# they need no privilege, and work on every runtime alike.
+# (/apothecary), the run directory (/apothecary/run, through the state), and
+# the shim and tools (/opt/apothecary). Links, not mounts: they need no
+# privilege, and work on every runtime alike.
 set -eu
 : "${APO_RUN_DIR:?apo-sandbox: APO_RUN_DIR unset}"
 if [ -n "${APO_DATA_DEVICE:-}" ]; then
@@ -39,6 +40,11 @@ fi
 link "$home" /home/dev
 mkdir -p "$run/state"
 link "$run/state" /apothecary
+# The run directory sits beside the state, never in it: a rebuild empties
+# the state (and the engine links this again after it), never the run's
+# files.
+mkdir -p "$run/rundir"
+link "$run/rundir" "$run/state/run"
 # /opt/apothecary is the shim dir, with the tools under it as in a
 # devcontainer (whose /opt/apothecary/tools is a mount).
 mkdir -p "$run/shim"

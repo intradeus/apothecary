@@ -239,7 +239,7 @@ func retryWorld(t *testing.T, tail []event.Payload) retried {
 	h := newHarness(t, fl)
 	var stale atomic.Bool
 	h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
-		_, err := h.envp.ReadFile(context.Background(), call.Env, "artifacts/plan.md")
+		_, err := h.envp.ReadFile(context.Background(), call.Env, "/apothecary/run/artifacts/plan.md")
 		stale.Store(err == nil)
 		h.writeFile(t, call.Env, "artifacts/plan.md", "the new plan\n")
 		return agentport.AgentResult{TurnsUsed: 1}, nil

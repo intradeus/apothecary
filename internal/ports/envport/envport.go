@@ -196,10 +196,10 @@ const (
 	EnvUnknown EnvStatus = "unknown"
 )
 
-// ErrOutsideCheckout is a repo-relative path whose resolved location (a
-// symlink followed) is outside the checkout: refused, like a file that is
-// not there.
-var ErrOutsideCheckout = errors.New("resolves outside the repository checkout (symlink escape)")
+// ErrOutsideCheckout is a path whose resolved location (a symlink in the
+// way) escapes the root it was given in: the checkout for a relative path,
+// the run directory for one under it. The error that wraps it names which.
+var ErrOutsideCheckout = errors.New("symlink escape")
 
 type EnvProvisioner interface {
 	// Provision blocks until the environment is ready; 1 internal retry.
@@ -209,10 +209,14 @@ type EnvProvisioner interface {
 	// keeps it for inspection and destroys it (Destroy), never runs in it.
 	Provision(ctx context.Context, spec EnvSpec) (EnvID, error)
 	Exec(ctx context.Context, env EnvID, cmd Command) (ExecResult, error)
-	// ReadFile/WriteFile paths: relative = repo-root-relative
-	// (artifacts/plan.md), absolute = absolute (/apothecary/run.env).
+	// ReadFile, WriteFile and ListFiles paths:
+	//   - relative: in the primary checkout (docs/design.md), held inside it;
+	//   - absolute under the run directory (/apothecary/run/artifacts/plan.md,
+	//     rundir.Physical): itself, held inside the run directory;
+	//   - any other absolute path: itself (/apothecary/run.env) — engine-owned,
+	//     never derived from a flow.
 	// ReadFile and ListFiles answer about the file with fs.ErrNotExist (it
-	// is not there) or ErrOutsideCheckout (it escapes the checkout); any
+	// is not there) or ErrOutsideCheckout (it escapes its root); any
 	// other error is the workspace failing to answer, which says nothing
 	// about the file.
 	ReadFile(ctx context.Context, env EnvID, path string) ([]byte, error)

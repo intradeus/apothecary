@@ -81,6 +81,11 @@ func TestCustomUp(t *testing.T) {
 	if !strings.Contains(script, customReady) || strings.Contains(script, "find ") {
 		t.Errorf("a first Up checks the image and clears nothing:\n%s", script)
 	}
+	// The run directory is linked into the state on every up.
+	link := "mkdir -p '/runs/w/rundir'\nln -sfn '/runs/w/rundir' '/runs/w/state/run'\n"
+	if !strings.Contains(script, link) {
+		t.Errorf("no run directory link:\n%s", script)
+	}
 	// A rebuild starts the home and the run's state afresh, never the checkout.
 	r = &ruleRunner{}
 	var lines []string
@@ -96,6 +101,14 @@ func TestCustomUp(t *testing.T) {
 	}
 	if strings.Contains(script, "/runs/w/src") || len(lines) != 1 {
 		t.Errorf("a rebuild touched the checkout, or said nothing: %v", lines)
+	}
+	// After the state's sweep, the link to the run directory is made again;
+	// the run directory itself is never swept.
+	if i, j := strings.Index(script, "find '/runs/w/state'"), strings.Index(script, link); j < i {
+		t.Errorf("the link is not made after the sweep:\n%s", script)
+	}
+	if strings.Contains(script, "find '/runs/w/rundir'") {
+		t.Errorf("a rebuild swept the run directory:\n%s", script)
 	}
 	// An image that is not the sandbox's, a sandbox that cannot run it.
 	if _, err := (customDef{}).Up(ctx, devEnv(t, "/runs/w/src", &ruleRunner{rules: []rule{fail("sh -c", 3, "no ready")}}), envport.EnvSpec{}, upOptions{}); err == nil || !strings.Contains(err.Error(), "no ready") {

@@ -234,8 +234,8 @@ func TestSubjectActionsWithoutASubject(t *testing.T) {
 			h := newHarness(t, mustFlow(t, doc))
 			h.envp.ExecFunc = func(env *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 				if strings.Contains(cmd.Script, "./w.sh") {
-					env.Files["artifacts/replies.yaml"] = []byte("[]\n")
-					env.Files["artifacts/review.yaml"] = []byte("notes: []\n")
+					env.Files["/apothecary/run/artifacts/replies.yaml"] = []byte("[]\n")
+					env.Files["/apothecary/run/artifacts/review.yaml"] = []byte("notes: []\n")
 				}
 				return envport.ExecResult{}, nil
 			}
@@ -298,7 +298,7 @@ func (w writeRefusing) WriteFile(ctx context.Context, id envport.EnvID, path str
 func TestLoadedThreadsThatCannotBeWritten(t *testing.T) {
 	h := newHarness(t, mustFlow(t, reviewPostDoc))
 	ref := h.repoHost.AddOpenMR("alice", "t", "feature/x", "main", "a1")
-	h.res.Envp = writeRefusing{h.envp, "artifacts/threads.yaml"}
+	h.res.Envp = writeRefusing{h.envp, "/apothecary/run/artifacts/threads.yaml"}
 	_, sf := runOut(t, h, runinput.Ticket{}, "rp", runinput.Input{MR: &runinput.MR{IID: ref.IID}})
 	wantFailure(t, sf, event.ReasonInfra, "writing artifacts/threads.yaml: disk full")
 }
@@ -535,7 +535,7 @@ func TestTrackerFailures(t *testing.T) {
 			h, tr := trackerHarness(t, doc(c.stage))
 			h.envp.ExecFunc = func(env *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 				if strings.Contains(cmd.Script, "./w.sh") {
-					env.Files["artifacts/a.md"] = []byte(c.file)
+					env.Files["/apothecary/run/artifacts/a.md"] = []byte(c.file)
 				}
 				return envport.ExecResult{}, nil
 			}
@@ -629,8 +629,8 @@ main:
 	}
 	h.envp.ExecFunc = func(env *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 		if strings.Contains(cmd.Script, "./w.sh") {
-			env.Files["artifacts/a.md"] = []byte("note")
-			env.Files["artifacts/shots/one.png"] = []byte("png")
+			env.Files["/apothecary/run/artifacts/a.md"] = []byte("note")
+			env.Files["/apothecary/run/artifacts/shots/one.png"] = []byte("png")
 		}
 		return envport.ExecResult{}, nil
 	}
@@ -836,8 +836,8 @@ main:
 			h := newHarness(t, mustFlow(t, doc))
 			h.envp.ExecFunc = func(env *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 				if strings.Contains(cmd.Script, "./w.sh") {
-					env.Files["artifacts/mr.md"] = []byte("# Title\n")
-					env.Files["artifacts/shots/one.png"] = []byte("png")
+					env.Files["/apothecary/run/artifacts/mr.md"] = []byte("# Title\n")
+					env.Files["/apothecary/run/artifacts/shots/one.png"] = []byte("png")
 				}
 				return envport.ExecResult{}, nil
 			}
@@ -878,7 +878,7 @@ main:
 			script := gitScript(c.ans)
 			h.envp.ExecFunc = func(env *fake.Env, cmd envport.Command) (envport.ExecResult, error) {
 				if strings.Contains(cmd.Script, "./w.sh") {
-					env.Files["artifacts/mr.md"] = []byte("# Title\n")
+					env.Files["/apothecary/run/artifacts/mr.md"] = []byte("# Title\n")
 				}
 				return script(env, cmd)
 			}

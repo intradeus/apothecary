@@ -302,7 +302,7 @@ main:
 			return agentport.AgentResult{}, err
 		}
 		// Ignores the notice: guesses, writes the artifact, ends its turn.
-		if err := h.envp.WriteFile(ctx, call.Env, "artifacts/plan.md", []byte("# Goal\nOne endpoint."), 0o644); err != nil {
+		if err := h.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/plan.md", []byte("# Goal\nOne endpoint."), 0o644); err != nil {
 			return agentport.AgentResult{}, err
 		}
 		return agentport.AgentResult{TurnsUsed: 4, Session: "sess-1"}, nil

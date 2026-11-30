@@ -24,7 +24,7 @@ import (
 // response comes back, and the agent reads Playwright's answer with the
 // link pointing at its own file.
 func TestNamedScreenshotIsSavedInTheWorkspace(t *testing.T) {
-	cwd := t.TempDir()
+	cwd, run := t.TempDir(), withRunDir(t)
 	var agent bytes.Buffer
 	b := newBrowserBridge(cwd, &agent)
 
@@ -53,9 +53,13 @@ func TestNamedScreenshotIsSavedInTheWorkspace(t *testing.T) {
 	if err := b.fromEngine(bufio.NewReader(bytes.NewReader(append(resp, '\n')))); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(cwd, "artifacts/shots/home.jpg"))
+	// artifacts/… is a run file: in the run directory, never the checkout.
+	got, err := os.ReadFile(filepath.Join(run, "artifacts/shots/home.jpg"))
 	if err != nil || !bytes.Equal(got, img) {
 		t.Fatalf("saved = %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "artifacts")); err == nil {
+		t.Error("the screenshot landed in the working directory too")
 	}
 	var out struct {
 		ID     int `json:"id"`

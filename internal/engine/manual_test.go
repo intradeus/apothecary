@@ -57,7 +57,7 @@ func TestManualStageHandsTheWorkspaceOver(t *testing.T) {
 	if rp, ok := evs[len(evs)-1].Payload.(*event.RunPaused); !ok || rp.Reason != event.PauseWaiting {
 		t.Fatalf("last event = %T, want run_paused waiting_on_human; events: %v", evs[len(evs)-1].Payload, eventTypes(evs))
 	}
-	brief, err := h.envp.ReadFile(context.Background(), envport.EnvID(h.view(t, runID).EnvID), ".apothecary/manual/work.md")
+	brief, err := h.envp.ReadFile(context.Background(), envport.EnvID(h.view(t, runID).EnvID), "/apothecary/run/briefs/work.md")
 	if err != nil || string(brief) != p.Context {
 		t.Errorf("the workspace's brief = %q (%v), want the card's", brief, err)
 	}

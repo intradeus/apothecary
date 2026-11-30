@@ -14,6 +14,7 @@ import (
 	"apothecary/internal/run/event"
 	"apothecary/internal/run/runinput"
 	"apothecary/internal/workspace/bootstrap"
+	"apothecary/internal/workspace/rundir"
 )
 
 // answerReply is what a paused stage resumes its agent with: the questions it
@@ -92,7 +93,7 @@ func (x *exec) assemblePrompt(st *flow.Stage, iter int) string {
 			}
 		}
 		if len(must) > 0 {
-			b.WriteString("Before finishing you MUST write these files (relative to repo root):\n")
+			fmt.Fprintf(&b, "Before finishing you MUST write these files, at exactly these paths — in the run directory (%s), never in the checkout:\n", rundir.Dir)
 			writeOutputLines(&b, spec, must)
 		}
 		if len(may) > 0 {
@@ -103,9 +104,9 @@ func (x *exec) assemblePrompt(st *flow.Stage, iter int) string {
 		for _, o := range outs {
 			if o.Type == agentspec.TypeFiles {
 				if o.Optional {
-					fmt.Fprintf(&b, "%s is a directory: write one or more files into it (it starts empty), or none.\n", o.Value)
+					fmt.Fprintf(&b, "%s is a directory: write one or more files into it (it starts empty), or none.\n", wsPath(o.Value))
 				} else {
-					fmt.Fprintf(&b, "%s is a directory: write one or more files into it (it starts empty). Leaving it empty fails the stage.\n", o.Value)
+					fmt.Fprintf(&b, "%s is a directory: write one or more files into it (it starts empty). Leaving it empty fails the stage.\n", wsPath(o.Value))
 				}
 			}
 		}
@@ -116,13 +117,13 @@ func (x *exec) assemblePrompt(st *flow.Stage, iter int) string {
 					"a step you could not follow or did another way, scope you dropped or added, a point of a verdict you did not apply. For each: what you did, why, and the files. "+
 					"Not the choices any work makes within its direction (a name, a helper, the order of the steps): most attempts have no note, and then you still write the file, holding %s — it is how the run knows you considered it. "+
 					"Not what a person answered you: their answer is in the journal already. Not the work itself, which was asked for. "+
-					"The stages after you read each note as your claim, and check it against the work: a note explains, it does not excuse.\n", o.Value, noNotes(o.Value))
+					"The stages after you read each note as your claim, and check it against the work: a note explains, it does not excuse.\n", wsPath(o.Value), noNotes(o.Value))
 			}
 		}
 		// A verdict output is a file like any other, plus a shape contract
 		// (its schema, below).
 		if vpath := flow.TypedPath(st, agentspec.TypeVerdict); vpath != "" {
-			fmt.Fprintf(&b, "%s is your verdict: APPROVE or REJECT; a REJECT says why — a summary, comments, or both. A comment is a remark on the whole change, or {path, line, end_line, quote, body} on a file (line and end_line optional: without them, the whole file).\n", vpath)
+			fmt.Fprintf(&b, "%s is your verdict: APPROVE or REJECT; a REJECT says why — a summary, comments, or both. A comment is a remark on the whole change, or {path, line, end_line, quote, body} on a file (line and end_line optional: without them, the whole file).\n", wsPath(vpath))
 			b.WriteString("Printing it in your reply does NOT satisfy this contract; the file itself must exist on disk.\n")
 		}
 		// So is every output with a structure: the agent sees exactly what the
@@ -134,7 +135,7 @@ func (x *exec) assemblePrompt(st *flow.Stage, iter int) string {
 					format = "YAML"
 				}
 				fmt.Fprintf(&b, "%s must be %s satisfying this JSON Schema — it is checked when you finish, and a file that does not satisfy it fails the stage:\n%s\n",
-					o.Value, format, s.Source)
+					wsPath(o.Value), format, s.Source)
 			}
 		}
 	}
@@ -147,13 +148,13 @@ func writeOutputLines(b *strings.Builder, spec *agentspec.Spec, outs []flow.Port
 	for _, o := range outs {
 		switch {
 		case o.Name == "":
-			fmt.Fprintf(b, "- %s\n", o.Value)
+			fmt.Fprintf(b, "- %s\n", wsPath(o.Value))
 		case agentspec.IsStructuredType(o.Type):
 			// A structured file names its type beside its role: what its
 			// schema below is the shape of.
-			fmt.Fprintf(b, "- %s — %s (%s)%s\n", o.Value, o.Name, o.Type, outputDesc(spec, o.Name))
+			fmt.Fprintf(b, "- %s — %s (%s)%s\n", wsPath(o.Value), o.Name, o.Type, outputDesc(spec, o.Name))
 		default:
-			fmt.Fprintf(b, "- %s — %s%s\n", o.Value, o.Name, outputDesc(spec, o.Name))
+			fmt.Fprintf(b, "- %s — %s%s\n", wsPath(o.Value), o.Name, outputDesc(spec, o.Name))
 		}
 	}
 }
@@ -196,7 +197,7 @@ func (x *exec) branchSection() string {
 		for _, co := range cos {
 			role := ""
 			if co.Primary {
-				role = " (primary — relative paths in this prompt are here)"
+				role = " (primary — a relative path in this prompt is a file of this repository)"
 			}
 			fmt.Fprintf(&b, "- %s: ~/%s, branch %s, %s%s\n", co.Name, co.Dir, co.Branch, from(co), role)
 		}
@@ -283,11 +284,11 @@ func (x *exec) writeInputs(b *strings.Builder, st *flow.Stage, iter int, desc fu
 		if in.Type == agentspec.TypeFiles {
 			// A directory: what it holds, by name — screenshots are read with
 			// the agent's own tools, never pasted into a prompt.
-			fmt.Fprintf(b, "# INPUT: %s%s (files: %s)\n%s", in.Name, desc(in), path, x.filesListing(path))
+			fmt.Fprintf(b, "# INPUT: %s%s (files: %s)\n%s", in.Name, desc(in), wsPath(path), x.filesListing(path))
 			continue
 		}
 		content := "(file missing)"
-		if data, err := x.res.Envp.ReadFile(x.ctx, rs.EnvID, path); err == nil {
+		if data, err := x.readFile(path); err == nil {
 			content = shell.Tail(string(data), 16<<10)
 			if readableThreads && in.Type == agentspec.TypeMRThreads {
 				if th, perr := reviewfile.ParseThreads(path, data); perr == nil {
@@ -295,7 +296,7 @@ func (x *exec) writeInputs(b *strings.Builder, st *flow.Stage, iter int, desc fu
 				}
 			}
 		}
-		fmt.Fprintf(b, "# INPUT: %s%s (file: %s)\n%s\n", in.Name, desc(in), path, content)
+		fmt.Fprintf(b, "# INPUT: %s%s (file: %s)\n%s\n", in.Name, desc(in), wsPath(path), content)
 	}
 }
 
@@ -315,7 +316,7 @@ func (x *exec) filesListing(dir string) string {
 			fmt.Fprintf(&b, "… and %d more\n", len(files)-i)
 			break
 		}
-		fmt.Fprintf(&b, "- %s (%s)\n", f.Path, humanSize(f.Size))
+		fmt.Fprintf(&b, "- %s (%s)\n", wsPath(f.Path), humanSize(f.Size))
 	}
 	return b.String()
 }
@@ -351,7 +352,7 @@ func (x *exec) ticketSection(b *strings.Builder, now *runinput.TicketNow) {
 		b.WriteString("# ATTACHED FILES\nThe human attached these files to the task; read them with your tools:\n")
 		paths := attachmentPaths(goals, x.pingRef)
 		for i, a := range goals {
-			fmt.Fprintf(b, "- %s (%s, %s)\n", paths[i], a.Filename, a.Mime)
+			fmt.Fprintf(b, "- %s (%s, %s)\n", wsPath(paths[i]), a.Filename, a.Mime)
 		}
 	}
 }

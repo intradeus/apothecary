@@ -89,7 +89,7 @@ func (e *engine) DeliverAskFiles(_ context.Context, _ envport.EnvProvisioner, en
 	}
 	paths := make([]string, len(ids))
 	for i, id := range ids {
-		paths[i] = ".apothecary/attachments/ask/" + id + ".png"
+		paths[i] = "inbox/ask/" + id + ".png"
 	}
 	undo := func() {
 		e.mu.Lock()
@@ -549,8 +549,8 @@ func TestAQuestionCarriesFiles(t *testing.T) {
 		prompts = append([]string{c.In.Prompt}, prompts...)
 	}
 	wantPrompts := []string{
-		"what is on this screen?\n\nThe human attached these files — read them with your tools:\n- .apothecary/attachments/ask/a1.png\n- .apothecary/attachments/ask/a2.png",
-		"The human attached these files — read them with your tools:\n- .apothecary/attachments/ask/a3.png",
+		"what is on this screen?\n\nThe human attached these files — read them with your tools:\n- /apothecary/run/inbox/ask/a1.png\n- /apothecary/run/inbox/ask/a2.png",
+		"The human attached these files — read them with your tools:\n- /apothecary/run/inbox/ask/a3.png",
 	}
 	if !reflect.DeepEqual(prompts, wantPrompts) {
 		t.Errorf("prompts = %q", prompts)

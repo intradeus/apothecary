@@ -80,7 +80,7 @@ func curatedReviewer(t *testing.T, gate bool, script func(call int, threads *rev
 	ph.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
 		if call.Spec.Agent == "pr_reviewer" {
 			var threads *reviewfile.Threads
-			if data, err := ph.envp.ReadFile(ctx, call.Env, "artifacts/threads.yaml"); err == nil {
+			if data, err := ph.envp.ReadFile(ctx, call.Env, "/apothecary/run/artifacts/threads.yaml"); err == nil {
 				threads, _ = reviewfile.ParseThreads("artifacts/threads.yaml", data)
 			}
 			ph.writeFile(t, call.Env, "artifacts/review.yaml", script(int(calls.Add(1)), threads))
@@ -262,7 +262,7 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 		}
 	}
 	ready, _ := findPayload[*event.EnvReady](evs)
-	data, err := ph.envp.ReadFile(context.Background(), envport.EnvID(ready.EnvID), "artifacts/review.yaml")
+	data, err := ph.envp.ReadFile(context.Background(), envport.EnvID(ready.EnvID), "/apothecary/run/artifacts/review.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 	// when it proposes it anyway; its retry posts a summary only.
 	ph.repoHost.SetHead(ref.IID, "a2")
 	g2 := ph.waitPing(t, event.PingGate, g.ID)
-	data, _ = ph.envp.ReadFile(context.Background(), envport.EnvID(ready.EnvID), "artifacts/threads.yaml")
+	data, _ = ph.envp.ReadFile(context.Background(), envport.EnvID(ready.EnvID), "/apothecary/run/artifacts/threads.yaml")
 	if th, err := reviewfile.ParseThreads("artifacts/threads.yaml", data); err != nil || len(th.Dropped) != 1 || th.Dropped[0].Path != "b.go" || len(th.Threads) != 2 {
 		t.Errorf("the re-review's threads file = %s (%v)", data, err)
 	}

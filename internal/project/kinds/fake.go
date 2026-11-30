@@ -382,7 +382,11 @@ type declaredOutput struct{ path, typ string }
 // a stage binds it, never a hardcoded path. Empty when the stage declares no
 // file outputs.
 func declaredOutputs(prompt string) []declaredOutput {
-	_, rest, ok := strings.Cut(prompt, "you MUST write these files (relative to repo root):\n")
+	// The contract's head line (where the files go) ends at its newline.
+	_, rest, ok := strings.Cut(prompt, "you MUST write these files")
+	if ok {
+		_, rest, ok = strings.Cut(rest, "\n")
+	}
 	if !ok {
 		return nil
 	}

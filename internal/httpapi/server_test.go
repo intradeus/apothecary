@@ -1010,7 +1010,7 @@ main:
 `)
 	stores.serve(x)
 	x.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
-		if err := x.envp.WriteFile(ctx, call.Env, "artifacts/plan.md", []byte("# Plan\n\n## Steps\ndo things\n"), 0o644); err != nil {
+		if err := x.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/plan.md", []byte("# Plan\n\n## Steps\ndo things\n"), 0o644); err != nil {
 			return agentport.AgentResult{}, err
 		}
 		return agentport.AgentResult{TurnsUsed: 1}, nil
@@ -1087,7 +1087,7 @@ main:
       on_reject: { to: plan, max: 2 } }
 `)
 	x.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
-		_ = x.envp.WriteFile(ctx, call.Env, "artifacts/plan.md", []byte("# P\n"), 0o644)
+		_ = x.envp.WriteFile(ctx, call.Env, "/apothecary/run/artifacts/plan.md", []byte("# P\n"), 0o644)
 		return agentport.AgentResult{TurnsUsed: 1}, nil
 	}
 	x.createTicketFlow(t, "T", "gated")

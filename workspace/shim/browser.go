@@ -376,10 +376,22 @@ func (b *browserBridge) response(line []byte) []byte {
 	return append(out, '\n')
 }
 
+// screenshotsRunFolder is the run directory's outputs folder
+// (rundir.Artifacts): a relative name in it is a run file, the stage's
+// output, wherever the agent works.
+const screenshotsRunFolder = "artifacts"
+
+// save writes a screenshot where its name says: a name under artifacts/ in
+// the run directory, any other relative name in the agent's working
+// directory, an absolute one as it is.
 func (b *browserBridge) save(file string, data []byte) error {
 	p := file
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(b.cwd, p)
+		base := b.cwd
+		if first, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(p)), "/"); first == screenshotsRunFolder {
+			base = runDir()
+		}
+		p = filepath.Join(base, p)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err

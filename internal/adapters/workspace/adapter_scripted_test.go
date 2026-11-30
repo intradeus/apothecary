@@ -727,7 +727,14 @@ func TestStartEditor(t *testing.T) {
 			"cs=/opt/apothecary/code-server",
 			"addr=127.0.0.1:8471",
 			`if ! apothecary-shim probe "$addr"; then`,
-			`exec "$cs" --auth none --disable-telemetry --bind-addr "$addr" --extensions-dir "$state/extensions" "$HOME/repo"`,
+			// Every checkout and the run directory, whatever folder the
+			// editor last opened.
+			`ws="$state/run.code-workspace"`,
+			`set -- "$HOME/repo"`,
+			`for d in "$HOME"/repos/*/; do [ -d "$d" ] && set -- "$@" "${d%/}"; done`,
+			`set -- "$@" /apothecary/run`,
+			`apothecary-shim jq -n '{folders: [$ARGS.positional[] | {path: .}]}' --args "$@" > "$ws"`,
+			`exec "$cs" --auth none --disable-telemetry --bind-addr "$addr" --extensions-dir "$state/extensions" --ignore-last-opened "$ws"`,
 			`</dev/null >>"$state/code-server.log" 2>&1 &`,
 			`apothecary-shim probe --wait 20s "$addr"`,
 			`"workbench.colorTheme": "Monokai"`,

@@ -624,7 +624,7 @@ func (x *exec) writtenOutputs(st *flow.Stage) []string {
 			}
 			continue
 		}
-		if _, err := x.res.Envp.ReadFile(x.ctx, x.rs.EnvID, b.Value); err == nil {
+		if _, err := x.readFile(b.Value); err == nil {
 			written = append(written, b.Value)
 		}
 	}

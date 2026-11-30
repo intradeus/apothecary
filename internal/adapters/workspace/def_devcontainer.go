@@ -14,6 +14,7 @@ import (
 	"apothecary/internal/adapters/egressgw"
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // devcontainerDef is the repo's own .devcontainer/devcontainer.json (or a root
@@ -96,6 +97,9 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 		// type/source/target. Nested under the shim mount — docker orders
 		// mounts by target, and a compose override lists both as volumes.
 		"--mount", "type=bind,source=" + o.toolsDir + ",target=/opt/apothecary/tools",
+		// The run directory: the run's own files, on the run's volume beside
+		// the checkout, so a rebuild keeps them as it keeps the checkout.
+		"--mount", "type=bind,source=" + o.runDir + ",target=" + rundir.Dir,
 		"--log-format", "json",
 	}
 	if spec.Project != "" {

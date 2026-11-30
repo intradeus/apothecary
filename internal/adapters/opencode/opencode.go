@@ -24,6 +24,7 @@ import (
 	"apothecary/internal/flow/agentspec"
 	"apothecary/internal/ports/agentport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 	"apothecary/internal/workspace/wshome"
 )
 
@@ -91,8 +92,13 @@ func (a *Adapter) PrepareEnv(ctx context.Context, env envport.EnvID, specs []*ag
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		// Non-interactive runs must never hang on a permission prompt;
-		// restriction happens per-agent via tools:false.
-		"permission": map[string]any{"edit": "allow", "bash": "allow", "webfetch": "allow"},
+		// restriction happens per-agent via tools:false. The run directory
+		// is outside the project (the checkout), which opencode asks about
+		// before any read or edit there (external_directory, matched against
+		// the file's folder + "/*"): every agent reads its inputs and the
+		// human's files there, and writes its outputs.
+		"permission": map[string]any{"edit": "allow", "bash": "allow", "webfetch": "allow",
+			"external_directory": map[string]any{rundir.Dir + "/*": "allow"}},
 		"mcp": map[string]any{
 			"ask_human": map[string]any{
 				"type":    "local",
@@ -193,9 +199,13 @@ func agentMarkdown(s *agentspec.Spec, servers []string) string {
 // nothing. opencode has ONE file permission, `edit`, for its edit, write and
 // patch tools alike (`tools: {edit: false, write: true}` re-allowed every
 // edit), so the rule is per path, matched against the file's path relative
-// to the repository — the form the engine's output contract names it in:
-// deny everything, then allow each output, a files output's whole directory.
-// The last matching rule wins, so the allows follow the deny.
+// to the project (the checkout): deny everything, then allow each output, a
+// files output's whole directory. An output is a run file, outside the
+// checkout, so opencode sees it as ../…/apothecary/run/<output> — however
+// deep the home — and a pattern's * matches across folders: the allow is
+// *../apothecary/run/<output>, which no file of the checkout can match (a
+// relative path climbs out only with ..). The last matching rule wins, so
+// the allows follow the deny.
 func readOnlyPermission(outputs []string) string {
 	if len(outputs) == 0 {
 		return "permission:\n  edit: deny\n"
@@ -203,10 +213,11 @@ func readOnlyPermission(outputs []string) string {
 	var b strings.Builder
 	b.WriteString("permission:\n  edit:\n    \"*\": deny\n")
 	for _, p := range outputs {
+		pat := "*../" + strings.TrimPrefix(rundir.Physical(p), "/")
 		if strings.HasSuffix(p, "/") {
-			p += "*"
+			pat += "*"
 		}
-		fmt.Fprintf(&b, "    %q: allow\n", p)
+		fmt.Fprintf(&b, "    %q: allow\n", pat)
 	}
 	return b.String()
 }

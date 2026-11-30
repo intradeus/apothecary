@@ -312,8 +312,10 @@ var toolDef = map[string]any{
 		"always decline instead: the result then starts with 'declined —' " +
 		"followed by their reason — handle that rather than assuming an answer. " +
 		"Never add an 'other' option yourself. To have the human review " +
-		"documents you wrote, pass artifacts with repo-relative paths (e.g. " +
-		"[\"artifacts/comparison.md\"]): they see them rendered with inline commenting.",
+		"documents, pass artifacts: a file you wrote in the run directory, by " +
+		"its path there (e.g. [\"/apothecary/run/artifacts/comparison.md\"]), " +
+		"or a file of the repository, relative to it (e.g. [\"docs/design.md\"]): " +
+		"they see them rendered with inline commenting.",
 	"inputSchema": map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -359,7 +361,7 @@ var toolDef = map[string]any{
 			"artifacts": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Optional repo-relative files for the human to review (e.g. [\"artifacts/plan.md\"]); the first shows in the rich review pane, the rest as attachments",
+				"description": "Optional files for the human to review: a run file by its path under /apothecary/run (e.g. [\"/apothecary/run/artifacts/plan.md\"]), a repository file relative to the repository (e.g. [\"docs/design.md\"]); the first shows in the rich review pane, the rest as attachments",
 			},
 		},
 		"required": []string{"type", "question"},

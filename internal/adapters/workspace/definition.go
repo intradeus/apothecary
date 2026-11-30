@@ -97,6 +97,7 @@ type defEnv struct {
 type upOptions struct {
 	shimDir        string
 	toolsDir       string // mounted at /opt/apothecary/tools
+	runDir         string // mounted at /apothecary/run (rundir.Dir)
 	gwIP, project  string
 	removeExisting bool
 	noCache        bool

@@ -170,10 +170,10 @@ agents:
       - Run the project's linters after each step; run only the tests you need to; 
        leave the tree green. If your prompt carries a rejection or a failure from a 
        previous attempt, address every point in it before anything else.
-      - Never write to .apothecary/ or artifacts/ — other stages own those, and
-        everything you need is already in your prompt — but for the notes
-        file your OUTPUT CONTRACT names. Leave CI configuration alone unless
-        the plan explicitly says otherwise.
+      - Never write to /apothecary/run — other stages own it, and everything
+        you need is already in your prompt — but for the files your OUTPUT
+        CONTRACT names. Leave CI configuration alone unless the plan
+        explicitly says otherwise.
       - When you depart from the plan, the ticket or a verdict in a way that
         matters — a step that could not work as written, scope you narrowed
         or widened, a verdict point you did not apply — say so in your notes,
@@ -393,8 +393,8 @@ agents:
         platform): say so in your notes and fix only what you can see.
       - Do NOT run `git commit`, `git add` or `git push`. Leave your changes
         in the working tree — a commit stage records them.
-      - Never write to .apothecary/ or artifacts/, but for the notes file your
-        OUTPUT CONTRACT names.
+      - Never write to /apothecary/run, but for the files your OUTPUT CONTRACT
+        names.
   - name: resolver
     description: settles a paused merge's conflicts by editing the files — never with git
     read_only: false

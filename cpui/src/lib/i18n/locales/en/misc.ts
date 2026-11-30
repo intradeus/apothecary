@@ -1110,7 +1110,7 @@ export default {
 	'flow.insp.manualQuestion': 'What to do',
 	'flow.insp.manualQuestionPlaceholder': 'Build the change in the workspace, then press Done.',
 	'flow.insp.manualQuestionHelp':
-		'Shown on the Your turn card and at the top of the brief written to .apothecary/manual/<stage>.md.',
+		'Shown on the Your turn card and at the top of the brief written to /apothecary/run/briefs/<stage>.md.',
 	'flow.insp.manualShows': 'Hands them',
 	'flow.insp.manualShowsHelp':
 		'What flowed in — a verdict, a failure, review threads, files, links — rendered into the brief.',

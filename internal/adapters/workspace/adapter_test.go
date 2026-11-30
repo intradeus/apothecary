@@ -17,6 +17,7 @@ import (
 
 	"apothecary/internal/adapters/egressgw/policyfile"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/rundir"
 )
 
 // The adapter's host-blind paths — what it does around and inside the
@@ -490,6 +491,81 @@ func TestContainmentGuardIsInTheScript(t *testing.T) {
 	}
 	if !strings.Contains(string(calls[2].stdin), "readlink -f") || !strings.Contains(string(calls[2].stdin), "chmod 600") {
 		t.Errorf("write = %s", calls[2].stdin)
+	}
+}
+
+// The guard, run: a path under the run directory is held inside it, a
+// relative one inside the checkout, whatever links are in the way. The
+// run directory stands in a temp folder (and is reached through a link, as
+// in a custom workspace), the checkout at $HOME/repo.
+func TestContainmentGuardHoldsEachRoot(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	tmp := t.TempDir()
+	state, data := filepath.Join(tmp, "state"), filepath.Join(tmp, "rundir")
+	home := filepath.Join(tmp, "home")
+	for _, d := range []string{state, filepath.Join(data, "artifacts", "real"), filepath.Join(home, "repo", "docs")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := filepath.Join(state, "run") // /apothecary/run -> rundir/
+	must(t, os.Symlink(data, run))
+	must(t, os.WriteFile(filepath.Join(state, "run.env"), []byte("TOKEN=x"), 0o600))
+	must(t, os.WriteFile(filepath.Join(data, "artifacts", "plan.md"), []byte("p"), 0o644))
+	must(t, os.Symlink(filepath.Join(state, "run.env"), filepath.Join(data, "artifacts", "leak.md")))
+	must(t, os.Symlink(state, filepath.Join(data, "artifacts", "up")))
+	must(t, os.Symlink(filepath.Join(data, "artifacts", "plan.md"), filepath.Join(data, "artifacts", "real", "alias.md")))
+	must(t, os.WriteFile(filepath.Join(home, "repo", "docs", "a.md"), []byte("a"), 0o644))
+	must(t, os.Symlink(filepath.Join(data, "artifacts", "plan.md"), filepath.Join(home, "repo", "docs", "out.md")))
+	for path, want := range map[string]int{
+		rundir.Dir + "/artifacts/plan.md":       0,
+		rundir.Dir + "/artifacts/real/alias.md": 0,
+		rundir.Dir + "/artifacts/new.md":        0, // a write's leaf need not exist
+		rundir.Dir + "/artifacts/leak.md":       escapeExit,
+		rundir.Dir + "/artifacts/up/run.env":    escapeExit,
+		rundir.Dir + "/../run.env":              escapeExit,
+		"docs/a.md":                             0,
+		"docs/out.md":                           escapeExit, // the checkout's root holds a relative path
+	} {
+		script := strings.ReplaceAll(containmentGuard(path), rundir.Dir, run) + "exit 0"
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		err := cmd.Run()
+		code := 0
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if code != want {
+			t.Errorf("%s: exit %d, want %d", path, code, want)
+		}
+	}
+	if containmentGuard("/apothecary/run.env") != "" || containmentGuard("/apothecary/runner/x") != "" {
+		t.Error("an engine path outside the run directory is guarded")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A refusal names the root that was escaped.
+func TestEscapeNamesItsRoot(t *testing.T) {
+	r := &ruleRunner{rules: []rule{{match: "bash", resp: response{code: escapeExit}}}}
+	a := newTestAdapter(t, r)
+	_, err := a.ReadFile(context.Background(), "w", rundir.Physical("artifacts/plan.md"))
+	if !errors.Is(err, envport.ErrOutsideCheckout) || !strings.Contains(err.Error(), "outside the run directory /apothecary/run") {
+		t.Errorf("run file: %v", err)
+	}
+	_, err = a.ReadFile(context.Background(), "w", "docs/a.md")
+	if !errors.Is(err, envport.ErrOutsideCheckout) || !strings.Contains(err.Error(), "outside the repository checkout") {
+		t.Errorf("checkout file: %v", err)
 	}
 }
 
