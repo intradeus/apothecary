@@ -2,6 +2,25 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v6.1.0 (2026-12-01)
+
+### Features
+
+- **flow**: a flow says whether its runs use the caches
+- **ui**: edit a workshop's cached folders and see what they save
+- **workspace**: restore a workshop's cached folders before setup and save them after
+
+### Fixes
+
+- **workspace**: close the cache gaps a review found
+- **workspace**: make the devcontainer build cache hit, and cap it
+- **gateway**: only a clean run writes the build cache
+
+### Docs
+
+- **plans**: record where the caches as built depart from the plan
+- **plans**: revise the cross-run caches plan after the live spike
+
 ## v6.0.0 (2026-12-01)
 
 ### BREAKING CHANGE
