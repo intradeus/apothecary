@@ -3,6 +3,7 @@
 
 import type { ServiceConfig } from './service';
 import type { SandboxSize } from './sandbox';
+import type { CacheFolderConfig } from './cacheFolders';
 
 export interface Project {
 	id: string;
@@ -161,6 +162,9 @@ export interface WorkspacePolicy {
 	 *  Plain configuration, not secrets. Reaches the next process started,
 	 *  with no rebuild. */
 	env?: Record<string, string>;
+	/** The workshop's cached folders: restored into each run before its
+	 *  setup, saved by a clean run after it. */
+	caches?: CacheFolderConfig[];
 }
 
 /** code-server defaults, applied as VS Code user settings when the browser

@@ -309,6 +309,35 @@ type BuildCacheController interface {
 	ClearBuildCache(ctx context.Context, project string) error
 }
 
+// FolderCache is one of a project's cached folders as its gateway keeps
+// it, for one architecture: its current version (Version, the archive's
+// SHA-256; Bytes its size; Unpacked and Files the folder's), what saved it
+// (Commit, Run, SavedAt), and its reads (Hits, UsedAt).
+type FolderCache struct {
+	Name, Arch, Version, Commit, Run string
+	Bytes, Unpacked, Files, Hits     int64
+	SavedAt, UsedAt                  time.Time
+}
+
+// FolderCaches is what a project's gateway keeps of its cached folders.
+// Available is false when there is no gateway to ask (the project never
+// ran). Misses are the reads, by name, that found no version.
+type FolderCaches struct {
+	Available bool
+	Bytes     int64
+	Caches    []FolderCache
+	Misses    map[string]int64
+}
+
+// FolderCacheController is an OPTIONAL EnvProvisioner capability: report
+// and clear a project's cached folders (a workshop's `name:path` rows,
+// restored into each run and saved by clean ones). project is the
+// project's id; name "" clears them all.
+type FolderCacheController interface {
+	FolderCaches(ctx context.Context, project string) (FolderCaches, error)
+	ClearFolderCache(ctx context.Context, project, name string) error
+}
+
 // PortConn is one exposed workspace port as the engine consumes it: a
 // dialer for per-browser-connection streams plus teardown. The ENGINE owns
 // the handle (provisioner adapter instances are refcount-closed on config

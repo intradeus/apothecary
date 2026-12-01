@@ -68,6 +68,12 @@ import type {
 	ClearBuildCacheData,
 	ClearBuildCacheErrors,
 	ClearBuildCacheResponses,
+	ClearFolderCacheData,
+	ClearFolderCacheErrors,
+	ClearFolderCacheResponses,
+	ClearFolderCachesData,
+	ClearFolderCachesErrors,
+	ClearFolderCachesResponses,
 	CloseRunTerminalData,
 	CloseRunTerminalErrors,
 	CloseRunTerminalResponses,
@@ -248,6 +254,9 @@ import type {
 	GetFlowVersionData,
 	GetFlowVersionErrors,
 	GetFlowVersionResponses,
+	GetFolderCachesData,
+	GetFolderCachesErrors,
+	GetFolderCachesResponses,
 	GetHealthzData,
 	GetHealthzErrors,
 	GetHealthzResponses,
@@ -3897,6 +3906,89 @@ export const getBuildCache = <ThrowOnError extends boolean = false>(
 			}
 		],
 		url: '/api/projects/{id}/build-cache',
+		...options
+	});
+
+/**
+ * Delete every cached folder the project keeps
+ *
+ * Safe: the next clean run saves each one afresh, so clearing costs one slower setup.
+ */
+export const clearFolderCaches = <ThrowOnError extends boolean = false>(
+	options: Options<ClearFolderCachesData, ThrowOnError>
+): RequestResult<ClearFolderCachesResponses, ClearFolderCachesErrors, ThrowOnError> =>
+	(options.client ?? client).delete<
+		ClearFolderCachesResponses,
+		ClearFolderCachesErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/caches',
+		...options
+	});
+
+/**
+ * What the project keeps of its cached folders
+ *
+ * Each of the workshop's cached folders (workspace.caches), per architecture, as the project's gateway keeps it: its size, the commit and run that saved it, its hits, and by name the reads that found nothing yet.
+ */
+export const getFolderCaches = <ThrowOnError extends boolean = false>(
+	options: Options<GetFolderCachesData, ThrowOnError>
+): RequestResult<GetFolderCachesResponses, GetFolderCachesErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetFolderCachesResponses, GetFolderCachesErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/caches',
+		...options
+	});
+
+/**
+ * Delete one cached folder the project keeps
+ *
+ * Every architecture of it. The next clean run saves it afresh.
+ */
+export const clearFolderCache = <ThrowOnError extends boolean = false>(
+	options: Options<ClearFolderCacheData, ThrowOnError>
+): RequestResult<ClearFolderCacheResponses, ClearFolderCacheErrors, ThrowOnError> =>
+	(options.client ?? client).delete<
+		ClearFolderCacheResponses,
+		ClearFolderCacheErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/caches/{name}',
 		...options
 	});
 

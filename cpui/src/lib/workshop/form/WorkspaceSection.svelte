@@ -12,8 +12,9 @@
 	import SandboxRuntimeField from './SandboxRuntimeField.svelte';
 	import SandboxIdleField from './SandboxIdleField.svelte';
 	import WorkspaceEnvField from './WorkspaceEnvField.svelte';
+	import WorkspaceCachesField from './WorkspaceCachesField.svelte';
 	import WorkspaceDefinitionField from './WorkspaceDefinitionField.svelte';
-	import type { EnvVarRow, SandboxSize } from '$lib/domain';
+	import type { CacheFolderConfig, EnvVarRow, SandboxSize } from '$lib/domain';
 
 	let {
 		blockedDomains,
@@ -27,6 +28,7 @@
 		custom = $bindable(''),
 		idleMinutes = $bindable(),
 		envVars = $bindable([]),
+		caches = $bindable([]),
 		projectId,
 		codeServerExtensions = $bindable(),
 		editor = $bindable(),
@@ -48,6 +50,8 @@
 		idleMinutes: number;
 		/** The workspace's environment variables, as edited. */
 		envVars?: EnvVarRow[];
+		/** The workshop's cached folders, as edited. */
+		caches?: CacheFolderConfig[];
 		/** The workshop, once it exists. */
 		projectId?: string;
 		codeServerExtensions: string[];
@@ -82,6 +86,10 @@
 
 	<FormSub>
 		<WorkspaceEnvField bind:rows={envVars} />
+	</FormSub>
+
+	<FormSub>
+		<WorkspaceCachesField bind:rows={caches} />
 	</FormSub>
 
 	<FormSub>

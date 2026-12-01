@@ -1671,6 +1671,38 @@ var _ envport.WorkspacePortExposer = (*Adapter)(nil)
 var _ envport.WorkspaceRebuilder = (*Adapter)(nil)
 var _ envport.EditorStarter = (*Adapter)(nil)
 
+// --- folder caches (envport.FolderCacheController) -----------------------------
+
+// FolderCaches reports the project's cached folders, as its gateway keeps
+// them. A project with no gateway up has none to report (Available false).
+func (a *Adapter) FolderCaches(ctx context.Context, project string) (envport.FolderCaches, error) {
+	if a.gw == nil || project == "" {
+		return envport.FolderCaches{}, nil
+	}
+	l, err := a.gw.Caches(ctx, project)
+	if errors.Is(err, egressgw.ErrNoGateway) {
+		return envport.FolderCaches{}, nil
+	}
+	if err != nil {
+		return envport.FolderCaches{}, err
+	}
+	out := envport.FolderCaches{Available: true, Bytes: l.Bytes, Misses: l.Misses}
+	for _, h := range l.Caches {
+		out.Caches = append(out.Caches, envport.FolderCache{Name: h.Name, Arch: h.Arch, Version: h.Version, Commit: h.Commit, Run: h.Run,
+			Bytes: h.Bytes, Unpacked: h.Unpacked, Files: h.Files, Hits: h.Hits, SavedAt: h.SavedAt, UsedAt: h.UsedAt})
+	}
+	return out, nil
+}
+
+// ClearFolderCache deletes one cached folder from the gateway ("" all of
+// them): the next clean run saves it afresh.
+func (a *Adapter) ClearFolderCache(ctx context.Context, project, name string) error {
+	if a.gw == nil || project == "" {
+		return nil
+	}
+	return a.gw.ClearCache(ctx, project, name)
+}
+
 // --- build cache (envport.BuildCacheController) --------------------------------
 
 // BuildCache reports the size of the project's devcontainer build cache, held

@@ -93,6 +93,7 @@ import type {
 	Branch,
 	BrowserStatus,
 	BuildCache,
+	FolderCaches,
 	ChangedFile,
 	ChangeStatus,
 	ChannelEntry,
@@ -931,6 +932,11 @@ function toWorkspacePolicy(w: Wire.ProjectView['workspace']): WorkspacePolicy {
 		custom: w?.custom ?? '',
 		idleMinutes: w?.idle_minutes ?? 0,
 		env: { ...(w?.env ?? {}) },
+		caches: list(w?.caches).map((c) => ({
+			name: c.name,
+			path: c.path,
+			maxSize: c.max_size ?? ''
+		})),
 		editor: w?.editor
 			? {
 					theme: w.editor.theme,
@@ -1044,6 +1050,27 @@ export function toBrowserStatus(w: Wire.BrowserInfo): BrowserStatus {
 
 export function toBuildCache(w: Wire.BuildCacheInfo): BuildCache {
 	return { available: w.available, bytes: w.bytes };
+}
+
+export function toFolderCaches(w: Wire.FolderCachesInfo): FolderCaches {
+	return {
+		available: w.available,
+		bytes: w.bytes,
+		misses: { ...(w.misses ?? {}) },
+		caches: list(w.caches).map((c) => ({
+			name: c.name,
+			arch: c.arch,
+			version: c.version,
+			bytes: c.bytes,
+			unpacked: c.unpacked,
+			files: c.files,
+			commit: c.commit || undefined,
+			run: c.run || undefined,
+			savedAt: c.saved_at,
+			usedAt: c.used_at || undefined,
+			hits: c.hits
+		}))
+	};
 }
 
 export function toEnvCheck(w: Wire.EnvCheck): EnvCheck {

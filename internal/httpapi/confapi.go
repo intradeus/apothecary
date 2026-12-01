@@ -1070,6 +1070,48 @@ func (s *Server) deleteBuildCache(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// getFolderCaches reports the project's cached folders, as its gateway keeps
+// them.
+func (s *Server) getFolderCaches(w http.ResponseWriter, r *http.Request) {
+	fc, err := s.Workspaces.FolderCaches(r.Context(), r.PathValue("id"))
+	if errors.Is(err, wsinfo.ErrFolderCachesOff) {
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if err != nil {
+		confErr(w, err)
+		return
+	}
+	out := FolderCachesInfo{Available: fc.Available, Bytes: fc.Bytes, Caches: []FolderCacheInfo{}, Misses: fc.Misses}
+	if out.Misses == nil {
+		out.Misses = map[string]int64{}
+	}
+	for _, c := range fc.Caches {
+		info := FolderCacheInfo{Name: c.Name, Arch: c.Arch, Version: c.Version, Commit: c.Commit, Run: c.Run,
+			Bytes: c.Bytes, Unpacked: c.Unpacked, Files: c.Files, Hits: c.Hits, SavedAt: c.SavedAt}
+		if !c.UsedAt.IsZero() {
+			used := c.UsedAt
+			info.UsedAt = &used
+		}
+		out.Caches = append(out.Caches, info)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// deleteFolderCache deletes one cached folder ({name}), or all of them.
+func (s *Server) deleteFolderCache(w http.ResponseWriter, r *http.Request) {
+	err := s.Workspaces.ClearFolderCache(r.Context(), r.PathValue("id"), r.PathValue("name"))
+	if errors.Is(err, wsinfo.ErrFolderCachesOff) {
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if err != nil {
+		confErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // registryRoutes is the kinds, actions and signals this build offers.
 func (s *Server) registryRoutes() []Route {
 	return []Route{
@@ -1231,6 +1273,18 @@ func (s *Server) projectRoutes() []Route {
 			Summary: "Empty the project's build cache",
 			Doc:     "Safe: the next build repopulates it, so the cost of clearing needlessly is one slow build.",
 			Handler: s.deleteBuildCache, Status: http.StatusNoContent, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectWrite},
+		{Method: "GET", Path: "/api/projects/{id}/caches", ID: "getFolderCaches", Tag: tagProjects,
+			Summary: "What the project keeps of its cached folders",
+			Doc:     "Each of the workshop's cached folders (workspace.caches), per architecture, as the project's gateway keeps it: its size, the commit and run that saved it, its hits, and by name the reads that found nothing yet.",
+			Handler: s.getFolderCaches, Returns: FolderCachesInfo{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectRead},
+		{Method: "DELETE", Path: "/api/projects/{id}/caches", ID: "clearFolderCaches", Tag: tagProjects,
+			Summary: "Delete every cached folder the project keeps",
+			Doc:     "Safe: the next clean run saves each one afresh, so clearing costs one slower setup.",
+			Handler: s.deleteFolderCache, Status: http.StatusNoContent, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectWrite},
+		{Method: "DELETE", Path: "/api/projects/{id}/caches/{name}", ID: "clearFolderCache", Tag: tagProjects,
+			Summary: "Delete one cached folder the project keeps",
+			Doc:     "Every architecture of it. The next clean run saves it afresh.",
+			Handler: s.deleteFolderCache, Status: http.StatusNoContent, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectWrite},
 		{Method: "GET", Path: "/api/projects/{id}/secrets", ID: "listProjectSecrets", Tag: tagProjects,
 			Summary: "The project's secrets, by name",
 			Doc:     "What a flow's MCP servers read where they say ${secrets.<name>}. Names and when each was last set — never a value.",

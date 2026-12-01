@@ -46,3 +46,40 @@ func (s *Service) ClearBuildCache(ctx context.Context, projectID string) error {
 	defer release()
 	return ctrl.ClearBuildCache(ctx, project)
 }
+
+// folderCacheCtrl resolves a project to its provisioner's folder-cache
+// controller; ErrFolderCachesOff when it has none.
+func (s *Service) folderCacheCtrl(ctx context.Context, projectID string) (envport.FolderCacheController, string, func(), error) {
+	res, err := s.Resolver.Resolve(ctx, projectID)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	ctrl, ok := res.Envp.(envport.FolderCacheController)
+	if !ok {
+		res.Close()
+		return nil, "", nil, ErrFolderCachesOff
+	}
+	return ctrl, res.ProjectID, res.Close, nil
+}
+
+// FolderCaches reports what the project's gateway keeps of its cached
+// folders: each one's size, what saved it, its hits and misses.
+func (s *Service) FolderCaches(ctx context.Context, projectID string) (envport.FolderCaches, error) {
+	ctrl, project, release, err := s.folderCacheCtrl(ctx, projectID)
+	if err != nil {
+		return envport.FolderCaches{}, err
+	}
+	defer release()
+	return ctrl.FolderCaches(ctx, project)
+}
+
+// ClearFolderCache deletes one cached folder ("" all of them): the next
+// clean run saves it afresh, so clearing costs one slower setup.
+func (s *Service) ClearFolderCache(ctx context.Context, projectID, name string) error {
+	ctrl, project, release, err := s.folderCacheCtrl(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return ctrl.ClearFolderCache(ctx, project, name)
+}

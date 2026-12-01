@@ -81,11 +81,13 @@ type CacheHead struct {
 	Run      string    `json:"run,omitempty"`
 	SavedAt  time.Time `json:"saved_at"`
 	UsedAt   time.Time `json:"used_at,omitzero"`
+	Hits     int64     `json:"hits,omitempty"`
 }
 
 type CacheList struct {
-	Caches []CacheHead `json:"caches"`
-	Bytes  int64       `json:"bytes"`
+	Caches []CacheHead      `json:"caches"`
+	Bytes  int64            `json:"bytes"`
+	Misses map[string]int64 `json:"misses,omitempty"`
 }
 
 type AuditRecord struct {

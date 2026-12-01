@@ -53,6 +53,7 @@ type workspaceEnv struct {
 	cache        envport.BuildCacheInfo
 	cacheErr     error
 	cacheProject []string
+	misses       map[string]int64
 	policyErr    error
 	allowErr     error
 }
@@ -77,6 +78,24 @@ func (w *workspaceEnv) BuildCache(_ context.Context, project string) (envport.Bu
 	defer w.mu.Unlock()
 	w.cacheProject = append(w.cacheProject, project)
 	return w.cache, w.cacheErr
+}
+
+func (w *workspaceEnv) FolderCaches(_ context.Context, project string) (envport.FolderCaches, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.cacheProject = append(w.cacheProject, "folders:"+project)
+	used := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	return envport.FolderCaches{Available: true, Bytes: 99, Misses: w.misses, Caches: []envport.FolderCache{
+		{Name: "npm", Arch: "amd64", Version: "v1", Commit: "c1", Run: "r1", Bytes: 9, Unpacked: 90, Files: 3, Hits: 2, UsedAt: used},
+		{Name: "go-mod", Arch: "amd64", Version: "v2"},
+	}}, w.cacheErr
+}
+
+func (w *workspaceEnv) ClearFolderCache(_ context.Context, project, name string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.cacheProject = append(w.cacheProject, "clear-folder:"+project+":"+name)
+	return w.cacheErr
 }
 
 func (w *workspaceEnv) ClearBuildCache(_ context.Context, project string) error {
@@ -1120,3 +1139,45 @@ var (
 	_ envport.BuildCacheController = (*workspaceEnv)(nil)
 	_ envport.ExecLogTailer        = tailEnv{}
 )
+
+// The cached folders are a provisioner capability too, keyed by the project.
+func TestFolderCachesAPI(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	path := "/api/projects/" + testProject + "/caches"
+	for _, c := range [][2]string{{"GET", path}, {"DELETE", path}, {"DELETE", path + "/npm"}} {
+		if res, body := x.do(t, c[0], c[1], nil, nil); res.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s %s with no caches = %d %s", c[0], c[1], res.StatusCode, body)
+		}
+	}
+	w := &workspaceEnv{EnvProvisioner: x.envp, misses: map[string]int64{"turbo": 3}}
+	x.res.Envp = w
+	res, body := x.do(t, "GET", path, nil, nil)
+	got := decode[FolderCachesInfo](t, body)
+	if res.StatusCode != http.StatusOK || !got.Available || got.Bytes != 99 || len(got.Caches) != 2 || got.Misses["turbo"] != 3 {
+		t.Fatalf("caches = %d %s", res.StatusCode, body)
+	}
+	if c := got.Caches[0]; c.Name != "npm" || c.Hits != 2 || c.Commit != "c1" || c.Run != "r1" || c.UsedAt == nil {
+		t.Errorf("npm = %+v", c)
+	}
+	if got.Caches[1].UsedAt != nil {
+		t.Errorf("a cache never read has a last read: %+v", got.Caches[1])
+	}
+	w.misses = nil
+	if _, body := x.do(t, "GET", path, nil, nil); !strings.Contains(string(body), `"misses":{}`) {
+		t.Errorf("no misses = %s", body)
+	}
+	for _, p := range []string{path + "/npm", path} {
+		if res, body := x.do(t, "DELETE", p, nil, nil); res.StatusCode != http.StatusNoContent {
+			t.Errorf("DELETE %s = %d %s", p, res.StatusCode, body)
+		}
+	}
+	if got := strings.Join(w.cacheProject, ","); got != "folders:"+testProject+",folders:"+testProject+",clear-folder:"+testProject+":npm,clear-folder:"+testProject+":" {
+		t.Errorf("calls = %s", got)
+	}
+	w.cacheErr = errors.New("gateway down")
+	for _, method := range []string{"GET", "DELETE"} {
+		if res, body := x.do(t, method, path, nil, nil); res.StatusCode != http.StatusInternalServerError || !strings.Contains(string(body), "gateway down") {
+			t.Errorf("%s during an outage = %d %s", method, res.StatusCode, body)
+		}
+	}
+}

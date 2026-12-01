@@ -584,6 +584,24 @@ export default {
 	'form.project.envIssue.duplicate': 'Set twice: keep one.',
 	'form.project.envIssue.tooLong': 'A value is at most {max} bytes: the save will be refused.',
 	'form.project.envTooMany': 'At most {max} variables: the save will be refused.',
+	'form.project.caches': 'Cached folders',
+	'form.project.cachesHelp':
+		'Folders kept across runs, written <code>name:path</code> like a named Docker volume: <code>pnpm-store:~/.local/share/pnpm/store</code>. The path is in the workspace user’s home (<code>~/…</code>), absolute (<code>/…</code>), or inside the checkout (<code>.pnpm-store</code>, which git must ignore). Each run restores them before its setup; a run on a fresh checkout of the default branch saves them after it. Package stores pay best; output folders (<code>dist/</code>, <code>node_modules</code>) do not.',
+	'form.project.cachesPresets': 'Add a common one:',
+	'form.project.cachesSpace':
+		'Each run unpacks its own copy onto its own volume: a cache must leave a quarter of it free, or the run sets up without it. One that grows past its maximum size (4GiB when none is given) starts afresh.',
+	'form.project.cachesAdd': 'Add a folder',
+	'form.project.cacheName': 'Cache name',
+	'form.project.cachePath': 'Path of {name}',
+	'form.project.cacheMaxSize': 'Maximum size of {name}',
+	'form.project.cacheRemove': 'Remove {name}',
+	'form.project.cacheUnnamed': 'this folder',
+	'form.project.cacheIssue.name':
+		'A name is lowercase letters, digits and -, starting with a letter or digit.',
+	'form.project.cacheIssue.duplicate': 'Named twice: keep one.',
+	'form.project.cacheIssue.path':
+		'Name a folder: in the home (~/.npm), absolute (/opt/x), or in the checkout (.cache), with no ..',
+	'form.project.cacheIssue.size': 'Not a size: 4GiB, 500MB or 2G.',
 	'form.project.extensions': 'code-server extensions',
 	'form.project.extensionsHelp':
 		"VS Code extension ids from Open VSX, installed the first time the browser editor opens in a run (together with the repo's devcontainer customizations, and each harness's own extension — Codex, opencode, Claude Code — signed in like its agent) — no rebuild.",

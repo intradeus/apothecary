@@ -404,6 +404,11 @@ recorded as a limit.
 
 ## Phase 4: cached folders in the workshop's settings
 
+Built 2026-12-01: `docs/notes/2026-12-01-the-workshop-names-its-cached-folders-and-sees-what-they-save.md`.
+Hits and misses are counted by the gateway, which serves every restore,
+rather than recorded as run events; a restore's time stays in each run's
+provisioning log.
+
 - **Outcome events** (moved from Phase 3): each restore's and save's outcome
   on the run's events (a field on `env_ready`, or an event of its own), for
   the hit rates below. The provisioning log already says each one.

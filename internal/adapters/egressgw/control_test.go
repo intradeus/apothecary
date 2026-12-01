@@ -564,7 +564,7 @@ func TestCachesListAndClear(t *testing.T) {
 	}
 
 	none := NewManager(&scriptedHost{})
-	if l, err := none.Caches(ctx, "p"); err != nil || len(l.Caches) != 0 {
+	if l, err := none.Caches(ctx, "p"); !errors.Is(err, ErrNoGateway) || len(l.Caches) != 0 {
 		t.Errorf("without a gateway = %+v %v", l, err)
 	}
 	if err := none.ClearCache(ctx, "p", "npm"); err != nil {

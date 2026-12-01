@@ -307,3 +307,26 @@ func TestCachesSkipWhatIsNotAHead(t *testing.T) {
 		t.Errorf("a missing blob: %d", rec.Code)
 	}
 }
+
+// Reads that found a version count as hits on it, reads that found none as
+// misses of the name; a HEAD counts as neither, and a clear starts afresh.
+func TestCachesCountHitsAndMisses(t *testing.T) {
+	s, h, _ := testCaches(t)
+	get(h, http.MethodGet, "/caches/npm?arch=amd64")
+	get(h, http.MethodGet, "/caches/npm?arch=arm64")
+	get(h, http.MethodHead, "/caches/npm?arch=amd64")
+	put(h, "npm", "arch=amd64&base=none", "a", nil)
+	get(h, http.MethodGet, "/caches/npm?arch=amd64")
+	get(h, http.MethodGet, "/caches/npm?arch=amd64")
+	get(h, http.MethodHead, "/caches/npm?arch=amd64")
+	l := s.List()
+	if len(l.Caches) != 1 || l.Caches[0].Hits != 2 || l.Misses["npm"] != 2 {
+		t.Errorf("list = %+v", l)
+	}
+	if err := s.Delete("npm"); err != nil {
+		t.Fatal(err)
+	}
+	if l := s.List(); len(l.Misses) != 0 {
+		t.Errorf("a cleared cache kept its misses: %+v", l.Misses)
+	}
+}

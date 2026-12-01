@@ -549,14 +549,15 @@ const CachesPort = "5003"
 func CachesURL(gwIP string) string { return "http://" + gwIP + ":" + CachesPort }
 
 // Caches lists the project's folder caches: each one's head per
-// architecture, and the bytes the store holds. No gateway: none.
+// architecture, the bytes the store holds and the misses by name.
+// ErrNoGateway when the project has no gateway up (it never ran).
 func (m *Manager) Caches(ctx context.Context, project string) (policyfile.CacheList, error) {
 	ctl, ok, err := m.host.Control(ctx, project)
 	if err != nil {
 		return policyfile.CacheList{}, err
 	}
 	if !ok {
-		return policyfile.CacheList{}, nil
+		return policyfile.CacheList{}, ErrNoGateway
 	}
 	var l policyfile.CacheList
 	if err := m.call(ctx, ctl, http.MethodGet, "/caches", nil, &l); err != nil {

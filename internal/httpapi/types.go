@@ -493,6 +493,34 @@ type BuildCacheInfo struct {
 	Bytes     int64 `json:"bytes"`
 }
 
+// FolderCacheInfo is one of a project's cached folders, for one
+// architecture, as its gateway keeps it: its archive (Version, Bytes), the
+// folder it holds (Unpacked, Files), what saved it (Commit, Run, SavedAt)
+// and its reads (Hits, UsedAt).
+type FolderCacheInfo struct {
+	Name     string     `json:"name"`
+	Arch     string     `json:"arch"`
+	Version  string     `json:"version"`
+	Bytes    int64      `json:"bytes"`
+	Unpacked int64      `json:"unpacked"`
+	Files    int64      `json:"files"`
+	Commit   string     `json:"commit,omitempty"`
+	Run      string     `json:"run,omitempty"`
+	SavedAt  time.Time  `json:"saved_at"`
+	UsedAt   *time.Time `json:"used_at,omitempty"`
+	Hits     int64      `json:"hits"`
+}
+
+// FolderCachesInfo is what a project keeps of its cached folders. Available
+// is false when there is no gateway to ask yet (the project never ran).
+// Misses are the reads, by cache name, that found nothing.
+type FolderCachesInfo struct {
+	Available bool              `json:"available"`
+	Bytes     int64             `json:"bytes"`
+	Caches    []FolderCacheInfo `json:"caches"`
+	Misses    map[string]int64  `json:"misses"`
+}
+
 // EnvCheckRequest starts a throwaway provision to prove a project's workspace
 // config actually builds. Keep leaves the container up for inspection.
 type EnvCheckRequest struct {

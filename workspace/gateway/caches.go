@@ -124,10 +124,14 @@ func (s *cacheStore) serveRead(w http.ResponseWriter, r *http.Request) {
 		} else if r.Method == http.MethodGet {
 			// Read now: the idle expiry counts from here.
 			h.UsedAt = s.now().UTC()
+			h.Hits++
 			if err := writeAtomic(s.headPath(name, arch), h); err != nil {
 				slog.Warn("caches: record a read", "cache", name, "err", err)
 			}
 		}
+	}
+	if !found && r.Method == http.MethodGet {
+		s.countMiss(name)
 	}
 	s.mu.Unlock()
 	if !found {
@@ -288,11 +292,29 @@ func (s *cacheStore) list() []CacheHead {
 	return out
 }
 
-// List is every cache's head and the bytes the store holds.
+// List is every cache's head, the bytes the store holds and the misses.
 func (s *cacheStore) List() CacheList {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return CacheList{Caches: s.list(), Bytes: dirSize(s.dir)}
+	return CacheList{Caches: s.list(), Bytes: dirSize(s.dir), Misses: s.readMisses()}
+}
+
+func (s *cacheStore) missesPath() string { return filepath.Join(s.dir, "misses.json") }
+
+// readMisses is the misses by cache name (s.mu held).
+func (s *cacheStore) readMisses() map[string]int64 {
+	m := map[string]int64{}
+	_ = readJSON(s.missesPath(), &m)
+	return m
+}
+
+// countMiss records a read that found no version (s.mu held).
+func (s *cacheStore) countMiss(name string) {
+	m := s.readMisses()
+	m[name]++
+	if err := os.MkdirAll(s.dir, 0o755); err == nil {
+		_ = writeAtomic(s.missesPath(), m)
+	}
 }
 
 // Delete removes a cache, every architecture of it ("" every cache).
@@ -308,6 +330,14 @@ func (s *cacheStore) Delete(name string) error {
 		}
 		s.dropBlobIfUnused(h.Version)
 	}
+	// A cleared cache starts counting again.
+	m := s.readMisses()
+	for n := range m {
+		if name == "" || n == name {
+			delete(m, n)
+		}
+	}
+	_ = writeAtomic(s.missesPath(), m)
 	return nil
 }
 

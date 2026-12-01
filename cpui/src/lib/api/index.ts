@@ -83,6 +83,7 @@ import type {
 	Branch,
 	BrowserStatus,
 	BuildCache,
+	FolderCaches,
 	ChannelEntry,
 	EgressAuditRow,
 	EgressDenial,
@@ -277,6 +278,11 @@ const projectBody = (p: ProjectDraft): Wire.ProjectRequest => ({
 		custom: p.workspace.custom || undefined,
 		idle_minutes: p.workspace.idleMinutes || undefined,
 		env: p.workspace.env,
+		caches: (p.workspace.caches ?? []).map((c) => ({
+			name: c.name,
+			path: c.path,
+			max_size: c.maxSize || undefined
+		})),
 		...(p.workspace.egressMode ? { egress_mode: p.workspace.egressMode } : {}),
 		editor: {
 			theme: p.workspace.editor?.theme,
@@ -1322,6 +1328,20 @@ export const projects = {
 	/** Empty it. The next build repopulates it, so the cost of being wrong is
 	 *  one slow build. */
 	clearBuildCache: (id: string) => unwrapVoid(gen.clearBuildCache({ path: { id } })),
+
+	/** The cached folders the project's gateway keeps: sizes, saves, hits and
+	 *  misses. null when the provisioner keeps none. */
+	folderCaches: async (id: string): Promise<FolderCaches | null> => {
+		const w = await unwrapOptional(gen.getFolderCaches({ path: { id } }));
+		return w ? map.toFolderCaches(w) : null;
+	},
+
+	/** Delete one cached folder (name), or all of them: the next clean run
+	 *  saves each afresh. */
+	clearFolderCache: (id: string, name?: string) =>
+		name
+			? unwrapVoid(gen.clearFolderCache({ path: { id, name } }))
+			: unwrapVoid(gen.clearFolderCaches({ path: { id } })),
 
 	/** The workshop's secrets: names and when each was last set, never a value. */
 	secrets: async (id: string): Promise<ProjectSecret[]> =>
