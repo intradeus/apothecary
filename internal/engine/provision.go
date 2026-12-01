@@ -207,8 +207,10 @@ func (x *exec) ensureEnv() (err error) {
 		EgressAllowedPorts: x.res.EgressAllowedPorts,
 		Docker:             x.res.WorkspaceDocker,
 		Caches:             x.res.WorkspaceCaches,
-		Size:               x.res.WorkspaceSize,
-		SizeCap:            x.res.WorkspaceSizeCap,
+		// The flow's `cache: false` (bound to the run's parameters).
+		CachesOff: rs.Flow != nil && !rs.Flow.Cache,
+		Size:      x.res.WorkspaceSize,
+		SizeCap:   x.res.WorkspaceSizeCap,
 		// For clone-first provisioners (devcontainer): the engine-side
 		// checkout needs the repository host credential before the env exists.
 		GitUser: x.res.GitUser,

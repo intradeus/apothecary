@@ -145,6 +145,10 @@ type EnvSpec struct {
 	// (cachefolder.CheckRows): each restored from the project's gateway
 	// before setup and, by a clean run, saved after it.
 	Caches []CacheFolder
+	// CachesOff is the run's flow saying `cache: false`: no cached folder
+	// restored or saved, and the devcontainer built without the build cache,
+	// neither read nor written.
+	CachesOff bool
 	// GitUser/GitPass are the repository host git credential (see type
 	// comment). Empty for public repos.
 	GitUser string

@@ -75,6 +75,7 @@ func (e *Engine) RebuildEnv(ctx context.Context, runID string, noCache bool) (er
 		return err
 	}
 	spec.NoCache = noCache
+	spec.CachesOff = fl != nil && !fl.Cache
 	// Egress policy is delivered to the per-project gateway by the provisioner's
 	// Rebuild (from the EnvSpec egress fields) — nothing to prime here.
 

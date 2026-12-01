@@ -479,7 +479,12 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	// Only a clean run writes the build cache, and only until it is ready:
 	// the window closes before anything of the agent's can run, or the
 	// provision fails.
-	cacheWrite := a.openCacheWrite(ctx, spec.Project, name, p, spec.Caches, plog)
+	caches := spec.Caches
+	if spec.CachesOff {
+		caches = nil
+		plog("→ caches: off for this run (its flow says cache: false): nothing restored, nothing saved, the build starts cold\n")
+	}
+	cacheWrite := !spec.CachesOff && a.openCacheWrite(ctx, spec.Project, name, p, caches, plog)
 	if cacheWrite {
 		defer func() {
 			if cerr := a.closeCacheWrite(ctx, spec.Project, name); cerr != nil && err == nil {
@@ -488,13 +493,14 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		}()
 	}
 	// The workshop's cached folders, in place before setup starts.
-	restored := a.restoreCaches(ctx, name, p, spec.Caches, plog)
+	restored := a.restoreCaches(ctx, name, p, caches, plog)
 	opts := upOptions{
 		shimDir:        p.shimDir,
 		toolsDir:       p.toolsDir,
 		runDir:         p.runDir,
 		reposDir:       p.reposDir,
 		cachesDir:      p.cachesDir,
+		cachesOff:      spec.CachesOff,
 		gwIP:           p.gwIP,
 		project:        spec.Project,
 		cacheWrite:     cacheWrite,
@@ -510,7 +516,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		return left, err
 	}
 	plog("→ preparing the container (container %s, user %s)\n", shortID(ws.ContainerID), orDefault(ws.RemoteUser, "root"))
-	if err := a.rootInit(ctx, name, ws, spec.Caches); err != nil {
+	if err := a.rootInit(ctx, name, ws, caches); err != nil {
 		return left, err
 	}
 	// The repo's lifecycle hooks, now that the checkout belongs to the remote
@@ -520,7 +526,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		return left, err
 	}
 	if cacheWrite {
-		a.saveCaches(ctx, name, spec.Project, p, spec.Caches, restored, plog)
+		a.saveCaches(ctx, name, spec.Project, p, caches, restored, plog)
 	}
 	// What this container was built from, for the "config changed" hint.
 	a.recordConfigDigest(name, p.src, plog)

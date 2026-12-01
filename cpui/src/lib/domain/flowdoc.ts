@@ -451,6 +451,9 @@ export interface FlowDoc {
 	/** The Ask pane: a read-only session beside each run, on this harness
 	 *  (a kind or a $parameter); absent = no pane. */
 	ask?: { harness: string };
+	/** Whether the flow's runs use the project's caches: true, false or a
+	 *  bool $parameter; absent = true. */
+	cache?: boolean | string;
 	/** The flow's one settings block, in document order. */
 	parameters: Record<string, DocParam>;
 	/** The flow's structures, in document order. */
@@ -836,6 +839,7 @@ export function docToYaml(doc: FlowDoc): string {
 	if (doc.description) obj.description = doc.description;
 	if (doc.operates_on && doc.operates_on !== 'ticket') obj.operates_on = doc.operates_on;
 	if (doc.ask?.harness) obj.ask = { harness: doc.ask.harness };
+	if (doc.cache === false || (typeof doc.cache === 'string' && doc.cache)) obj.cache = doc.cache;
 	// The one settings block: the six the engine reads, in their order (the
 	// order the editor shows them in), then the flow's own in document order
 	// — a bare default when that is all a parameter has.

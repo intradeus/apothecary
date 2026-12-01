@@ -241,6 +241,16 @@ describe('paramRefs', () => {
 		expect(paramRefs(flow(), 'h')).toContain('ref.default');
 	});
 
+	it('finds the flow’s cache switch reading a bool', () => {
+		const doc = flow();
+		doc.cache = '$gate';
+		expect(paramRefs(doc, 'gate')).toContain('cache');
+		renameParam(doc, 'gate', 'open');
+		expect(doc.cache).toBe('$open');
+		renameParam(doc, 'turns', 'rounds');
+		expect(doc.cache).toBe('$open');
+	});
+
 	it('finds an agent stage starting held on a bool', () => {
 		const doc = flow();
 		doc.stages[0].start_held = '$gate';

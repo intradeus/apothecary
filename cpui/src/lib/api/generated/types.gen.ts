@@ -960,6 +960,7 @@ export type FlowBindingRequest = {
 export type FlowDoc = {
 	agents?: Array<Spec>;
 	ask?: DocAsk;
+	cache?: DocBool;
 	description?: string;
 	main?: Array<DocStage>;
 	mcp_servers?: Array<DocMcpServer>;

@@ -128,6 +128,11 @@ func TestRunOnSomeonesMergeRequest(t *testing.T) {
 	if spec := ph.provisionedSpec(t, runID); spec.Branch != "feature/cache" || spec.SourceBranch != "main" || spec.Fetch != "refs/merge-requests/1/head" {
 		t.Errorf("provisioned spec branch %q source %q fetch %q, want the merge request's", spec.Branch, spec.SourceBranch, spec.Fetch)
 	}
+	// What a clean run compares its checkout with, and the flow's caches on
+	// (it says nothing of them).
+	if spec := ph.provisionedSpec(t, runID); spec.DefaultBranch != "main" || spec.CachesOff {
+		t.Errorf("provisioned spec default branch %q, caches off %v", spec.DefaultBranch, spec.CachesOff)
+	}
 	starts := phaseStarts(ph.events(t, runID))
 	if len(starts) != 1 || starts[0].Phase != flow.MainPhase || starts[0].Subject != "repo" || starts[0].Tip != "a1" {
 		t.Fatalf("starts = %+v", starts)
@@ -258,4 +263,22 @@ func TestBuiltinReviewerTemplateRuns(t *testing.T) {
 	}
 	ph.repoHost.SetMRState(ref.IID, repoport.MRClosed)
 	ph.waitState(t, runID, run.Completed)
+}
+
+// A flow that says `cache: false` provisions its runs without the caches.
+func TestAFlowWithoutCachesProvisionsWithout(t *testing.T) {
+	doc := strings.Replace(reviewerFlowDoc, "version: 5\n", "version: 5\ncache: false\n", 1)
+	if doc == reviewerFlowDoc {
+		t.Fatal("the reviewer flow has no version line to follow")
+	}
+	ph, _ := newReviewerHarness(t, doc)
+	ref := ph.repoHost.AddOpenMR("alice", "Add caching", "feature/cache", "main", "a1")
+	runID, err := ph.e.CreateRunWith(context.Background(), runinput.Ticket{Title: "Review caching"}, "rev", testProject, runinput.Input{MR: &runinput.MR{IID: ref.IID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph.waitState(t, runID, run.InReview)
+	if spec := ph.provisionedSpec(t, runID); !spec.CachesOff {
+		t.Error("a flow without caches provisioned with them")
+	}
 }

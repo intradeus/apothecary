@@ -992,6 +992,11 @@ export default {
 	'flow.insp.askPlaceholder': 'off — name a harness to turn it on',
 	'flow.insp.askHelp':
 		"A read-only session beside each run that answers questions about the code, on this harness (a kind, or $harness for the flow's). The model is picked in the pane. Empty: no pane.",
+	'flow.insp.cache': 'Caches',
+	'flow.insp.cacheOn': 'on (the default)',
+	'flow.insp.cacheOff': 'off',
+	'flow.insp.cacheHelp':
+		'Whether runs restore the workshop’s cached folders and the devcontainer build cache, and a run on a fresh checkout of the default branch saves them. Off starts every run cold, for a flow that must share nothing with other runs. A bool parameter lets a workshop or a run decide.',
 	'flow.insp.operatesOn': 'Operates on',
 	'flow.insp.operatesOn.ticket': 'a ticket',
 	'flow.insp.operatesOn.merge_request': 'a merge request someone opened',

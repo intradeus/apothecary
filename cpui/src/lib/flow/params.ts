@@ -125,7 +125,7 @@ export function enumParamsWithin(doc: FlowDoc, values: readonly string[]): strin
 export const policyParams = (doc: FlowDoc) => enumParamsWithin(doc, START_POLICIES);
 
 /** Where a parameter is read: "stage.field", "stage.setting", "stage.input"
- *  (a run.service.$name source), "phase.start", "ask.harness", and
+ *  (a run.service.$name source), "phase.start", "ask.harness", "cache", and
  *  "param.default" (another parameter's default reading it). */
 export function paramRefs(doc: FlowDoc, name: string): string[] {
 	const ref = '$' + name;
@@ -145,6 +145,7 @@ export function paramRefs(doc: FlowDoc, name: string): string[] {
 		if (ph.on.quiet_for === ref) out.push(`${ph.id}.quiet_for`);
 	}
 	if (doc.ask?.harness === ref) out.push('ask.harness');
+	if (doc.cache === ref) out.push('cache');
 	for (const [n, p] of Object.entries(doc.parameters ?? {}))
 		if (p.default === ref) out.push(`${n}.default`);
 	return out;
@@ -170,5 +171,6 @@ export function renameParam(doc: FlowDoc, from: string, to: string) {
 		if (ph.on.quiet_for === a) ph.on.quiet_for = b;
 	}
 	if (doc.ask?.harness === a) doc.ask.harness = b;
+	if (doc.cache === a) doc.cache = b;
 	for (const p of Object.values(doc.parameters)) if (p.default === a) p.default = b;
 }

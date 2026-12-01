@@ -175,7 +175,7 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 	// Every run imports the cache; only a run that may write it (a clean
 	// run, o.cacheWrite) exports. The gateway refuses any other run's push
 	// anyway: leaving the flag out keeps the refusal out of the log.
-	cached := o.gwIP != "" && o.project != "" && d.cacheBuilds(ctx, e, plog)
+	cached := !o.cachesOff && o.gwIP != "" && o.project != "" && d.cacheBuilds(ctx, e, plog)
 	if cached {
 		cacheRef := egressgw.BuildCacheRef(o.gwIP, o.project)
 		imageRef := egressgw.BuildCacheImageRef(o.gwIP, o.project)

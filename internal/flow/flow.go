@@ -921,6 +921,11 @@ type Flow struct {
 	// beside the run that answers questions about the code, on the harness
 	// named; nil when the flow has none.
 	Ask *Ask
+	// Cache is whether the flow's runs use the project's caches (FLOWLANG
+	// §1 cache): the devcontainer build cache and the workshop's cached
+	// folders, restored and, by a clean run, saved. false: none of them.
+	// A document without the key is true.
+	Cache bool
 	// Phases are the main chain (MainPhase, absent in a flow that only
 	// watches), then the watchers, then the outcomes, in document order.
 	Phases []Phase

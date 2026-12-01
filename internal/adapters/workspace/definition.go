@@ -95,11 +95,14 @@ type defEnv struct {
 // tools bundle, use the project's build cache behind the gateway, recreate,
 // skip the cache.
 type upOptions struct {
-	shimDir       string
-	toolsDir      string // mounted at /opt/apothecary/tools
-	runDir        string // mounted at /apothecary/run (rundir.Dir)
-	reposDir      string // mounted at /apothecary/repos (reposDir)
-	cachesDir     string // mounted at cachefolder.Dir; "" none
+	shimDir   string
+	toolsDir  string // mounted at /opt/apothecary/tools
+	runDir    string // mounted at /apothecary/run (rundir.Dir)
+	reposDir  string // mounted at /apothecary/repos (reposDir)
+	cachesDir string // mounted at cachefolder.Dir; "" none
+	// cachesOff: the run's flow says `cache: false` (EnvSpec.CachesOff):
+	// the build reads no build cache either.
+	cachesOff     bool
 	gwIP, project string
 	// cacheWrite: the run may save the build cache (a clean run, its write
 	// window open on the gateway). Any other run imports it and exports

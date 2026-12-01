@@ -5,8 +5,10 @@ description: "a raw, durable workspace: the run provisions it and hands it to yo
 # (or on a schedule). It works on a fresh branch forked from the one picked
 # at the start, or on that branch itself.
 operates_on: nothing
-# No agent runs, so the flow has no settings of its own.
-parameters: {}
+# No agent runs: its one setting is whether runs use the project's caches.
+parameters:
+  enable_cache:    { type: bool, default: true, description: "restore the workshop's cached folders and the devcontainer build cache into each run, and save them from a run on a fresh checkout of the default branch; false starts every run cold" }
+cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
 main:
   - id: work
     type: manual

@@ -2186,6 +2186,8 @@ components:
           type: array
         ask:
           $ref: '#/components/schemas/DocAsk'
+        cache:
+          $ref: '#/components/schemas/DocBool'
         description:
           type: string
         main:

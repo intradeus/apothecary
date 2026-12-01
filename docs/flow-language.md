@@ -69,6 +69,7 @@ version: 5                 # required int: the grammar this document is written 
 description: "..."         # optional
 operates_on: ticket        # what each run works on: ticket (default) | merge_request | nothing (below)
 ask: { harness: opencode } # optional: the Ask pane, read-only sessions beside the run (below)
+cache: $enable_cache       # optional: whether runs use the project's caches (below); absent is true
 parameters:                # the flow's ONE settings block (below): every entry is a knob
   harness: opencode        #   the harness kind stages read as $harness
                            #   model: left out on purpose — no default; the project binds
@@ -92,6 +93,23 @@ outcomes: [...]            # optional: what ends the run, each firing once
 instead of being half-understood — a version-4 one with a word on where its
 phases went. That is the entire purpose of the field: it is the seam a
 breaking change hangs off.
+
+### Cache: whether runs use the project's caches
+
+`cache:` takes `true`, `false` or a bool parameter; a flow without it is
+`true`. On, a run restores the workshop's cached folders (its settings'
+`name:path` rows) before its setup and builds its devcontainer from the
+project's build cache. A run whose first provision is a fresh checkout of the
+default branch also saves both, before any agent runs in it
+(`docs/operations.md`, *Caches*). Off, the run does none of it: no folder
+restored or saved, a devcontainer built cold. That suits a flow that must
+share nothing with the project's other runs.
+
+The switch never adds trust: on, a run saves only where the engine grants it.
+The built-in flows declare `enable_cache: { type: bool, default: true }` and
+write `cache: $enable_cache`, so a workshop binds it and a run overrides it
+like any parameter. The value is the run's from creation (`run_created`); a
+wake keeps what its workspace has.
 
 ### Ask: a read-only session beside the run
 
@@ -373,6 +391,7 @@ server's `env` or `headers` (above) — at these sites only:
 | an action setting (`with:`) | a string — an enum setting needs an enum parameter whose values all sit within the setting's; a list setting (`create_mr`'s `labels`) a list of strings |
 | a watcher's or an outcome's `on.start`, a watcher's `on.quiet_for`, `on.max` | an enum within `auto \| confirm \| manual`; a duration; an int |
 | an agent stage's `start_held` | a bool |
+| the flow's `cache` | a bool |
 | a stage's `run_if` | a bool |
 | a source `run.service.$name` | a string |
 

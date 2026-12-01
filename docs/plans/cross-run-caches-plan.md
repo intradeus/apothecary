@@ -1,7 +1,8 @@
 # Plan: caches across runs
 
 Status: designed 2026-11-29, revised 2026-12-01 after a spike on the live
-instance. Nothing built. Read `AGENTS.md` first; every rule there applies
+instance. Phases 1 to 5 built 2026-12-01, each with its note in
+`docs/notes/`; released when the owner cuts the next version. Read `AGENTS.md` first; every rule there applies
 (conventional commits, no model ids, `task fmt`, `task check`, a note in
 `docs/notes/` with each decision or deviation).
 
@@ -425,6 +426,8 @@ provisioning log.
   "What the docs say" above.
 
 ## Phase 5: the flow switch
+
+Built 2026-12-01: `docs/notes/2026-12-01-a-flow-says-whether-its-runs-use-the-caches.md`.
 
 `cache:` (decision 8):
 

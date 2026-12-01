@@ -300,3 +300,27 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+// A run whose flow says `cache: false` uses no cache at all: nothing
+// restored or saved, no write window, a build that reads no build cache.
+func TestAFlowWithoutCachesUsesNone(t *testing.T) {
+	a, r := armedAdapter(t, sameTrees, rule{match: "check-ignore"})
+	a.host.(*testHost).fresh = true
+	g := withGateway(t, a)
+	spec := cleanSpec
+	spec.Caches, spec.CachesOff = workshopCaches, true
+	if _, err := a.Provision(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	up := r.lines()[r.index("up --workspace-folder")]
+	if strings.Contains(up, "--cache-from") || strings.Contains(up, "--cache-to") || r.saw(" cache restore ") ||
+		r.saw(" cache save ") || r.saw("cache_link") || r.saw("push ") {
+		t.Errorf("a run without caches used them:\n%v", r.lines())
+	}
+	if len(g.writes) != 0 {
+		t.Errorf("write windows = %v", g.writes)
+	}
+	if log := provisionLog(t, a); !strings.Contains(log, "→ caches: off for this run (its flow says cache: false)") {
+		t.Errorf("the log does not say so:\n%s", log)
+	}
+}

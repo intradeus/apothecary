@@ -249,6 +249,7 @@ func schema() obj {
 					"harness": str("the harness kind it runs on, or a $parameter"),
 				},
 			},
+			"cache": boolOrParam("whether runs use the project's caches: the workshop's cached folders and the devcontainer build cache, restored and, by a clean run, saved (default true); true, false or a bool $parameter"),
 			"parameters": obj{
 				"type":                 "object",
 				"description":          "the flow's settings: the six the engine reads and its own, read where $name appears; harness and model may have no default — the project binds them",
