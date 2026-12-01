@@ -475,6 +475,17 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 			removeExisting = true
 		}
 	}
+	// Only a clean run writes the build cache, and only until it is ready:
+	// the window closes before anything of the agent's can run, or the
+	// provision fails.
+	cacheWrite := a.openCacheWrite(ctx, spec.Project, name, p, plog)
+	if cacheWrite {
+		defer func() {
+			if cerr := a.closeCacheWrite(ctx, spec.Project, name); cerr != nil && err == nil {
+				err = fmt.Errorf("provision %s: the build cache's write window would not close: %w", name, cerr)
+			}
+		}()
+	}
 	opts := upOptions{
 		shimDir:        p.shimDir,
 		toolsDir:       p.toolsDir,
@@ -482,6 +493,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		reposDir:       p.reposDir,
 		gwIP:           p.gwIP,
 		project:        spec.Project,
+		cacheWrite:     cacheWrite,
 		removeExisting: removeExisting,
 		noCache:        spec.NoCache,
 		docker:         injectDocker,
@@ -773,6 +785,99 @@ func (a *Adapter) closeProvisionEgress(ctx context.Context, project, name string
 	}
 	plog("→ egress back on the project policy\n")
 }
+
+// cleanCheckout says whether the run may write the project's build cache
+// while it provisions, and when not, why (for the log). A run is clean when
+// this provision cloned its checkout (fresh: the run's first, so nothing of
+// its agent ever ran in the sandbox; a wake, a retry or a rebuild keeps a
+// checkout and a pod the agent may have left something running in) and
+// that checkout's tree is the default branch's: its setup is the default
+// branch's own code, which every run's setup runs anyway. Judged right after
+// the clone, before anything of the repository runs.
+func (a *Adapter) cleanCheckout(ctx context.Context, name, src string, spec envport.EnvSpec, rebuild, fresh bool) (bool, string) {
+	switch {
+	case rebuild:
+		return false, "a rebuild keeps the run's checkout"
+	case !fresh:
+		return false, "its checkout was kept from an earlier provision"
+	case spec.DefaultBranch == "":
+		return false, "no default branch is named"
+	}
+	// The default branch is the workshop's word: refs/remotes/ in front keeps
+	// it from ever reading as an option.
+	def := "refs/remotes/origin/" + spec.DefaultBranch
+	out, stderr, code, err := a.host.runInner(ctx, name, "git", []string{"-C", src, "rev-parse", "HEAD^{tree}", def + "^{tree}"}, nil, nil)
+	if err != nil || code != 0 {
+		return false, "its tree could not be compared with origin/" + spec.DefaultBranch + "'s: " + strings.TrimSpace(shell.Tail(string(stderr)+errText(err), 200))
+	}
+	trees := strings.Fields(string(out))
+	if len(trees) != 2 || trees[0] != trees[1] {
+		return false, "its tree is not origin/" + spec.DefaultBranch + "'s"
+	}
+	return true, ""
+}
+
+// errText is err's message, "" for nil.
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// openCacheWrite opens the run's write window on the project's gateway when
+// the run is clean (prep.clean), until provisioning may end, and reports
+// whether it did. Any other run reads the build cache and writes nothing:
+// the gateway refuses its pushes. No gateway: nothing to say.
+func (a *Adapter) openCacheWrite(ctx context.Context, project, name string, p prep, plog func(string, ...any)) bool {
+	if a.gw == nil || project == "" || p.gwIP == "" {
+		return false
+	}
+	// Only a devcontainer builds an image; a custom workspace has nothing to
+	// save yet.
+	if _, builds := p.def.(devcontainerDef); !builds {
+		return false
+	}
+	if !p.clean {
+		plog("→ build cache: this run reads it and saves nothing (%s)\n", p.cleanWhy)
+		return false
+	}
+	until := time.Now().Add(a.cfg.ProvisionTimeout + time.Minute)
+	if err := a.gw.OpenRunWrite(ctx, project, name, until); err != nil {
+		plog("→ build cache: this run reads it and saves nothing (the gateway did not open its write window: %v)\n", err)
+		return false
+	}
+	plog("→ build cache: this run may save it while it provisions (a fresh checkout of the default branch)\n")
+	return true
+}
+
+// closeCacheWrite ends the window openCacheWrite opened, whatever way
+// provisioning ends, before any agent runs in the workspace (hence its own
+// context). It tries a few times: a window left open would let the agent
+// push until its deadline, so the provision fails rather than go on.
+func (a *Adapter) closeCacheWrite(ctx context.Context, project, name string) error {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var err error
+	for range closeWriteTries {
+		if err = a.gw.CloseRunWrite(cctx, project, name); err == nil {
+			return nil
+		}
+		slog.Warn("closing the build cache's write window failed", "env", name, "err", err)
+		select {
+		case <-cctx.Done():
+			return err
+		case <-time.After(closeWriteBackoff):
+		}
+	}
+	return err
+}
+
+// closeWriteTries and closeWriteBackoff bound closeCacheWrite's retries.
+var (
+	closeWriteTries   = 3
+	closeWriteBackoff = 2 * time.Second
+)
 
 // recordGateway persists which project (by id) owns an env and the address
 // its gateway has on the run's link — two tiny markers in the run folder — so

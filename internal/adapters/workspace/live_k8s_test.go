@@ -148,7 +148,7 @@ spec:
            "forwardPorts": [3000], "postCreateCommand": "touch /tmp/pc-ran"}
           J
           echo from-the-repo > file.txt
-          git init -q && git add -A && git -c user.email=l@t -c user.name=l commit -qm live
+          git init -q -b main && git add -A && git -c user.email=l@t -c user.name=l commit -qm live
           git config daemon.uploadpack true
           exec git daemon --reuseaddr --export-all --base-path=/srv --listen=0.0.0.0 /srv
       ports: [{containerPort: 9418}]
@@ -239,6 +239,9 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	spec := envport.EnvSpec{
 		RunID: "01LIVE" + name, Name: name, Project: "LIVEPROJ", ProjectName: "live",
 		RepoURL: "git://git." + ns + ".svc.cluster.local/repo",
+		// The clone lands on main: a clean run, which may save the build
+		// cache while it provisions (liveBuildCacheWrites).
+		DefaultBranch: "main",
 		// Docker Hub (the image; the harnesses and code-server ride in as the
 		// tools bundle, nothing else is fetched into the image) — plus the raw
 		// git port, the escape hatch's job.
@@ -508,6 +511,7 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		if _, _, code, _ := h.runInner(ctx, name, "sh", []string{"-c", "ip route replace 1.1.1.1/32 via $(cat /run/apo/orig-gw) dev eth0 && curl -sS -m 5 -o /dev/null https://1.1.1.1/"}, nil, nil); code == 0 {
 			t.Error("bypassing the tunnel reached the internet: the network policy is not enforced")
 		}
+		liveBuildCacheWrites(ctx, t, a, h, name, custom)
 		liveNoCrossRun(ctx, t, a, h, name, spec)
 		var audit []egressport.EgressAuditRecord
 		for i := 0; i < 10 && len(audit) == 0; i++ {
@@ -812,6 +816,41 @@ func liveSleepWake(ctx context.Context, t *testing.T, a *Adapter, c *kube.Client
 	if state != service+" true" {
 		t.Errorf("the project's container after waking: %q, want %s running", state, service)
 	}
+}
+
+// liveBuildCacheWrites: the run is clean (a fresh clone of main), so a
+// devcontainer's provisioning saved the build cache through the gateway's
+// front door; once the workspace is ready its window is shut, and the
+// gateway refuses the run's writes while it still serves reads.
+func liveBuildCacheWrites(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, name string, custom bool) {
+	t.Helper()
+	c, _ := a.ReadExecLog(ctx, envport.EnvID(name), -1, 256<<10)
+	log := string(c.Data)
+	if !custom {
+		for _, want := range []string{"build cache: this run may save it while it provisions", "saving the build cache for this project's next run"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("the provisioning log lacks %q", want)
+			}
+		}
+		if strings.Contains(log, "build cache: push failed") {
+			t.Errorf("a clean run's push was refused:\n%s", firstLines(log[strings.Index(log, "build cache: push failed"):], 5))
+		}
+	}
+	base := "http://" + a.gatewayIPFor(name) + ":5001/v2/"
+	status := func(method, url string) string {
+		out, stderr, _, err := h.runInner(ctx, name, "curl", []string{"-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "-X", method, url}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out)) + strings.TrimSpace(string(stderr))
+	}
+	if got := status("GET", base); got != "200" {
+		t.Errorf("reading the build cache after provisioning: %s, want 200", got)
+	}
+	if got := status("POST", base+envport.ProjectHostKey("LIVEPROJ")+"/devcontainer/blobs/uploads/"); got != "403" {
+		t.Errorf("a push after provisioning: %s, want 403", got)
+	}
+	t.Log("build cache: saved while the clean run provisioned, refused once it was ready")
 }
 
 // liveNoCrossRun: a second run of the same project is a peer on the same

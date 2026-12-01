@@ -364,7 +364,7 @@ func TestBuildCacheOnlyWhereSomethingIsBuilt(t *testing.T) {
 				{match: " up ", resp: response{stdout: ok}},
 			}}
 			var said []string
-			o := upOptions{shimDir: "/s", toolsDir: "/t", gwIP: "10.90.0.1", project: "P1",
+			o := upOptions{shimDir: "/s", toolsDir: "/t", gwIP: "10.90.0.1", project: "P1", cacheWrite: true,
 				plog: func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) }}
 			d := devcontainerDef{bin: "devcontainer", docker: "dockr"}
 			if _, err := d.upOnce(context.Background(), devEnv(t, src, r), envport.EnvSpec{Project: "P1"}, o); err != nil {

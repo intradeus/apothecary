@@ -83,6 +83,12 @@ type Routes struct {
 	// deadline is what closes it when nothing does (an engine killed
 	// mid-build).
 	Open map[string]time.Time `json:"open,omitempty"`
+	// Write are the runs that may write the project's caches, each until
+	// when: a clean run (its first provision, a fresh checkout whose tree is
+	// the default branch's) while it provisions, before any agent runs in it.
+	// Every other run only reads them. The engine closes the window when
+	// provisioning ends; the deadline closes it when nothing does.
+	Write map[string]time.Time `json:"write,omitempty"`
 }
 
 // Peer is one run's WireGuard identity on the gateway's wg0.
@@ -97,8 +103,9 @@ type RunRoute struct {
 	Peer   *Peer  `json:"peer,omitempty"`
 }
 
-// RunOpen is the body of the control API's PUT /runs/{run}/open: open the
-// run's egress until then (Routes.Open).
+// RunOpen is the body of the control API's PUT /runs/{run}/open (open the
+// run's egress until then, Routes.Open) and PUT /runs/{run}/write (let it
+// write the project's caches until then, Routes.Write).
 type RunOpen struct {
 	Until time.Time `json:"until"`
 }

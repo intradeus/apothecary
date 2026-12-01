@@ -212,6 +212,41 @@ func (m *Manager) CloseRunEgress(ctx context.Context, project, run string) error
 	return nil
 }
 
+// OpenRunWrite lets the run write the project's build cache until then: the
+// gateway refuses every other run's push. The engine opens it only for a
+// clean run (its first provision, a fresh checkout whose tree is the default
+// branch's) and closes it before any agent runs there; the deadline closes
+// it when CloseRunWrite never comes.
+func (m *Manager) OpenRunWrite(ctx context.Context, project, run string, until time.Time) error {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoGateway
+	}
+	if err := m.call(ctx, ctl, http.MethodPut, "/runs/"+url.PathEscape(run)+"/write", policyfile.RunOpen{Until: until}, nil); err != nil {
+		return fmt.Errorf("egressgw: open run write: %w", err)
+	}
+	return nil
+}
+
+// CloseRunWrite ends the window OpenRunWrite opened. Idempotent; a project
+// without a gateway has nothing to close.
+func (m *Manager) CloseRunWrite(ctx context.Context, project, run string) error {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if err := m.call(ctx, ctl, http.MethodDelete, "/runs/"+url.PathEscape(run)+"/write", nil, nil); err != nil {
+		return fmt.Errorf("egressgw: close run write: %w", err)
+	}
+	return nil
+}
+
 // DestroyRunEgress drops the run's route and link. The GATEWAY ITSELF IS KEPT:
 // it holds the project's warm image and build caches, far more expensive to
 // rebuild than an idle gateway is to keep.

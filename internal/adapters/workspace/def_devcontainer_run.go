@@ -317,8 +317,13 @@ func (d devcontainerDef) Reset(ctx context.Context, e defEnv) error {
 // path a compose devcontainer has), then the container's human-friendly
 // docker name. Nothing depends on the name (every lookup keys off the
 // container ID or the id-label), so it is last.
+//
+// Only a run that may write the cache (o.cacheWrite) pushes: the gateway
+// refuses any other.
 func (d devcontainerDef) Finish(ctx context.Context, e defEnv, ws Workspace, o upOptions) {
-	d.pushBuildCache(ctx, e, o.gwIP, o.project, ws.ContainerID, o.log)
+	if o.cacheWrite {
+		d.pushBuildCache(ctx, e, o.gwIP, o.project, ws.ContainerID, o.log)
+	}
 	d.renameContainer(ctx, e, ws.ContainerID)
 }
 

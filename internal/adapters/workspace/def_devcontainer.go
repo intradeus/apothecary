@@ -155,6 +155,10 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 	// store, which is exactly what makes the default docker driver able to
 	// (docker's own error message names it as the alternative to switching
 	// drivers).
+	//
+	// Every run imports the cache; only a run that may write it (a clean
+	// run, o.cacheWrite) exports. The gateway refuses any other run's push
+	// anyway: leaving the flag out keeps the refusal out of the log.
 	if o.gwIP != "" && o.project != "" && d.cacheBuilds(ctx, e, plog) {
 		cacheRef := egressgw.BuildCacheRef(o.gwIP, o.project)
 		imageRef := egressgw.BuildCacheImageRef(o.gwIP, o.project)
@@ -162,10 +166,12 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 			// Both sources, every time: whichever exists restores, and a
 			// missing one is a 404 buildkit shrugs at.
 			"--cache-from", "type=registry,ref="+imageRef,
-			"--cache-from", "type=registry,ref="+cacheRef,
+			"--cache-from", "type=registry,ref="+cacheRef)
+		if o.cacheWrite {
 			// Only a single-container devcontainer honors this; a compose one
 			// ignores it, and pushBuildCache is what covers that case.
-			"--cache-to", "type=registry,ref="+cacheRef+",mode=max,ignore-error=true")
+			args = append(args, "--cache-to", "type=registry,ref="+cacheRef+",mode=max,ignore-error=true")
+		}
 	}
 	// BUILDX_BAKE_ENTITLEMENTS_FS=0: compose-based devcontainers build via
 	// `docker buildx bake`, which (buildx >=0.17) gates any fs.read outside

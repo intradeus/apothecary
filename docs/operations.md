@@ -205,7 +205,12 @@ way in is the run's inner docker daemon:
 Each project's gateway keeps three caches, so the project's runs stop
 fetching the same things cold: a pull-through Docker Hub mirror (`:5000`,
 every run's inner dockerd pulls through it), the devcontainer build cache
-(`:5001`) and an Open VSX extension gallery (`:5002`). It lives on the gateway's volume, the PVC
+(`:5001`) and an Open VSX extension gallery (`:5002`). Every run reads the
+build cache; only a clean run writes it: a run's first provision, whose fresh
+checkout has the default branch's tree, and only until its workspace is
+ready. The gateway refuses every other push (403, `DENIED`), so a run's
+agent, or a merge request's Dockerfile, cannot plant layers the next run's
+build would import. It lives on the gateway's volume, the PVC
 `apo-gw-<project>` in the workspaces namespace, and is never reaped. The
 gateway itself is likewise kept running instead of being torn down with the
 project's last run. To reclaim the space, or to force a fresh gateway:

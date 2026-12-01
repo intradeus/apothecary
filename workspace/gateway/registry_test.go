@@ -119,7 +119,8 @@ func TestBuildCacheConfigIsWritableAndRooted(t *testing.T) {
 	if strings.Contains(cfg, "proxy:") {
 		t.Errorf("the build cache must not be a proxy:\n%s", cfg)
 	}
-	for _, want := range []string{"rootdirectory: /var/lib/buildcache\n", "addr: :5001\n"} {
+	// Loopback only: runs reach it through the front door on :5001.
+	for _, want := range []string{"rootdirectory: /var/lib/buildcache\n", "addr: 127.0.0.1:5011\n"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("config lacks %q:\n%s", want, cfg)
 		}

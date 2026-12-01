@@ -532,11 +532,12 @@ func TestK8sEnsureCheckout(t *testing.T) {
 		return "", "", 0
 	}}
 	_, h := k8sWith(t, k, false)
-	if err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{RepoURL: "https://git.test/r.git"}, discard); err != nil || clones != 0 {
-		t.Errorf("existing checkout = %v, clones = %d", err, clones)
+	// A kept checkout is not fresh: the run's agent may have worked in it.
+	if fresh, err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{RepoURL: "https://git.test/r.git"}, discard); err != nil || clones != 0 || fresh {
+		t.Errorf("existing checkout = %v, clones = %d, fresh = %v", err, clones, fresh)
 	}
 	k.exec = func(argv []string, _ []byte) (string, string, int) { return "", "", 1 }
-	err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{RepoURL: "bad", GitPass: "x"}, discard)
+	_, err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{RepoURL: "bad", GitPass: "x"}, discard)
 	if err == nil || !strings.Contains(err.Error(), "cannot parse the repository URL") {
 		t.Errorf("bad URL = %v", err)
 	}
@@ -549,8 +550,8 @@ func TestK8sEnsureCheckout(t *testing.T) {
 		script = string(stdin)
 		return "", "", 0
 	}
-	if err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{RepoURL: "https://git.test/r.git"}, discard); err != nil {
-		t.Fatal(err)
+	if fresh, err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{RepoURL: "https://git.test/r.git"}, discard); err != nil || !fresh {
+		t.Fatalf("clone: fresh %v, %v", fresh, err)
 	}
 	if !strings.HasSuffix(script, "\n\n") {
 		t.Errorf("stdin = %q", script)
@@ -573,7 +574,7 @@ func TestK8sEnsureCheckout(t *testing.T) {
 			`git clone -- 'https://git.test/r.git' '/src' && cd '/src' && { git switch 'feat/x' 2>/dev/null || { git fetch origin 'refs/merge-requests/4/head' && git switch -c 'feat/x' FETCH_HEAD; }; }; rc=$?; rm -f "$f"`},
 	} {
 		tc.spec.RepoURL = "https://git.test/r.git"
-		if err := h.ensureCheckout(ctx, "w", "/src", tc.spec, discard); err != nil {
+		if _, err := h.ensureCheckout(ctx, "w", "/src", tc.spec, discard); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(script, tc.want) || strings.Contains(script, "--branch") {
@@ -588,8 +589,8 @@ func TestK8sEnsureCheckout(t *testing.T) {
 	}
 	notCloned := &kubeFake{exec: func(argv []string, _ []byte) (string, string, int) { return "", "", 1 }}
 	_, h = k8sWith(t, notCloned, false, kubeRule{match: "bash -s", stderr: "Unable to connect to the server", code: 1})
-	if err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{}, discard); err == nil {
-		t.Error("a transport failure read as a clone")
+	if fresh, err := h.ensureCheckout(ctx, "w", "/src", envport.EnvSpec{}, discard); err == nil || fresh {
+		t.Errorf("a transport failure read as a clone: fresh %v, %v", fresh, err)
 	}
 }
 

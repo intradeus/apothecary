@@ -161,6 +161,7 @@ func runEnvSpec(v run.View, res *resolution.Resolution) (envport.EnvSpec, error)
 		Branch:             v.Branch,
 		SourceBranch:       bootstrap.SourceBranchOr(v.SourceBranch, res.RepoRef.DefaultBranch),
 		Fetch:              viewPrimaryFetch(v),
+		DefaultBranch:      res.RepoRef.DefaultBranch,
 		Name:               wsname.For(nameBranch, v.RunID),
 		Project:            res.ProjectID,
 		ProjectName:        res.ProjectName,

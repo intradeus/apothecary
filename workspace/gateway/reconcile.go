@@ -142,21 +142,30 @@ func (g *gateway) reapplyIfOpenChanged() {
 	}
 }
 
-// expireOpen closes the windows whose deadline passed: the engine closes a
-// run's window when its provisioning ends, this is for when it never does.
+// mayWrite reports whether the run may write the project's caches right now
+// (Routes.Write): a clean run while it provisions. An unattributed source
+// ("") never may.
+func (g *gateway) mayWrite(run string) bool {
+	if run == "" {
+		return false
+	}
+	r := g.routesMem.Load()
+	if r == nil {
+		return false
+	}
+	until, ok := r.Write[run]
+	return ok && time.Now().Before(until)
+}
+
+// expireOpen closes the windows whose deadline passed, the egress ones
+// (Open) and the cache-write ones (Write): the engine closes a run's windows
+// when its provisioning ends, this is for when it never does.
 func (g *gateway) expireOpen(now time.Time) {
 	r := g.routesMem.Load()
 	if r == nil {
 		return
 	}
-	expired := false
-	for _, until := range r.Open {
-		if !now.Before(until) {
-			expired = true
-			break
-		}
-	}
-	if !expired {
+	if !anyDue(r.Open, now) && !anyDue(r.Write, now) {
 		return
 	}
 	g.cmu.Lock()
@@ -168,10 +177,26 @@ func (g *gateway) expireOpen(now time.Time) {
 			slog.Info("gateway: provisioning egress window expired", "run_id", run)
 		}
 	}
+	for run, until := range rt.Write {
+		if !now.Before(until) {
+			delete(rt.Write, run)
+			slog.Info("gateway: cache write window expired", "run_id", run)
+		}
+	}
 	if err := g.persist(g.routesPath, rt); err != nil {
 		slog.Warn("gateway: persist routes", "err", err)
 	}
 	g.applyRoutes(rt)
+}
+
+// anyDue reports a window in windows whose deadline is at or before now.
+func anyDue(windows map[string]time.Time, now time.Time) bool {
+	for _, until := range windows {
+		if !now.Before(until) {
+			return true
+		}
+	}
+	return false
 }
 
 // attributeIP maps a source IP to the run whose sandbox subnet contains it.

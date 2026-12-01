@@ -147,8 +147,13 @@ type gwFake struct {
 	routes    []string
 	windows   []string // "open <run>" / "close <run>": the provisioning egress window
 	windowErr bool     // the window endpoints answer 500
-	detached  []string
-	att       egressgw.Attachment
+	// writes are "open <run>" / "close <run>": the build cache's write
+	// window; writeErr refuses its opening, closeWriteErr its closing.
+	writes        []string
+	writeErr      bool
+	closeWriteErr bool
+	detached      []string
+	att           egressgw.Attachment
 	// runProject is the project a run's link names (RunProject); detachDown
 	// makes the gateway refuse DELETE /runs/{run}.
 	runProject string
@@ -185,6 +190,20 @@ func newGwFake(t *testing.T) *gwFake {
 	}
 	mux.HandleFunc("PUT /runs/{run}/open", window("open"))
 	mux.HandleFunc("DELETE /runs/{run}/open", window("close"))
+	mux.HandleFunc("PUT /runs/{run}/write", func(w http.ResponseWriter, r *http.Request) {
+		if g.writeErr {
+			http.Error(w, "write window refused", http.StatusInternalServerError)
+			return
+		}
+		g.writes = append(g.writes, "open "+r.PathValue("run"))
+	})
+	mux.HandleFunc("DELETE /runs/{run}/write", func(w http.ResponseWriter, r *http.Request) {
+		if g.closeWriteErr {
+			http.Error(w, "write window stuck", http.StatusInternalServerError)
+			return
+		}
+		g.writes = append(g.writes, "close "+r.PathValue("run"))
+	})
 	mux.HandleFunc("GET /denials", func(w http.ResponseWriter, r *http.Request) {
 		var out []policyfile.Denial
 		for _, d := range g.denials {
@@ -294,6 +313,8 @@ type testHost struct {
 	testErr    error
 	closed     bool
 	limits     envport.SandboxSize // the sandbox's limits prepare reports
+	// fresh: prepare reports the checkout as cloned by this provision.
+	fresh bool
 }
 
 func newTestHost(a *Adapter) *testHost { return &testHost{a: a, bridged: map[envport.EnvID]bool{}} }
@@ -334,7 +355,9 @@ func (h *testHost) prepare(ctx context.Context, name string, spec envport.EnvSpe
 		return prep{}, err
 	}
 	h.steps = append(h.steps, "prepare "+name)
-	return prep{src: src, shimDir: shimDir, toolsDir: filepath.Join(folder, "tools"), gwIP: att.GatewayIP, def: def, limits: h.limits}, nil
+	clean, why := a.cleanCheckout(ctx, name, src, spec, rebuild, h.fresh)
+	return prep{src: src, shimDir: shimDir, toolsDir: filepath.Join(folder, "tools"), gwIP: att.GatewayIP, def: def, limits: h.limits,
+		clean: clean, cleanWhy: why}, nil
 }
 
 func (h *testHost) contained(envport.Runtime) bool { return h.unpriv }

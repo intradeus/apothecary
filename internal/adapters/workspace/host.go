@@ -117,6 +117,10 @@ type prep struct {
 	// limits are the sandbox's CPU and memory limits as its pod has them:
 	// the workspace's size hints (wsenv.go). Zero fields: no limit.
 	limits envport.SandboxSize
+	// clean: the run may write the project's build cache while it
+	// provisions (cleanCheckout); cleanWhy says why not, for the log.
+	clean    bool
+	cleanWhy string
 }
 
 // sandboxFS is the small file surface the definition needs on the run folder:

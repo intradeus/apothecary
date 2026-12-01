@@ -29,6 +29,8 @@ import (
 //	DELETE /runs/{run}         detach it
 //	PUT  /runs/{run}/open      open its egress while it provisions: {until}
 //	DELETE /runs/{run}/open    close that window
+//	PUT  /runs/{run}/write     let it write the build cache: {until}
+//	DELETE /runs/{run}/write   close that window
 //	GET  /denials[?run=]       recorded denials
 //	GET  /audit[?run=]         the aggregated egress trail
 //	GET  /buildcache           {bytes}
@@ -144,16 +146,37 @@ func (g *gateway) controlHandler(token string) http.Handler {
 			return nil
 		})
 	})
+	// The write window: while it is open, the run may push to the build
+	// cache (buildcache.go). The engine opens it for a clean run only and
+	// closes it before any agent runs there.
+	mux.HandleFunc("PUT /runs/{run}/write", func(w http.ResponseWriter, r *http.Request) {
+		var o RunOpen
+		if !readBody(w, r, &o) {
+			return
+		}
+		g.updateRoutes(w, func(rt *Routes) error {
+			if time.Now().Before(o.Until) {
+				rt.Write[r.PathValue("run")] = o.Until
+			} else {
+				delete(rt.Write, r.PathValue("run"))
+			}
+			return nil
+		})
+	})
 	mux.HandleFunc("DELETE /runs/{run}", func(w http.ResponseWriter, r *http.Request) {
 		g.updateRoutes(w, func(rt *Routes) error {
 			delete(rt.RunSubnets, r.PathValue("run"))
 			delete(rt.Peers, r.PathValue("run"))
 			delete(rt.Open, r.PathValue("run"))
+			delete(rt.Write, r.PathValue("run"))
 			return nil
 		})
 	})
 	mux.HandleFunc("DELETE /runs/{run}/open", func(w http.ResponseWriter, r *http.Request) {
 		g.updateRoutes(w, func(rt *Routes) error { delete(rt.Open, r.PathValue("run")); return nil })
+	})
+	mux.HandleFunc("DELETE /runs/{run}/write", func(w http.ResponseWriter, r *http.Request) {
+		g.updateRoutes(w, func(rt *Routes) error { delete(rt.Write, r.PathValue("run")); return nil })
 	})
 	mux.HandleFunc("GET /denials", func(w http.ResponseWriter, r *http.Request) {
 		run := r.URL.Query().Get("run")
@@ -216,6 +239,9 @@ func (g *gateway) currentRoutes() Routes {
 	}
 	if rt.Open == nil {
 		rt.Open = map[string]time.Time{}
+	}
+	if rt.Write == nil {
+		rt.Write = map[string]time.Time{}
 	}
 	return rt
 }

@@ -286,9 +286,12 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 		return prep{}, err
 	}
 	src := a.srcDir(name)
-	if err := h.ensureCheckout(ctx, name, src, spec, plog); err != nil {
+	fresh, err := h.ensureCheckout(ctx, name, src, spec, plog)
+	if err != nil {
 		return prep{}, err
 	}
+	// Judged now, before anything of the repository has run in the sandbox.
+	clean, cleanWhy := a.cleanCheckout(ctx, name, src, spec, rebuild, fresh)
 	// The run directory and the additional checkouts' folder, beside the
 	// checkout on the run's volume: there before `devcontainer up` binds
 	// them, or docker refuses the mount.
@@ -309,7 +312,8 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 	if err := h.checkTools(ctx, name); err != nil {
 		return prep{}, err
 	}
-	return prep{src: src, shimDir: filepath.Join(folder, "shim"), toolsDir: filepath.Join(folder, "tools"), runDir: runDir, reposDir: reposDir, gwIP: att.GatewayIP, def: def, limits: limits}, nil
+	return prep{src: src, shimDir: filepath.Join(folder, "shim"), toolsDir: filepath.Join(folder, "tools"), runDir: runDir, reposDir: reposDir, gwIP: att.GatewayIP, def: def, limits: limits,
+		clean: clean, cleanWhy: cleanWhy}, nil
 }
 
 // relayToken is the run's dial-in token (Secret apo-run-<name>), created once.
@@ -927,20 +931,21 @@ func sidecarResources() *kube.ResourceRequirements {
 	return &kube.ResourceRequirements{Requests: map[string]string{"cpu": "10m", "memory": "32Mi"}}
 }
 
-// ensureCheckout clones the repo inside the pod, once. The credential rides
-// stdin (never argv, never the environment) into a 0600 file the clone uses
-// and removes.
-func (h *k8sHost) ensureCheckout(ctx context.Context, name, src string, spec envport.EnvSpec, plog func(string, ...any)) error {
+// ensureCheckout clones the repo inside the pod, once, and reports whether
+// it did (fresh): a checkout kept from an earlier provision may hold what
+// the run's agent did. The credential rides stdin (never argv, never the
+// environment) into a 0600 file the clone uses and removes.
+func (h *k8sHost) ensureCheckout(ctx context.Context, name, src string, spec envport.EnvSpec, plog func(string, ...any)) (fresh bool, err error) {
 	if _, _, code, err := h.runInner(ctx, name, "test", []string{"-d", filepath.Join(src, ".git")}, nil, nil); err == nil && code == 0 {
 		plog("→ keeping the checkout already in the pod\n")
-		return nil
+		return false, nil
 	}
 	plog("→ cloning the repository into the pod\n")
 	cred := ""
 	if spec.GitPass != "" {
 		line, err := checkout.CredentialLine(spec.RepoURL, spec.GitUser, spec.GitPass)
 		if err != nil {
-			return err
+			return false, err
 		}
 		cred = line
 	}
@@ -966,12 +971,12 @@ func (h *k8sHost) ensureCheckout(ctx context.Context, name, src string, spec env
 	stdin := []byte(script + "\n" + cred + "\n")
 	_, stderr, code, err := h.runInner(ctx, name, "bash", []string{"-s"}, stdin, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if code != 0 {
-		return fmt.Errorf("checkout %s: exit %d: %s", spec.RepoURL, code, shell.Tail(string(stderr), 2048))
+		return false, fmt.Errorf("checkout %s: exit %d: %s", spec.RepoURL, code, shell.Tail(string(stderr), 2048))
 	}
-	return nil
+	return true, nil
 }
 
 // checkShim compares the seeded shim with the one this engine expects.

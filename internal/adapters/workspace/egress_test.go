@@ -16,32 +16,56 @@ import (
 	"apothecary/internal/ports/envport"
 )
 
+// sameTrees answers the clean check: the checkout's tree is the default
+// branch's.
+var sameTrees = rule{match: "rev-parse HEAD^{tree}", resp: response{stdout: "t1\nt1\n"}}
+
 // With a gateway: the run is routed and its policy installed, the run's
 // project is recorded before the build (a blocked build must be unblockable),
-// the build runs with the egress window open, and the build cache is used and
-// refilled.
+// the build runs with the egress window open, and, the run being clean, the
+// build cache is used and refilled inside its write window.
 func TestProvisionThroughTheGateway(t *testing.T) {
-	a, r := armedAdapter(t, rule{match: "--format {{.Config.Image}}", resp: response{stdout: "img:built\n"}})
+	a, r := armedAdapter(t, rule{match: "--format {{.Config.Image}}", resp: response{stdout: "img:built\n"}}, sameTrees)
+	a.host.(*testHost).fresh = true
 	g := withGateway(t, a)
 	os.Remove(filepath.Join(a.folderFor("w"), "gwip")) // recorded by the provision, not the fixture
 	os.Remove(filepath.Join(a.folderFor("w"), "gwproject"))
 
 	var projectAtBuild string
-	var windowsAtBuild []string
+	var windowsAtBuild, writesAtBuild []string
 	r.mu.Lock()
 	r.rules = append([]rule{{match: "up --workspace-folder", fn: func([]string, []byte) *response {
 		projectAtBuild = a.projectFor("w")
 		g.mu.Lock()
 		windowsAtBuild = append([]string(nil), g.windows...)
+		writesAtBuild = append([]string(nil), g.writes...)
 		g.mu.Unlock()
 		return nil
 	}, resp: response{stdout: `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
 	r.mu.Unlock()
 
 	spec := envport.EnvSpec{Name: "w", RepoURL: "https://git.test/r.git", Project: "P1", ProjectName: "Proj",
-		EgressDomains: []string{"github.com"}}
+		EgressDomains: []string{"github.com"}, DefaultBranch: "main"}
 	if _, err := a.Provision(context.Background(), spec); err != nil {
 		t.Fatal(err)
+	}
+	// The clean check compares the checkout with the default branch, inside
+	// the sandbox.
+	check := r.lines()[r.index("rev-parse HEAD^{tree}")]
+	if !strings.Contains(check, "refs/remotes/origin/main^{tree}") {
+		t.Errorf("clean check = %q", check)
+	}
+	// The build runs with the write window open; it closes once the cache
+	// is pushed, before the workspace is handed over.
+	if len(writesAtBuild) != 1 || writesAtBuild[0] != "open w" {
+		t.Errorf("write windows during the build = %v, want it open", writesAtBuild)
+	}
+	if len(g.writes) != 2 || g.writes[1] != "close w" {
+		t.Errorf("write windows = %v, want closed once provisioning ended", g.writes)
+	}
+	log, _ := os.ReadFile(filepath.Join(a.folderFor("w"), "exec.log"))
+	if !strings.Contains(string(log), "build cache: this run may save it while it provisions") {
+		t.Errorf("the log does not say the run saves the cache:\n%s", log)
 	}
 	if projectAtBuild != "P1" {
 		t.Errorf("project marker during the build = %q", projectAtBuild)

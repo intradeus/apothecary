@@ -193,8 +193,10 @@ func (x *exec) ensureEnv() (err error) {
 		Branch:       rs.Branch,
 		SourceBranch: bootstrap.SourceBranchOr(rs.SourceBranch, x.res.RepoRef.DefaultBranch),
 		Fetch:        x.primaryFetch(),
-		Name:         workspaceName(rs.View),
-		Project:      x.res.ProjectID,
+		// What a clean run's checkout must equal to write the build cache.
+		DefaultBranch: x.res.RepoRef.DefaultBranch,
+		Name:          workspaceName(rs.View),
+		Project:       x.res.ProjectID,
 		// The name is a docker label only; the id keys the gateway and caches.
 		ProjectName:        x.res.ProjectName,
 		EgressDomains:      x.res.EgressDomains,

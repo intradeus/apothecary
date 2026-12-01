@@ -129,17 +129,21 @@ The owner's (2026-11-29 and 2026-12-01):
 
 This plan's:
 
-11. **Only a clean run writes.** A run is *clean* when, right after the clone
-    and the branch step and before anything of the repository has run, its
-    checkout's tree equals the default branch's: `git rev-parse HEAD^{tree}`
-    equals `git rev-parse origin/<default>^{tree}`, the default branch named
-    by the workshop's repository settings. That holds for a fresh ticket run
-    and for an `operates_on: nothing` run off the default branch; it fails
-    for a merge-request head and for a branch with commits. Its setup runs
-    the default branch's own code, which every run's setup runs anyway. A
-    clean run writes only during its *write window*: opened by the engine at
-    the check, closed before the agent's first turn and on any failure. Every
-    other run reads the caches and writes nothing. **plan's choice**
+11. **Only a clean run writes.** A run is *clean* when its provision cloned
+    the checkout itself (the run's first: a wake, a retry or a rebuild keeps
+    a checkout and a pod where the agent may have left something running),
+    and, right after the clone and the branch step and before anything of
+    the repository has run, the checkout's tree equals the default
+    branch's: `git rev-parse HEAD^{tree}` equals `git rev-parse
+    origin/<default>^{tree}`, the default branch named by the workshop's
+    repository settings. That holds for a fresh ticket run and for an
+    `operates_on: nothing` run off the default branch; it fails for a
+    merge-request head and for a branch with commits. Its setup runs the
+    default branch's own code, which every run's setup runs anyway. A clean
+    run writes only during its *write window*: opened by the engine at the
+    check, closed when provisioning ends, before the agent's first turn; a
+    window that will not close fails the provision. Every other run reads
+    the caches and writes nothing. **plan's choice** (built in Phase 1)
 12. **The gateway enforces it.** It attributes each request to a run by its
     WireGuard peer address (WireGuard binds a peer's inner source address to
     its key, so no secret goes into the sandbox), and the engine registers
@@ -241,6 +245,10 @@ What the docs say:
   included: as public as the workshop's variables.
 
 ## Phase 1: only clean runs write the build cache
+
+Built 2026-12-01: `docs/notes/2026-12-01-only-a-clean-run-writes-the-build-cache.md`
+records what was built and where it departs from what follows (a clean run
+is also the run's first provision; a custom workspace opens no window yet).
 
 Closes the hole; lays the ground the folder caches reuse. The build cache
 still misses after this phase, as it does today.

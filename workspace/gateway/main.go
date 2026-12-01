@@ -226,8 +226,9 @@ func main() {
 	// pulls it back on the project's next run, which is the whole reason a
 	// throwaway per-run daemon does not mean a from-scratch build.
 	if buildCacheConfig != "" {
-		slog.Info("gateway: build cache on :5001", "config", buildCacheConfig)
+		slog.Info("gateway: build cache on :"+buildCachePort, "config", buildCacheConfig, "registry", buildCacheUpstream)
 		go superviseRegistry("buildcache", buildCacheConfig)
+		go g.serveBuildCache()
 	}
 	// The extension gallery: Open VSX, proxied and cached per project, so a
 	// run's code-server installs extensions inside allow-mode projects and a

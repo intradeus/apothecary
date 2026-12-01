@@ -49,6 +49,7 @@ type Routes struct {
 	RunSubnets map[string]string    `json:"run_subnets"`
 	Peers      map[string]Peer      `json:"peers,omitempty"`
 	Open       map[string]time.Time `json:"open,omitempty"`
+	Write      map[string]time.Time `json:"write,omitempty"`
 }
 
 type Peer struct {

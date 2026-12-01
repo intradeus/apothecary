@@ -1,0 +1,93 @@
+package main
+
+// The build cache's front door. Every run of the project reaches the gateway's
+// own address, so before this a run could push to the build cache at any
+// time, the agent in it included, and the next run's build imported what it
+// pushed (BuildKit trusts a cache record by its key, never by what the layer
+// holds). Now the registry child listens on loopback, and :5001 is this
+// proxy: anyone who reaches it may read; only a run holding a write window
+// (Routes.Write, opened by the engine for a clean run while it provisions)
+// may write. The run is named by its source address, which WireGuard binds
+// to the peer's key (attributeIP), so nothing in the sandbox holds a secret.
+//
+// A push is several requests (blob uploads, then the manifest), each judged
+// on arrival: a window that closes mid-push refuses the rest, and the
+// manifest, the one write that makes the push visible, never lands. The blobs
+// that did are unreferenced and harmless.
+
+import (
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"time"
+)
+
+const (
+	// buildCachePort is where runs reach the build cache (the engine's
+	// egressgw.BuildCachePort).
+	buildCachePort = "5001"
+	// buildCacheUpstream is the registry child's loopback address.
+	buildCacheUpstream = "127.0.0.1:5011"
+)
+
+// buildCacheHandler fronts the registry at upstream: reads pass, writes pass
+// only for a run that may write (mayWrite).
+func (g *gateway) buildCacheHandler(upstream *url.URL) http.Handler {
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	// The registry builds the Location of an upload from the request's Host:
+	// the outgoing request keeps the client's (the Director leaves req.Host
+	// alone), so the client's next request comes back here, not to loopback.
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		// The child restarting (a wipe, a crash): a miss for buildkit, and the
+		// build carries on (--cache-to ignore-error, a best-effort push).
+		slog.Warn("buildcache: registry unreachable", "err", err)
+		registryError(w, http.StatusBadGateway, "UNAVAILABLE", "the build cache is restarting")
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		run := g.attributeIP(remoteIP(r))
+		if !g.mayWrite(run) {
+			slog.Info("buildcache: write refused", "run_id", run, "method", r.Method, "path", r.URL.Path)
+			registryError(w, http.StatusForbidden, "DENIED",
+				"only a run on a fresh checkout of the default branch writes the build cache, while it provisions")
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+}
+
+// registryError answers in the registry API's error shape, so a docker or
+// buildkit client prints the message.
+func registryError(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(`{"errors":[{"code":"` + code + `","message":"` + msg + `"}]}` + "\n"))
+}
+
+// remoteIP is the request's source address; nil when it cannot be read.
+func remoteIP(r *http.Request) net.IP {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return net.ParseIP(host)
+}
+
+// serveBuildCache serves the build cache's front door on :5001 until the
+// listener fails. Blob uploads and downloads run long, so only the header
+// read is bounded.
+func (g *gateway) serveBuildCache() {
+	srv := &http.Server{
+		Addr:              ":" + buildCachePort,
+		Handler:           g.buildCacheHandler(&url.URL{Scheme: "http", Host: buildCacheUpstream}),
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
+		slog.Error("gateway: build cache front", "err", err)
+	}
+}

@@ -69,6 +69,11 @@ type EnvSpec struct {
 	// SourceBranch: the head of the merge request the run was created on,
 	// as its repository host names it (a fork's included).
 	Fetch string
+	// DefaultBranch is the repository's default branch, as the workshop
+	// names it. A run whose first provision clones a checkout with that
+	// branch's tree is clean: it may write the project's build cache while
+	// it provisions. Empty: no run is clean (a probe, an older caller).
+	DefaultBranch string
 	// Name is the human-friendly workspace/container name the engine derives
 	// from the branch (wsname.For: "apo-" + slugified branch + a
 	// short run-id tail for uniqueness, ≤32 chars). Adapters use it verbatim

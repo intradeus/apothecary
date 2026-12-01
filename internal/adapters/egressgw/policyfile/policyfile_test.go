@@ -74,8 +74,9 @@ func contains(s, sub string) bool {
 // in workspace/gateway/wire.go.
 func TestWireShapeControl(t *testing.T) {
 	r, _ := json.Marshal(Routes{RunSubnets: map[string]string{"r": "10.90.0.2/32"},
-		Peers: map[string]Peer{"r": {PublicKey: "k", IP: "10.90.0.2"}}})
-	for _, key := range []string{`"run_subnets"`, `"peers"`, `"public_key"`, `"ip"`} {
+		Peers: map[string]Peer{"r": {PublicKey: "k", IP: "10.90.0.2"}},
+		Open:  map[string]time.Time{"r": time.Unix(0, 0)}, Write: map[string]time.Time{"r": time.Unix(0, 0)}})
+	for _, key := range []string{`"run_subnets"`, `"peers"`, `"public_key"`, `"ip"`, `"open"`, `"write"`} {
 		if !contains(string(r), key) {
 			t.Errorf("Routes JSON missing %s: %s", key, r)
 		}
