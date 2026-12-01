@@ -279,7 +279,22 @@ func (g *gateway) persist(path string, v any) error {
 	return writeAtomic(path, v)
 }
 
+// clearBuildCache empties the build cache and, with it, every project cache
+// the gateway keeps for its runs (the extension gallery's too): the control
+// API's DELETE /buildcache.
 func (g *gateway) clearBuildCache() error {
+	if err := g.wipeBuildCache(); err != nil {
+		return err
+	}
+	// One wipe for every project cache: the extension gallery's too.
+	if g.gallery != nil {
+		return g.gallery.clear()
+	}
+	return nil
+}
+
+// wipeBuildCache empties the build cache's storage and restarts its registry.
+func (g *gateway) wipeBuildCache() error {
 	entries, err := os.ReadDir(g.buildCacheDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -294,10 +309,6 @@ func (g *gateway) clearBuildCache() error {
 	if g.buildCacheConfig != "" {
 		now := time.Now()
 		_ = os.Chtimes(g.buildCacheConfig, now, now)
-	}
-	// One wipe for every project cache: the extension gallery's too.
-	if g.gallery != nil {
-		return g.gallery.clear()
 	}
 	return nil
 }

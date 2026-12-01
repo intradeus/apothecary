@@ -97,6 +97,8 @@ func main() {
 	flag.BoolVar(&mirror, "mirror", false, "run the Docker Hub pull-through mirror on :5000, config generated into --state-dir")
 	flag.BoolVar(&buildCache, "buildcache", false, "run the writable build-cache registry on :5001, config generated into --state-dir")
 	flag.StringVar(&g.buildCacheDir, "buildcache-dir", "/var/lib/buildcache", "build-cache registry storage")
+	var buildCacheMaxPercent int
+	flag.IntVar(&buildCacheMaxPercent, "buildcache-max-percent", 50, "empty the build cache when it holds more than this share of its volume (0 = no cap)")
 	var galleryOn bool
 	var galleryUpstream string
 	flag.BoolVar(&galleryOn, "gallery", false, "serve the VS Code extension gallery (an Open VSX proxy + cache) on :"+galleryPort+", cache under --state-dir")
@@ -229,6 +231,7 @@ func main() {
 		slog.Info("gateway: build cache on :"+buildCachePort, "config", buildCacheConfig, "registry", buildCacheUpstream)
 		go superviseRegistry("buildcache", buildCacheConfig)
 		go g.serveBuildCache()
+		go g.watchBuildCacheCap(buildCacheMaxPercent)
 	}
 	// The extension gallery: Open VSX, proxied and cached per project, so a
 	// run's code-server installs extensions inside allow-mode projects and a

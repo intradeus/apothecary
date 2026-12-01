@@ -41,7 +41,7 @@ func TestProvisionThroughTheGateway(t *testing.T) {
 		writesAtBuild = append([]string(nil), g.writes...)
 		g.mu.Unlock()
 		return nil
-	}, resp: response{stdout: `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
+	}, resp: response{stdout: "#7 CACHED\n#9 CACHED\n" + `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
 	r.mu.Unlock()
 
 	spec := envport.EnvSpec{Name: "w", RepoURL: "https://git.test/r.git", Project: "P1", ProjectName: "Proj",
@@ -67,6 +67,9 @@ func TestProvisionThroughTheGateway(t *testing.T) {
 	if !strings.Contains(string(log), "build cache: this run may save it while it provisions") {
 		t.Errorf("the log does not say the run saves the cache:\n%s", log)
 	}
+	if !strings.Contains(string(log), "build cache: 2 build steps reused") {
+		t.Errorf("the log does not say what the cache saved:\n%s", log)
+	}
 	if projectAtBuild != "P1" {
 		t.Errorf("project marker during the build = %q", projectAtBuild)
 	}
@@ -90,7 +93,9 @@ func TestProvisionThroughTheGateway(t *testing.T) {
 	cache := egressgw.BuildCacheRef("10.77.0.2", "P1")
 	image := egressgw.BuildCacheImageRef("10.77.0.2", "P1")
 	for _, want := range []string{"--cache-from type=registry,ref=" + image, "--cache-from type=registry,ref=" + cache,
-		"--cache-to type=registry,ref=" + cache + ",mode=max,ignore-error=true"} {
+		"--cache-to type=registry,ref=" + cache + ",mode=max,ignore-error=true",
+		// The container runs the built image, which carries the cache.
+		"--update-remote-user-uid-default off"} {
 		if !strings.Contains(up, want) {
 			t.Errorf("up missing %q:\n%s", want, up)
 		}
@@ -158,6 +163,8 @@ func TestPushBuildCacheIsBestEffort(t *testing.T) {
 		{"inspect exit", []rule{fail("--format {{.Config.Image}}", 1, "")}, "could not resolve the built image", true},
 		{"inspect spawn", []rule{spawnFail("--format {{.Config.Image}}")}, "could not resolve the built image", true},
 		{"no image name", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "  \n"}}}, "could not resolve the built image", true},
+		{"a UID image", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "vsc-w-0a1b-uid\n"}}},
+			"not saved (the devcontainer sets updateRemoteUserUID", true},
 		{"tag exit", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "img\n"}}, fail("tag img", 1, "")}, "could not tag img", true},
 		{"tag spawn", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "img\n"}}, spawnFail("tag img")}, "could not tag img", true},
 		{"push exit", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "img\n"}}, fail("push "+image, 1, "connection reset")}, "push failed (connection reset)", false},
@@ -390,7 +397,7 @@ func TestRebuildComposeResetsThenProvisions(t *testing.T) {
 	r.rules = append([]rule{{match: "up --workspace-folder", fn: func([]string, []byte) *response {
 		resetsAtBuild = len(h.resets)
 		return nil
-	}, resp: response{stdout: `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
+	}, resp: response{stdout: "#7 CACHED\n#9 CACHED\n" + `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
 	r.mu.Unlock()
 	if err := a.Rebuild(context.Background(), envport.EnvSpec{Name: "w", RepoURL: "https://git.test/r.git"}); err != nil {
 		t.Fatal(err)

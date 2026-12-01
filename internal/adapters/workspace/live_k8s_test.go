@@ -835,6 +835,14 @@ func liveBuildCacheWrites(ctx context.Context, t *testing.T, a *Adapter, h *k8sH
 		if strings.Contains(log, "build cache: push failed") {
 			t.Errorf("a clean run's push was refused:\n%s", firstLines(log[strings.Index(log, "build cache: push failed"):], 5))
 		}
+		// The build says what it reused, and the container runs the built
+		// image, not the CLI's UID image (whose cache never matches).
+		if !strings.Contains(log, "build steps reused") && !strings.Contains(log, "no build step reused") {
+			t.Error("the provisioning log does not say what the build cache saved")
+		}
+		if strings.Contains(log, "sets updateRemoteUserUID") {
+			t.Error("the container runs the CLI's UID image")
+		}
 	}
 	base := "http://" + a.gatewayIPFor(name) + ":5001/v2/"
 	status := func(method, url string) string {

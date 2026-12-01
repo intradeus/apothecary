@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path"
 	"path/filepath"
 	"sort"
@@ -103,6 +104,15 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 		// The additional checkouts, there for the same reason: a rebuild
 		// keeps their unpushed commits.
 		"--mount", "type=bind,source=" + o.reposDir + ",target=" + reposDir,
+		// No UID image. The CLI otherwise builds one more image over the
+		// built one (updateUID.Dockerfile) to give the remote user the
+		// calling user's UID, and runs the container from it. Here the
+		// caller is root, so that step changes nothing ("User with UID
+		// exists (root=0)"), but the container's image is then that one,
+		// and the build cache pushed from it describes a two-step UID build
+		// that never matches the real one: on the live instance the cache
+		// never hit. A spec's own updateRemoteUserUID still wins.
+		"--update-remote-user-uid-default", "off",
 		"--log-format", "json",
 	}
 	if spec.Project != "" {
@@ -159,7 +169,8 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 	// Every run imports the cache; only a run that may write it (a clean
 	// run, o.cacheWrite) exports. The gateway refuses any other run's push
 	// anyway: leaving the flag out keeps the refusal out of the log.
-	if o.gwIP != "" && o.project != "" && d.cacheBuilds(ctx, e, plog) {
+	cached := o.gwIP != "" && o.project != "" && d.cacheBuilds(ctx, e, plog)
+	if cached {
 		cacheRef := egressgw.BuildCacheRef(o.gwIP, o.project)
 		imageRef := egressgw.BuildCacheImageRef(o.gwIP, o.project)
 		args = append(args,
@@ -181,7 +192,8 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 	// filesystem entitlement check restores the pre-0.17 behavior. Scoped to
 	// this call so it never affects the other docker/git subprocesses.
 	plog("→ building devcontainer (can take several minutes)\n")
-	stdout, stderr, code, err := e.run(ctx, d.bin, args, nil, o.log, "BUILDX_BAKE_ENTITLEMENTS_FS=0")
+	steps := &cachedSteps{w: o.log}
+	stdout, stderr, code, err := e.run(ctx, d.bin, args, nil, steps, "BUILDX_BAKE_ENTITLEMENTS_FS=0")
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -190,7 +202,39 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 		return Workspace{}, fmt.Errorf("devcontainer up %s: exit %d: %s%s", e.name, code,
 			strings.TrimSpace(res.Message+" "+res.Description), shell.Tail("\n"+string(stderr), 2048))
 	}
+	if cached {
+		// What the cache saved: BuildKit marks each step it took from the
+		// cache "#<n> CACHED" (numbered per build, so a compose project's
+		// several builds count each).
+		if steps.n > 0 {
+			plog("→ build cache: %d build steps reused\n", steps.n)
+		} else {
+			plog("→ build cache: no build step reused (a cold build, or nothing to build)\n")
+		}
+	}
 	return Workspace{ContainerID: res.ContainerID, RemoteUser: res.RemoteUser, WorkspaceFolder: res.RemoteWorkspaceFolder}, nil
+}
+
+// cachedSteps passes the build's output on to w (nil: nowhere) and counts
+// the steps BuildKit took from the cache. A mark split across two writes
+// still counts: the tail of each write is kept, too short to hold a whole
+// mark, so none counts twice.
+type cachedSteps struct {
+	w    io.Writer
+	n    int
+	tail []byte
+}
+
+const cachedMark = " CACHED"
+
+func (c *cachedSteps) Write(p []byte) (int, error) {
+	buf := append(c.tail, p...)
+	c.n += bytes.Count(buf, []byte(cachedMark))
+	c.tail = append(c.tail[:0], buf[max(0, len(buf)-len(cachedMark)+1):]...)
+	if c.w == nil {
+		return len(p), nil
+	}
+	return c.w.Write(p)
 }
 
 // cacheBuilds reports whether `up` builds an image the build cache can

@@ -210,8 +210,12 @@ build cache; only a clean run writes it: a run's first provision, whose fresh
 checkout has the default branch's tree, and only until its workspace is
 ready. The gateway refuses every other push (403, `DENIED`), so a run's
 agent, or a merge request's Dockerfile, cannot plant layers the next run's
-build would import. It lives on the gateway's volume, the PVC
-`apo-gw-<project>` in the workspaces namespace, and is never reaped. The
+build would import. The build cache holds at most half of the gateway's
+volume (the gateway's `--buildcache-max-percent`): past that, the gateway
+empties it and the next clean run fills it again. A workshop's settings
+(*Health*) also clear it by hand. The caches live on the gateway's volume,
+the PVC `apo-gw-<project>` in the workspaces namespace, which is never
+reaped. The
 gateway itself is likewise kept running instead of being torn down with the
 project's last run. To reclaim the space, or to force a fresh gateway:
 

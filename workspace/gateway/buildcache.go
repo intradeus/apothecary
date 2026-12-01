@@ -91,3 +91,44 @@ func (g *gateway) serveBuildCache() {
 		slog.Error("gateway: build cache front", "err", err)
 	}
 }
+
+// The build cache's cap. A run's push adds only the layers that changed, but
+// nothing ever deleted one: on the live instance a project's store had
+// grown to 61.5 GB. The registry's own garbage-collect cannot help:
+// distribution 2.8.3's --delete-untagged deletes the children of a tagged
+// image index, which is what every push from the sandbox's daemon is (its
+// manifest and attestation), so the image the next build reads from goes
+// too. So past its share of the gateway's volume the store is emptied, and
+// the next clean run fills it again.
+
+// buildCacheCheckEvery is how often the store's size is checked.
+var buildCacheCheckEvery = 10 * time.Minute
+
+// capBuildCache empties the build cache when it holds more than maxPercent
+// of a volume of total bytes, and reports whether it did. No cap
+// (maxPercent <= 0) or no known volume (total <= 0): never.
+func (g *gateway) capBuildCache(total int64, maxPercent int) bool {
+	if maxPercent <= 0 || total <= 0 || g.buildCacheDir == "" {
+		return false
+	}
+	size, limit := dirSize(g.buildCacheDir), total/100*int64(maxPercent)
+	if size <= limit {
+		return false
+	}
+	if err := g.wipeBuildCache(); err != nil {
+		slog.Warn("buildcache: emptying it past its cap failed", "bytes", size, "cap", limit, "err", err)
+		return false
+	}
+	slog.Info("buildcache: past its share of the volume, emptied; the next clean run fills it again",
+		"bytes", size, "cap", limit, "percent", maxPercent)
+	return true
+}
+
+// watchBuildCacheCap checks the store's size against its cap at start and
+// then every buildCacheCheckEvery, forever; run it in a goroutine.
+func (g *gateway) watchBuildCacheCap(maxPercent int) {
+	for {
+		g.capBuildCache(volumeBytes(g.buildCacheDir), maxPercent)
+		time.Sleep(buildCacheCheckEvery)
+	}
+}

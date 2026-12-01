@@ -368,6 +368,12 @@ func (d devcontainerDef) pushBuildCache(ctx context.Context, e defEnv, gwIP, pro
 		plog("→ build cache: could not resolve the built image; next build starts cold\n")
 		return
 	}
+	if uidImage(image) {
+		// The spec asked for updateRemoteUserUID itself: the container runs
+		// the CLI's UID image, whose cache describes only that step.
+		plog("→ build cache: not saved (the devcontainer sets updateRemoteUserUID, so its container runs the CLI's UID image, whose cache never matches the build)\n")
+		return
+	}
 	ref := egressgw.BuildCacheImageRef(gwIP, project)
 	if _, _, code, err := e.run(ctx, d.dockerBin(),
 		[]string{"tag", image, ref}, nil, nil); err != nil || code != 0 {
@@ -380,6 +386,17 @@ func (d devcontainerDef) pushBuildCache(ctx context.Context, e defEnv, gwIP, pro
 		plog("→ build cache: push failed (%s); next build starts cold\n",
 			strings.TrimSpace(shell.Tail(string(stderr), 200)))
 	}
+}
+
+// uidImage reports the devcontainer CLI's UID image (`vsc-…-uid`, built
+// from updateUID.Dockerfile over the real one), tag or none.
+func uidImage(image string) bool {
+	name := image
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	base := name[strings.LastIndex(name, "/")+1:]
+	return strings.HasPrefix(base, "vsc-") && strings.HasSuffix(base, "-uid")
 }
 
 // SharesPodNetwork: a devcontainer has the network namespace of its own

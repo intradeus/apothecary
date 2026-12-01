@@ -142,3 +142,38 @@ func TestCloseCacheWriteStopsWithItsContext(t *testing.T) {
 		t.Error("a stuck window closed")
 	}
 }
+
+// The build's output passes through untouched while its cached steps are
+// counted, a mark split across writes included, none counted twice.
+func TestCachedStepsCountsWhatTheCacheSaved(t *testing.T) {
+	var out strings.Builder
+	c := &cachedSteps{w: &out}
+	for _, chunk := range []string{"#5 CACH", "ED\n#6 CACHED\n#7 DONE", " 0.1s\n#8 CACHED", "\n"} {
+		if n, err := c.Write([]byte(chunk)); err != nil || n != len(chunk) {
+			t.Fatalf("write %q: %d %v", chunk, n, err)
+		}
+	}
+	if c.n != 3 || out.String() != "#5 CACHED\n#6 CACHED\n#7 DONE 0.1s\n#8 CACHED\n" {
+		t.Errorf("counted %d, passed on %q", c.n, out.String())
+	}
+	nowhere := &cachedSteps{}
+	if n, err := nowhere.Write([]byte("#1 CACHED\n")); err != nil || n != 10 || nowhere.n != 1 {
+		t.Errorf("with no writer: %d %v, counted %d", n, err, nowhere.n)
+	}
+}
+
+func TestUIDImage(t *testing.T) {
+	for image, want := range map[string]bool{
+		"vsc-repo-816fc349-uid":             true,
+		"vsc-repo-816fc349-uid:latest":      true,
+		"localhost:5001/x/vsc-repo-abc-uid": true,
+		"repo_devcontainer-app":             false,
+		"vsc-repo2-2346661144":              false,
+		"10.90.0.1:5001/p/devcontainer:uid": false,
+		"debian:bookworm-slim":              false,
+	} {
+		if got := uidImage(image); got != want {
+			t.Errorf("uidImage(%q) = %v, want %v", image, got, want)
+		}
+	}
+}

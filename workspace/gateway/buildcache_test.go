@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +192,62 @@ func TestWriteWindowsExpire(t *testing.T) {
 	}
 	if g.mayWrite("a") || !g.mayWrite("b") {
 		t.Errorf("after expiry: a may write %v, b %v", g.mayWrite("a"), g.mayWrite("b"))
+	}
+}
+
+// Past its share of the volume the store is emptied and its registry
+// restarted; under it, or with no cap or no known volume, it is kept.
+func TestCapBuildCache(t *testing.T) {
+	g := newTestGateway(t)
+	g.buildCacheConfig = filepath.Join(t.TempDir(), "buildcache-config.yml")
+	if err := os.WriteFile(g.buildCacheConfig, []byte("version: 0.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(g.buildCacheConfig, old, old)
+	blob := filepath.Join(g.buildCacheDir, "docker", "registry", "v2", "blobs", "b")
+	if err := os.MkdirAll(filepath.Dir(blob), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blob, make([]byte, 2000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		total int64
+		pct   int
+	}{{10000, 50}, {3000, 0}, {0, 50}} {
+		if g.capBuildCache(c.total, c.pct) {
+			t.Errorf("emptied at total %d, %d%%", c.total, c.pct)
+		}
+	}
+	if _, err := os.Stat(blob); err != nil {
+		t.Fatalf("a store under its cap lost a blob: %v", err)
+	}
+	if !g.capBuildCache(3000, 50) {
+		t.Fatal("a store past its cap was kept")
+	}
+	if entries, _ := os.ReadDir(g.buildCacheDir); len(entries) != 0 {
+		t.Errorf("the store still holds %v", entries)
+	}
+	if mt, _ := mtime(g.buildCacheConfig); !mt.After(old) {
+		t.Error("the registry was not restarted (config mtime unchanged)")
+	}
+	// A store that cannot be emptied stays as it is, and says so.
+	g.buildCacheDir = g.buildCacheConfig // a file: it cannot be read as a folder
+	if g.capBuildCache(1, 50) {
+		t.Error("reported a wipe that failed")
+	}
+	g.buildCacheDir = ""
+	if g.capBuildCache(1, 50) {
+		t.Error("emptied a build cache the gateway does not have")
+	}
+}
+
+func TestVolumeBytes(t *testing.T) {
+	if runtime.GOOS == "linux" && volumeBytes(t.TempDir()) <= 0 {
+		t.Error("the temp dir's volume has no size")
+	}
+	if volumeBytes(filepath.Join(t.TempDir(), "absent")) != 0 {
+		t.Error("a missing path has a volume")
 	}
 }

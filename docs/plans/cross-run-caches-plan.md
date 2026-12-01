@@ -282,34 +282,34 @@ still misses after this phase, as it does today.
 
 ## Phase 2: the build cache hits
 
-- **Push the image that was built, not the UID image.** **verify** which
-  works:
-  - `devcontainer up --update-remote-user-uid-default off`, which leaves no
-    UID image, so the container runs the built one. A spec's own
-    `updateRemoteUserUID` still wins; check that the sandbox never needs the
-    UID change (its host user is root, so the step is a no-op today).
-  - Or resolve the built image (the compose `<project>_<service>` image, the
-    `vsc-…` image without `-uid`) and push that.
-- **Image-based devcontainers**: **verify** that `--cache-to type=registry`
-  works on the sandbox's daemon (containerd image store), and keep inline
-  cache through `:image` where it does not.
-- **The log says what hit**: `→ build cache: 14 of 15 steps reused`, counted
-  from BuildKit's `CACHED` lines.
-- **The store stops growing.**
-  - The gateway runs `registry garbage-collect --delete-untagged` with the
-    build-cache child stopped, the same supervisor that restarts it on a
-    config change. It runs when the store passes its cap (a gateway flag the
-    provisioner sets, 20% of the gateway volume by default, **plan's choice**)
-    and at most once a day.
-  - Each project's existing build cache is wiped once, at rollout: 61.5 GB of
-    layers that never hit.
+Built 2026-12-01: `docs/notes/2026-12-01-the-build-cache-hits-and-is-capped.md`.
+
+- **Push the image that was built, not the UID image**: settled,
+  `devcontainer up --update-remote-user-uid-default off`. The sandbox never
+  needs the UID change, because its caller is root. Measured in a
+  `docker:29-dind` with CLI 0.86.0: the second build of a compose
+  devcontainer reuses 0 steps with the UID step, 10 without. A spec that
+  sets `updateRemoteUserUID` itself pushes nothing, and the log says why.
+- **Image-based devcontainers**: settled, `--cache-to type=registry` exports
+  on the sandbox's daemon, and the second build reuses 10 steps.
+- **The log says what hit**: `→ build cache: 14 build steps reused`,
+  counted from BuildKit's `CACHED` marks.
+- **The store stops growing, by a cap rather than garbage collection.** The
+  gateway's registry (distribution 2.8.3) `garbage-collect
+  --delete-untagged` deletes the children of a tagged image index, which is
+  every push from the sandbox's daemon (measured: the tagged image no longer
+  pulls). So past its share of the gateway's volume (`--buildcache-max-percent`,
+  50 by default, **plan's choice**), the gateway empties the build cache, and
+  the next clean run fills it again. A store under the cap keeps its old UID
+  image until the first clean run after the upgrade replaces it; the
+  workshop's *Health* clears it by hand.
 - **Measure** after the release, on the live instance: the build's time
   warm against cold, and the time spent pulling the cached layers from the
   gateway over the tunnel.
-- **Tests**: the up arguments or the image resolution, against the scripted
-  definition; the garbage collector's trigger and the child's restart
-  (`workspace/gateway`). In the live k8s suite, a second clean run's build
-  reports reused steps.
+- **Tests**: the up arguments, the step count, the UID image refused for a
+  push (`internal/adapters/workspace`); the cap (`workspace/gateway`). The
+  live suite's fixture builds no Dockerfile, so it checks the log, not a
+  hit.
 
 ## Phase 3: folder caches, restored and saved
 
