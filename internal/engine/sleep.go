@@ -284,15 +284,16 @@ func (e *Engine) wakeOnce(ctx context.Context, runID, by string) (err error) {
 	if st, err := res.Envp.Status(ctx, id); err != nil || st != envport.EnvAsleep {
 		return err
 	}
-	spec, err := runEnvSpec(v, res)
+	// The flow first: it says whether the woken sandbox may use the caches.
+	fl, err := e.RunFlow(ctx, v)
+	if err != nil {
+		return err
+	}
+	spec, err := runEnvSpec(v, res, fl)
 	if err != nil {
 		return err
 	}
 	if err := e.wake(ctx, v, res, spec, by); err != nil {
-		return err
-	}
-	fl, err := e.RunFlow(ctx, v)
-	if err != nil {
 		return err
 	}
 	// What a loop's recovery re-opens (provision.go), through a minimal exec
@@ -349,7 +350,7 @@ func (x *exec) wakeInLoop() (err error) {
 	if st, err := x.res.Envp.Status(x.ctx, x.rs.EnvID); err != nil || st != envport.EnvAsleep {
 		return err
 	}
-	spec, err := runEnvSpec(x.rs.View, x.res)
+	spec, err := runEnvSpec(x.rs.View, x.res, x.rs.Flow)
 	if err != nil {
 		return err
 	}

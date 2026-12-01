@@ -84,6 +84,10 @@ var homeRefused = []string{
 	".ssh", ".gnupg", ".netrc", ".git-credentials", ".docker",
 }
 
+// HomeRefused is homeRefused, for the sandbox's own check of an absolute
+// path against the remote user's home.
+func HomeRefused() []string { return append([]string(nil), homeRefused...) }
+
 // absoluteRefused are trees a cache never holds: Apothecary's own, the
 // kernel's, the inner docker daemon's, the devcontainers' checkouts (a path
 // in the checkout is written relative).
@@ -125,6 +129,15 @@ func Check(p string) (Path, error) {
 		if r := clash(c, absoluteRefused); r != "" {
 			return Path{}, fmt.Errorf("%q: %s is never a cache%s", p, r, workspacesHint(r))
 		}
+		if home, ok := aHome(c); ok {
+			switch r := HomeClash(c, home); r {
+			case "":
+			case "~":
+				return Path{}, fmt.Errorf("%q: a whole home is never a cache: name a folder in it", p)
+			default:
+				return Path{}, fmt.Errorf("%q: %s%s is Apothecary's or holds secrets, never a cache", p, home, strings.TrimPrefix(r, "~"))
+			}
+		}
 		return Path{Kind: Absolute, Rel: c}, nil
 	default:
 		rel, err := relative(p)
@@ -136,6 +149,42 @@ func Check(p string) (Path, error) {
 		}
 		return Path{Kind: Checkout, Rel: rel}, nil
 	}
+}
+
+// aHome is the usual home (/root, /home/<user>) an absolute path is in:
+// the remote user is not known when the workshop is saved, and
+// /home/node/.ssh is as much ~/.ssh as the row that says so. The sandbox
+// checks a path against the remote user's own home again, wherever it is
+// (the workspace adapter's cache_home_clash).
+func aHome(c string) (string, bool) {
+	parts := strings.SplitN(strings.TrimPrefix(c, "/"), "/", 3)
+	switch {
+	case parts[0] == "root":
+		return "/root", true
+	case parts[0] == "home" && len(parts) >= 2:
+		return "/home/" + parts[1], true
+	}
+	return "", false
+}
+
+// HomeClash returns what an absolute path abs clashes with in the home
+// home: the home itself, a path holding it, or one of the home folders a
+// cache never holds (written ~/x); "" when none.
+func HomeClash(abs, home string) string {
+	home = path.Clean(home)
+	if home == "/" || home == "." {
+		return ""
+	}
+	if within(abs, home) && abs != home {
+		if r := clash(strings.TrimPrefix(abs, home+"/"), homeRefused); r != "" {
+			return "~/" + r
+		}
+		return ""
+	}
+	if within(home, abs) {
+		return "~"
+	}
+	return ""
 }
 
 func workspacesHint(r string) string {

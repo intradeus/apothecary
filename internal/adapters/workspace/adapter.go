@@ -526,7 +526,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		return left, err
 	}
 	if cacheWrite {
-		a.saveCaches(ctx, name, spec.Project, p, caches, restored, plog)
+		a.saveCaches(ctx, name, spec, p, caches, restored, plog)
 	}
 	// What this container was built from, for the "config changed" hint.
 	a.recordConfigDigest(name, p.src, plog)

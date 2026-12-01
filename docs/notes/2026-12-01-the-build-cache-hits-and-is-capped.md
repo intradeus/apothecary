@@ -17,8 +17,12 @@ of the five minutes before its agent started.
 - `pushBuildCache` pushes the container's image, so the cache it saved
   described that two-step build, never the real one. Import worked, and no
   step was ever `CACHED`.
-- The `:cache` ref never existed: the CLI refuses `--cache-to` for a compose
-  devcontainer.
+- The `:cache` ref never existed: for a compose devcontainer
+  `devcontainer up` accepts `--cache-to` and exports nothing (the CLI's
+  `build` command is the one that refuses it, "--cache-to not supported").
+  This corrects `2026-08-29-the-devcontainer-build-cache.md`, which says the
+  CLI refuses it outright: `up` has passed it to every compose build since,
+  and none failed.
 - Each run pushed new copies of most layers and nothing deleted any:
   apothecary's store held 61.5 GB, crazybet's 4.9 GB.
 

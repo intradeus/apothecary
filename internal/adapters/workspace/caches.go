@@ -11,12 +11,16 @@ package workspace
 // user is known, rootInit makes each outside path a link onto its folder,
 // moving in what the image held there, and hands the folders to the user.
 // After setup, a clean run (its write window open) saves each folder back,
-// unless the cache was saved from this very commit already. Any failure is
+// unless the cache was saved from this very setup already: the same commit
+// and the same setup key (cacheSetupKey). A version whose archive the
+// sandbox refused is replaced by the save. Any failure is
 // a miss or an unsaved cache, never a failed provision: a cache only ever
 // buys speed.
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -41,12 +45,14 @@ const (
 	cacheExitNothing  = 7
 	cacheExitConflict = 8
 	cacheExitRefused  = 9
+	cacheExitBroken   = 10
 )
 
 // cacheSummary is what the shim prints once a restore or a save is done.
 type cacheSummary struct {
 	Version  string  `json:"version"`
 	Commit   string  `json:"commit"`
+	Key      string  `json:"key"`
 	Bytes    int64   `json:"bytes"`
 	Unpacked int64   `json:"unpacked"`
 	Files    int64   `json:"files"`
@@ -54,11 +60,32 @@ type cacheSummary struct {
 }
 
 // restoredCache is what a restore found: the version it unpacked and the
-// commit that version was saved from. ok is false for a miss or a skip, and
-// then a save starts from no version (miss) or does not happen (skip).
+// commit and setup key that version was saved from. ok is false for a miss,
+// a broken version or a skip, and then a save starts from no version
+// (miss), replaces the broken one (broken: version names it) or does not
+// happen (skip).
 type restoredCache struct {
-	ok, miss        bool
-	version, commit string
+	ok, miss, broken     bool
+	version, commit, key string
+}
+
+// cacheSetupKey is what a cache's contents come from besides the commit:
+// the workspace's definition (the custom one's scripts), the sandbox's
+// image, and the cache's own row. A save is skipped only for a cache saved
+// from the same commit and the same key, so a workshop that changes any of
+// them (a new path, a lower maximum, another setup script) has its next
+// clean run save the cache again.
+func cacheSetupKey(spec envport.EnvSpec, p prep, c cachefolder.Folder) string {
+	b, _ := json.Marshal(struct {
+		Definition string                  `json:"definition"`
+		Custom     envport.CustomWorkspace `json:"custom"`
+		Image      string                  `json:"image"`
+		Name       string                  `json:"name"`
+		Path       string                  `json:"path"`
+		Max        int64                   `json:"max"`
+	}{spec.Definition, spec.Custom, p.sandboxImage, c.Name, c.Path.String(), c.MaxBytes})
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:12])
 }
 
 // cacheFolders checks the spec's rows again (they were checked when the
@@ -159,7 +186,7 @@ func (a *Adapter) restoreCache(ctx context.Context, name string, p prep, c cache
 	case code == 0:
 		var s cacheSummary
 		_ = json.Unmarshal(out, &s)
-		return restoredCache{ok: true, version: s.Version, commit: s.Commit},
+		return restoredCache{ok: true, version: s.Version, commit: s.Commit, key: s.Key},
 			fmt.Sprintf("restored %s (%s unpacked, %d files) in %.0fs", humanBytes(s.Bytes), humanBytes(s.Unpacked), s.Files, s.Seconds)
 	case code == cacheExitMiss:
 		return restoredCache{miss: true}, "a miss (none saved yet)"
@@ -167,32 +194,40 @@ func (a *Adapter) restoreCache(ctx context.Context, name string, p prep, c cache
 		return restoredCache{}, "a miss (" + why + "): the run's volume is too small for it"
 	case code == cacheExitThere:
 		return restoredCache{}, "kept (its folder already holds files)"
+	case code == cacheExitBroken:
+		var s cacheSummary
+		if json.Unmarshal(out, &s) != nil || s.Version == "" {
+			return restoredCache{}, "a miss (" + why + ")"
+		}
+		return restoredCache{broken: true, version: s.Version}, "a miss (" + why + "): a clean run's save replaces it"
 	}
 	return restoredCache{}, "a miss (" + why + ")"
 }
 
 // saveCaches saves the workshop's folders once a clean run's setup is done,
-// inside its write window. A cache restored from this commit's save is
-// left as it is; one that grew past its maximum is reset, so the next clean
-// run starts it afresh.
-func (a *Adapter) saveCaches(ctx context.Context, name, project string, p prep, caches []envport.CacheFolder, restored map[string]restoredCache, plog func(string, ...any)) {
+// inside its write window. A cache restored from this setup's save (the
+// same commit and setup key) is left as it is; a broken one is replaced;
+// one that grew past its maximum is reset, so the next clean run starts it
+// afresh.
+func (a *Adapter) saveCaches(ctx context.Context, name string, spec envport.EnvSpec, p prep, caches []envport.CacheFolder, restored map[string]restoredCache, plog func(string, ...any)) {
 	if len(caches) == 0 || p.gwIP == "" || a.gw == nil {
 		return
 	}
 	forEachCache(cacheFolders(caches, func(string, ...any) {}), plog, func(c cachefolder.Folder) string {
 		r := restored[c.Name]
+		key := cacheSetupKey(spec, p, c)
 		base := "none"
 		switch {
-		case r.ok && r.commit != "" && r.commit == p.commit:
-			return "not saved (saved from this commit already)"
-		case r.ok:
+		case r.ok && r.commit != "" && r.commit == p.commit && r.key == key:
+			return "not saved (saved from this commit and setup already)"
+		case r.ok, r.broken:
 			base = r.version
 		case !r.miss:
 			return "" // left out, or restored nothing to save from
 		}
 		out, stderr, code, err := a.host.runInner(ctx, name, shimIn(p), []string{"cache", "save",
 			"--url", egressgw.CachesURL(p.gwIP) + "/caches/" + c.Name, "--from", cacheDir(p, c),
-			"--base", base, "--commit", p.commit, "--max", fmt.Sprint(c.MaxBytes)}, nil, nil)
+			"--base", base, "--commit", p.commit, "--key", key, "--max", fmt.Sprint(c.MaxBytes)}, nil, nil)
 		why := strings.TrimSpace(strings.TrimPrefix(shell.Tail(string(stderr)+errText(err), 300), "cache: "))
 		switch {
 		case err != nil:
@@ -202,7 +237,7 @@ func (a *Adapter) saveCaches(ctx context.Context, name, project string, p prep, 
 			_ = json.Unmarshal(out, &s)
 			return fmt.Sprintf("saved %s (%s unpacked, %d files) in %.0fs", humanBytes(s.Bytes), humanBytes(s.Unpacked), s.Files, s.Seconds)
 		case code == cacheExitTooBig:
-			if err := a.gw.ClearCache(ctx, project, c.Name); err != nil {
+			if err := a.gw.ClearCache(ctx, spec.Project, c.Name); err != nil {
 				return "not saved (" + why + "), and it could not be reset: " + err.Error()
 			}
 			return "reset (" + why + "): the next clean run starts it afresh"
@@ -245,13 +280,17 @@ func cacheLinksScript(user, dir string, caches []envport.CacheFolder) string {
   ln -s "$2" "$1"; chown -h %[1]s: "$1"
 }
 `, shell.Quote(user))
+			b.WriteString(cacheHomeClashFunc())
 		}
 		n++
 		target := shell.Quote(dir + "/" + c.Name)
 		if p.Kind == cachefolder.Home {
 			fmt.Fprintf(&b, "cache_link \"$H\"/%s %s\n", shell.Quote(p.Rel), target)
 		} else {
-			fmt.Fprintf(&b, "cache_link %s %s\n", shell.Quote(p.Rel), target)
+			// An absolute path is checked against this user's own home, as
+			// ~/... was when the workshop was saved.
+			fmt.Fprintf(&b, "if cache_home_clash %[1]s; then echo \"workspace init: \"%[1]s\" is the home or one of its own folders: its cache is left out\" >&2; else cache_link %[1]s %[2]s; fi\n",
+				shell.Quote(p.Rel), target)
 		}
 	}
 	if n > 0 && user != "root" {
@@ -265,6 +304,31 @@ done
 `, shell.Quote(user), shell.Quote(dir))
 	}
 	return b.String()
+}
+
+// cacheHomeClashFunc is cachefolder.HomeClash in shell, against $H: it
+// succeeds for the home, a path holding it, and a path that is, is in or
+// holds one of the home's refused folders.
+func cacheHomeClashFunc() string {
+	var is, holds []string
+	for _, r := range cachefolder.HomeRefused() {
+		q := shell.Quote(r)
+		is = append(is, q, q+"/*")
+		holds = append(holds, q)
+	}
+	return `cache_home_clash() {
+  case "$1" in
+    "$H") return 0 ;;
+    "$H"/*) r="${1#"$H"/}" ;;
+    *) case "$H" in "$1"/*) return 0 ;; esac; return 1 ;;
+  esac
+  case "$r" in ` + strings.Join(is, "|") + `) return 0 ;; esac
+  for x in ` + strings.Join(holds, " ") + `; do
+    case "$x" in "$r"/*) return 0 ;; esac
+  done
+  return 1
+}
+`
 }
 
 // humanBytes writes n bytes for a person.

@@ -51,8 +51,9 @@ What it showed:
   (`{{.Config.Image}}`, `internal/adapters/workspace/def_devcontainer_run.go`),
   so the cache it saves describes a two-step UID Dockerfile, never the real
   one. Here that step changes nothing ("User with UID exists (root=0)"). The
-  `:cache` ref never exists because the CLI refuses `--cache-to` for a compose
-  devcontainer. Ruled out, in a throwaway `docker:29-dind`: an image index with
+  `:cache` ref never exists because, for a compose devcontainer,
+  `devcontainer up` accepts `--cache-to` and exports nothing (the CLI's
+  `build` command refuses it outright). Ruled out, in a throwaway `docker:29-dind`: an image index with
   an attestation manifest still carries inline cache that hits.
 - **The build cache only grows.** Each run pushes new copies of most layers,
   and nothing deletes them: apothecary's store held 61.5 GB, crazybet's
@@ -167,7 +168,9 @@ This plan's:
     version yet, when its head was saved from another default-branch commit,
     or after a reset. Most clean runs then restore and save nothing, and wait
     on no upload. Built as: the version a run restored carries the commit it
-    was saved from, and a run on that same commit saves nothing.
+    was saved from and a setup key (the definition, the custom one's
+    scripts, the sandbox's image, the cache's row), and a run on that same
+    commit and key saves nothing. A changed row or definition saves again.
     **plan's choice**
 16. **Where a folder lives.** Each cache is restored into `caches/<name>` on
     the run's volume, beside `rundir/` and `repos/`. It is mounted at
@@ -254,6 +257,10 @@ What the docs say:
 Built 2026-12-01: `docs/notes/2026-12-01-only-a-clean-run-writes-the-build-cache.md`
 records what was built and where it departs from what follows (a clean run
 is also the run's first provision; a custom workspace opens no window yet).
+"Refused at commit" was first built as a check on each request's arrival,
+which let a manifest that began inside the window land after it closed; the
+front door now reads a manifest whole and judges the window again before
+forwarding it.
 
 Closes the hole; lays the ground the folder caches reuse. The build cache
 still misses after this phase, as it does today.
@@ -338,6 +345,13 @@ What follows is the plan as written. Where the build departs from it:
 - The two **verify** items: a custom workspace's run-named checkout path is
   recorded as a limit in `docs/operations.md`, not fixed. Whether a pnpm
   store under `~` falls back to copying in a devcontainer was not measured.
+- Found by review, fixed on the branch: an absolute path in a home
+  (`/home/node/.ssh`) meets the `~/…` guards, at save and again in the
+  sandbox against the remote user's own home; a version the extractor
+  refuses is replaced by the next clean save, and a head whose archive is
+  gone is dropped; links out of the folder are left out of a save; the
+  free-space floor is read as uploads go, so parallel saves stop at it
+  together.
 
 - **Settings.** `WorkspaceConfig.Caches` with the guards above, through the
   workshop's existing update route. `task api` if the schema moves.
@@ -447,9 +461,8 @@ Where the build departs from what follows:
 ## Phase 5: the flow switch
 
 Built 2026-12-01: `docs/notes/2026-12-01-a-flow-says-whether-its-runs-use-the-caches.md`.
-One gap: a run woken from sleep builds its spec without the flow, so it does
-not see `cache: false`. It restores and saves nothing anyway (only a first
-provision does); a wake that rebuilds the image reads the build cache.
+A wake reads the flow too, as a rebuild does: a run woken from sleep with
+`cache: false` neither restores, saves nor reads the build cache.
 
 `cache:` (decision 8):
 

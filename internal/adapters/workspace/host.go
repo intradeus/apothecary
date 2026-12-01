@@ -127,6 +127,9 @@ type prep struct {
 	// the run's volume, mounted (or linked) at cachefolder.Dir.
 	fresh     bool
 	cachesDir string
+	// sandboxImage is the sandbox's image, part of what a cached folder's
+	// contents come from (cacheSetupKey).
+	sandboxImage string
 }
 
 // sandboxFS is the small file surface the definition needs on the run folder:

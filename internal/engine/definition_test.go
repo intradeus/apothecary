@@ -25,7 +25,7 @@ func TestTheWorkshopsDefinitionReachesTheSandbox(t *testing.T) {
 	if e == nil || e.Spec.Definition != envport.DefinitionCustom || e.Spec.Custom != custom {
 		t.Fatalf("provisioned %q with %+v", v.EnvID, e)
 	}
-	spec, err := runEnvSpec(run.View{RunID: id, Branch: "b"}, h.res)
+	spec, err := runEnvSpec(run.View{RunID: id, Branch: "b"}, h.res, nil)
 	if err != nil || spec.Definition != envport.DefinitionCustom || spec.Custom != custom {
 		t.Errorf("rebuild spec = %+v %v", spec, err)
 	}

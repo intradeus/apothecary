@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"apothecary/internal/flow"
 	"apothecary/internal/platform/logs"
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/project/resolution"
@@ -67,7 +68,7 @@ func (e *Engine) RebuildEnv(ctx context.Context, runID string, noCache bool) (er
 
 	// The spec before the start: a refused one (a runtime no longer
 	// approved) refuses the rebuild, never leaves it started and unfinished.
-	spec, err := runEnvSpec(v, res)
+	spec, err := runEnvSpec(v, res, fl)
 	if err != nil {
 		return fmt.Errorf("run %s: %w", runID, err)
 	}
@@ -75,7 +76,6 @@ func (e *Engine) RebuildEnv(ctx context.Context, runID string, noCache bool) (er
 		return err
 	}
 	spec.NoCache = noCache
-	spec.CachesOff = fl != nil && !fl.Cache
 	// Egress policy is delivered to the per-project gateway by the provisioner's
 	// Rebuild (from the EnvSpec egress fields) — nothing to prime here.
 
@@ -143,8 +143,9 @@ func (e *Engine) RebuildEnv(ctx context.Context, runID string, noCache bool) (er
 // runEnvSpec is the spec ensureEnv builds (provision.go), from the run's
 // view: what a rebuild and a wake provision again. The name derives from the
 // branch STEM (BranchBase), not the suffixed branch, or the CLI doubles the
-// run-id tail.
-func runEnvSpec(v run.View, res *resolution.Resolution) (envport.EnvSpec, error) {
+// run-id tail. The run's flow (nil: none) says whether it uses the caches
+// (`cache:`), on a wake as at the start.
+func runEnvSpec(v run.View, res *resolution.Resolution, fl *flow.Flow) (envport.EnvSpec, error) {
 	nameBranch := v.BranchBase
 	if nameBranch == "" {
 		nameBranch = v.Branch
@@ -174,6 +175,7 @@ func runEnvSpec(v run.View, res *resolution.Resolution) (envport.EnvSpec, error)
 		EgressAllowedPorts: res.EgressAllowedPorts,
 		Docker:             res.WorkspaceDocker,
 		Caches:             res.WorkspaceCaches,
+		CachesOff:          fl != nil && !fl.Cache,
 		Size:               res.WorkspaceSize,
 		SizeCap:            res.WorkspaceSizeCap,
 		GitUser:            res.GitUser,

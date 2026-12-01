@@ -56,8 +56,11 @@ first, because a cache that hits is worth poisoning.
     WireGuard key) holds an open window. Everything else gets 403, in the
     registry API's error shape (`DENIED`), so docker and buildkit print the
     reason.
-  - Every request is judged on arrival. A window that closes mid-push
-    refuses the manifest, the one write that makes a push visible.
+  - Every request is judged on arrival, and a manifest, the one write that
+    makes a push visible, again at its commit: the front door reads it
+    whole (4 MiB at most) and forwards it only if the window is still open
+    then. A window that closes mid-push refuses the manifest even when its
+    upload began inside it.
   - The forward keeps the client's `Host`, so an upload's `Location` points
     back at the front door.
 - **The build follows**: a run that may not write builds with `--cache-from`
@@ -72,8 +75,9 @@ first, because a cache that hits is worth poisoning.
 - `workspace/gateway`:
   - `TestBuildCacheFront*`: every run reads; writes refused with no window,
     a closed window, from another run or an unknown source; the window's
-    run writes; `Location` stays on the front door; a down registry is a
-    502.
+    run writes; a manifest whose window closes as it arrives is refused
+    (`TestBuildCacheFrontJudgesAManifestAtItsCommit`); `Location` stays on
+    the front door; a down registry is a 502.
   - `TestControlOpensAndClosesARunsWriteWindow`, `TestWriteWindowsExpire`.
   - The registry's config listens on loopback.
 - `internal/adapters/egressgw`: `TestOpenAndCloseRunWrite`; the wire shape

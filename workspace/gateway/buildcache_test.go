@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -98,6 +101,77 @@ func TestBuildCacheFrontLetsTheWindowsRunWrite(t *testing.T) {
 	// Another run of the same project still may not.
 	if rec := frontDo(h, http.MethodPut, "10.90.0.3"); rec.Code != http.StatusForbidden {
 		t.Errorf("a run without the window wrote: %d", rec.Code)
+	}
+}
+
+// closingBody is a manifest whose arrival outlasts the run's window: the
+// window closes as the body is read.
+type closingBody struct {
+	r     *strings.Reader
+	close func()
+}
+
+func (b *closingBody) Read(p []byte) (int, error) {
+	if b.close != nil {
+		b.close()
+		b.close = nil
+	}
+	return b.r.Read(p)
+}
+
+func manifestPut(h http.Handler, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPut, "http://10.90.0.1:5001/v2/p/devcontainer/manifests/image", body)
+	req.RemoteAddr = "10.90.0.2:40000"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// The manifest is what makes a push visible, so the window is judged again
+// once it has arrived whole: one that closed meanwhile refuses it.
+func TestBuildCacheFrontJudgesAManifestAtItsCommit(t *testing.T) {
+	g, h, seen := buildCacheFront(t)
+	open := func() {
+		g.applyRoutes(Routes{RunSubnets: map[string]string{"run-a": "10.90.0.2/32"},
+			Write: map[string]time.Time{"run-a": time.Now().Add(time.Hour)}})
+	}
+	open()
+	if rec := manifestPut(h, strings.NewReader(`{"manifest":1}`)); rec.Code != http.StatusAccepted {
+		t.Fatalf("a manifest inside the window: %d %s", rec.Code, rec.Body)
+	}
+	if len(*seen) != 1 || !strings.HasPrefix((*seen)[0], "PUT /v2/p/devcontainer/manifests/image") {
+		t.Fatalf("the registry saw %v", *seen)
+	}
+	rec := manifestPut(h, &closingBody{r: strings.NewReader(`{"manifest":2}`), close: func() {
+		g.applyRoutes(Routes{RunSubnets: map[string]string{"run-a": "10.90.0.2/32"}, Write: map[string]time.Time{}})
+	}})
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "DENIED") {
+		t.Errorf("a manifest whose window closed as it arrived: %d %s", rec.Code, rec.Body)
+	}
+	open()
+	if rec := manifestPut(h, strings.NewReader(strings.Repeat("x", manifestMaxBytes+1))); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("an oversized manifest: %d", rec.Code)
+	}
+	if rec := manifestPut(h, iotest.ErrReader(errors.New("cut"))); rec.Code != http.StatusBadRequest {
+		t.Errorf("a manifest cut short: %d", rec.Code)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("a refused manifest reached the registry: %v", *seen)
+	}
+}
+
+func TestIsManifest(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/v2/p/devcontainer/manifests/image":  true,
+		"/v2/a/b/c/manifests/sha256:abc":      true,
+		"/v2/p/devcontainer/blobs/uploads/u1": false,
+		"/v2/manifests/x":                     false,
+		"/v2/p/manifests/x/y":                 false,
+		"/other/p/manifests/x":                false,
+	} {
+		if got := isManifest(p); got != want {
+			t.Errorf("isManifest(%q) = %v, want %v", p, got, want)
+		}
 	}
 }
 

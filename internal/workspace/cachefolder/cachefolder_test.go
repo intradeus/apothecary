@@ -13,6 +13,9 @@ func TestCheck(t *testing.T) {
 		"~/repository-cache":         {Home, "repository-cache"},
 		"/opt/cypress-cache":         {Absolute, "/opt/cypress-cache"},
 		"/usr/local/cargo/registry":  {Absolute, "/usr/local/cargo/registry"},
+		"/root/.cargo/registry":      {Absolute, "/root/.cargo/registry"},
+		"/home/node/.npm":            {Absolute, "/home/node/.npm"},
+		"/homes/x":                   {Absolute, "/homes/x"},
 		".pnpm-store":                {Checkout, ".pnpm-store"},
 		"./node/.turbo/cache":        {Checkout, "node/.turbo/cache"},
 		" .gitignored ":              {Checkout, ".gitignored"},
@@ -49,6 +52,11 @@ func TestCheck(t *testing.T) {
 		"/var/lib":              "/var/lib/docker",
 		"/workspaces/app/.pnpm": "written relative",
 		"/opt/../etc/x":         "..",
+		"/root/.codex":          "/root/.codex",
+		"/root/.config":         "/root/.config/opencode",
+		"/home/vscode":          "a whole home",
+		"/home/vscode/.ssh/x":   "/home/vscode/.ssh",
+		"/home/node/repo":       "/home/node/repo",
 		".git":                  ".git",
 		".git/lfs":              ".git",
 		".":                     "not the whole",
@@ -151,5 +159,24 @@ func TestParseSize(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("ParseSize(%q) = %d %v, want %d", in, got, err, want)
 		}
+	}
+}
+
+func TestHomeClash(t *testing.T) {
+	for _, c := range []struct{ abs, home, want string }{
+		{"/srv/u/.ssh", "/srv/u", "~/.ssh"},
+		{"/srv/u/.config", "/srv/u", "~/.config/opencode"},
+		{"/srv/u", "/srv/u", "~"},
+		{"/srv", "/srv/u/", "~"},
+		{"/srv/u/.npm", "/srv/u", ""},
+		{"/srv/uu/.ssh", "/srv/u", ""},
+		{"/opt/x", "/", ""},
+	} {
+		if got := HomeClash(c.abs, c.home); got != c.want {
+			t.Errorf("HomeClash(%q, %q) = %q, want %q", c.abs, c.home, got, c.want)
+		}
+	}
+	if r := HomeRefused(); len(r) == 0 || &r[0] == &homeRefused[0] {
+		t.Error("HomeRefused must be a copy")
 	}
 }

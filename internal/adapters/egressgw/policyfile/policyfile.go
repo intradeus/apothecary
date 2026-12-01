@@ -117,9 +117,10 @@ type BuildCacheInfo struct {
 
 // CacheHead is one folder cache's current version on the gateway: one per
 // (name, architecture). Version is its archive's SHA-256; Bytes its size,
-// Unpacked and Files the folder's; Commit and Run what saved it; UsedAt the
-// last read (a cache unread for 14 days is deleted); Hits the reads it
-// served.
+// Unpacked and Files the folder's; Commit and Run what saved it, Key what
+// the workspace was set up from besides the commit (the provisioner's
+// cacheSetupKey); UsedAt the last read (a cache unread for 14 days is
+// deleted); Hits the reads it served.
 type CacheHead struct {
 	Name     string    `json:"name"`
 	Arch     string    `json:"arch"`
@@ -128,6 +129,7 @@ type CacheHead struct {
 	Unpacked int64     `json:"unpacked"`
 	Files    int64     `json:"files"`
 	Commit   string    `json:"commit,omitempty"`
+	Key      string    `json:"key,omitempty"`
 	Run      string    `json:"run,omitempty"`
 	SavedAt  time.Time `json:"saved_at"`
 	UsedAt   time.Time `json:"used_at,omitzero"`

@@ -5,7 +5,7 @@ package main
 // library's; the run volume's disk, not the codec, bounds the speed).
 //
 //	cache restore --url <gw>/caches/<name> --into <dir> [--keep-free <percent>]
-//	cache save    --url <gw>/caches/<name> --from <dir> --base <version|none> --commit <sha> --max <bytes>
+//	cache save    --url <gw>/caches/<name> --from <dir> --base <version|none> --commit <sha> --key <setup key> --max <bytes>
 //
 // The provisioner runs both in the sandbox: restore before the workspace's
 // setup, into a folder that does not exist yet; save after a clean run's
@@ -13,8 +13,10 @@ package main
 // least: every entry is written through an os.Root of the folder, so no
 // name, link or hard link reaches outside it, and an archive with an
 // absolute or .. name, a link pointing out, a device, a FIFO, a socket or a
-// setuid or setgid bit is refused whole (the folder is removed: a miss).
-// Save never follows a link: one is archived as a link.
+// setuid or setgid bit is refused whole (the folder is removed, and the
+// exit says the version is broken, so a save can replace it). Save never
+// follows a link: one is archived as a link, unless it points out of the
+// folder, which a restore would refuse: it is left out.
 //
 // Exit codes, so the provisioner can say what happened:
 //
@@ -22,6 +24,7 @@ package main
 //	4 too big to save (over --max)       5 would not fit on the volume
 //	6 the folder is already there        7 nothing to save
 //	8 the cache moved on since its base  9 the gateway refused the write
+//	10 the archive was refused (a JSON summary naming its version on stdout)
 //	1 anything else
 
 import (
@@ -53,6 +56,7 @@ const (
 	cacheExitNothing  = 7
 	cacheExitConflict = 8
 	cacheExitRefused  = 9
+	cacheExitBroken   = 10
 )
 
 // cacheError carries an exit code to the command line.
@@ -71,6 +75,7 @@ func cacheErr(code int, format string, a ...any) error {
 type cacheSummary struct {
 	Version  string  `json:"version,omitempty"`
 	Commit   string  `json:"commit,omitempty"`
+	Key      string  `json:"key,omitempty"`
 	Bytes    int64   `json:"bytes"`
 	Unpacked int64   `json:"unpacked"`
 	Files    int64   `json:"files"`
@@ -97,9 +102,10 @@ func runCache(args []string) {
 		from := fl.String("from", "", "the folder to save")
 		base := fl.String("base", "none", "the version the save starts from, or none")
 		commit := fl.String("commit", "", "the commit the workspace was set up from")
+		key := fl.String("key", "", "what else the workspace was set up from (its definition, the cache's row)")
 		max := fl.Int64("max", 4<<30, "the most the folder may hold, in bytes")
 		_ = fl.Parse(args[1:])
-		sum, err = cacheSave(cacheClient(), *url, *from, *base, *commit, *max)
+		sum, err = cacheSave(cacheClient(), *url, *from, *base, *commit, *key, *max)
 	default:
 		usage()
 	}
@@ -107,6 +113,9 @@ func runCache(args []string) {
 		fmt.Fprintln(os.Stderr, "cache:", err)
 		var ce *cacheError
 		if errors.As(err, &ce) {
+			if ce.code == cacheExitBroken {
+				_ = json.NewEncoder(os.Stdout).Encode(sum)
+			}
 			os.Exit(ce.code)
 		}
 		os.Exit(1)
@@ -155,7 +164,8 @@ func cacheRestore(c *http.Client, url, into string, keepFree int) (cacheSummary,
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return cacheSummary{}, fmt.Errorf("the gateway answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
-	sum := cacheSummary{Version: resp.Header.Get("X-Cache-Version"), Commit: resp.Header.Get("X-Cache-Commit"), Bytes: resp.ContentLength}
+	sum := cacheSummary{Version: resp.Header.Get("X-Cache-Version"), Commit: resp.Header.Get("X-Cache-Commit"),
+		Key: resp.Header.Get("X-Cache-Key"), Bytes: resp.ContentLength}
 	sum.Unpacked, _ = strconv.ParseInt(resp.Header.Get("X-Cache-Unpacked"), 10, 64)
 	if err := os.MkdirAll(into, 0o755); err != nil {
 		return cacheSummary{}, err
@@ -167,7 +177,7 @@ func cacheRestore(c *http.Client, url, into string, keepFree int) (cacheSummary,
 	files, err := extract(resp.Body, into)
 	if err != nil {
 		_ = os.RemoveAll(into)
-		return cacheSummary{}, fmt.Errorf("the archive was refused, %s is left empty: %w", into, err)
+		return cacheSummary{Version: sum.Version}, cacheErr(cacheExitBroken, "the archive was refused, %s is left empty: %v", into, err)
 	}
 	sum.Files, sum.Seconds = files, time.Since(start).Seconds()
 	return sum, nil
@@ -309,7 +319,7 @@ func linkInside(name, target string) error {
 
 // --- save --------------------------------------------------------------------
 
-func cacheSave(c *http.Client, url, from, base, commit string, max int64) (cacheSummary, error) {
+func cacheSave(c *http.Client, url, from, base, commit, key string, max int64) (cacheSummary, error) {
 	start := time.Now()
 	if url == "" || from == "" {
 		return cacheSummary{}, errors.New("save needs --url and --from")
@@ -349,6 +359,7 @@ func cacheSave(c *http.Client, url, from, base, commit string, max int64) (cache
 	req.Header.Set("X-Cache-Unpacked", strconv.FormatInt(sum.Unpacked, 10))
 	req.Header.Set("X-Cache-Files", strconv.FormatInt(sum.Files, 10))
 	req.Header.Set("X-Cache-Commit", commit)
+	req.Header.Set("X-Cache-Key", key)
 	resp, err := c.Do(req)
 	if err != nil {
 		return cacheSummary{}, err
@@ -376,7 +387,9 @@ func cacheSave(c *http.Client, url, from, base, commit string, max int64) (cache
 // archive writes dir as tar+gzip to w: folders, regular files and links,
 // names relative to dir, no owner, times kept. A link is archived as a link,
 // never followed; a file is opened without following one either, so a file
-// swapped for a link during the walk is refused, not read through.
+// swapped for a link during the walk is refused, not read through. A link
+// out of the folder (absolute, or climbing out) is left out: a restore
+// refuses an archive holding one, so saving it would break the cache.
 func archive(w io.Writer, dir string) error {
 	zw, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
 	if err != nil {
@@ -400,6 +413,9 @@ func archive(w io.Writer, dir string) error {
 		case d.Type()&fs.ModeSymlink != 0:
 			if link, err = os.Readlink(p); err != nil {
 				return err
+			}
+			if linkInside(filepath.ToSlash(rel), link) != nil {
+				return nil
 			}
 		case d.IsDir(), d.Type().IsRegular():
 		default:

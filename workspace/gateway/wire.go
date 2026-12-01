@@ -78,6 +78,7 @@ type CacheHead struct {
 	Unpacked int64     `json:"unpacked"`
 	Files    int64     `json:"files"`
 	Commit   string    `json:"commit,omitempty"`
+	Key      string    `json:"key,omitempty"`
 	Run      string    `json:"run,omitempty"`
 	SavedAt  time.Time `json:"saved_at"`
 	UsedAt   time.Time `json:"used_at,omitzero"`

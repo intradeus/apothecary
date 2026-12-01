@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -62,13 +63,15 @@ type cacheStore struct {
 	// mayWrite names the run a request comes from, and whether it holds a
 	// write window (the gateway's attribution and Routes.Write).
 	mayWrite func(*http.Request) (string, bool)
-	// volume is the size of the volume dir lives on (0: unknown).
-	volume func() int64
-	now    func() time.Time
+	// volume is the size of the volume dir lives on (0: unknown), free its
+	// free bytes now.
+	volume, free func() int64
+	now          func() time.Time
 }
 
 func newCacheStore(dir string, mayWrite func(*http.Request) (string, bool)) *cacheStore {
-	return &cacheStore{dir: dir, mayWrite: mayWrite, volume: func() int64 { return volumeBytes(dir) }, now: time.Now}
+	return &cacheStore{dir: dir, mayWrite: mayWrite, now: time.Now,
+		volume: func() int64 { return volumeBytes(dir) }, free: func() int64 { return freeBytes(dir) }}
 }
 
 func (s *cacheStore) blobs() string { return filepath.Join(s.dir, "blobs") }
@@ -121,6 +124,14 @@ func (s *cacheStore) serveRead(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if f, err = os.Open(s.blobPath(h.Version)); err != nil {
 			found = false
+			if errors.Is(err, fs.ErrNotExist) {
+				// A head without its archive restores nothing, and a save
+				// from none would meet it: drop it, so the miss is a real
+				// one and the next clean run's save starts the cache again.
+				if rerr := os.Remove(s.headPath(name, arch)); rerr == nil {
+					slog.Warn("caches: the archive of a head is gone, dropped the head", "cache", name, "arch", arch, "version", h.Version)
+				}
+			}
 		} else if r.Method == http.MethodGet {
 			// Read now: the idle expiry counts from here.
 			h.UsedAt = s.now().UTC()
@@ -144,6 +155,7 @@ func (s *cacheStore) serveRead(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Cache-Unpacked", strconv.FormatInt(h.Unpacked, 10))
 	w.Header().Set("X-Cache-Files", strconv.FormatInt(h.Files, 10))
 	w.Header().Set("X-Cache-Commit", h.Commit)
+	w.Header().Set("X-Cache-Key", h.Key)
 	http.ServeContent(w, r, "", h.SavedAt, f)
 }
 
@@ -163,7 +175,7 @@ func (s *cacheStore) serveWrite(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "base names the version the save started from, or none", http.StatusBadRequest)
 		return
 	}
-	head := CacheHead{Name: name, Arch: arch, Run: run, Commit: r.Header.Get("X-Cache-Commit")}
+	head := CacheHead{Name: name, Arch: arch, Run: run, Commit: r.Header.Get("X-Cache-Commit"), Key: r.Header.Get("X-Cache-Key")}
 	var err error
 	if head.Unpacked, err = strconv.ParseInt(r.Header.Get("X-Cache-Unpacked"), 10, 64); err != nil || head.Unpacked < 0 {
 		http.Error(w, "X-Cache-Unpacked: the folder's size", http.StatusBadRequest)
@@ -223,9 +235,16 @@ func (s *cacheStore) serveWrite(w http.ResponseWriter, r *http.Request) {
 
 var errCacheFull = errors.New("the caches' volume is full")
 
+// cachesFreeCheckEvery is how many bytes an upload writes between two
+// readings of the volume's free space.
+var cachesFreeCheckEvery int64 = 8 << 20
+
 // receive streams body to a temporary file, hashing it and stopping where
-// the volume would keep less than cachesFreeShare of itself free. It
-// returns the file, its SHA-256 and its size; the file is synced.
+// the volume would keep less than cachesFreeShare of itself free. The free
+// space is read again as the upload goes, not once before it: a workshop's
+// caches are saved at once, and every upload writing to the volume shows in
+// each one's reading, so together they stop at the floor, not each one past
+// it. It returns the file, its SHA-256 and its size; the file is synced.
 func (s *cacheStore) receive(body io.Reader) (string, string, int64, error) {
 	if err := os.MkdirAll(s.tmp(), 0o755); err != nil {
 		return "", "", 0, err
@@ -237,15 +256,12 @@ func (s *cacheStore) receive(body io.Reader) (string, string, int64, error) {
 	if err != nil {
 		return "", "", 0, err
 	}
-	limit := int64(1) << 62
+	var w io.Writer = f
 	if total := s.volume(); total > 0 {
-		limit = freeBytes(s.dir) - total/100*cachesFreeShare
+		w = &floorWriter{w: f, free: s.free, floor: total / 100 * cachesFreeShare}
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, max(limit, 0)+1))
-	if err == nil && n > limit {
-		err = fmt.Errorf("%w: the upload would leave less than %d%% of it free", errCacheFull, cachesFreeShare)
-	}
+	n, err := io.Copy(io.MultiWriter(w, h), body)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -257,6 +273,29 @@ func (s *cacheStore) receive(body io.Reader) (string, string, int64, error) {
 		return "", "", 0, err
 	}
 	return tmp, hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// floorWriter writes to w until a write would take the volume's free space
+// (free) under floor, reading it before the first write and then every
+// cachesFreeCheckEvery bytes.
+type floorWriter struct {
+	w           io.Writer
+	free        func() int64
+	floor       int64
+	unchecked   int64
+	checkedOnce bool
+}
+
+func (f *floorWriter) Write(p []byte) (int, error) {
+	if !f.checkedOnce || f.unchecked+int64(len(p)) > cachesFreeCheckEvery {
+		if f.free()-int64(len(p)) < f.floor {
+			return 0, fmt.Errorf("%w: the upload would leave less than %d%% of it free", errCacheFull, cachesFreeShare)
+		}
+		f.checkedOnce, f.unchecked = true, 0
+	}
+	n, err := f.w.Write(p)
+	f.unchecked += int64(n)
+	return n, err
 }
 
 // dropBlobIfUnused removes a blob no head names (s.mu held).

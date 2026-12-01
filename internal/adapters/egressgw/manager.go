@@ -512,8 +512,9 @@ const BuildCachePort = "5001"
 //
 //	:cache  a buildkit cache manifest (--cache-to/--cache-from, mode=max, so
 //	        intermediate stages too). Only single-container devcontainers get
-//	        it: for a compose devcontainer the CLI refuses --cache-to outright
-//	        ("--cache-to not supported", its words).
+//	        it: for a compose devcontainer `devcontainer up` takes the flag
+//	        and exports nothing (its `build` command is the one that refuses
+//	        it, "--cache-to not supported").
 //	:image  the built image itself, pushed after the build. The CLI always
 //	        builds with BUILDKIT_INLINE_CACHE=1 — including in the compose
 //	        override file it generates — so the pushed image carries the cache

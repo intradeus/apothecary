@@ -11,16 +11,21 @@ package main
 // to the peer's key (attributeIP), so nothing in the sandbox holds a secret.
 //
 // A push is several requests (blob uploads, then the manifest), each judged
-// on arrival: a window that closes mid-push refuses the rest, and the
-// manifest, the one write that makes the push visible, never lands. The blobs
-// that did are unreferenced and harmless.
+// on arrival: a window that closes mid-push refuses the rest. The manifest,
+// the one write that makes the push visible, is judged again at its commit:
+// it is read whole first (a manifest is small), and only a run whose window
+// is still open then has it forwarded. The blobs that landed without one are
+// unreferenced and harmless.
 
 import (
+	"bytes"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -30,6 +35,9 @@ const (
 	buildCachePort = "5001"
 	// buildCacheUpstream is the registry child's loopback address.
 	buildCacheUpstream = "127.0.0.1:5011"
+	// manifestMaxBytes bounds a manifest read before it is judged: the
+	// registry's own limit for one.
+	manifestMaxBytes = 4 << 20
 )
 
 // buildCacheHandler fronts the registry at upstream: reads pass, writes pass
@@ -52,13 +60,44 @@ func (g *gateway) buildCacheHandler(upstream *url.URL) http.Handler {
 		}
 		run := g.attributeIP(remoteIP(r))
 		if !g.mayWrite(run) {
-			slog.Info("buildcache: write refused", "run_id", run, "method", r.Method, "path", r.URL.Path)
-			registryError(w, http.StatusForbidden, "DENIED",
-				"only a run on a fresh checkout of the default branch writes the build cache, while it provisions")
+			buildCacheDenied(w, r, run)
 			return
+		}
+		if r.Method == http.MethodPut && isManifest(r.URL.Path) {
+			body, err := io.ReadAll(io.LimitReader(r.Body, manifestMaxBytes+1))
+			if err != nil {
+				registryError(w, http.StatusBadRequest, "MANIFEST_INVALID", "the manifest did not arrive whole")
+				return
+			}
+			if len(body) > manifestMaxBytes {
+				registryError(w, http.StatusRequestEntityTooLarge, "SIZE_INVALID", "a manifest is at most 4 MiB")
+				return
+			}
+			// The commit: a window that closed while the manifest arrived
+			// refuses it.
+			if !g.mayWrite(run) {
+				buildCacheDenied(w, r, run)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
 		}
 		proxy.ServeHTTP(w, r)
 	})
+}
+
+// buildCacheDenied refuses a write from run, which holds no write window.
+func buildCacheDenied(w http.ResponseWriter, r *http.Request, run string) {
+	slog.Info("buildcache: write refused", "run_id", run, "method", r.Method, "path", r.URL.Path)
+	registryError(w, http.StatusForbidden, "DENIED",
+		"only a run on a fresh checkout of the default branch writes the build cache, while it provisions")
+}
+
+// isManifest reports a registry API path naming a manifest:
+// /v2/<repository>/manifests/<reference>.
+func isManifest(p string) bool {
+	i := strings.LastIndex(p, "/manifests/")
+	return strings.HasPrefix(p, "/v2/") && i > len("/v2") && !strings.Contains(p[i+len("/manifests/"):], "/")
 }
 
 // registryError answers in the registry API's error shape, so a docker or

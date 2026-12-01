@@ -281,6 +281,48 @@ func TestAStageWakesAfterASleepInFlight(t *testing.T) {
 	}
 }
 
+// A run whose flow says `cache: false` wakes without the caches too, by a
+// person's wake and by a stage's.
+func TestAWakeKeepsTheFlowsCacheOff(t *testing.T) {
+	doc := strings.Replace(loopFlowDoc, "version: 2\n", "version: 2\ncache: false\n", 1)
+	if doc == loopFlowDoc {
+		t.Fatal("the loop flow has no version line to follow")
+	}
+	ctx := context.Background()
+	for name, wake := range map[string]func(h *harness, id string) error{
+		"a person's": func(h *harness, id string) error { return h.e.WakeEnv(ctx, id, WokeByPerson) },
+		"a stage's": func(h *harness, id string) error {
+			v := h.view(t, id)
+			fl, err := h.e.RunFlow(ctx, v)
+			if err != nil {
+				return err
+			}
+			x := &exec{e: h.e, rs: &runcore.State{RunID: id, View: v, Flow: fl, EnvID: envport.EnvID(v.EnvID)}, res: h.res, ctx: ctx, bg: ctx}
+			return x.wakeInLoop()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, mustFlow(t, doc))
+			id := completedWithEnv(t, h)
+			c := &sleepClock{t: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
+			h.e.use = idle.NewAt(c.now)
+			h.res.WorkspaceIdleAfter = 30 * time.Minute
+			h.e.envState.SetStatus(id, envport.EnvRunning)
+			h.e.use.Touch(id)
+			c.advance(time.Hour)
+			if slept := h.e.SleepIdle(ctx); len(slept) != 1 {
+				t.Fatalf("slept %v", slept)
+			}
+			if err := wake(h, id); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.envp.WokenSpecs) != 1 || !h.envp.WokenSpecs[0].CachesOff {
+				t.Errorf("woken with %+v, want the caches off", h.envp.WokenSpecs)
+			}
+		})
+	}
+}
+
 // onResolve calls hook the first time the engine resolves a run's project:
 // the moment between a sweep's look at a run and its claim on it.
 type onResolve struct {

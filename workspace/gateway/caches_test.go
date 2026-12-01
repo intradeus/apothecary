@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,7 +26,7 @@ func testCaches(t *testing.T) (*cacheStore, http.Handler, *bool) {
 
 func put(h http.Handler, name, query, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPut, "/caches/"+name+"?"+query, strings.NewReader(body))
-	for k, v := range map[string]string{"X-Cache-Unpacked": "100", "X-Cache-Files": "3", "X-Cache-Commit": "c0ffee"} {
+	for k, v := range map[string]string{"X-Cache-Unpacked": "100", "X-Cache-Files": "3", "X-Cache-Commit": "c0ffee", "X-Cache-Key": "k1"} {
 		req.Header.Set(k, v)
 	}
 	for k, v := range hdr {
@@ -61,7 +62,7 @@ func TestCachesSaveThenRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if head.Version != sum("archive-1") || head.Bytes != 9 || head.Unpacked != 100 || head.Files != 3 ||
-		head.Commit != "c0ffee" || head.Run != "run-a" || head.SavedAt.IsZero() {
+		head.Commit != "c0ffee" || head.Key != "k1" || head.Run != "run-a" || head.SavedAt.IsZero() {
 		t.Errorf("head = %+v", head)
 	}
 	before := time.Now()
@@ -69,7 +70,7 @@ func TestCachesSaveThenRead(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != "archive-1" {
 		t.Fatalf("read: %d %q", rec.Code, rec.Body)
 	}
-	for k, want := range map[string]string{"X-Cache-Version": head.Version, "X-Cache-Unpacked": "100", "X-Cache-Files": "3", "X-Cache-Commit": "c0ffee"} {
+	for k, want := range map[string]string{"X-Cache-Version": head.Version, "X-Cache-Unpacked": "100", "X-Cache-Files": "3", "X-Cache-Commit": "c0ffee", "X-Cache-Key": "k1"} {
 		if got := rec.Header().Get(k); got != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
@@ -105,6 +106,27 @@ func TestCachesSaveThenRead(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(s.tmp()); len(entries) != 0 {
 		t.Errorf("refused uploads left files: %v", entries)
+	}
+}
+
+// A head whose archive is gone is dropped at the read that finds it so: a
+// real miss, and the next save, from none, starts the cache again.
+func TestCachesDropAHeadWhoseArchiveIsGone(t *testing.T) {
+	s, h, _ := testCaches(t)
+	if rec := put(h, "npm", "arch=amd64&base=none", "archive-1", nil); rec.Code != http.StatusCreated {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	if err := os.Remove(s.blobPath(sum("archive-1"))); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(h, http.MethodGet, "/caches/npm?arch=amd64"); rec.Code != http.StatusNotFound {
+		t.Fatalf("a head with no archive: %d", rec.Code)
+	}
+	if _, has := s.readHead("npm", "amd64"); has {
+		t.Error("the head with no archive was kept")
+	}
+	if rec := put(h, "npm", "arch=amd64&base=none", "archive-2", nil); rec.Code != http.StatusCreated {
+		t.Errorf("a save from none after the drop: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -156,10 +178,8 @@ func TestCachesCheckTheWindowAgainAtTheCommit(t *testing.T) {
 // An upload that would leave the volume less than a tenth free is refused.
 func TestCachesRefuseAnUploadTheVolumeCannotHold(t *testing.T) {
 	s, h, _ := testCaches(t)
-	free := freeBytes(s.dir)
-	if free == 0 {
-		t.Skip("no free-space reading on this system")
-	}
+	free := int64(1 << 30)
+	s.free = func() int64 { return free }
 	s.volume = func() int64 { return free * 10 } // a tenth of it must stay free: nothing fits
 	if rec := put(h, "npm", "arch=amd64&base=none", strings.Repeat("x", 4096), nil); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("an upload past the volume: %d %s", rec.Code, rec.Body)
@@ -167,6 +187,32 @@ func TestCachesRefuseAnUploadTheVolumeCannotHold(t *testing.T) {
 	s.volume = func() int64 { return free }
 	if rec := put(h, "npm", "arch=amd64&base=none", "x", nil); rec.Code != http.StatusCreated {
 		t.Errorf("an upload that fits: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The free space is read as an upload goes: another upload filling the
+// volume meanwhile stops this one at the floor.
+func TestFloorWriterReadsTheFreeSpaceAsItGoes(t *testing.T) {
+	old := cachesFreeCheckEvery
+	cachesFreeCheckEvery = 100
+	defer func() { cachesFreeCheckEvery = old }()
+	free, reads := int64(1000), 0
+	var buf strings.Builder
+	f := &floorWriter{w: &buf, floor: 200, free: func() int64 { reads++; return free }}
+	for range 2 {
+		if _, err := f.Write(make([]byte, 50)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("read the free space %d times in its first 100 bytes, want once", reads)
+	}
+	free = 240 // another upload took the rest
+	if _, err := f.Write(make([]byte, 50)); !errors.Is(err, errCacheFull) {
+		t.Errorf("a write past the floor: %v", err)
+	}
+	if buf.Len() != 100 {
+		t.Errorf("wrote %d bytes, want 100", buf.Len())
 	}
 }
 

@@ -49,6 +49,7 @@ func (f *fakeCaches) serve(t *testing.T) *httptest.Server {
 			}
 			w.Header().Set("X-Cache-Version", "v1")
 			w.Header().Set("X-Cache-Unpacked", "12")
+			w.Header().Set("X-Cache-Key", "k1")
 			_, _ = w.Write(b)
 		}
 	}))
@@ -63,20 +64,23 @@ func TestCacheSaveThenRestore(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(src, "mod", "pkg@v1", "a.go"), []byte("package a\n"), 0o444))
 	must(t, os.Chtimes(filepath.Join(src, "mod", "pkg@v1", "a.go"), mtime, mtime))
 	must(t, os.Symlink("pkg@v1/a.go", filepath.Join(src, "mod", "latest")))
+	// Links out of the folder are left out: a restore would refuse them.
+	must(t, os.Symlink("/etc/hostname", filepath.Join(src, "mod", "abs")))
+	must(t, os.Symlink("../../elsewhere", filepath.Join(src, "mod", "out")))
 	must(t, os.WriteFile(filepath.Join(src, "top"), []byte("xy"), 0o640))
 	must(t, os.Chmod(filepath.Join(src, "mod", "pkg@v1"), 0o555)) // a module cache's folders are read-only
 	t.Cleanup(func() { os.Chmod(filepath.Join(src, "mod", "pkg@v1"), 0o755) })
 
 	f := &fakeCaches{blobs: map[string][]byte{}}
 	srv := f.serve(t)
-	sum, err := cacheSave(cacheClient(), srv.URL+"/caches/go-mod", src, "none", "c0ffee", 1<<20)
+	sum, err := cacheSave(cacheClient(), srv.URL+"/caches/go-mod", src, "none", "c0ffee", "k1", 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sum.Files != 2 || sum.Unpacked != 12 || sum.Version != "v1" || sum.Bytes == 0 {
 		t.Errorf("save = %+v", sum)
 	}
-	if f.query != "arch="+runtime.GOARCH+"&base=none" || f.hdr.Get("X-Cache-Commit") != "c0ffee" ||
+	if f.query != "arch="+runtime.GOARCH+"&base=none" || f.hdr.Get("X-Cache-Commit") != "c0ffee" || f.hdr.Get("X-Cache-Key") != "k1" ||
 		f.hdr.Get("X-Cache-Unpacked") != "12" || f.hdr.Get("X-Cache-Files") != "2" {
 		t.Errorf("upload: %s %v", f.query, f.hdr)
 	}
@@ -87,7 +91,7 @@ func TestCacheSaveThenRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(filepath.Join(into, "mod", "pkg@v1"), 0o755) })
-	if got.Files != 2 || got.Version != "v1" || got.Unpacked != 12 {
+	if got.Files != 2 || got.Version != "v1" || got.Unpacked != 12 || got.Key != "k1" {
 		t.Errorf("restore = %+v", got)
 	}
 	a := filepath.Join(into, "mod", "pkg@v1", "a.go")
@@ -102,6 +106,11 @@ func TestCacheSaveThenRestore(t *testing.T) {
 	}
 	if target, err := os.Readlink(filepath.Join(into, "mod", "latest")); err != nil || target != "pkg@v1/a.go" {
 		t.Errorf("the link came back as %q %v", target, err)
+	}
+	for _, l := range []string{"abs", "out"} {
+		if _, err := os.Lstat(filepath.Join(into, "mod", l)); !os.IsNotExist(err) {
+			t.Errorf("the link out of the folder %s was saved", l)
+		}
 	}
 	if info, _ := os.Stat(filepath.Join(into, "top")); info.Mode().Perm() != 0o640 {
 		t.Errorf("top = %v", info.Mode().Perm())
@@ -160,9 +169,9 @@ func TestCacheRestoreMissesAndRefusals(t *testing.T) {
 	for what, entries := range hostile {
 		f.blobs["/caches/h"] = tarball(t, entries...)
 		dir := filepath.Join(t.TempDir(), "h")
-		_, err := cacheRestore(cacheClient(), srv.URL+"/caches/h", dir, 25)
-		if err == nil || !strings.Contains(err.Error(), "refused") {
-			t.Errorf("%s: %v, want it refused", what, err)
+		sum, err := cacheRestore(cacheClient(), srv.URL+"/caches/h", dir, 25)
+		if exitCode(err) != cacheExitBroken || !strings.Contains(err.Error(), "refused") || sum.Version != "v1" {
+			t.Errorf("%s: %+v %v, want it refused as broken, naming its version", what, sum, err)
 		}
 		if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
 			t.Errorf("%s: the folder was left", what)
@@ -170,8 +179,8 @@ func TestCacheRestoreMissesAndRefusals(t *testing.T) {
 	}
 	// Not gzip at all.
 	f.blobs["/caches/junk"] = []byte("not an archive")
-	if _, err := cacheRestore(cacheClient(), srv.URL+"/caches/junk", filepath.Join(t.TempDir(), "j"), 25); err == nil {
-		t.Error("junk restored")
+	if _, err := cacheRestore(cacheClient(), srv.URL+"/caches/junk", filepath.Join(t.TempDir(), "j"), 25); exitCode(err) != cacheExitBroken {
+		t.Errorf("junk = %v, want it broken", err)
 	}
 	// A hard link and a root entry inside are fine.
 	f.blobs["/caches/ok"] = tarball(t, entry{name: "./", typ: tar.TypeDir, mode: 0o755},
@@ -185,38 +194,38 @@ func TestCacheSaveOutcomes(t *testing.T) {
 	f := &fakeCaches{blobs: map[string][]byte{}}
 	srv := f.serve(t)
 	empty := t.TempDir()
-	if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", empty, "none", "", 1<<20); exitCode(err) != cacheExitNothing {
+	if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", empty, "none", "", "", 1<<20); exitCode(err) != cacheExitNothing {
 		t.Errorf("an empty folder = %v", err)
 	}
-	if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", filepath.Join(empty, "absent"), "none", "", 1<<20); exitCode(err) != cacheExitNothing {
+	if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", filepath.Join(empty, "absent"), "none", "", "", 1<<20); exitCode(err) != cacheExitNothing {
 		t.Errorf("a missing folder = %v", err)
 	}
-	if _, err := cacheSave(cacheClient(), "", empty, "none", "", 1); err == nil {
+	if _, err := cacheSave(cacheClient(), "", empty, "none", "", "", 1); err == nil {
 		t.Error("no URL")
 	}
 	dir := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(dir, "f"), bytes.Repeat([]byte("x"), 100), 0o644))
-	if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", dir, "none", "", 99); exitCode(err) != cacheExitTooBig {
+	if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", dir, "none", "", "", 99); exitCode(err) != cacheExitTooBig {
 		t.Errorf("a folder past its max = %v", err)
 	}
 	for status, want := range map[int]int{http.StatusConflict: cacheExitConflict, http.StatusForbidden: cacheExitRefused, http.StatusInsufficientStorage: 1} {
 		f.status = status
-		if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", dir, "none", "", 1<<20); exitCode(err) != want {
+		if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", dir, "none", "", "", 1<<20); exitCode(err) != want {
 			t.Errorf("an answer %d = %v, want exit %d", status, err, want)
 		}
 	}
 	f.status = 0
-	if _, err := cacheSave(cacheClient(), "http://127.0.0.1:1/caches/x", dir, "none", "", 1<<20); err == nil {
+	if _, err := cacheSave(cacheClient(), "http://127.0.0.1:1/caches/x", dir, "none", "", "", 1<<20); err == nil {
 		t.Error("an unreachable gateway saved")
 	}
-	if _, err := cacheSave(cacheClient(), "http://bad host/caches/x", dir, "none", "", 1<<20); err == nil {
+	if _, err := cacheSave(cacheClient(), "http://bad host/caches/x", dir, "none", "", "", 1<<20); err == nil {
 		t.Error("a bad URL saved")
 	}
 	// A socket in the folder is left out, not an error.
 	sock := filepath.Join(dir, "s.sock")
 	if l, err := net.Listen("unix", sock); err == nil {
 		defer l.Close()
-		if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", dir, "none", "", 1<<20); err != nil {
+		if _, err := cacheSave(cacheClient(), srv.URL+"/caches/x", dir, "none", "", "", 1<<20); err != nil {
 			t.Errorf("a folder with a socket = %v", err)
 		}
 	}

@@ -37,20 +37,21 @@ bind and a run can override, with the editor able to write it.
   default. The parameter helpers count `cache` as a read (`paramRefs`) and
   follow a rename.
 
-## Deviation
+## Wakes
 
-A wake builds its spec without the flow (`runEnvSpec`), so a run woken from
-sleep does not see `CachesOff`. That is harmless: a wake never restores or
-saves (only a run's first provision does), and its container usually
-survives, so nothing is built. A wake that does rebuild the image imports the
-build cache.
+A run woken from sleep provisions from the same switch: `runEnvSpec` takes
+the run's flow, and both wakes (a person's, `WakeEnv`, and a stage's,
+`wakeInLoop`) hand it theirs, as a rebuild does. A wake never restores or
+saves folders (only a run's first provision does), but one that rebuilds
+the image would otherwise have read the build cache.
 
 ## Tests
 
 - `internal/flow`: `TestCacheSwitch` (absent, literals, a parameter's
   default and its binding, the read recorded, the refusals).
 - `internal/engine`: a reviewer run's spec carries the default branch with
-  the caches on; the same flow with `cache: false` provisions with them off.
+  the caches on; the same flow with `cache: false` provisions with them off,
+  and wakes with them off by either wake (`TestAWakeKeepsTheFlowsCacheOff`).
 - `internal/adapters/workspace`: `TestAFlowWithoutCachesUsesNone`.
 - `cpui`: the flow panel's select (`FlowSection.test.ts`), `docToYaml`'s
   default left out, `paramRefs` and `renameParam`.

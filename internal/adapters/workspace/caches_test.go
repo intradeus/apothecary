@@ -147,7 +147,10 @@ func TestCacheOutcomes(t *testing.T) {
 		{[]rule{{match: " cache restore ", resp: response{code: cacheExitNoRoom, stderr: "cache: 9 bytes unpacked would leave less than 25% of the volume free\n"}}},
 			"a miss (9 bytes unpacked would leave less than 25% of the volume free): the run's volume is too small for it"},
 		{[]rule{{match: " cache restore ", resp: response{code: cacheExitThere}}}, "kept (its folder already holds files)"},
-		{[]rule{{match: " cache restore ", resp: response{code: 1, stderr: "cache: the archive was refused\n"}}}, "a miss (the archive was refused)"},
+		{[]rule{{match: " cache restore ", resp: response{code: 1, stderr: "cache: boom\n"}}}, "a miss (boom)"},
+		{[]rule{{match: " cache restore ", resp: response{code: cacheExitBroken, stdout: `{"version":"v0"}`, stderr: "cache: the archive was refused\n"}}},
+			"a miss (the archive was refused): a clean run's save replaces it"},
+		{[]rule{{match: " cache restore ", resp: response{code: cacheExitBroken, stderr: "cache: the archive was refused\n"}}}, "a miss (the archive was refused)\n"},
 		{[]rule{spawnFail(" cache restore ")}, "a miss ("},
 	} {
 		r := &ruleRunner{rules: c.rules}
@@ -174,6 +177,8 @@ func TestCacheOutcomes(t *testing.T) {
 		t.Errorf("a refused row: %q", log.String())
 	}
 
+	npmFolder := cacheFolders([]envport.CacheFolder{npm}, func(string, ...any) {})[0]
+	npmKey := cacheSetupKey(envport.EnvSpec{Project: "P1"}, p, npmFolder)
 	restored := map[string]restoredCache{"npm": {ok: true, version: "v1", commit: "c0"}}
 	for _, c := range []struct {
 		rules   []rule
@@ -181,7 +186,9 @@ func TestCacheOutcomes(t *testing.T) {
 		want    string
 		cleared bool
 	}{
-		{nil, map[string]restoredCache{"npm": {ok: true, version: "v1", commit: "c1"}}, "not saved (saved from this commit already)", false},
+		{nil, map[string]restoredCache{"npm": {ok: true, version: "v1", commit: "c1", key: npmKey}}, "not saved (saved from this commit and setup already)", false},
+		// The same commit, another setup (a changed row, definition or image): saved again.
+		{[]rule{{match: " cache save ", resp: response{stdout: `{"bytes":1}`}}}, map[string]restoredCache{"npm": {ok: true, version: "v1", commit: "c1", key: "other"}}, "saved", false},
 		{[]rule{{match: " cache save ", resp: response{code: cacheExitTooBig, stderr: "cache: /x holds 9 bytes, more than its 1\n"}}}, restored,
 			"reset (/x holds 9 bytes, more than its 1): the next clean run starts it afresh", true},
 		{[]rule{{match: " cache save ", resp: response{code: cacheExitNothing}}}, restored, "not saved (its folder holds no file)", false},
@@ -195,7 +202,7 @@ func TestCacheOutcomes(t *testing.T) {
 		a := newTestAdapter(t, r)
 		g := withGateway(t, a)
 		var log strings.Builder
-		a.saveCaches(ctx, "w", "P1", p, []envport.CacheFolder{npm}, c.r, func(f string, args ...any) { fmt.Fprintf(&log, f, args...) })
+		a.saveCaches(ctx, "w", envport.EnvSpec{Project: "P1"}, p, []envport.CacheFolder{npm}, c.r, func(f string, args ...any) { fmt.Fprintf(&log, f, args...) })
 		if !strings.Contains(log.String(), "→ cache npm: "+c.want) {
 			t.Errorf("log = %q, want %q", log.String(), c.want)
 		}
@@ -203,11 +210,19 @@ func TestCacheOutcomes(t *testing.T) {
 			t.Errorf("cleared = %v, want %v", g.clearedCaches, c.cleared)
 		}
 	}
+	// A broken version is replaced: the save starts from it.
+	r = &ruleRunner{rules: []rule{{match: " cache save ", resp: response{stdout: `{"bytes":1}`}}}}
+	a = newTestAdapter(t, r)
+	withGateway(t, a)
+	a.saveCaches(ctx, "w", envport.EnvSpec{Project: "P1"}, p, []envport.CacheFolder{npm}, map[string]restoredCache{"npm": {broken: true, version: "v0"}}, func(string, ...any) {})
+	if line := r.lines()[r.index(" cache save ")]; !strings.Contains(line, "--base v0") || !strings.Contains(line, "--key "+npmKey) {
+		t.Errorf("the save of a broken version: %s", line)
+	}
 	// A cache whose restore was skipped is not saved: its base is unknown.
 	r = &ruleRunner{}
 	a = newTestAdapter(t, r)
 	withGateway(t, a)
-	a.saveCaches(ctx, "w", "P1", p, []envport.CacheFolder{npm}, map[string]restoredCache{}, func(string, ...any) {})
+	a.saveCaches(ctx, "w", envport.EnvSpec{Project: "P1"}, p, []envport.CacheFolder{npm}, map[string]restoredCache{}, func(string, ...any) {})
 	if r.saw(" cache save ") {
 		t.Error("saved a cache whose restore was skipped")
 	}
@@ -217,7 +232,7 @@ func TestCacheOutcomes(t *testing.T) {
 	if got := a.restoreCaches(ctx, "w", prep{fresh: true}, []envport.CacheFolder{npm}, func(string, ...any) {}); len(got) != 0 || len(r.lines()) != 0 {
 		t.Errorf("restored without a gateway: %v", r.lines())
 	}
-	a.saveCaches(ctx, "w", "P1", p, []envport.CacheFolder{npm}, restored, func(string, ...any) {})
+	a.saveCaches(ctx, "w", envport.EnvSpec{Project: "P1"}, p, []envport.CacheFolder{npm}, restored, func(string, ...any) {})
 	if len(r.lines()) != 0 {
 		t.Errorf("saved without a gateway: %v", r.lines())
 	}
@@ -281,7 +296,7 @@ func TestCacheLinksScript(t *testing.T) {
 	}
 	// Absolute paths are linked as written; a list with no folder outside
 	// the checkout writes nothing.
-	if s := cacheLinksScript("node", "/apothecary/caches", []envport.CacheFolder{{Name: "cy", Path: "/opt/cypress"}}); !strings.Contains(s, "cache_link '/opt/cypress' '/apothecary/caches/cy'") ||
+	if s := cacheLinksScript("node", "/apothecary/caches", []envport.CacheFolder{{Name: "cy", Path: "/opt/cypress"}}); !strings.Contains(s, "else cache_link '/opt/cypress' '/apothecary/caches/cy'; fi") ||
 		!strings.Contains(s, `chown -R -h 'node': "$d."`) {
 		t.Errorf("absolute:\n%s", s)
 	}
@@ -290,6 +305,35 @@ func TestCacheLinksScript(t *testing.T) {
 	}
 	if s := cacheLinksScript("node", "/apothecary/caches", []envport.CacheFolder{{Name: "t", Path: ".turbo"}, {Name: "x", Path: "~/.claude"}}); s != "" {
 		t.Errorf("no link to make, yet:\n%s", s)
+	}
+}
+
+// An absolute path is checked in the sandbox against the remote user's own
+// home, wherever it is: the home, what holds it, and its refused folders
+// are left out, as ~/... rows are when the workshop is saved.
+func TestCacheHomeClash(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/srv/u":                  true,
+		"/srv":                    true,
+		"/srv/u/.ssh":             true,
+		"/srv/u/.ssh/keys":        true,
+		"/srv/u/.config":          true, // holds ~/.config/opencode
+		"/srv/u/.config/opencode": true,
+		"/srv/u/repo":             true,
+		"/srv/u/.npm":             false,
+		"/srv/u/.config/pnpm":     false,
+		"/srv/uu/.ssh":            false,
+		"/opt/cypress":            false,
+	} {
+		script := "H=/srv/u\n" + cacheHomeClashFunc() + "cache_home_clash " + shell.Quote(p)
+		err := exec.Command("bash", "-c", script).Run()
+		if got := err == nil; got != want {
+			t.Errorf("cache_home_clash %s = %v, want %v (%v)", p, got, want, err)
+		}
+	}
+	s := cacheLinksScript("node", "/apothecary/caches", []envport.CacheFolder{{Name: "cy", Path: "/opt/cypress"}})
+	if !strings.Contains(s, "if cache_home_clash '/opt/cypress'; then") {
+		t.Errorf("an absolute path is linked unchecked:\n%s", s)
 	}
 }
 
@@ -322,5 +366,32 @@ func TestAFlowWithoutCachesUsesNone(t *testing.T) {
 	}
 	if log := provisionLog(t, a); !strings.Contains(log, "→ caches: off for this run (its flow says cache: false)") {
 		t.Errorf("the log does not say so:\n%s", log)
+	}
+}
+
+// The setup key moves with what a cache's contents come from, besides the
+// commit.
+func TestCacheSetupKey(t *testing.T) {
+	c := cacheFolders([]envport.CacheFolder{{Name: "npm", Path: "~/.npm", MaxBytes: 1 << 20}}, func(string, ...any) {})[0]
+	spec, p := envport.EnvSpec{Definition: "custom", Custom: envport.CustomWorkspace{OnWorkspaceCreate: "npm ci"}}, prep{sandboxImage: "img:1"}
+	base := cacheSetupKey(spec, p, c)
+	if len(base) != 24 || cacheSetupKey(spec, p, c) != base {
+		t.Fatalf("key %q is not stable", base)
+	}
+	moved := map[string]string{}
+	s2 := spec
+	s2.Custom.OnWorkspaceCreate = "pnpm i"
+	moved["the setup script"] = cacheSetupKey(s2, p, c)
+	moved["the image"] = cacheSetupKey(spec, prep{sandboxImage: "img:2"}, c)
+	c2 := c
+	c2.MaxBytes = 1 << 10
+	moved["the maximum"] = cacheSetupKey(spec, p, c2)
+	c3 := c
+	c3.Path.Rel = ".cache/npm"
+	moved["the path"] = cacheSetupKey(spec, p, c3)
+	for what, k := range moved {
+		if k == base {
+			t.Errorf("changing %s kept the key", what)
+		}
 	}
 }

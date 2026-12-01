@@ -911,7 +911,7 @@ func liveNoCrossRun(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, n
 	// The second run restored what the first saved, through the link
 	// rootInit made, and found nothing new to save.
 	if c, _ := a.ReadExecLog(ctx, env, -1, 256<<10); !strings.Contains(string(c.Data), "→ cache live: restored") ||
-		!strings.Contains(string(c.Data), "→ cache live: not saved (saved from this commit already)") {
+		!strings.Contains(string(c.Data), "→ cache live: not saved (saved from this commit and setup already)") {
 		t.Errorf("the second run's log does not show its cache restored:\n%s", firstLines(string(c.Data), 60))
 	}
 	if res, err := a.Exec(ctx, env, envport.Command{Script: `cat "$HOME/.live-cache/f"; readlink "$HOME/.live-cache"`, NoLog: true}); err != nil ||

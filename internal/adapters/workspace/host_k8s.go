@@ -313,7 +313,7 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 		return prep{}, err
 	}
 	return prep{src: src, shimDir: filepath.Join(folder, "shim"), toolsDir: filepath.Join(folder, "tools"), runDir: runDir, reposDir: reposDir, gwIP: att.GatewayIP, def: def, limits: limits,
-		clean: clean, cleanWhy: cleanWhy, commit: commit, fresh: fresh, cachesDir: cachesDir}, nil
+		clean: clean, cleanWhy: cleanWhy, commit: commit, fresh: fresh, cachesDir: cachesDir, sandboxImage: h.cfg.SandboxImage}, nil
 }
 
 // relayToken is the run's dial-in token (Secret apo-run-<name>), created once.
