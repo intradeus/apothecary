@@ -70,6 +70,24 @@ type BuildCacheInfo struct {
 	Bytes int64 `json:"bytes"`
 }
 
+type CacheHead struct {
+	Name     string    `json:"name"`
+	Arch     string    `json:"arch"`
+	Version  string    `json:"version"`
+	Bytes    int64     `json:"bytes"`
+	Unpacked int64     `json:"unpacked"`
+	Files    int64     `json:"files"`
+	Commit   string    `json:"commit,omitempty"`
+	Run      string    `json:"run,omitempty"`
+	SavedAt  time.Time `json:"saved_at"`
+	UsedAt   time.Time `json:"used_at,omitzero"`
+}
+
+type CacheList struct {
+	Caches []CacheHead `json:"caches"`
+	Bytes  int64       `json:"bytes"`
+}
+
 type AuditRecord struct {
 	Run      string    `json:"run"`
 	Host     string    `json:"host"`

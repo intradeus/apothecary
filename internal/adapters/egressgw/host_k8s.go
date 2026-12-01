@@ -38,6 +38,10 @@ type K8sHost struct {
 	Forward      bool
 	StorageSize  string // gateway PVC (caches); default 20Gi
 	StorageClass string
+	// CachesStorageSize is the folder caches' own PVC (<gateway>-caches),
+	// apart from the image and build caches so that neither fills the
+	// other; default 20Gi, in StorageClass.
+	CachesStorageSize string
 	// WireGuardUserspace makes each gateway's run link wireguard-go even on
 	// a kernel with the module (APO_WG_USERSPACE): the live tests' switch,
 	// so the path a gateway on a Kata guest's kernel takes is covered where
@@ -57,6 +61,7 @@ const (
 	// build-cache registry keeps its storage.
 	controlPort   = "9041"
 	buildCacheDir = "/var/lib/buildcache"
+	cachesDir     = "/var/lib/caches"
 	// The labels the gateway's and runs' objects carry.
 	labelManaged = "apothecary.io/managed"
 	labelGateway = "apothecary.io/gateway"
@@ -157,6 +162,18 @@ func (h *K8sHost) EnsureGateway(ctx context.Context, project, projectName string
 	if err := h.Kube.Create(ctx, pvc); err != nil {
 		return Control{}, err
 	}
+	// The folder caches' own claim: a run's saves never fill the volume the
+	// image mirror and the build cache stand on.
+	cachesSize := h.CachesStorageSize
+	if cachesSize == "" {
+		cachesSize = "20Gi"
+	}
+	caches := pvc
+	caches.Metadata = kube.ObjectMeta{Name: cachesClaim(project), Labels: labels}
+	caches.Spec.Resources = kube.ResourceRequirements{Requests: map[string]string{"storage": cachesSize}}
+	if err := h.Kube.Create(ctx, caches); err != nil {
+		return Control{}, err
+	}
 	annotations := map[string]string{}
 	if projectName != "" {
 		annotations["apothecary.io/project-name"] = projectName
@@ -189,6 +206,7 @@ func (h *K8sHost) deployment(project string, labels, annotations map[string]stri
 		"--control-token-file", "/secrets/control-token",
 		"--state-dir", "/state",
 		"--mirror", "--buildcache", "--buildcache-dir", buildCacheDir, "--gallery",
+		"--caches", "--caches-dir", cachesDir,
 		"--listen-port", "9040",
 		"--dns-upstream", "resolv.conf",
 	}
@@ -237,11 +255,13 @@ func (h *K8sHost) deployment(project string, labels, annotations map[string]stri
 							{Name: "data", MountPath: "/var/lib/registry", SubPath: "registry"},
 							{Name: "data", MountPath: buildCacheDir, SubPath: "buildcache"},
 							{Name: "data", MountPath: "/state", SubPath: "state"},
+							{Name: "caches", MountPath: cachesDir},
 							{Name: "secrets", MountPath: "/secrets", ReadOnly: true},
 						},
 					}},
 					Volumes: []kube.Volume{
 						{Name: "data", PersistentVolumeClaim: &kube.PersistentVolumeClaimVolumeSource{ClaimName: name}},
+						{Name: "caches", PersistentVolumeClaim: &kube.PersistentVolumeClaimVolumeSource{ClaimName: cachesClaim(project)}},
 						{Name: "secrets", Secret: &kube.SecretVolumeSource{SecretName: name, DefaultMode: &mode}},
 					},
 				},
@@ -249,6 +269,9 @@ func (h *K8sHost) deployment(project string, labels, annotations map[string]stri
 		},
 	}
 }
+
+// cachesClaim names the gateway's folder-caches claim.
+func cachesClaim(project string) string { return gwName(project) + "-caches" }
 
 func (h *K8sHost) service(project string, labels map[string]string) kube.Service {
 	return kube.Service{TypeMeta: kube.ServiceType(),

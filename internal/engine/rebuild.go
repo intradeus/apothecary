@@ -172,6 +172,7 @@ func runEnvSpec(v run.View, res *resolution.Resolution) (envport.EnvSpec, error)
 		EgressAllowedCIDRs: res.EgressAllowedCIDRs,
 		EgressAllowedPorts: res.EgressAllowedPorts,
 		Docker:             res.WorkspaceDocker,
+		Caches:             res.WorkspaceCaches,
 		Size:               res.WorkspaceSize,
 		SizeCap:            res.WorkspaceSizeCap,
 		GitUser:            res.GitUser,

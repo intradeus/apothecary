@@ -969,6 +969,18 @@ components:
         - user_code
         - verification_url
       type: object
+    CacheConfig:
+      properties:
+        max_size:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+      required:
+        - name
+        - path
+      type: object
     CatalogField:
       properties:
         aggs:
@@ -5996,6 +6008,10 @@ components:
           type: array
         browser:
           $ref: '#/components/schemas/BrowserConfig'
+        caches:
+          items:
+            $ref: '#/components/schemas/CacheConfig'
+          type: array
         code_server_extensions:
           items:
             type: string

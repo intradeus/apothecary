@@ -372,6 +372,7 @@ export type {
 	BrowserConfig,
 	BrowserInfo,
 	BuildCacheInfo,
+	CacheConfig,
 	CancelAssistantTurnData,
 	CancelAssistantTurnErrors,
 	CancelAssistantTurnResponse,

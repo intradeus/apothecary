@@ -145,7 +145,7 @@ spec:
           mkdir -p /srv/repo/.devcontainer && cd /srv/repo
           cat > .devcontainer/devcontainer.json <<'J'
           {"image": "debian:bookworm-slim", "containerEnv": {"SMOKE": "live-42"},
-           "forwardPorts": [3000], "postCreateCommand": "touch /tmp/pc-ran"}
+           "forwardPorts": [3000], "postCreateCommand": "touch /tmp/pc-ran && echo live > $HOME/.live-cache/f"}
           J
           echo from-the-repo > file.txt
           git init -q -b main && git add -A && git -c user.email=l@t -c user.name=l commit -qm live
@@ -240,8 +240,11 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		RunID: "01LIVE" + name, Name: name, Project: "LIVEPROJ", ProjectName: "live",
 		RepoURL: "git://git." + ns + ".svc.cluster.local/repo",
 		// The clone lands on main: a clean run, which may save the build
-		// cache while it provisions (liveBuildCacheWrites).
+		// cache and the cached folders while it provisions
+		// (liveBuildCacheWrites); setup writes into ~/.live-cache, which
+		// the next run restores (liveNoCrossRun).
 		DefaultBranch: "main",
+		Caches:        []envport.CacheFolder{{Name: "live", Path: "~/.live-cache", MaxBytes: 1 << 20}},
 		// Docker Hub (the image; the harnesses and code-server ride in as the
 		// tools bundle, nothing else is fetched into the image) — plus the raw
 		// git port, the escape hatch's job.
@@ -265,7 +268,7 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		spec.Definition = envport.DefinitionCustom
 		spec.Custom = envport.CustomWorkspace{
 			OnSandboxStart:    "echo live-42 > /etc/apo-smoke; echo run >> /apothecary/root-runs",
-			OnWorkspaceCreate: `touch /tmp/pc-ran; echo created > "$HOME/created"`,
+			OnWorkspaceCreate: `touch /tmp/pc-ran; echo created > "$HOME/created"; echo live > "$HOME/.live-cache/f"`,
 		}
 	}
 	start := time.Now()
@@ -826,8 +829,16 @@ func liveBuildCacheWrites(ctx context.Context, t *testing.T, a *Adapter, h *k8sH
 	t.Helper()
 	c, _ := a.ReadExecLog(ctx, envport.EnvID(name), -1, 256<<10)
 	log := string(c.Data)
+	// The first run of the project: its cached folder misses, setup fills
+	// it, and the clean run saves it.
+	for _, want := range []string{"caches: this run may save the project's caches while it provisions",
+		"→ cache live: a miss (none saved yet)", "→ cache live: saved"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the provisioning log lacks %q", want)
+		}
+	}
 	if !custom {
-		for _, want := range []string{"build cache: this run may save it while it provisions", "saving the build cache for this project's next run"} {
+		for _, want := range []string{"saving the build cache for this project's next run"} {
 			if !strings.Contains(log, want) {
 				t.Errorf("the provisioning log lacks %q", want)
 			}
@@ -896,6 +907,16 @@ func liveNoCrossRun(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, n
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(string(out) + string(stderr)), code
+	}
+	// The second run restored what the first saved, through the link
+	// rootInit made, and found nothing new to save.
+	if c, _ := a.ReadExecLog(ctx, env, -1, 256<<10); !strings.Contains(string(c.Data), "→ cache live: restored") ||
+		!strings.Contains(string(c.Data), "→ cache live: not saved (saved from this commit already)") {
+		t.Errorf("the second run's log does not show its cache restored:\n%s", firstLines(string(c.Data), 60))
+	}
+	if res, err := a.Exec(ctx, env, envport.Command{Script: `cat "$HOME/.live-cache/f"; readlink "$HOME/.live-cache"`, NoLog: true}); err != nil ||
+		!strings.Contains(res.Output, "live") || !strings.Contains(res.Output, "/apothecary/caches/live") {
+		t.Errorf("the restored folder in the second run: %+v %v", res, err)
 	}
 	ip, code := sh(peer, `ip -4 -o addr show dev wg0 | awk '{split($4, a, "/"); print a[1]}'`)
 	if code != 0 || !strings.HasPrefix(ip, "10.90.") {

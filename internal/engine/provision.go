@@ -206,6 +206,7 @@ func (x *exec) ensureEnv() (err error) {
 		EgressAllowedCIDRs: x.res.EgressAllowedCIDRs,
 		EgressAllowedPorts: x.res.EgressAllowedPorts,
 		Docker:             x.res.WorkspaceDocker,
+		Caches:             x.res.WorkspaceCaches,
 		Size:               x.res.WorkspaceSize,
 		SizeCap:            x.res.WorkspaceSizeCap,
 		// For clone-first provisioners (devcontainer): the engine-side

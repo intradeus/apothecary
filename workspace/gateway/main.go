@@ -44,6 +44,8 @@ type gateway struct {
 	// buildCacheDir / buildCacheConfig: the writable registry's storage and
 	// config (the control API sizes and wipes it).
 	buildCacheDir, buildCacheConfig string
+	// caches are the folder caches (caches.go); nil when off.
+	caches *cacheStore
 	// gallery is the extension gallery proxy (gallery.go); nil when off. The
 	// build-cache wipe clears its cache too.
 	gallery *gallery
@@ -97,6 +99,10 @@ func main() {
 	flag.BoolVar(&mirror, "mirror", false, "run the Docker Hub pull-through mirror on :5000, config generated into --state-dir")
 	flag.BoolVar(&buildCache, "buildcache", false, "run the writable build-cache registry on :5001, config generated into --state-dir")
 	flag.StringVar(&g.buildCacheDir, "buildcache-dir", "/var/lib/buildcache", "build-cache registry storage")
+	var cachesOn bool
+	var cachesDir string
+	flag.BoolVar(&cachesOn, "caches", false, "serve the project's folder caches on :"+cachesPort)
+	flag.StringVar(&cachesDir, "caches-dir", "/var/lib/caches", "folder caches storage (a volume of its own)")
 	var buildCacheMaxPercent int
 	flag.IntVar(&buildCacheMaxPercent, "buildcache-max-percent", 50, "empty the build cache when it holds more than this share of its volume (0 = no cap)")
 	var galleryOn bool
@@ -232,6 +238,13 @@ func main() {
 		go superviseRegistry("buildcache", buildCacheConfig)
 		go g.serveBuildCache()
 		go g.watchBuildCacheCap(buildCacheMaxPercent)
+	}
+	// The folder caches: the workshop's cached folders, read by every run,
+	// written by a clean run while it provisions.
+	if cachesOn {
+		g.caches = newCacheStore(cachesDir, g.cacheWriter)
+		slog.Info("gateway: folder caches on :"+cachesPort, "dir", cachesDir)
+		go g.serveCaches()
 	}
 	// The extension gallery: Open VSX, proxied and cached per project, so a
 	// run's code-server installs extensions inside allow-mode projects and a

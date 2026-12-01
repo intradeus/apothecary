@@ -538,6 +538,54 @@ func buildCacheRepo(gwIP, project string) string {
 	return gwIP + ":" + BuildCachePort + "/" + envport.ProjectHostKey(project) + "/devcontainer"
 }
 
+// --- folder caches -------------------------------------------------------------
+
+// CachesPort is the gateway-local port of the folder caches: a run reads a
+// cache with GET /caches/{name}?arch=, and a clean run, inside its write
+// window, saves one with PUT /caches/{name}?arch=&base=.
+const CachesPort = "5003"
+
+// CachesURL is where a run reaches its project's folder caches.
+func CachesURL(gwIP string) string { return "http://" + gwIP + ":" + CachesPort }
+
+// Caches lists the project's folder caches: each one's head per
+// architecture, and the bytes the store holds. No gateway: none.
+func (m *Manager) Caches(ctx context.Context, project string) (policyfile.CacheList, error) {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return policyfile.CacheList{}, err
+	}
+	if !ok {
+		return policyfile.CacheList{}, nil
+	}
+	var l policyfile.CacheList
+	if err := m.call(ctx, ctl, http.MethodGet, "/caches", nil, &l); err != nil {
+		return policyfile.CacheList{}, fmt.Errorf("egressgw: caches: %w", err)
+	}
+	return l, nil
+}
+
+// ClearCache deletes one of the project's folder caches, every architecture
+// of it; name "" deletes them all. The next clean run saves it afresh. No
+// gateway: nothing to clear.
+func (m *Manager) ClearCache(ctx context.Context, project, name string) error {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	path := "/caches"
+	if name != "" {
+		path += "/" + url.PathEscape(name)
+	}
+	if err := m.call(ctx, ctl, http.MethodDelete, path, nil, nil); err != nil {
+		return fmt.Errorf("egressgw: clear cache: %w", err)
+	}
+	return nil
+}
+
 // BuildCacheSize reports how many bytes the project's build cache occupies.
 func (m *Manager) BuildCacheSize(ctx context.Context, project string) (int64, error) {
 	ctl, ok, err := m.host.Control(ctx, project)

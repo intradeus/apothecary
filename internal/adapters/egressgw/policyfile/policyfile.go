@@ -115,6 +115,30 @@ type BuildCacheInfo struct {
 	Bytes int64 `json:"bytes"`
 }
 
+// CacheHead is one folder cache's current version on the gateway: one per
+// (name, architecture). Version is its archive's SHA-256; Bytes its size,
+// Unpacked and Files the folder's; Commit and Run what saved it; UsedAt the
+// last read (a cache unread for 14 days is deleted).
+type CacheHead struct {
+	Name     string    `json:"name"`
+	Arch     string    `json:"arch"`
+	Version  string    `json:"version"`
+	Bytes    int64     `json:"bytes"`
+	Unpacked int64     `json:"unpacked"`
+	Files    int64     `json:"files"`
+	Commit   string    `json:"commit,omitempty"`
+	Run      string    `json:"run,omitempty"`
+	SavedAt  time.Time `json:"saved_at"`
+	UsedAt   time.Time `json:"used_at,omitzero"`
+}
+
+// CacheList is the control API's GET /caches answer: every cache's head and
+// the bytes the store holds.
+type CacheList struct {
+	Caches []CacheHead `json:"caches"`
+	Bytes  int64       `json:"bytes"`
+}
+
 // AuditRecord is one aggregated egress fact for the audit trail: a (run, host,
 // port, verdict) tuple the gateway saw, with counts, byte totals and the first/
 // last time it occurred. The engine ingests these into Postgres so the audit

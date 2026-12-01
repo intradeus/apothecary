@@ -83,7 +83,8 @@ func TestCustomUp(t *testing.T) {
 		t.Errorf("a first Up checks the image and clears nothing:\n%s", script)
 	}
 	// The run directory is linked into the state on every up.
-	link := keptLink("/runs/w/rundir", "/runs/w/state/run") + keptLink("/runs/w/repos", "/runs/w/state/repos")
+	link := keptLink("/runs/w/rundir", "/runs/w/state/run") + keptLink("/runs/w/repos", "/runs/w/state/repos") +
+		keptLink("/runs/w/caches", "/runs/w/state/caches")
 	if !strings.Contains(script, link) {
 		t.Errorf("no run directory link:\n%s", script)
 	}

@@ -99,6 +99,7 @@ type upOptions struct {
 	toolsDir      string // mounted at /opt/apothecary/tools
 	runDir        string // mounted at /apothecary/run (rundir.Dir)
 	reposDir      string // mounted at /apothecary/repos (reposDir)
+	cachesDir     string // mounted at cachefolder.Dir; "" none
 	gwIP, project string
 	// cacheWrite: the run may save the build cache (a clean run, its write
 	// window open on the gateway). Any other run imports it and exports

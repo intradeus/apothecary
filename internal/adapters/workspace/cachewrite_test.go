@@ -28,22 +28,25 @@ func TestCleanCheckout(t *testing.T) {
 		{"a rebuild", []rule{sameTrees}, spec, true, true, false, "a rebuild keeps the run's checkout"},
 		{"a kept checkout", []rule{sameTrees}, spec, false, false, false, "its checkout was kept from an earlier provision"},
 		{"no default branch", []rule{sameTrees}, envport.EnvSpec{}, false, true, false, "no default branch is named"},
-		{"another tree", []rule{{match: "rev-parse HEAD^{tree}", resp: response{stdout: "t1\nt2\n"}}}, spec, false, true, false,
+		{"another tree", []rule{{match: "rev-parse HEAD HEAD^{tree}", resp: response{stdout: "c1\nt1\nt2\n"}}}, spec, false, true, false,
 			"its tree is not origin/main's"},
-		{"a short answer", []rule{{match: "rev-parse HEAD^{tree}", resp: response{stdout: "t1\n"}}}, spec, false, true, false,
+		{"a short answer", []rule{{match: "rev-parse HEAD HEAD^{tree}", resp: response{stdout: "c1\nt1\n"}}}, spec, false, true, false,
 			"its tree is not origin/main's"},
-		{"no such branch", []rule{fail("rev-parse HEAD^{tree}", 128, "fatal: ambiguous argument")}, spec, false, true, false,
+		{"no such branch", []rule{fail("rev-parse HEAD HEAD^{tree}", 128, "fatal: ambiguous argument")}, spec, false, true, false,
 			"its tree could not be compared with origin/main's: fatal: ambiguous argument"},
-		{"git does not start", []rule{spawnFail("rev-parse HEAD^{tree}")}, spec, false, true, false,
+		{"git does not start", []rule{spawnFail("rev-parse HEAD HEAD^{tree}")}, spec, false, true, false,
 			"its tree could not be compared with origin/main's"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := &ruleRunner{rules: c.rules}
 			a := newTestAdapter(t, r)
-			clean, why := a.cleanCheckout(ctx, "w", "/src", c.spec, c.rebuild, c.fresh)
+			clean, why, commit := a.cleanCheckout(ctx, "w", "/src", c.spec, c.rebuild, c.fresh)
 			if clean != c.clean || !strings.HasPrefix(why, c.why) {
 				t.Errorf("clean = %v (%q), want %v (%q)", clean, why, c.clean, c.why)
+			}
+			if (commit == "c1") != c.clean {
+				t.Errorf("commit = %q for a run clean = %v", commit, c.clean)
 			}
 			// Nothing is compared once a run is ruled out on what is known.
 			if (c.rebuild || !c.fresh || c.spec.DefaultBranch == "") && r.saw("rev-parse") {
@@ -80,7 +83,7 @@ func TestARunThatIsNotCleanOnlyReadsTheBuildCache(t *testing.T) {
 	if len(g.writes) != 0 {
 		t.Errorf("write windows = %v, want none", g.writes)
 	}
-	if log := provisionLog(t, a); !strings.Contains(log, "build cache: this run reads it and saves nothing (its checkout was kept from an earlier provision)") {
+	if log := provisionLog(t, a); !strings.Contains(log, "caches: this run reads the project's caches and saves none (its checkout was kept from an earlier provision)") {
 		t.Errorf("the log does not say why:\n%s", log)
 	}
 }

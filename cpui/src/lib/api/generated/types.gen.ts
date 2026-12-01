@@ -424,6 +424,12 @@ export type CliLoginStarted = {
 	verification_url: string;
 };
 
+export type CacheConfig = {
+	max_size?: string;
+	name: string;
+	path: string;
+};
+
 export type CatalogField = {
 	aggs?: Array<string>;
 	id: string;
@@ -2603,6 +2609,7 @@ export type WorkspaceCommit = {
 export type WorkspaceConfig = {
 	blocked_domains?: Array<string>;
 	browser?: BrowserConfig;
+	caches?: Array<CacheConfig>;
 	code_server_extensions?: Array<string>;
 	custom?: string;
 	definition?: string;

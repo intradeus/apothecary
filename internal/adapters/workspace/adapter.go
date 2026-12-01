@@ -58,6 +58,7 @@ import (
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/egressport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/cachefolder"
 	"apothecary/internal/workspace/rundir"
 )
 
@@ -478,7 +479,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	// Only a clean run writes the build cache, and only until it is ready:
 	// the window closes before anything of the agent's can run, or the
 	// provision fails.
-	cacheWrite := a.openCacheWrite(ctx, spec.Project, name, p, plog)
+	cacheWrite := a.openCacheWrite(ctx, spec.Project, name, p, spec.Caches, plog)
 	if cacheWrite {
 		defer func() {
 			if cerr := a.closeCacheWrite(ctx, spec.Project, name); cerr != nil && err == nil {
@@ -486,11 +487,14 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 			}
 		}()
 	}
+	// The workshop's cached folders, in place before setup starts.
+	restored := a.restoreCaches(ctx, name, p, spec.Caches, plog)
 	opts := upOptions{
 		shimDir:        p.shimDir,
 		toolsDir:       p.toolsDir,
 		runDir:         p.runDir,
 		reposDir:       p.reposDir,
+		cachesDir:      p.cachesDir,
 		gwIP:           p.gwIP,
 		project:        spec.Project,
 		cacheWrite:     cacheWrite,
@@ -506,7 +510,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		return left, err
 	}
 	plog("→ preparing the container (container %s, user %s)\n", shortID(ws.ContainerID), orDefault(ws.RemoteUser, "root"))
-	if err := a.rootInit(ctx, name, ws); err != nil {
+	if err := a.rootInit(ctx, name, ws, spec.Caches); err != nil {
 		return left, err
 	}
 	// The repo's lifecycle hooks, now that the checkout belongs to the remote
@@ -514,6 +518,9 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	// does not meet a root-owned tree (the engine clones as itself).
 	if err := p.def.RunUserCommands(ctx, a.defEnv(name, p.src), opts); err != nil {
 		return left, err
+	}
+	if cacheWrite {
+		a.saveCaches(ctx, name, spec.Project, p, spec.Caches, restored, plog)
 	}
 	// What this container was built from, for the "config changed" hint.
 	a.recordConfigDigest(name, p.src, plog)
@@ -794,27 +801,27 @@ func (a *Adapter) closeProvisionEgress(ctx context.Context, project, name string
 // that checkout's tree is the default branch's: its setup is the default
 // branch's own code, which every run's setup runs anyway. Judged right after
 // the clone, before anything of the repository runs.
-func (a *Adapter) cleanCheckout(ctx context.Context, name, src string, spec envport.EnvSpec, rebuild, fresh bool) (bool, string) {
+func (a *Adapter) cleanCheckout(ctx context.Context, name, src string, spec envport.EnvSpec, rebuild, fresh bool) (clean bool, why, commit string) {
 	switch {
 	case rebuild:
-		return false, "a rebuild keeps the run's checkout"
+		return false, "a rebuild keeps the run's checkout", ""
 	case !fresh:
-		return false, "its checkout was kept from an earlier provision"
+		return false, "its checkout was kept from an earlier provision", ""
 	case spec.DefaultBranch == "":
-		return false, "no default branch is named"
+		return false, "no default branch is named", ""
 	}
 	// The default branch is the workshop's word: refs/remotes/ in front keeps
 	// it from ever reading as an option.
 	def := "refs/remotes/origin/" + spec.DefaultBranch
-	out, stderr, code, err := a.host.runInner(ctx, name, "git", []string{"-C", src, "rev-parse", "HEAD^{tree}", def + "^{tree}"}, nil, nil)
+	out, stderr, code, err := a.host.runInner(ctx, name, "git", []string{"-C", src, "rev-parse", "HEAD", "HEAD^{tree}", def + "^{tree}"}, nil, nil)
 	if err != nil || code != 0 {
-		return false, "its tree could not be compared with origin/" + spec.DefaultBranch + "'s: " + strings.TrimSpace(shell.Tail(string(stderr)+errText(err), 200))
+		return false, "its tree could not be compared with origin/" + spec.DefaultBranch + "'s: " + strings.TrimSpace(shell.Tail(string(stderr)+errText(err), 200)), ""
 	}
-	trees := strings.Fields(string(out))
-	if len(trees) != 2 || trees[0] != trees[1] {
-		return false, "its tree is not origin/" + spec.DefaultBranch + "'s"
+	revs := strings.Fields(string(out))
+	if len(revs) != 3 || revs[1] != revs[2] {
+		return false, "its tree is not origin/" + spec.DefaultBranch + "'s", ""
 	}
-	return true, ""
+	return true, "", revs[0]
 }
 
 // errText is err's message, "" for nil.
@@ -829,25 +836,25 @@ func errText(err error) string {
 // the run is clean (prep.clean), until provisioning may end, and reports
 // whether it did. Any other run reads the build cache and writes nothing:
 // the gateway refuses its pushes. No gateway: nothing to say.
-func (a *Adapter) openCacheWrite(ctx context.Context, project, name string, p prep, plog func(string, ...any)) bool {
+func (a *Adapter) openCacheWrite(ctx context.Context, project, name string, p prep, caches []envport.CacheFolder, plog func(string, ...any)) bool {
 	if a.gw == nil || project == "" || p.gwIP == "" {
 		return false
 	}
-	// Only a devcontainer builds an image; a custom workspace has nothing to
-	// save yet.
-	if _, builds := p.def.(devcontainerDef); !builds {
+	// A devcontainer builds an image; a custom workspace saves only the
+	// workshop's cached folders, if it has any.
+	if _, builds := p.def.(devcontainerDef); !builds && len(caches) == 0 {
 		return false
 	}
 	if !p.clean {
-		plog("→ build cache: this run reads it and saves nothing (%s)\n", p.cleanWhy)
+		plog("→ caches: this run reads the project's caches and saves none (%s)\n", p.cleanWhy)
 		return false
 	}
 	until := time.Now().Add(a.cfg.ProvisionTimeout + time.Minute)
 	if err := a.gw.OpenRunWrite(ctx, project, name, until); err != nil {
-		plog("→ build cache: this run reads it and saves nothing (the gateway did not open its write window: %v)\n", err)
+		plog("→ caches: this run reads the project's caches and saves none (the gateway did not open its write window: %v)\n", err)
 		return false
 	}
-	plog("→ build cache: this run may save it while it provisions (a fresh checkout of the default branch)\n")
+	plog("→ caches: this run may save the project's caches while it provisions (a fresh checkout of the default branch)\n")
 	return true
 }
 
@@ -949,7 +956,7 @@ func (a *Adapter) projectFor(name string) string {
 // restart, the shim on upgrade) whatever uid it runs as. Not recursive: the shim and the tools
 // bundle keep their owners. The gid is the one the user's processes run
 // with — a devcontainer has no way to name another.
-func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace) error {
+func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace, caches []envport.CacheFolder) error {
 	user := res.RemoteUser
 	if user == "" {
 		user = "root"
@@ -986,7 +993,7 @@ for f in /opt/apothecary/tools/$libc/bin/*; do
   printf '#!/bin/sh\nset -a\n[ -r /apothecary/provider.env ] && . /apothecary/provider.env\nset +a\nexec %%s "$@"\n' "$f" > "$b"
   chmod 0755 "$b"
 done
-true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir, homeReposScript(user, reposDir))
+%[8]strue`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir, homeReposScript(user, reposDir), cacheLinksScript(user, cachefolder.Dir, caches))
 	argv := append(a.defFor(name).EnterArgs(res.ContainerID, true, false), "sh", "-c", script)
 	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {

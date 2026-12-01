@@ -15,6 +15,7 @@ import (
 	"apothecary/internal/adapters/egressgw"
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/cachefolder"
 	"apothecary/internal/workspace/rundir"
 )
 
@@ -114,6 +115,11 @@ func (d devcontainerDef) upOnce(ctx context.Context, e defEnv, spec envport.EnvS
 		// never hit. A spec's own updateRemoteUserUID still wins.
 		"--update-remote-user-uid-default", "off",
 		"--log-format", "json",
+	}
+	if o.cachesDir != "" {
+		// The workshop's cached folders, restored onto the run's volume
+		// before the build: rootInit links each path onto its folder.
+		args = append(args, "--mount", "type=bind,source="+o.cachesDir+",target="+cachefolder.Dir)
 	}
 	if spec.Project != "" {
 		args = append(args, "--id-label", projectLabel+"="+spec.Project)

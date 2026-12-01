@@ -168,6 +168,22 @@ type WorkspaceConfig struct {
 	// secrets: shown back by the API. A change reaches the next process
 	// started in a live workspace, with no rebuild (validateEnv).
 	Env map[string]string `json:"env,omitempty"`
+	// Caches are the workshop's cached folders: each restored from the
+	// project's gateway before setup runs and, by a clean run, saved after
+	// it (validateCaches; internal/workspace/cachefolder reads them).
+	Caches []CacheConfig `json:"caches,omitempty"`
+}
+
+// CacheConfig is one cached folder, a row `name:path` like a named Docker
+// volume. Name keys the cache on the project's gateway. Path is where the
+// folder appears in the workspace: ~/… in the remote user's home, /… an
+// absolute path, anything else inside the primary checkout (which git must
+// ignore). MaxSize is the most it holds unpacked ("4GiB", "500MB"); ""
+// is 4GiB.
+type CacheConfig struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	MaxSize string `json:"max_size,omitempty"`
 }
 
 // ServiceConfig is one project service. Start runs in the run's primary

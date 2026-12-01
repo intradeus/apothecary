@@ -313,6 +313,14 @@ Built 2026-12-01: `docs/notes/2026-12-01-the-build-cache-hits-and-is-capped.md`.
 
 ## Phase 3: folder caches, restored and saved
 
+Built 2026-12-01: `docs/notes/2026-12-01-cached-folders-are-restored-before-setup-and-saved-after.md`.
+What follows is the plan as written. The note lists where it departs:
+tar+gzip, not zstd; the gateway stores the archives opaque, and the
+extractor alone refuses an entry; the extractor runs as root, confined by
+`os.Root`; the earlier commit wins a race; the outcome events and the
+presets moved to Phase 4; a custom workspace's run-named checkout path is
+recorded as a limit.
+
 - **Settings.** `WorkspaceConfig.Caches` with the guards above, through the
   workshop's existing update route. `task api` if the schema moves.
 - **The gateway's store** (decision 18): a second PVC on the gateway
@@ -395,6 +403,10 @@ Built 2026-12-01: `docs/notes/2026-12-01-the-build-cache-hits-and-is-capped.md`.
     restores, and a run that is not clean has its upload refused.
 
 ## Phase 4: cached folders in the workshop's settings
+
+- **Outcome events** (moved from Phase 3): each restore's and save's outcome
+  on the run's events (a field on `env_ready`, or an event of its own), for
+  the hit rates below. The provisioning log already says each one.
 
 - **The table** under the workspace section: name, path, max size, presets.
   A test beside the component, role tokens only

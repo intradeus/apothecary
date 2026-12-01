@@ -141,10 +141,24 @@ type EnvSpec struct {
 	// Custom is the workshop's custom definition, parsed; read only under
 	// DefinitionCustom.
 	Custom CustomWorkspace
+	// Caches are the workshop's cached folders, checked
+	// (cachefolder.CheckRows): each restored from the project's gateway
+	// before setup and, by a clean run, saved after it.
+	Caches []CacheFolder
 	// GitUser/GitPass are the repository host git credential (see type
 	// comment). Empty for public repos.
 	GitUser string
 	GitPass string
+}
+
+// CacheFolder is one of a workshop's cached folders: Name keys it on the
+// project's gateway; Path is where it appears in the workspace, as the row
+// wrote it (~/.npm, /opt/x, .pnpm-store); MaxBytes is the most it may hold
+// unpacked.
+type CacheFolder struct {
+	Name     string
+	Path     string
+	MaxBytes int64
 }
 
 type Command struct {

@@ -530,3 +530,52 @@ func TestOpenAndCloseRunWrite(t *testing.T) {
 		t.Errorf("close on a failing gateway = %v", err)
 	}
 }
+
+// The folder caches are listed and cleared over the control API; a project
+// without a gateway has none.
+func TestCachesListAndClear(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.EscapedPath())
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(policyfile.CacheList{Caches: []policyfile.CacheHead{{Name: "npm", Arch: "amd64", Commit: "c1"}}, Bytes: 7})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	m := NewManager(&scriptedHost{ctl: Control{BaseURL: srv.URL}, up: true})
+	l, err := m.Caches(ctx, "p")
+	if err != nil || len(l.Caches) != 1 || l.Caches[0].Commit != "c1" || l.Bytes != 7 {
+		t.Fatalf("Caches = %+v %v", l, err)
+	}
+	if err := m.ClearCache(ctx, "p", "a b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ClearCache(ctx, "p", ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "GET /caches,DELETE /caches/a%20b,DELETE /caches" {
+		t.Errorf("calls = %v", got)
+	}
+	if CachesURL("10.90.0.1") != "http://10.90.0.1:5003" {
+		t.Errorf("CachesURL = %q", CachesURL("10.90.0.1"))
+	}
+
+	none := NewManager(&scriptedHost{})
+	if l, err := none.Caches(ctx, "p"); err != nil || len(l.Caches) != 0 {
+		t.Errorf("without a gateway = %+v %v", l, err)
+	}
+	if err := none.ClearCache(ctx, "p", "npm"); err != nil {
+		t.Errorf("clear without a gateway = %v", err)
+	}
+	down, _ := gatewayAnswering(t, http.StatusBadGateway, "")
+	failing := NewManager(&scriptedHost{ctl: down, up: true})
+	if _, err := failing.Caches(ctx, "p"); err == nil || !strings.Contains(err.Error(), "egressgw: caches") {
+		t.Errorf("list on a failing gateway = %v", err)
+	}
+	if err := failing.ClearCache(ctx, "p", "npm"); err == nil || !strings.Contains(err.Error(), "clear cache") {
+		t.Errorf("clear on a failing gateway = %v", err)
+	}
+}

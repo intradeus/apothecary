@@ -291,12 +291,12 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 		return prep{}, err
 	}
 	// Judged now, before anything of the repository has run in the sandbox.
-	clean, cleanWhy := a.cleanCheckout(ctx, name, src, spec, rebuild, fresh)
+	clean, cleanWhy, commit := a.cleanCheckout(ctx, name, src, spec, rebuild, fresh)
 	// The run directory and the additional checkouts' folder, beside the
 	// checkout on the run's volume: there before `devcontainer up` binds
 	// them, or docker refuses the mount.
-	runDir, reposDir := filepath.Join(folder, runDirFolder), filepath.Join(folder, reposFolder)
-	if _, stderr, code, err := h.runInner(ctx, name, "mkdir", []string{"-p", runDir, reposDir}, nil, nil); err != nil {
+	runDir, reposDir, cachesDir := filepath.Join(folder, runDirFolder), filepath.Join(folder, reposFolder), filepath.Join(folder, cachesFolder)
+	if _, stderr, code, err := h.runInner(ctx, name, "mkdir", []string{"-p", runDir, reposDir, cachesDir}, nil, nil); err != nil {
 		return prep{}, err
 	} else if code != 0 {
 		return prep{}, fmt.Errorf("run directory %s: exit %d: %s", runDir, code, shell.Tail(string(stderr), 512))
@@ -313,7 +313,7 @@ func (h *k8sHost) prepare(ctx context.Context, name string, spec envport.EnvSpec
 		return prep{}, err
 	}
 	return prep{src: src, shimDir: filepath.Join(folder, "shim"), toolsDir: filepath.Join(folder, "tools"), runDir: runDir, reposDir: reposDir, gwIP: att.GatewayIP, def: def, limits: limits,
-		clean: clean, cleanWhy: cleanWhy}, nil
+		clean: clean, cleanWhy: cleanWhy, commit: commit, fresh: fresh, cachesDir: cachesDir}, nil
 }
 
 // relayToken is the run's dial-in token (Secret apo-run-<name>), created once.

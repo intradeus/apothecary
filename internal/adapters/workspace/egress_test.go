@@ -18,7 +18,7 @@ import (
 
 // sameTrees answers the clean check: the checkout's tree is the default
 // branch's.
-var sameTrees = rule{match: "rev-parse HEAD^{tree}", resp: response{stdout: "t1\nt1\n"}}
+var sameTrees = rule{match: "rev-parse HEAD HEAD^{tree}", resp: response{stdout: "c1\nt1\nt1\n"}}
 
 // With a gateway: the run is routed and its policy installed, the run's
 // project is recorded before the build (a blocked build must be unblockable),
@@ -51,7 +51,7 @@ func TestProvisionThroughTheGateway(t *testing.T) {
 	}
 	// The clean check compares the checkout with the default branch, inside
 	// the sandbox.
-	check := r.lines()[r.index("rev-parse HEAD^{tree}")]
+	check := r.lines()[r.index("rev-parse HEAD HEAD^{tree}")]
 	if !strings.Contains(check, "refs/remotes/origin/main^{tree}") {
 		t.Errorf("clean check = %q", check)
 	}
@@ -64,7 +64,7 @@ func TestProvisionThroughTheGateway(t *testing.T) {
 		t.Errorf("write windows = %v, want closed once provisioning ended", g.writes)
 	}
 	log, _ := os.ReadFile(filepath.Join(a.folderFor("w"), "exec.log"))
-	if !strings.Contains(string(log), "build cache: this run may save it while it provisions") {
+	if !strings.Contains(string(log), "caches: this run may save the project's caches while it provisions") {
 		t.Errorf("the log does not say the run saves the cache:\n%s", log)
 	}
 	if !strings.Contains(string(log), "build cache: 2 build steps reused") {

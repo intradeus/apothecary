@@ -152,6 +152,8 @@ type gwFake struct {
 	writes        []string
 	writeErr      bool
 	closeWriteErr bool
+	// clearedCaches are the folder caches deleted (DELETE /caches/{name}).
+	clearedCaches []string
 	detached      []string
 	att           egressgw.Attachment
 	// runProject is the project a run's link names (RunProject); detachDown
@@ -220,6 +222,9 @@ func newGwFake(t *testing.T) *gwFake {
 		json.NewEncoder(w).Encode(policyfile.BuildCacheInfo{Bytes: g.bytes})
 	})
 	mux.HandleFunc("DELETE /buildcache", func(http.ResponseWriter, *http.Request) { g.cleared++ })
+	mux.HandleFunc("DELETE /caches/{name}", func(_ http.ResponseWriter, r *http.Request) {
+		g.clearedCaches = append(g.clearedCaches, r.PathValue("name"))
+	})
 	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -355,9 +360,9 @@ func (h *testHost) prepare(ctx context.Context, name string, spec envport.EnvSpe
 		return prep{}, err
 	}
 	h.steps = append(h.steps, "prepare "+name)
-	clean, why := a.cleanCheckout(ctx, name, src, spec, rebuild, h.fresh)
+	clean, why, commit := a.cleanCheckout(ctx, name, src, spec, rebuild, h.fresh)
 	return prep{src: src, shimDir: shimDir, toolsDir: filepath.Join(folder, "tools"), gwIP: att.GatewayIP, def: def, limits: h.limits,
-		clean: clean, cleanWhy: why}, nil
+		clean: clean, cleanWhy: why, commit: commit, fresh: h.fresh, cachesDir: filepath.Join(folder, cachesFolder)}, nil
 }
 
 func (h *testHost) contained(envport.Runtime) bool { return h.unpriv }

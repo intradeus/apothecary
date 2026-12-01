@@ -148,6 +148,31 @@ func TestK8sEnsureGatewayAppliesEverything(t *testing.T) {
 	if !strings.Contains(string(dep), `"apothecary.io/project-name":"Acme App"`) || !strings.Contains(string(dep), `"type":"Recreate"`) {
 		t.Errorf("deployment = %s", dep)
 	}
+	// The folder caches stand on a claim of their own, mounted where the
+	// gateway's --caches-dir says.
+	var claims []string
+	for _, b := range k.stdins {
+		var m struct {
+			Kind     string
+			Metadata struct{ Name string }
+			Spec     struct {
+				StorageClassName string
+				Resources        struct{ Requests map[string]string }
+			}
+		}
+		if json.Unmarshal(b, &m) == nil && m.Kind == "PersistentVolumeClaim" {
+			claims = append(claims, m.Metadata.Name+" "+m.Spec.Resources.Requests["storage"]+" "+m.Spec.StorageClassName)
+		}
+	}
+	if len(claims) != 2 || claims[1] != "apo-gw-acme-caches 20Gi fast" {
+		t.Errorf("claims = %v", claims)
+	}
+	for _, want := range []string{`"--caches","--caches-dir","/var/lib/caches"`, `{"mountPath":"/var/lib/caches","name":"caches"}`,
+		`"claimName":"apo-gw-acme-caches"`} {
+		if !strings.Contains(string(dep), want) {
+			t.Errorf("deployment lacks %s", want)
+		}
+	}
 	rolled := false
 	for _, a := range k.calls {
 		if strings.Join(a, " ") == "--namespace ws rollout status deployment/apo-gw-acme --timeout=180s" {
