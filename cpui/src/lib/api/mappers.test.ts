@@ -2376,7 +2376,59 @@ describe('model credentials', () => {
 					harnesses: null
 				})
 			)
-		).toEqual({ id: 'p', name: 'n', key: true, login: false, signIn: true, harnesses: [] });
+		).toEqual({
+			id: 'p',
+			name: 'n',
+			key: true,
+			login: false,
+			signIn: true,
+			harnesses: [],
+			custom: false,
+			keyOptional: false
+		});
+		expect(
+			map.toProviderInfo(
+				wire<Wire.ProviderInfo>({
+					id: 'custom-gpu',
+					custom: true,
+					key_optional: true,
+					harnesses: []
+				})
+			)
+		).toMatchObject({ custom: true, keyOptional: true });
+	});
+
+	it('reads a custom provider and its test', () => {
+		expect(
+			map.toCustomProvider(
+				wire<Wire.CustomProvider>({
+					id: 'custom-gpu',
+					name: 'GPU',
+					base_url: 'http://h/v1',
+					key_required: true
+				})
+			)
+		).toEqual({ id: 'custom-gpu', name: 'GPU', baseUrl: 'http://h/v1', keyRequired: true });
+		expect(
+			map.toCustomProviderTest(
+				wire<Wire.CustomProviderTest>({ ok: false, error: 'down', models: null })
+			)
+		).toEqual({
+			ok: false,
+			error: 'down',
+			models: [],
+			warning: undefined
+		});
+		expect(
+			map.toCustomProviderTest(
+				wire<Wire.CustomProviderTest>({
+					ok: true,
+					error: '',
+					warning: 'asks for a key',
+					models: []
+				})
+			)
+		).toEqual({ ok: true, error: undefined, models: [], warning: 'asks for a key' });
 	});
 
 	it('reads a credential, narrowing its kind and status', () => {

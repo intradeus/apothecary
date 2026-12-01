@@ -95,6 +95,9 @@ import type {
 	CreateCredentialData,
 	CreateCredentialErrors,
 	CreateCredentialResponses,
+	CreateCustomProviderData,
+	CreateCustomProviderErrors,
+	CreateCustomProviderResponses,
 	CreateDashboardData,
 	CreateDashboardErrors,
 	CreateDashboardResponses,
@@ -137,6 +140,9 @@ import type {
 	DeleteCredentialData,
 	DeleteCredentialErrors,
 	DeleteCredentialResponses,
+	DeleteCustomProviderData,
+	DeleteCustomProviderErrors,
+	DeleteCustomProviderResponses,
 	DeleteDashboardData,
 	DeleteDashboardErrors,
 	DeleteDashboardResponses,
@@ -428,6 +434,9 @@ import type {
 	ListCredentialsData,
 	ListCredentialsErrors,
 	ListCredentialsResponses,
+	ListCustomProvidersData,
+	ListCustomProvidersErrors,
+	ListCustomProvidersResponses,
 	ListDashboardsData,
 	ListDashboardsErrors,
 	ListDashboardsResponses,
@@ -737,6 +746,9 @@ import type {
 	TestCredentialData,
 	TestCredentialErrors,
 	TestCredentialResponses,
+	TestCustomProviderData,
+	TestCustomProviderErrors,
+	TestCustomProviderResponses,
 	TestIntegrationData,
 	TestIntegrationErrors,
 	TestIntegrationResponses,
@@ -746,6 +758,9 @@ import type {
 	UpdateAutomationData,
 	UpdateAutomationErrors,
 	UpdateAutomationResponses,
+	UpdateCustomProviderData,
+	UpdateCustomProviderErrors,
+	UpdateCustomProviderResponses,
 	UpdateDashboardData,
 	UpdateDashboardErrors,
 	UpdateDashboardResponses,
@@ -2417,6 +2432,153 @@ export const completeSignIn = <ThrowOnError extends boolean = false>(
 			'Content-Type': 'application/json',
 			...options.headers
 		}
+	});
+
+/**
+ * The instance's custom model providers: OpenAI-compatible endpoints (admin)
+ */
+export const listCustomProviders = <ThrowOnError extends boolean = false>(
+	options?: Options<ListCustomProvidersData, ThrowOnError>
+): RequestResult<ListCustomProvidersResponses, ListCustomProvidersErrors, ThrowOnError> =>
+	(options?.client ?? client).get<
+		ListCustomProvidersResponses,
+		ListCustomProvidersErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/custom-providers',
+		...options
+	});
+
+/**
+ * Add a custom model provider (admin)
+ *
+ * id is a slug (custom- is prefixed when missing), base_url the OpenAI-compatible root (Ollama: http://host:11434/v1). On ports 80/443 its host joins the workspaces' allowed domains; on any other port it must be an IPv4 address, opened as that one address:port. 409 when the id is taken.
+ */
+export const createCustomProvider = <ThrowOnError extends boolean = false>(
+	options: Options<CreateCustomProviderData, ThrowOnError>
+): RequestResult<CreateCustomProviderResponses, CreateCustomProviderErrors, ThrowOnError> =>
+	(options.client ?? client).post<
+		CreateCustomProviderResponses,
+		CreateCustomProviderErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/custom-providers',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Remove a custom model provider (admin); 409 while a credential uses it
+ */
+export const deleteCustomProvider = <ThrowOnError extends boolean = false>(
+	options: Options<DeleteCustomProviderData, ThrowOnError>
+): RequestResult<DeleteCustomProviderResponses, DeleteCustomProviderErrors, ThrowOnError> =>
+	(options.client ?? client).delete<
+		DeleteCustomProviderResponses,
+		DeleteCustomProviderErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/custom-providers/{id}',
+		...options
+	});
+
+/**
+ * Change a custom model provider's name, base URL or key requirement (admin)
+ *
+ * The id is fixed. Runs pick the change up on their next workspace.
+ */
+export const updateCustomProvider = <ThrowOnError extends boolean = false>(
+	options: Options<UpdateCustomProviderData, ThrowOnError>
+): RequestResult<UpdateCustomProviderResponses, UpdateCustomProviderErrors, ThrowOnError> =>
+	(options.client ?? client).put<
+		UpdateCustomProviderResponses,
+		UpdateCustomProviderErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/custom-providers/{id}',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * List a custom model provider's models from the engine, with no key (admin)
+ */
+export const testCustomProvider = <ThrowOnError extends boolean = false>(
+	options: Options<TestCustomProviderData, ThrowOnError>
+): RequestResult<TestCustomProviderResponses, TestCustomProviderErrors, ThrowOnError> =>
+	(options.client ?? client).post<
+		TestCustomProviderResponses,
+		TestCustomProviderErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/custom-providers/{id}/test',
+		...options
 	});
 
 /**

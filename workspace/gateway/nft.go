@@ -68,6 +68,10 @@ func renderNFT(ext string, port int, f File, protect []*net.IPNet, controlPort i
 		if ports := portSet(f.AllowedPorts); ports != "" {
 			w(fmt.Sprintf("add rule ip apo forward iifname != %q tcp dport { %s } accept", ext, ports))
 		}
+		// Exact address:port pairs (a model endpoint on a LAN address).
+		if eps := endpointSet(f.AllowedEndpoints); eps != "" {
+			w(fmt.Sprintf("add rule ip apo forward iifname != %q ip daddr . tcp dport { %s } accept", ext, eps))
+		}
 	}
 
 	w("add chain ip apo postrouting { type nat hook postrouting priority srcnat ; policy accept ; }")
@@ -108,6 +112,26 @@ func portSet(ports []int) string {
 		if p > 0 {
 			out = append(out, strconv.Itoa(p))
 		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// endpointSet renders "ipv4:port" pairs as an nft concatenation set's
+// elements ("10.0.0.5 . 11434"). Anything else is skipped: the rule text is
+// built from these, so only a parsed address and port reach it.
+func endpointSet(eps []string) string {
+	var out []string
+	for _, e := range eps {
+		host, port, err := net.SplitHostPort(strings.TrimSpace(e))
+		if err != nil {
+			continue
+		}
+		ip := net.ParseIP(host).To4()
+		n, err := strconv.Atoi(port)
+		if ip == nil || err != nil || n < 1 || n > 65535 {
+			continue
+		}
+		out = append(out, ip.String()+" . "+strconv.Itoa(n))
 	}
 	return strings.Join(out, ", ")
 }

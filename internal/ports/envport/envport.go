@@ -115,6 +115,10 @@ type EnvSpec struct {
 	// would otherwise drop (e.g. an external managed database).
 	EgressAllowedCIDRs []string
 	EgressAllowedPorts []int
+	// EgressAllowedEndpoints are exact `ipv4:port` pairs let through in
+	// "allow" mode: a custom model provider on a LAN address off 80/443
+	// (kinds.EgressEndpointer). Narrower than either escape hatch.
+	EgressAllowedEndpoints []string
 	// Docker is the project's "Docker in workspaces" toggle: the workspace
 	// gets its run's own docker daemon — the provisioner injects the standard
 	// docker-outside-of-docker feature into the build when the repo does not

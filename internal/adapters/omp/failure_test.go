@@ -37,6 +37,10 @@ func TestPrepareEnvFailures(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "write config.yml") {
 		t.Errorf("config = %v", err)
 	}
+	err = New(failWrites{envp, "models.yml"}, Config{}).PrepareEnv(ctx, id, specs, CustomProvider{ID: "custom-x", BaseURL: "https://x.test/v1"})
+	if err == nil || !strings.Contains(err.Error(), "write models.yml") {
+		t.Errorf("models = %v", err)
+	}
 }
 
 // The store holding the logins is what the end-of-run scrub removes.

@@ -553,6 +553,20 @@ export type CurationView = {
 	threads?: ThreadsDocument;
 };
 
+export type CustomProvider = {
+	base_url: string;
+	id: string;
+	key_required: boolean;
+	name: string;
+};
+
+export type CustomProviderTest = {
+	error?: string;
+	models: Array<string> | null;
+	ok: boolean;
+	warning?: string;
+};
+
 export type CustomWorkspaceValidation = {
 	errors?: Array<string>;
 	ok: boolean;
@@ -1589,9 +1603,11 @@ export type ProviderCredential = {
 };
 
 export type ProviderInfo = {
+	custom: boolean;
 	harnesses: Array<string> | null;
 	id: string;
 	key: boolean;
+	key_optional: boolean;
 	login: boolean;
 	name: string;
 	sign_in: boolean;
@@ -5200,6 +5216,220 @@ export type CompleteSignInResponses = {
 };
 
 export type CompleteSignInResponse = CompleteSignInResponses[keyof CompleteSignInResponses];
+
+export type ListCustomProvidersData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: '/api/custom-providers';
+};
+
+export type ListCustomProvidersErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListCustomProvidersResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<CustomProvider> | null;
+};
+
+export type ListCustomProvidersResponse =
+	ListCustomProvidersResponses[keyof ListCustomProvidersResponses];
+
+export type CreateCustomProviderData = {
+	body: CustomProvider;
+	path?: never;
+	query?: never;
+	url: '/api/custom-providers';
+};
+
+export type CreateCustomProviderErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type CreateCustomProviderResponses = {
+	/**
+	 * Created
+	 */
+	201: CustomProvider;
+};
+
+export type CreateCustomProviderResponse =
+	CreateCustomProviderResponses[keyof CreateCustomProviderResponses];
+
+export type DeleteCustomProviderData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/custom-providers/{id}';
+};
+
+export type DeleteCustomProviderErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type DeleteCustomProviderResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type DeleteCustomProviderResponse =
+	DeleteCustomProviderResponses[keyof DeleteCustomProviderResponses];
+
+export type UpdateCustomProviderData = {
+	body: CustomProvider;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/custom-providers/{id}';
+};
+
+export type UpdateCustomProviderErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type UpdateCustomProviderResponses = {
+	/**
+	 * OK
+	 */
+	200: CustomProvider;
+};
+
+export type UpdateCustomProviderResponse =
+	UpdateCustomProviderResponses[keyof UpdateCustomProviderResponses];
+
+export type TestCustomProviderData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/custom-providers/{id}/test';
+};
+
+export type TestCustomProviderErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type TestCustomProviderResponses = {
+	/**
+	 * OK
+	 */
+	200: CustomProviderTest;
+};
+
+export type TestCustomProviderResponse =
+	TestCustomProviderResponses[keyof TestCustomProviderResponses];
 
 export type GetEgressDefaultsData = {
 	body?: never;

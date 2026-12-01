@@ -7,6 +7,7 @@ package main
 // person may read them, the session tokens, the ticket types.
 
 import (
+	"apothecary/internal/account/providers"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,6 +177,12 @@ func (k kindHarness) Models(ctx context.Context) ([]string, error) {
 	}
 	out := make([]string, 0, len(ms))
 	for _, m := range ms {
+		// A custom provider's endpoint is written into a run's harness
+		// config (Prepare) and opened at its gateway; the assistant's pod
+		// gets neither, so its models are not offered there.
+		if strings.HasPrefix(m.ID, providers.CustomPrefix) {
+			continue
+		}
 		out = append(out, m.ID)
 	}
 	return out, nil

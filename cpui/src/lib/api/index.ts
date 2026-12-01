@@ -42,7 +42,14 @@ import type {
 	User,
 	UserRole
 } from '$lib/domain';
-import type { Credential, CredentialImport, ProviderInfo, SignInPending } from '$lib/domain';
+import type {
+	Credential,
+	CredentialImport,
+	CustomProvider,
+	CustomProviderTest,
+	ProviderInfo,
+	SignInPending
+} from '$lib/domain';
 import type { Swarm } from '$lib/domain';
 import type {
 	AnalyticsFilter,
@@ -1413,6 +1420,36 @@ export const credentials = {
 	}
 };
 
+// --- custom model providers (admin) -----------------------------------------
+
+const customBody = (c: CustomProvider) => ({
+	id: c.id,
+	name: c.name,
+	base_url: c.baseUrl,
+	key_required: c.keyRequired
+});
+
+export const customProviders = {
+	list: async (): Promise<CustomProvider[]> =>
+		many(await unwrap(gen.listCustomProviders()), map.toCustomProvider),
+
+	/** Add one; its id gets the custom- prefix when it lacks it. */
+	create: async (c: CustomProvider): Promise<CustomProvider> =>
+		map.toCustomProvider(await unwrap(gen.createCustomProvider({ body: customBody(c) }))),
+
+	/** Change its name, base URL or key requirement; the id is fixed. */
+	update: async (c: CustomProvider): Promise<CustomProvider> =>
+		map.toCustomProvider(
+			await unwrap(gen.updateCustomProvider({ path: { id: c.id }, body: customBody(c) }))
+		),
+
+	remove: (id: string) => unwrapVoid(gen.deleteCustomProvider({ path: { id } })),
+
+	/** List its models from the engine, with no key. */
+	test: async (id: string): Promise<CustomProviderTest> =>
+		map.toCustomProviderTest(await unwrap(gen.testCustomProvider({ path: { id } })))
+};
+
 // --- integrations ------------------------------------------------------------
 
 /** An integration's edit: config replaces whole; secrets merge (a key
@@ -2139,6 +2176,7 @@ export const api = {
 	projects,
 	integrations,
 	credentials,
+	customProviders,
 	flows,
 	automations,
 	files,

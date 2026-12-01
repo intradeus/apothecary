@@ -135,6 +135,7 @@ func (s *Server) routes() []Route {
 		s.registryRoutes(),
 		s.integrationRoutes(),
 		s.credentialRoutes(),
+		s.customProviderRoutes(),
 		s.skillRoutes(),
 		s.projectRoutes(),
 		s.memberRoutes(),

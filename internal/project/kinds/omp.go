@@ -78,6 +78,10 @@ func (h *ompHarness) EgressDomains() []string {
 	return uniqueSorted(append(append([]string(nil), ompInfra...), domains(h.held)...))
 }
 
+// EgressEndpoints (kinds.EgressEndpointer): the custom providers' raw
+// address:port pairs.
+func (h *ompHarness) EgressEndpoints() []string { return customEndpoints(h.held) }
+
 // HasLogins (kinds.AuthBrokered): omp needs the engine's auth broker when it
 // holds at least one login.
 func (h *ompHarness) HasLogins() bool {
@@ -98,12 +102,28 @@ func (h *ompHarness) Models(ctx context.Context) ([]ModelInfo, error) {
 	if len(h.held) == 0 {
 		return nil, fmt.Errorf("omp: no model provider credentials — pick some on the integration first")
 	}
+	var out []ModelInfo
+	for _, b := range h.held {
+		if b.provider.Custom != nil {
+			ms, err := customModelInfos(ctx, b)
+			if err != nil {
+				return nil, fmt.Errorf("omp: %w", err)
+			}
+			out = append(out, ms...)
+		}
+	}
+	if customOnly(h.held) {
+		sortModels(out)
+		return out, nil
+	}
 	catalog, err := fetchOmpCatalog(ctx, OmpVersion)
 	if err != nil {
 		return nil, err
 	}
-	var out []ModelInfo
 	for _, b := range h.held {
+		if b.provider.Custom != nil {
+			continue
+		}
 		label := b.native.ID
 		if b.Kind == providers.KindOAuth {
 			label += " (login)"
@@ -177,7 +197,7 @@ func (h *ompHarness) CheckAuth(ctx context.Context, models []string) AuthResult 
 			want[id] = model
 		}
 	}
-	return h.checkAuth(ctx, want, false)
+	return h.checkAuth(ctx, models, want, false)
 }
 
 // CheckCredentials (kinds.AuthChecker) probes every configured credential.
@@ -186,21 +206,26 @@ func (h *ompHarness) CheckCredentials(ctx context.Context) AuthResult {
 	for _, b := range h.held {
 		want[b.native.ID] = ""
 	}
-	return h.checkAuth(ctx, want, true)
+	return h.checkAuth(ctx, nil, want, true)
 }
 
 // checkAuth probes the held keys in want (omp id → the model routed through
 // it, "" to borrow one from the catalog); credentialOnly reports a "model
-// refused" verdict as unverified — the model was borrowed.
-func (h *ompHarness) checkAuth(ctx context.Context, want map[string]string, credentialOnly bool) AuthResult {
+// refused" verdict as unverified — the model was borrowed. Custom providers
+// are probed apart, against their own model list (models; every one when
+// credentialOnly).
+func (h *ompHarness) checkAuth(ctx context.Context, models []string, want map[string]string, credentialOnly bool) AuthResult {
 	var out AuthResult
 	for _, msg := range sortedProblems(h.creds.Problems) {
 		out.Rejected = append(out.Rejected, "omp: "+msg)
 	}
+	custom := checkCustoms(ctx, "omp", h.held, models, credentialOnly)
+	out.Rejected = append(out.Rejected, custom.Rejected...)
+	out.Unverified = append(out.Unverified, custom.Unverified...)
 	var catalog map[string]map[string]ompModel
 	for _, b := range h.held {
 		model, ok := want[b.native.ID]
-		if !ok || b.Kind != providers.KindAPIKey {
+		if !ok || b.Kind != providers.KindAPIKey || b.provider.Custom != nil {
 			continue
 		}
 		label := "omp provider " + b.native.ID
@@ -274,7 +299,7 @@ func ompAPIBase(models map[string]ompModel) string {
 func (h *ompHarness) EnvVars() map[string]string {
 	env := map[string]string{}
 	for _, b := range h.held {
-		if b.Kind == providers.KindAPIKey && b.native.Env != "" {
+		if b.Kind == providers.KindAPIKey && b.native.Env != "" && b.Key != "" {
 			env[b.native.Env] = b.Key
 		}
 	}
@@ -298,8 +323,23 @@ func (h *ompHarness) SecretValues() []string { return secretValues(h.held) }
 // SeedAuth: nothing to write — keys ride provider.env and logins the broker.
 func (h *ompHarness) SeedAuth(context.Context, envport.EnvID, func(string)) error { return nil }
 
+// Prepare writes omp's config, with a models.yml entry for each custom
+// provider held: its base URL, the models it serves now, and the provider.env
+// variable its key rides in (none for a keyless endpoint).
 func (h *ompHarness) Prepare(ctx context.Context, env envport.EnvID, specs []*agentspec.Spec) error {
-	return h.adapter.PrepareEnv(ctx, env, specs)
+	var custom []ompadapter.CustomProvider
+	for _, b := range h.held {
+		if b.provider.Custom == nil {
+			continue
+		}
+		c := ompadapter.CustomProvider{ID: b.native.ID, Name: b.provider.Name, BaseURL: b.provider.Custom.BaseURL,
+			Models: customModelsFor(ctx, b)}
+		if b.Key != "" {
+			c.KeyEnv = b.native.Env
+		}
+		custom = append(custom, c)
+	}
+	return h.adapter.PrepareEnv(ctx, env, specs, custom...)
 }
 
 func (h *ompHarness) InstallSkills(ctx context.Context, env envport.EnvID, names []string) error {

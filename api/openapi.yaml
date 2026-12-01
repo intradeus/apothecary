@@ -1263,6 +1263,39 @@ components:
       required:
         - documents
       type: object
+    CustomProvider:
+      properties:
+        base_url:
+          type: string
+        id:
+          type: string
+        key_required:
+          type: boolean
+        name:
+          type: string
+      required:
+        - base_url
+        - id
+        - key_required
+        - name
+      type: object
+    CustomProviderTest:
+      properties:
+        error:
+          type: string
+        models:
+          items:
+            type: string
+          nullable: true
+          type: array
+        ok:
+          type: boolean
+        warning:
+          type: string
+      required:
+        - models
+        - ok
+      type: object
     CustomWorkspaceValidation:
       properties:
         errors:
@@ -3606,6 +3639,8 @@ components:
       type: object
     ProviderInfo:
       properties:
+        custom:
+          type: boolean
         harnesses:
           items:
             type: string
@@ -3615,6 +3650,8 @@ components:
           type: string
         key:
           type: boolean
+        key_optional:
+          type: boolean
         login:
           type: boolean
         name:
@@ -3622,9 +3659,11 @@ components:
         sign_in:
           type: boolean
       required:
+        - custom
         - harnesses
         - id
         - key
+        - key_optional
         - login
         - name
         - sign_in
@@ -8936,6 +8975,228 @@ paths:
       tags:
         - integrations
       x-apothecary-action: credential:write
+  /api/custom-providers:
+    get:
+      operationId: listCustomProviders
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/CustomProvider'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: 'The instance''s custom model providers: OpenAI-compatible endpoints (admin)'
+      tags:
+        - integrations
+      x-apothecary-action: instance:admin
+    post:
+      description: 'id is a slug (custom- is prefixed when missing), base_url the OpenAI-compatible root (Ollama: http://host:11434/v1). On ports 80/443 its host joins the workspaces'' allowed domains; on any other port it must be an IPv4 address, opened as that one address:port. 409 when the id is taken.'
+      operationId: createCustomProvider
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomProvider'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomProvider'
+          description: Created
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Add a custom model provider (admin)
+      tags:
+        - integrations
+      x-apothecary-action: instance:admin
+  /api/custom-providers/{id}:
+    delete:
+      operationId: deleteCustomProvider
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Remove a custom model provider (admin); 409 while a credential uses it
+      tags:
+        - integrations
+      x-apothecary-action: instance:admin
+    put:
+      description: The id is fixed. Runs pick the change up on their next workspace.
+      operationId: updateCustomProvider
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomProvider'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomProvider'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Change a custom model provider's name, base URL or key requirement (admin)
+      tags:
+        - integrations
+      x-apothecary-action: instance:admin
+  /api/custom-providers/{id}/test:
+    post:
+      operationId: testCustomProvider
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomProviderTest'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: List a custom model provider's models from the engine, with no key (admin)
+      tags:
+        - integrations
+      x-apothecary-action: instance:admin
   /api/egress-defaults:
     get:
       operationId: getEgressDefaults

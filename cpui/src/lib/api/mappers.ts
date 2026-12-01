@@ -33,7 +33,14 @@ import type {
 	User,
 	UserRole
 } from '$lib/domain';
-import type { Credential, Notice, ProviderInfo, SignInPending } from '$lib/domain';
+import type {
+	Credential,
+	CustomProvider,
+	CustomProviderTest,
+	Notice,
+	ProviderInfo,
+	SignInPending
+} from '$lib/domain';
 import { ASSISTANT_KINDS, asChangeType, MEMBER_ROLES, VERSION_AUTHOR_KINDS } from '$lib/domain';
 import type {
 	Skill,
@@ -1755,7 +1762,22 @@ export function toProviderInfo(w: Wire.ProviderInfo): ProviderInfo {
 		key: w.key,
 		login: w.login,
 		signIn: w.sign_in,
-		harnesses: list(w.harnesses)
+		harnesses: list(w.harnesses),
+		custom: w.custom ?? false,
+		keyOptional: w.key_optional ?? false
+	};
+}
+
+export function toCustomProvider(w: Wire.CustomProvider): CustomProvider {
+	return { id: w.id, name: w.name, baseUrl: w.base_url, keyRequired: w.key_required };
+}
+
+export function toCustomProviderTest(w: Wire.CustomProviderTest): CustomProviderTest {
+	return {
+		ok: w.ok,
+		error: w.error || undefined,
+		models: list(w.models),
+		warning: w.warning || undefined
 	};
 }
 

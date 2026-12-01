@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Adding a model provider credential, three ways
 	// (docs/plans/model-providers-plan.md):
-	//   - an API key for a provider that takes one;
+	//   - an API key for a provider that takes one — or none, for an
+	//     admin's custom endpoint that takes none (a stock Ollama);
 	//   - signing in from the engine: the provider's own page, then either a
 	//     code typed there (device sign-in, polled here until approved) or a
 	//     code / address pasted back here — the tokens go to the engine;
@@ -38,6 +39,7 @@
 	const nameOf = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
 
 	let provider = $state('');
+	const keyOptional = $derived(providers.find((p) => p.id === provider)?.keyOptional ?? false);
 	let key = $state('');
 	let name = $state('');
 	let text = $state('');
@@ -184,8 +186,16 @@
 			</div>
 			<div class="field">
 				<label for="ac-{uid}-k">{t('providers.key')}</label>
-				<input id="ac-{uid}-k" type="password" bind:value={key} required autocomplete="off" />
-				<div class="help">{t('form.int.writeOnly')}</div>
+				<input
+					id="ac-{uid}-k"
+					type="password"
+					bind:value={key}
+					required={!keyOptional}
+					autocomplete="off"
+				/>
+				<div class="help">
+					{keyOptional ? t('providers.keyOptional') : t('form.int.writeOnly')}
+				</div>
 			</div>
 			<div class="field">
 				<label for="ac-{uid}-n">{t('providers.name')}</label>

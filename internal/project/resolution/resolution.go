@@ -75,6 +75,9 @@ type Resolution struct {
 	EgressBlocked      []string
 	EgressAllowedCIDRs []string
 	EgressAllowedPorts []int
+	// EgressAllowedEndpoints are the harnesses' raw `ipv4:port` pairs (a
+	// custom model provider on a LAN address).
+	EgressAllowedEndpoints []string
 	// CodeServerExtensions are the project-declared VS Code extension ids
 	// (also carried by EditorSettings.Extensions, which is what reaches the
 	// adapter): installed into the browser editor when it first opens in a

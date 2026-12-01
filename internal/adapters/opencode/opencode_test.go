@@ -229,3 +229,42 @@ func TestInstallSkillsTargetsConfigSkillsDir(t *testing.T) {
 		t.Errorf("script = %q", last)
 	}
 }
+
+// A custom endpoint is a config provider on the bundled openai-compatible
+// SDK, listing the models it serves; its key stays in auth.json.
+func TestOpencodeJSONDeclaresCustomProviders(t *testing.T) {
+	envp, id := envWith(t, nil)
+	ctx := context.Background()
+	if err := New(envp, Config{}).PrepareEnv(ctx, id, nil,
+		CustomProvider{ID: "custom-gpu", Name: "GPU box", BaseURL: "http://10.0.0.5:11434/v1", Models: []string{"acme-mini", "acme-large:32b"}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := envp.ReadFile(ctx, id, "/home/apothecary/.config/opencode/opencode.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Provider map[string]struct {
+			NPM     string                       `json:"npm"`
+			Name    string                       `json:"name"`
+			Options map[string]string            `json:"options"`
+			Models  map[string]map[string]string `json:"models"`
+		} `json:"provider"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	p := doc.Provider["custom-gpu"]
+	if p.NPM != "@ai-sdk/openai-compatible" || p.Name != "GPU box" || p.Options["baseURL"] != "http://10.0.0.5:11434/v1" ||
+		len(p.Models) != 2 || p.Models["acme-large:32b"]["name"] != "acme-large:32b" || strings.Contains(string(raw), "apiKey") {
+		t.Errorf("opencode.json = %s", raw)
+	}
+
+	// None: no provider section at all.
+	if err := New(envp, Config{}).PrepareEnv(ctx, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := envp.ReadFile(ctx, id, "/home/apothecary/.config/opencode/opencode.json"); strings.Contains(string(raw), `"provider"`) {
+		t.Errorf("opencode.json with none = %s", raw)
+	}
+}

@@ -14,6 +14,32 @@ export interface ProviderInfo {
 	signIn: boolean;
 	/** Harness kinds that use it. */
 	harnesses: string[];
+	/** An OpenAI-compatible endpoint the instance admin added. */
+	custom: boolean;
+	/** A credential for it may carry no key (a keyless endpoint). */
+	keyOptional: boolean;
+}
+
+/** An OpenAI-compatible endpoint the instance admin added (a self-hosted
+ *  Ollama, vLLM, llama.cpp…): everyone adds credentials for it like for any
+ *  other provider, and opencode and omp run on it. */
+export interface CustomProvider {
+	/** custom-<slug>: what credentials reference and flows write models under. */
+	id: string;
+	name: string;
+	/** The OpenAI-compatible root `/models` hangs off. */
+	baseUrl: string;
+	/** A credential for it must carry an API key. */
+	keyRequired: boolean;
+}
+
+/** Reaching a custom provider from the engine, with no key. */
+export interface CustomProviderTest {
+	ok: boolean;
+	error?: string;
+	models: string[];
+	/** Reachable, but it asks for a key to list its models. */
+	warning?: string;
 }
 
 export type CredentialKind = 'api_key' | 'oauth';

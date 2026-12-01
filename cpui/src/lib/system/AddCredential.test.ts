@@ -23,7 +23,8 @@ vi.mock('$lib/api', () => ({
 const providers = [
 	{ id: 'anth', name: 'Anthropic', key: true, signIn: true },
 	{ id: 'oai', name: 'OpenAI', key: true, signIn: false },
-	{ id: 'gh', name: 'GitHub', key: false, signIn: true }
+	{ id: 'gh', name: 'GitHub', key: false, signIn: true },
+	{ id: 'custom-gpu', name: 'GPU box', key: true, signIn: false, custom: true, keyOptional: true }
 ] as ProviderInfo[];
 const cred = (name = 'Team key') => ({ id: 'c1', name }) as Credential;
 const pending = (over: Partial<SignInPending> = {}): SignInPending => ({
@@ -65,6 +66,17 @@ describe('AddCredential, an API key', () => {
 	it('waits for a provider', () => {
 		setup('key');
 		expect(save()).toBeDisabled();
+	});
+
+	it('takes no key for a custom endpoint that needs none', async () => {
+		const c = cred('GPU box');
+		vi.mocked(api.credentials.addKey).mockResolvedValue(c);
+		const { onadded } = setup('key');
+		await choose('Provider', 'GPU box');
+		expect(screen.getByText(/takes no key/)).toBeInTheDocument();
+		await userEvent.click(save());
+		await waitFor(() => expect(onadded).toHaveBeenCalledWith([c], true));
+		expect(api.credentials.addKey).toHaveBeenCalledWith('custom-gpu', '', undefined);
 	});
 
 	it('needs the key itself', async () => {
