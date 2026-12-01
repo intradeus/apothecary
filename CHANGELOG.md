@@ -2,6 +2,47 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v6.0.0 (2026-12-01)
+
+### BREAKING CHANGE
+
+- a flow whose to: is outside artifacts/ no longer parses,
+and a command must write its outputs under "${APOTHECARY_RUN_DIR:?}"/.
+A run in flight across the upgrade fails on missing outputs and is rerun.
+
+### Features
+
+- **workspace**: keep every checkout on the run's volume
+- **BREAKING** **workspace**: run files live outside the checkouts
+- **runs**: let abort archive the run and archive all finished runs
+
+### Fixes
+
+- **workspace**: keep the run's volume the only home of its files
+- **engine**: read a ping's file up to ten times when it is captured
+- **workspace**: guard a path whose folders do not exist yet
+- **workspace**: a run's branch tracks itself, never its source
+- **engine**: wait out a loop still reading its log before an abort
+- **engine**: record a workspace an abort stops in bootstrap or probe
+- **engine**: refuse an archive while abort is still archiving the run
+- **engine**: keep a parked run's pause from undoing an abort
+- **runs**: refuse an unreadable abort body and mark it optional
+- **engine**: hold retry and play off a dormant run abort is archiving
+- **engine**: end the run on every abort the loop took
+- **engine**: add retryable file reads
+- **bootstrap**: move cloned read-repos to home folder
+- **shim**: end ask_human calls with their server at EOF
+- **artifacts**: step next past pages of gone artifacts to a stored one
+- **artifacts**: route a workshop's artifact under artifacts-library
+- **artifacts**: open each artifact on a page of its own
+
+### Docs
+
+- **notes**: run files live outside the checkouts
+- **flow-language**: run files and the run directory
+- **plans**: record the run directory's caller inventory and C7
+- **plans**: update directory plan
+
 ## v5.6.0 (2026-11-30)
 
 ### Features
