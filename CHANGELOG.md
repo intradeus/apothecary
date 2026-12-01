@@ -2,6 +2,16 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v6.2.0 (2026-12-01)
+
+### Features
+
+- **keeper**: add random timerange credential refresh
+
+### Fixes
+
+- **credentials**: allow user to resign into a model provider
+
 ## v6.1.0 (2026-12-01)
 
 ### Features
