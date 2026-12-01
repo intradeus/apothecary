@@ -338,7 +338,7 @@ An agent outside the instance reads it through the engine's MCP server, at
 The checks run with exactly CI's tools:
 - Go: from `go.mod`.
 - Node: from `.nvmrc`, with the npm it ships.
-- helm, task, shellcheck, k3d and kubectl: the versions in
+- helm, helm-docs, task, shellcheck, k3d and kubectl: the versions in
   `.devcontainer/Dockerfile`.
 
 `task` refuses a check on any other version. Each CI job is the task of

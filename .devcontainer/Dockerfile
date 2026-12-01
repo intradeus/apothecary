@@ -7,12 +7,13 @@
 #   HELM_VERSION       = CI's setup-helm version
 #   TASK_VERSION       = CI's setup-task version
 #   SHELLCHECK_VERSION = the shellcheck CI installs for actionlint
+#   HELM_DOCS_VERSION  = the helm-docs CI's repo-lint installs (task chart:lint)
 #   K3D_VERSION        = the k3d CI's sandbox-test (k3d) installs
 #   KUBECTL_VERSION    = the engine image's kubectl (deploy/Dockerfile), which
 #                        CI's sandbox-test (k3d) installs too
 # Base images come from Docker Hub (a run pulls them through the project
 # gateway's mirror); the build dials only the Go module proxy, Debian's
-# mirrors, get.helm.sh, github.com (shellcheck, k3d) and dl.k8s.io beyond
+# mirrors, get.helm.sh, github.com (shellcheck, helm-docs, k3d) and dl.k8s.io beyond
 # that.
 ARG GO_VERSION=1.26.4
 ARG NODE_VERSION=26.13.1
@@ -24,6 +25,7 @@ FROM golang:${GO_VERSION}-bookworm
 ARG HELM_VERSION=4.3.0
 ARG TASK_VERSION=v3.54.0
 ARG SHELLCHECK_VERSION=0.11.0
+ARG HELM_DOCS_VERSION=1.14.2
 ARG K3D_VERSION=v5.9.0
 ARG KUBECTL_VERSION=v1.34.1
 ARG USERNAME=dev
@@ -68,6 +70,20 @@ RUN set -eu; case "$(dpkg --print-architecture)" in \
     tar -xJf /tmp/sc.tar.xz -C /tmp; \
     mv "/tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck; \
     rm -rf /tmp/sc.tar.xz "/tmp/shellcheck-v${SHELLCHECK_VERSION}"
+
+# helm-docs, which writes the chart's README and checks it is current (task
+# chart:docs, chart:lint): a release binary against its checksums.txt, never
+# `go run …@version`, which also looks up the newest release and fails the
+# check whenever the checksum database cannot serve that one.
+RUN set -eu; case "$(dpkg --print-architecture)" in \
+      amd64) a=x86_64; hd=a8cf72ada34fad93285ba2a452b38bdc5bd52cc9a571236244ec31022928d6cc ;; \
+      arm64) a=arm64; hd=c3787212332386dcd122debef7848feb165aa701467ae3e3442df7638f3ac4e4 ;; \
+      *) echo "no helm-docs checksum for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/hd.tgz "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_Linux_${a}.tar.gz"; \
+    echo "$hd  /tmp/hd.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/hd.tgz -C /usr/local/bin helm-docs; \
+    rm -f /tmp/hd.tgz
 
 # k3d and kubectl, which the k3d sandbox suites drive (task sandbox:test:k3d,
 # so task test). k3d against the checksums.txt of its release, kubectl against
