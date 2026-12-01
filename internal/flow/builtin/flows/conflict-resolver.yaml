@@ -3,6 +3,7 @@ version: 5
 description: "bring a merge request up to date with its target: take the target in, resolve what conflicts, test, push — again each time it conflicts, until it merges or closes"
 operates_on: merge_request
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
+cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
 # A run of this flow is started on a merge request — from the workshop's
 # Repositories tab, or by a merge-request automation watching the
 # repository. It checks out the merge request's branch, takes its target
@@ -29,6 +30,7 @@ parameters:
   verify:      { type: string, default: verify, description: "the project command that runs the tests (project.commands)" }
   strategy:    { type: string, default: merge, enum: [merge, rebase], description: "take the target in with a merge commit, or rebase the branch onto it (rewrites the author's commits; the push is leased)" }
   again_start: { type: string, default: confirm, enum: [auto, confirm, manual], description: "how a later conflict is taken on: by itself, after asking, or by hand from the run page" }
+  enable_cache:    { type: bool, default: true, description: "restore the workshop's cached folders and the devcontainer build cache into each run, and save them from a run on a fresh checkout of the default branch; false starts every run cold" }
 agents:
   - name: resolver
     description: settles a paused merge's conflicts by editing the files — never with git

@@ -207,6 +207,7 @@ describe('a call that may have nothing to say', () => {
 		['the egress policy', () => egress.policy('r'), 'getRunEgressPolicy'],
 		['the latest check', () => projects.latestEnvCheck('p'), 'getLatestEnvCheck'],
 		['the build cache', () => projects.buildCache('p'), 'getBuildCache'],
+		['the cached folders', () => projects.folderCaches('p'), 'getFolderCaches'],
 		['a binding', () => flows.binding('p', 'f'), 'getFlowBinding']
 	])('answers null for %s when the engine refuses', async (_, call, name) => {
 		reply(name, refused({ error: 'not here' }, 404));
@@ -217,6 +218,7 @@ describe('a call that may have nothing to say', () => {
 		['the egress policy', () => egress.policy('r'), 'getRunEgressPolicy'],
 		['the latest check', () => projects.latestEnvCheck('p'), 'getLatestEnvCheck'],
 		['the build cache', () => projects.buildCache('p'), 'getBuildCache'],
+		['the cached folders', () => projects.folderCaches('p'), 'getFolderCaches'],
 		['a binding', () => flows.binding('p', 'f'), 'getFlowBinding']
 	])('answers null for %s when the answer is empty', async (_, call, name) => {
 		reply(name, answer(undefined));
@@ -232,6 +234,13 @@ describe('a call that may have nothing to say', () => {
 		});
 		reply('getBuildCache', answer({ available: true, bytes: 2 }));
 		await expect(projects.buildCache('p')).resolves.toEqual({ available: true, bytes: 2 });
+		reply('getFolderCaches', answer({ available: true, bytes: 2, caches: [], misses: {} }));
+		await expect(projects.folderCaches('p')).resolves.toEqual({
+			available: true,
+			bytes: 2,
+			caches: [],
+			misses: {}
+		});
 		reply('getLatestEnvCheck', answer({ id: 'c', status: 'pass' }));
 		await expect(projects.latestEnvCheck('p')).resolves.toMatchObject({ id: 'c', status: 'pass' });
 		reply('getFlowBinding', answer({ flow_name: 'f', params: { a: '1' } }));
@@ -338,6 +347,18 @@ describe('what each call sends', () => {
 			'the cache’s clearing',
 			() => projects.clearBuildCache('p'),
 			'clearBuildCache',
+			{ path: { id: 'p' } }
+		],
+		[
+			'a cached folder’s clearing',
+			() => projects.clearFolderCache('p', 'npm'),
+			'clearFolderCache',
+			{ path: { id: 'p', name: 'npm' } }
+		],
+		[
+			'every cached folder’s clearing',
+			() => projects.clearFolderCache('p'),
+			'clearFolderCaches',
 			{ path: { id: 'p' } }
 		],
 		[
@@ -800,6 +821,7 @@ describe('what each call sends', () => {
 				custom: 'version: 1\n# kept\n',
 				egress_mode: 'deny',
 				env: { NX_PARALLEL: '${APO_CPUS}' },
+				caches: [{ name: 'npm', path: '~/.npm', max_size: '2GiB' }],
 				editor: {
 					theme: 't',
 					font_size: 12,

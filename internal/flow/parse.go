@@ -116,6 +116,9 @@ type Doc struct {
 	// Ask is the Ask pane (FLOWLANG §1): a read-only session beside the run,
 	// on the harness named — a kind, or a $parameter.
 	Ask *DocAsk `yaml:"ask" json:"ask,omitempty"`
+	// Cache is whether the flow's runs use the project's caches (FLOWLANG
+	// §1): true, false or a bool $parameter; absent is true.
+	Cache *DocBool `yaml:"cache" json:"cache,omitempty"`
 	// Main is the chain that runs when the run starts. Watchers run theirs
 	// on each new occurrence of a signal while the run is open; outcomes
 	// fire once and end it.
@@ -1309,6 +1312,14 @@ func (p *parser) build(raw *Doc) (*Flow, error) {
 			return nil, p.errf(at, "ask: harness %q%s is not a slug (kind existence is checked at run creation)", v, via)
 		}
 		f.Ask = &Ask{Harness: v}
+	}
+	f.Cache = true
+	if raw.Cache != nil {
+		b, err := p.lookupBool(raw.Cache, paramSite{field: "cache", typ: ParamBool})
+		if err != nil {
+			return nil, p.errf(p.keyLine("cache"), "cache: %v", err)
+		}
+		f.Cache = b
 	}
 	if f.Schemas, err = p.buildSchemas(raw.Schemas); err != nil {
 		return nil, err

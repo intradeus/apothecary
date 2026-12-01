@@ -123,6 +123,10 @@ type Resolution struct {
 	WorkspaceDefinition    string
 	WorkspaceCustom        envport.CustomWorkspace
 	WorkspaceDefinitionErr error
+	// WorkspaceCaches are the workshop's cached folders, checked
+	// (confstore.WorkspaceConfig.CacheFolders): the provisioner restores
+	// each before setup and saves it after a clean run's.
+	WorkspaceCaches []envport.CacheFolder
 	// HarnessKind is a deterministic FALLBACK harness kind (the first
 	// available in the project's set) — NOT a project-chosen default. The
 	// real default is the flow's defaults.harness, applied per stage; this

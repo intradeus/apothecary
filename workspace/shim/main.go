@@ -22,6 +22,8 @@
 //	            through the engine to a Chromium in the project's browser
 //	browser-session  (in the browser container) one MCP session: Playwright's
 //	            MCP server, its Chromium proxied to the routing socket
+//	cache       a workshop's cached folders: restore one from the project's
+//	            gateway, or save one to it (the provisioner, in the sandbox)
 //	seed        copy this binary into a shim dir (Kubernetes init container)
 //	version     print the source hash this shim was built from
 package main
@@ -64,6 +66,8 @@ func main() {
 		runFetch(os.Args[2:])
 	case "idle":
 		runIdle()
+	case "cache":
+		runCache(os.Args[2:])
 	case "version":
 		fmt.Println(sourceHash)
 	default:
@@ -72,6 +76,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: shim ask-human | shim relay [<port>:<sock>]... [--reverse <sock>:<host>:<port>]... [--serve <addr> --dir <dir> --token-file <f>] | shim relay --stdio|--stdio-ack <sock> | shim portscan [--exclude <ports>] | shim probe [--wait <dur>] [--tls] <host:port> | shim sidecar [--daemon] [--listen <sock>] [--repo <dir>] | shim jq <jq args> | shim service start|stop|status|logs | shim browser-mcp | shim browser-session --sock <sock> | --engine <host:port> --token <t> -- <argv> | shim seed <dir> | shim confine --check | --spec <json> -- <argv> | shim git-mcp --state <dir> --repo <name>=<path>... | shim fetch [--protocols https] < request | shim idle | shim version")
+	fmt.Fprintln(os.Stderr, "usage: shim ask-human | shim relay [<port>:<sock>]... [--reverse <sock>:<host>:<port>]... [--serve <addr> --dir <dir> --token-file <f>] | shim relay --stdio|--stdio-ack <sock> | shim portscan [--exclude <ports>] | shim probe [--wait <dur>] [--tls] <host:port> | shim sidecar [--daemon] [--listen <sock>] [--repo <dir>] | shim jq <jq args> | shim service start|stop|status|logs | shim browser-mcp | shim browser-session --sock <sock> | --engine <host:port> --token <t> -- <argv> | shim seed <dir> | shim confine --check | --spec <json> -- <argv> | shim git-mcp --state <dir> --repo <name>=<path>... | shim fetch [--protocols https] < request | shim idle | shim cache restore --url <u> --into <dir> | shim cache save --url <u> --from <dir> --base <v> --commit <sha> --max <n> | shim version")
 	os.Exit(2)
 }

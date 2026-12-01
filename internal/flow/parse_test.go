@@ -1840,6 +1840,48 @@ func TestAskSection(t *testing.T) {
 	}
 }
 
+// The flow's cache switch (FLOWLANG §1 cache): a bool, or a bool parameter
+// bound per run; a document without it uses the caches.
+func TestCacheSwitch(t *testing.T) {
+	cmd := "main:\n  - { id: s, type: command, run: x }\n"
+	withParam := "name: t\nversion: 5\nparameters: { harness: fake, model: fake/model, enable_cache: { type: bool, default: true } }\n"
+	for _, tc := range []struct {
+		name, doc string
+		bind      map[string]string
+		want      bool
+	}{
+		{"absent", header + cmd, nil, true},
+		{"true", header + "cache: true\n" + cmd, nil, true},
+		{"false", header + "cache: false\n" + cmd, nil, false},
+		{"a parameter's default", withParam + "cache: $enable_cache\n" + cmd, nil, true},
+		{"a parameter bound off", withParam + "cache: $enable_cache\n" + cmd, map[string]string{"enable_cache": "false"}, false},
+	} {
+		f, err := ParseBound("t.yaml", []byte(tc.doc), tc.bind)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if f.Cache != tc.want {
+			t.Errorf("%s: cache = %v, want %v", tc.name, f.Cache, tc.want)
+		}
+	}
+	f, err := Parse("t.yaml", []byte(withParam+"cache: $enable_cache\n"+cmd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f.Refs, func(r ParamRef) bool { return r.Param == "enable_cache" && r.Field == "cache" }) {
+		t.Errorf("the read is not recorded: %+v", f.Refs)
+	}
+	for _, tc := range []struct{ name, doc, want string }{
+		{"not a bool", header + "cache: maybe\n" + cmd, "not true, false or a $parameter"},
+		{"undeclared", header + "cache: $nope\n" + cmd, "cache: parameter \"nope\" is not declared"},
+		{"a string parameter", header + "cache: $harness\n" + cmd, "this field takes a bool"},
+	} {
+		if _, err := Parse("t.yaml", []byte(tc.doc)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
 // The values run.ticket.change_type compares with are the canonical change types.
 func TestCondChangeTypesAreCanonical(t *testing.T) {
 	var want []string

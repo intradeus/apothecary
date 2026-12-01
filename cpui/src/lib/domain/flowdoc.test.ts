@@ -1026,6 +1026,16 @@ describe('docToYaml', () => {
 		expect(written({ ...aFlow([]), ask: { harness: '' } }).ask).toBeUndefined();
 	});
 
+	it.each([
+		[undefined, undefined],
+		[true, undefined],
+		['', undefined],
+		[false, false],
+		['$enable_cache', '$enable_cache']
+	] as const)('writes cache %j as %j: on is the default', (cache, out) => {
+		expect(written({ ...aFlow([]), cache }).cache).toBe(out);
+	});
+
 	describe('a stage', () => {
 		it.each<[string, Partial<DocStage>]>([
 			['description', { description: 'note' }],

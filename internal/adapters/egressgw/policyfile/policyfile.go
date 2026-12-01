@@ -83,6 +83,12 @@ type Routes struct {
 	// deadline is what closes it when nothing does (an engine killed
 	// mid-build).
 	Open map[string]time.Time `json:"open,omitempty"`
+	// Write are the runs that may write the project's caches, each until
+	// when: a clean run (its first provision, a fresh checkout whose tree is
+	// the default branch's) while it provisions, before any agent runs in it.
+	// Every other run only reads them. The engine closes the window when
+	// provisioning ends; the deadline closes it when nothing does.
+	Write map[string]time.Time `json:"write,omitempty"`
 }
 
 // Peer is one run's WireGuard identity on the gateway's wg0.
@@ -97,8 +103,9 @@ type RunRoute struct {
 	Peer   *Peer  `json:"peer,omitempty"`
 }
 
-// RunOpen is the body of the control API's PUT /runs/{run}/open: open the
-// run's egress until then (Routes.Open).
+// RunOpen is the body of the control API's PUT /runs/{run}/open (open the
+// run's egress until then, Routes.Open) and PUT /runs/{run}/write (let it
+// write the project's caches until then, Routes.Write).
 type RunOpen struct {
 	Until time.Time `json:"until"`
 }
@@ -106,6 +113,36 @@ type RunOpen struct {
 // BuildCacheInfo is the control API's GET /buildcache answer.
 type BuildCacheInfo struct {
 	Bytes int64 `json:"bytes"`
+}
+
+// CacheHead is one folder cache's current version on the gateway: one per
+// (name, architecture). Version is its archive's SHA-256; Bytes its size,
+// Unpacked and Files the folder's; Commit and Run what saved it, Key what
+// the workspace was set up from besides the commit (the provisioner's
+// cacheSetupKey); UsedAt the last read (a cache unread for 14 days is
+// deleted); Hits the reads it served.
+type CacheHead struct {
+	Name     string    `json:"name"`
+	Arch     string    `json:"arch"`
+	Version  string    `json:"version"`
+	Bytes    int64     `json:"bytes"`
+	Unpacked int64     `json:"unpacked"`
+	Files    int64     `json:"files"`
+	Commit   string    `json:"commit,omitempty"`
+	Key      string    `json:"key,omitempty"`
+	Run      string    `json:"run,omitempty"`
+	SavedAt  time.Time `json:"saved_at"`
+	UsedAt   time.Time `json:"used_at,omitzero"`
+	Hits     int64     `json:"hits,omitempty"`
+}
+
+// CacheList is the control API's GET /caches answer: every cache's head,
+// the bytes the store holds, and by cache name the reads that found no
+// version (misses).
+type CacheList struct {
+	Caches []CacheHead      `json:"caches"`
+	Bytes  int64            `json:"bytes"`
+	Misses map[string]int64 `json:"misses,omitempty"`
 }
 
 // AuditRecord is one aggregated egress fact for the audit trail: a (run, host,

@@ -969,6 +969,18 @@ components:
         - user_code
         - verification_url
       type: object
+    CacheConfig:
+      properties:
+        max_size:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+      required:
+        - name
+        - path
+      type: object
     CatalogField:
       properties:
         aggs:
@@ -2174,6 +2186,8 @@ components:
           type: array
         ask:
           $ref: '#/components/schemas/DocAsk'
+        cache:
+          $ref: '#/components/schemas/DocBool'
         description:
           type: string
         main:
@@ -2270,6 +2284,70 @@ components:
         - name
         - project_id
         - yaml
+      type: object
+    FolderCacheInfo:
+      properties:
+        arch:
+          type: string
+        bytes:
+          format: int64
+          type: integer
+        commit:
+          type: string
+        files:
+          format: int64
+          type: integer
+        hits:
+          format: int64
+          type: integer
+        name:
+          type: string
+        run:
+          type: string
+        saved_at:
+          format: date-time
+          type: string
+        unpacked:
+          format: int64
+          type: integer
+        used_at:
+          format: date-time
+          type: string
+        version:
+          type: string
+      required:
+        - arch
+        - bytes
+        - files
+        - hits
+        - name
+        - saved_at
+        - unpacked
+        - version
+      type: object
+    FolderCachesInfo:
+      properties:
+        available:
+          type: boolean
+        bytes:
+          format: int64
+          type: integer
+        caches:
+          items:
+            $ref: '#/components/schemas/FolderCacheInfo'
+          nullable: true
+          type: array
+        misses:
+          additionalProperties:
+            format: int64
+            type: integer
+          nullable: true
+          type: object
+      required:
+        - available
+        - bytes
+        - caches
+        - misses
       type: object
     FromSnapshotsRequest:
       properties:
@@ -5996,6 +6074,10 @@ components:
           type: array
         browser:
           $ref: '#/components/schemas/BrowserConfig'
+        caches:
+          items:
+            $ref: '#/components/schemas/CacheConfig'
+          type: array
         code_server_extensions:
           items:
             type: string
@@ -11353,6 +11435,142 @@ paths:
       tags:
         - projects
       x-apothecary-action: project:read
+  /api/projects/{id}/caches:
+    delete:
+      description: 'Safe: the next clean run saves each one afresh, so clearing costs one slower setup.'
+      operationId: clearFolderCaches
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Delete every cached folder the project keeps
+      tags:
+        - projects
+      x-apothecary-action: project:write
+    get:
+      description: 'Each of the workshop''s cached folders (workspace.caches), per architecture, as the project''s gateway keeps it: its size, the commit and run that saved it, its hits, and by name the reads that found nothing yet.'
+      operationId: getFolderCaches
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderCachesInfo'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: What the project keeps of its cached folders
+      tags:
+        - projects
+      x-apothecary-action: project:read
+  /api/projects/{id}/caches/{name}:
+    delete:
+      description: Every architecture of it. The next clean run saves it afresh.
+      operationId: clearFolderCache
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Delete one cached folder the project keeps
+      tags:
+        - projects
+      x-apothecary-action: project:write
   /api/projects/{id}/egress-audit:
     get:
       operationId: getProjectEgressAudit

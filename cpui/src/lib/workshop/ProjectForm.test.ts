@@ -138,7 +138,8 @@ describe('ProjectForm, draft()', () => {
 				definition: 'custom',
 				custom: 'version: 1\n# as written\n',
 				idleMinutes: 45,
-				env: { NX_PARALLEL: '${APO_CPUS}', JEST_MAX_WORKERS: '2' }
+				env: { NX_PARALLEL: '${APO_CPUS}', JEST_MAX_WORKERS: '2' },
+				caches: [{ name: 'pnpm-store', path: '~/.local/share/pnpm/store', maxSize: '4GiB' }]
 			}
 		} as Partial<Project>);
 		await userEvent.click(envcheck());
@@ -191,7 +192,8 @@ describe('ProjectForm, draft()', () => {
 				definition: 'custom',
 				custom: 'version: 1\n# as written\n',
 				idleMinutes: 45,
-				env: { JEST_MAX_WORKERS: '2', NX_PARALLEL: '${APO_CPUS}' }
+				env: { JEST_MAX_WORKERS: '2', NX_PARALLEL: '${APO_CPUS}' },
+				caches: [{ name: 'pnpm-store', path: '~/.local/share/pnpm/store', maxSize: '4GiB' }]
 			},
 			defaultFlow: 'mine'
 		});

@@ -71,6 +71,26 @@ describe('FlowSection', () => {
 		});
 	});
 
+	describe('the caches', () => {
+		const withFlag = { parameters: { enable_cache: { type: 'bool' as const, default: true } } };
+
+		it('turns off, onto a parameter, and back on', async () => {
+			const { doc, onchange } = setup(withFlag);
+			await pick('Caches', 'off');
+			expect(doc.cache).toBe(false);
+			await pick('Caches', '$enable_cache');
+			expect(doc.cache).toBe('$enable_cache');
+			await pick('Caches', 'on (the default)');
+			expect(doc.cache).toBeUndefined();
+			expect(onchange).toHaveBeenCalledTimes(3);
+		});
+
+		it('keeps listing what it says when that is no bool parameter', () => {
+			setup({ cache: '$gone' });
+			expect(screen.getByLabelText('Caches')).toHaveTextContent('$gone');
+		});
+	});
+
 	it('edits the parameters', async () => {
 		const { doc, onchange } = setup();
 		await userEvent.click(button('+ parameter'));

@@ -29,10 +29,14 @@ import (
 //	DELETE /runs/{run}         detach it
 //	PUT  /runs/{run}/open      open its egress while it provisions: {until}
 //	DELETE /runs/{run}/open    close that window
+//	PUT  /runs/{run}/write     let it write the build cache: {until}
+//	DELETE /runs/{run}/write   close that window
 //	GET  /denials[?run=]       recorded denials
 //	GET  /audit[?run=]         the aggregated egress trail
 //	GET  /buildcache           {bytes}
 //	DELETE /buildcache         wipe it (the registry child restarts clean)
+//	GET  /caches               the folder caches: {caches, bytes}
+//	DELETE /caches[/{name}]    delete one folder cache, or all of them
 
 const maxControlBody = 4 << 20
 
@@ -144,16 +148,37 @@ func (g *gateway) controlHandler(token string) http.Handler {
 			return nil
 		})
 	})
+	// The write window: while it is open, the run may push to the build
+	// cache (buildcache.go). The engine opens it for a clean run only and
+	// closes it before any agent runs there.
+	mux.HandleFunc("PUT /runs/{run}/write", func(w http.ResponseWriter, r *http.Request) {
+		var o RunOpen
+		if !readBody(w, r, &o) {
+			return
+		}
+		g.updateRoutes(w, func(rt *Routes) error {
+			if time.Now().Before(o.Until) {
+				rt.Write[r.PathValue("run")] = o.Until
+			} else {
+				delete(rt.Write, r.PathValue("run"))
+			}
+			return nil
+		})
+	})
 	mux.HandleFunc("DELETE /runs/{run}", func(w http.ResponseWriter, r *http.Request) {
 		g.updateRoutes(w, func(rt *Routes) error {
 			delete(rt.RunSubnets, r.PathValue("run"))
 			delete(rt.Peers, r.PathValue("run"))
 			delete(rt.Open, r.PathValue("run"))
+			delete(rt.Write, r.PathValue("run"))
 			return nil
 		})
 	})
 	mux.HandleFunc("DELETE /runs/{run}/open", func(w http.ResponseWriter, r *http.Request) {
 		g.updateRoutes(w, func(rt *Routes) error { delete(rt.Open, r.PathValue("run")); return nil })
+	})
+	mux.HandleFunc("DELETE /runs/{run}/write", func(w http.ResponseWriter, r *http.Request) {
+		g.updateRoutes(w, func(rt *Routes) error { delete(rt.Write, r.PathValue("run")); return nil })
 	})
 	mux.HandleFunc("GET /denials", func(w http.ResponseWriter, r *http.Request) {
 		run := r.URL.Query().Get("run")
@@ -170,6 +195,24 @@ func (g *gateway) controlHandler(token string) http.Handler {
 	mux.HandleFunc("GET /audit", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, AuditFile{Records: g.audit.snapshot(r.URL.Query().Get("run"))})
 	})
+	mux.HandleFunc("GET /caches", func(w http.ResponseWriter, _ *http.Request) {
+		if g.caches == nil {
+			writeJSON(w, CacheList{Caches: []CacheHead{}})
+			return
+		}
+		writeJSON(w, g.caches.List())
+	})
+	deleteCaches := func(w http.ResponseWriter, r *http.Request) {
+		if g.caches != nil {
+			if err := g.caches.Delete(r.PathValue("name")); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+	mux.HandleFunc("DELETE /caches", deleteCaches)
+	mux.HandleFunc("DELETE /caches/{name}", deleteCaches)
 	mux.HandleFunc("GET /buildcache", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, BuildCacheInfo{Bytes: dirSize(g.buildCacheDir)})
 	})
@@ -217,6 +260,9 @@ func (g *gateway) currentRoutes() Routes {
 	if rt.Open == nil {
 		rt.Open = map[string]time.Time{}
 	}
+	if rt.Write == nil {
+		rt.Write = map[string]time.Time{}
+	}
 	return rt
 }
 
@@ -253,7 +299,22 @@ func (g *gateway) persist(path string, v any) error {
 	return writeAtomic(path, v)
 }
 
+// clearBuildCache empties the build cache and, with it, every project cache
+// the gateway keeps for its runs (the extension gallery's too): the control
+// API's DELETE /buildcache.
 func (g *gateway) clearBuildCache() error {
+	if err := g.wipeBuildCache(); err != nil {
+		return err
+	}
+	// One wipe for every project cache: the extension gallery's too.
+	if g.gallery != nil {
+		return g.gallery.clear()
+	}
+	return nil
+}
+
+// wipeBuildCache empties the build cache's storage and restarts its registry.
+func (g *gateway) wipeBuildCache() error {
 	entries, err := os.ReadDir(g.buildCacheDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -268,10 +329,6 @@ func (g *gateway) clearBuildCache() error {
 	if g.buildCacheConfig != "" {
 		now := time.Now()
 		_ = os.Chtimes(g.buildCacheConfig, now, now)
-	}
-	// One wipe for every project cache: the extension gallery's too.
-	if g.gallery != nil {
-		return g.gallery.clear()
 	}
 	return nil
 }

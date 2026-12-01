@@ -200,19 +200,46 @@ When the sidecar itself is broken and the door cannot dial, the operator's
 way in is the run's inner docker daemon:
 `kubectl -n <namespace> exec -it <workspace> -c sandbox -- docker exec -it <container> bash`.
 
-## Image cache
+## Caches
 
-Each project's gateway keeps three caches, so the project's runs stop
+Each project's gateway keeps four caches, so the project's runs stop
 fetching the same things cold: a pull-through Docker Hub mirror (`:5000`,
 every run's inner dockerd pulls through it), the devcontainer build cache
-(`:5001`) and an Open VSX extension gallery (`:5002`). It lives on the gateway's volume, the PVC
-`apo-gw-<project>` in the workspaces namespace, and is never reaped. The
-gateway itself is likewise kept running instead of being torn down with the
-project's last run. To reclaim the space, or to force a fresh gateway:
+(`:5001`), an Open VSX extension gallery (`:5002`) and the workshop's cached
+folders (`:5003`, below).
+
+Every run reads the build cache and the cached folders; only a clean run
+writes them: a run's first provision, whose fresh checkout has the default
+branch's tree, and only until its workspace is ready. The gateway refuses
+every other write (403), so a run's agent, or a merge request's Dockerfile,
+cannot plant what the next run would use. The build cache holds at most
+half of the gateway's volume (the gateway's `--buildcache-max-percent`):
+past that, the gateway empties it and the next clean run fills it again. A
+workshop's settings (*Health*) also clear it by hand.
+
+**Cached folders** are the workshop's `name:path` rows (`workspace.caches`
+in the project's API): a folder such as `~/.npm`, a pnpm store or
+`~/go/pkg/mod`, restored into each run before its setup and saved back by a
+clean run after it, unless the cache was saved from that commit already.
+Each run unpacks its own full copy onto its own volume, so a cache must fit
+there with a quarter of the volume to spare, or the run sets up without it.
+A cache that grows past its maximum size is reset, and one no run has read
+for 14 days is deleted. A path inside the checkout must be ignored by git.
+A custom workspace's checkout path names its run, so caches that record
+absolute paths (a Rust `target/`, Go's build cache) miss there; package
+stores do not.
+
+The image mirror, the build cache and the gallery live on the gateway's
+volume, the PVC `apo-gw-<project>` in the workspaces namespace; the cached
+folders on their own, `apo-gw-<project>-caches`, so neither fills the
+other. Both are 20Gi and never reaped. The gateway itself is likewise kept
+running instead of being torn down with the project's last run. To reclaim
+the space, or to force a fresh gateway:
 
 ```sh
-kubectl -n apothecary-workspaces delete deploy/apo-gw-<project>   # the next run recreates it
-kubectl -n apothecary-workspaces delete pvc/apo-gw-<project>      # disposable: pure cache
+kubectl -n apothecary-workspaces delete deploy/apo-gw-<project>        # the next run recreates it
+kubectl -n apothecary-workspaces delete pvc/apo-gw-<project>           # disposable: pure cache
+kubectl -n apothecary-workspaces delete pvc/apo-gw-<project>-caches    # the cached folders, likewise
 ```
 
 ## Releases & upgrade

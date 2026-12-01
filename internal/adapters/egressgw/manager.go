@@ -212,6 +212,41 @@ func (m *Manager) CloseRunEgress(ctx context.Context, project, run string) error
 	return nil
 }
 
+// OpenRunWrite lets the run write the project's build cache until then: the
+// gateway refuses every other run's push. The engine opens it only for a
+// clean run (its first provision, a fresh checkout whose tree is the default
+// branch's) and closes it before any agent runs there; the deadline closes
+// it when CloseRunWrite never comes.
+func (m *Manager) OpenRunWrite(ctx context.Context, project, run string, until time.Time) error {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoGateway
+	}
+	if err := m.call(ctx, ctl, http.MethodPut, "/runs/"+url.PathEscape(run)+"/write", policyfile.RunOpen{Until: until}, nil); err != nil {
+		return fmt.Errorf("egressgw: open run write: %w", err)
+	}
+	return nil
+}
+
+// CloseRunWrite ends the window OpenRunWrite opened. Idempotent; a project
+// without a gateway has nothing to close.
+func (m *Manager) CloseRunWrite(ctx context.Context, project, run string) error {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if err := m.call(ctx, ctl, http.MethodDelete, "/runs/"+url.PathEscape(run)+"/write", nil, nil); err != nil {
+		return fmt.Errorf("egressgw: close run write: %w", err)
+	}
+	return nil
+}
+
 // DestroyRunEgress drops the run's route and link. The GATEWAY ITSELF IS KEPT:
 // it holds the project's warm image and build caches, far more expensive to
 // rebuild than an idle gateway is to keep.
@@ -477,8 +512,9 @@ const BuildCachePort = "5001"
 //
 //	:cache  a buildkit cache manifest (--cache-to/--cache-from, mode=max, so
 //	        intermediate stages too). Only single-container devcontainers get
-//	        it: for a compose devcontainer the CLI refuses --cache-to outright
-//	        ("--cache-to not supported", its words).
+//	        it: for a compose devcontainer `devcontainer up` takes the flag
+//	        and exports nothing (its `build` command is the one that refuses
+//	        it, "--cache-to not supported").
 //	:image  the built image itself, pushed after the build. The CLI always
 //	        builds with BUILDKIT_INLINE_CACHE=1 — including in the compose
 //	        override file it generates — so the pushed image carries the cache
@@ -501,6 +537,55 @@ func BuildCacheImageRef(gwIP, project string) string {
 // path component. Not the name: a rename must not orphan the cache.
 func buildCacheRepo(gwIP, project string) string {
 	return gwIP + ":" + BuildCachePort + "/" + envport.ProjectHostKey(project) + "/devcontainer"
+}
+
+// --- folder caches -------------------------------------------------------------
+
+// CachesPort is the gateway-local port of the folder caches: a run reads a
+// cache with GET /caches/{name}?arch=, and a clean run, inside its write
+// window, saves one with PUT /caches/{name}?arch=&base=.
+const CachesPort = "5003"
+
+// CachesURL is where a run reaches its project's folder caches.
+func CachesURL(gwIP string) string { return "http://" + gwIP + ":" + CachesPort }
+
+// Caches lists the project's folder caches: each one's head per
+// architecture, the bytes the store holds and the misses by name.
+// ErrNoGateway when the project has no gateway up (it never ran).
+func (m *Manager) Caches(ctx context.Context, project string) (policyfile.CacheList, error) {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return policyfile.CacheList{}, err
+	}
+	if !ok {
+		return policyfile.CacheList{}, ErrNoGateway
+	}
+	var l policyfile.CacheList
+	if err := m.call(ctx, ctl, http.MethodGet, "/caches", nil, &l); err != nil {
+		return policyfile.CacheList{}, fmt.Errorf("egressgw: caches: %w", err)
+	}
+	return l, nil
+}
+
+// ClearCache deletes one of the project's folder caches, every architecture
+// of it; name "" deletes them all. The next clean run saves it afresh. No
+// gateway: nothing to clear.
+func (m *Manager) ClearCache(ctx context.Context, project, name string) error {
+	ctl, ok, err := m.host.Control(ctx, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	path := "/caches"
+	if name != "" {
+		path += "/" + url.PathEscape(name)
+	}
+	if err := m.call(ctx, ctl, http.MethodDelete, path, nil, nil); err != nil {
+		return fmt.Errorf("egressgw: clear cache: %w", err)
+	}
+	return nil
 }
 
 // BuildCacheSize reports how many bytes the project's build cache occupies.

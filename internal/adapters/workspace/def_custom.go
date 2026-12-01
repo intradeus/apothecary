@@ -11,6 +11,7 @@ import (
 
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/cachefolder"
 	"apothecary/internal/workspace/rundir"
 )
 
@@ -103,7 +104,7 @@ find %[2]s -mindepth 1 -delete
 	// files would keep landing in the state a rebuild sweeps: whatever such
 	// a directory holds is merged into the kept folder first, then it gives
 	// way to the link.
-	for _, l := range [][2]string{{runDirFolder, rundir.Dir}, {reposFolder, reposDir}} {
+	for _, l := range [][2]string{{runDirFolder, rundir.Dir}, {reposFolder, reposDir}, {cachesFolder, cachefolder.Dir}} {
 		script += keptLink(filepath.Join(run, l[0]), filepath.Join(run, "state", path.Base(l[1])))
 	}
 	argv := append(d.EnterArgs(e.name, true, false), "sh", "-c", script)

@@ -1211,6 +1211,7 @@ describe('projects', () => {
 				custom: '',
 				idleMinutes: 0,
 				env: {},
+				caches: [],
 				editor: undefined
 			},
 			defaultFlow: '',
@@ -1289,6 +1290,10 @@ describe('projects', () => {
 					browser: { enabled: true },
 					docker: true,
 					env: { JEST_MAX_WORKERS: '2' },
+					caches: [
+						{ name: 'npm', path: '~/.npm', max_size: '2GiB' },
+						{ name: 'turbo', path: '.turbo' }
+					],
 					editor: {
 						theme: 't',
 						font_size: 12,
@@ -1326,6 +1331,10 @@ describe('projects', () => {
 			browserEnabled: true,
 			docker: true,
 			env: { JEST_MAX_WORKERS: '2' },
+			caches: [
+				{ name: 'npm', path: '~/.npm', maxSize: '2GiB' },
+				{ name: 'turbo', path: '.turbo', maxSize: '' }
+			],
 			editor: {
 				theme: 't',
 				fontSize: 12,
@@ -1390,6 +1399,76 @@ describe('projects', () => {
 			updatedAt: AT
 		});
 		expect(map.toBuildCache({ available: true, bytes: 3 })).toEqual({ available: true, bytes: 3 });
+		expect(
+			map.toFolderCaches({
+				available: true,
+				bytes: 9,
+				misses: { turbo: 2 },
+				caches: [
+					{
+						name: 'npm',
+						arch: 'amd64',
+						version: 'v',
+						bytes: 9,
+						unpacked: 90,
+						files: 3,
+						hits: 1,
+						commit: 'c',
+						run: 'r',
+						saved_at: 's',
+						used_at: 'u'
+					},
+					{
+						name: 'go',
+						arch: 'arm64',
+						version: 'w',
+						bytes: 1,
+						unpacked: 1,
+						files: 1,
+						hits: 0,
+						saved_at: 's'
+					}
+				]
+			})
+		).toEqual({
+			available: true,
+			bytes: 9,
+			misses: { turbo: 2 },
+			caches: [
+				{
+					name: 'npm',
+					arch: 'amd64',
+					version: 'v',
+					bytes: 9,
+					unpacked: 90,
+					files: 3,
+					hits: 1,
+					commit: 'c',
+					run: 'r',
+					savedAt: 's',
+					usedAt: 'u'
+				},
+				{
+					name: 'go',
+					arch: 'arm64',
+					version: 'w',
+					bytes: 1,
+					unpacked: 1,
+					files: 1,
+					hits: 0,
+					commit: undefined,
+					run: undefined,
+					savedAt: 's',
+					usedAt: undefined
+				}
+			]
+		});
+		expect(map.toFolderCaches({ available: false, bytes: 0, caches: null, misses: null })).toEqual({
+			available: false,
+			bytes: 0,
+			misses: {},
+			caches: []
+		});
 	});
 
 	it.each<[string | undefined, string]>([

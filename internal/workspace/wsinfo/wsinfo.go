@@ -34,6 +34,8 @@ var (
 	ErrNoLiveLog = errors.New("no live workspace log")
 	// ErrBuildCacheOff: this provisioner keeps no build cache of its own.
 	ErrBuildCacheOff = errors.New("this provisioner has no build cache")
+	// ErrFolderCachesOff: this provisioner keeps no cached folders.
+	ErrFolderCachesOff = errors.New("this provisioner keeps no cached folders")
 )
 
 // Service reaches run workspaces through each project's resolved provisioner.

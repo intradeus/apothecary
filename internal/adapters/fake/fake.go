@@ -92,6 +92,8 @@ type EnvProvisioner struct {
 	WakeErr     error // a Provision that would wake a sleeping workspace fails so
 	Slept       []envport.EnvID
 	Woken       []envport.EnvID
+	// WokenSpecs are the specs those wakes were given, in order.
+	WokenSpecs []envport.EnvSpec
 	// SleepHook and WakeHook, when set, run as a Sleep, or a Provision that
 	// wakes, begins (no lock held): where a test puts what happens while a
 	// sandbox is being stopped or started.
@@ -227,6 +229,7 @@ func (p *EnvProvisioner) Provision(_ context.Context, spec envport.EnvSpec) (env
 			}
 			e.Status = envport.EnvRunning
 			p.Woken = append(p.Woken, id)
+			p.WokenSpecs = append(p.WokenSpecs, spec)
 			return id, nil
 		}
 	}

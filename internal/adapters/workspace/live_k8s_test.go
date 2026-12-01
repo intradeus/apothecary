@@ -145,10 +145,10 @@ spec:
           mkdir -p /srv/repo/.devcontainer && cd /srv/repo
           cat > .devcontainer/devcontainer.json <<'J'
           {"image": "debian:bookworm-slim", "containerEnv": {"SMOKE": "live-42"},
-           "forwardPorts": [3000], "postCreateCommand": "touch /tmp/pc-ran"}
+           "forwardPorts": [3000], "postCreateCommand": "touch /tmp/pc-ran && echo live > $HOME/.live-cache/f"}
           J
           echo from-the-repo > file.txt
-          git init -q && git add -A && git -c user.email=l@t -c user.name=l commit -qm live
+          git init -q -b main && git add -A && git -c user.email=l@t -c user.name=l commit -qm live
           git config daemon.uploadpack true
           exec git daemon --reuseaddr --export-all --base-path=/srv --listen=0.0.0.0 /srv
       ports: [{containerPort: 9418}]
@@ -239,6 +239,12 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	spec := envport.EnvSpec{
 		RunID: "01LIVE" + name, Name: name, Project: "LIVEPROJ", ProjectName: "live",
 		RepoURL: "git://git." + ns + ".svc.cluster.local/repo",
+		// The clone lands on main: a clean run, which may save the build
+		// cache and the cached folders while it provisions
+		// (liveBuildCacheWrites); setup writes into ~/.live-cache, which
+		// the next run restores (liveNoCrossRun).
+		DefaultBranch: "main",
+		Caches:        []envport.CacheFolder{{Name: "live", Path: "~/.live-cache", MaxBytes: 1 << 20}},
 		// Docker Hub (the image; the harnesses and code-server ride in as the
 		// tools bundle, nothing else is fetched into the image) — plus the raw
 		// git port, the escape hatch's job.
@@ -262,7 +268,7 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		spec.Definition = envport.DefinitionCustom
 		spec.Custom = envport.CustomWorkspace{
 			OnSandboxStart:    "echo live-42 > /etc/apo-smoke; echo run >> /apothecary/root-runs",
-			OnWorkspaceCreate: `touch /tmp/pc-ran; echo created > "$HOME/created"`,
+			OnWorkspaceCreate: `touch /tmp/pc-ran; echo created > "$HOME/created"; echo live > "$HOME/.live-cache/f"`,
 		}
 	}
 	start := time.Now()
@@ -508,6 +514,7 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 		if _, _, code, _ := h.runInner(ctx, name, "sh", []string{"-c", "ip route replace 1.1.1.1/32 via $(cat /run/apo/orig-gw) dev eth0 && curl -sS -m 5 -o /dev/null https://1.1.1.1/"}, nil, nil); code == 0 {
 			t.Error("bypassing the tunnel reached the internet: the network policy is not enforced")
 		}
+		liveBuildCacheWrites(ctx, t, a, h, name, custom)
 		liveNoCrossRun(ctx, t, a, h, name, spec)
 		var audit []egressport.EgressAuditRecord
 		for i := 0; i < 10 && len(audit) == 0; i++ {
@@ -814,6 +821,57 @@ func liveSleepWake(ctx context.Context, t *testing.T, a *Adapter, c *kube.Client
 	}
 }
 
+// liveBuildCacheWrites: the run is clean (a fresh clone of main), so a
+// devcontainer's provisioning saved the build cache through the gateway's
+// front door; once the workspace is ready its window is shut, and the
+// gateway refuses the run's writes while it still serves reads.
+func liveBuildCacheWrites(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, name string, custom bool) {
+	t.Helper()
+	c, _ := a.ReadExecLog(ctx, envport.EnvID(name), -1, 256<<10)
+	log := string(c.Data)
+	// The first run of the project: its cached folder misses, setup fills
+	// it, and the clean run saves it.
+	for _, want := range []string{"caches: this run may save the project's caches while it provisions",
+		"→ cache live: a miss (none saved yet)", "→ cache live: saved"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the provisioning log lacks %q", want)
+		}
+	}
+	if !custom {
+		for _, want := range []string{"saving the build cache for this project's next run"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("the provisioning log lacks %q", want)
+			}
+		}
+		if strings.Contains(log, "build cache: push failed") {
+			t.Errorf("a clean run's push was refused:\n%s", firstLines(log[strings.Index(log, "build cache: push failed"):], 5))
+		}
+		// The build says what it reused, and the container runs the built
+		// image, not the CLI's UID image (whose cache never matches).
+		if !strings.Contains(log, "build steps reused") && !strings.Contains(log, "no build step reused") {
+			t.Error("the provisioning log does not say what the build cache saved")
+		}
+		if strings.Contains(log, "sets updateRemoteUserUID") {
+			t.Error("the container runs the CLI's UID image")
+		}
+	}
+	base := "http://" + a.gatewayIPFor(name) + ":5001/v2/"
+	status := func(method, url string) string {
+		out, stderr, _, err := h.runInner(ctx, name, "curl", []string{"-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "-X", method, url}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out)) + strings.TrimSpace(string(stderr))
+	}
+	if got := status("GET", base); got != "200" {
+		t.Errorf("reading the build cache after provisioning: %s, want 200", got)
+	}
+	if got := status("POST", base+envport.ProjectHostKey("LIVEPROJ")+"/devcontainer/blobs/uploads/"); got != "403" {
+		t.Errorf("a push after provisioning: %s, want 403", got)
+	}
+	t.Log("build cache: saved while the clean run provisioned, refused once it was ready")
+}
+
 // liveNoCrossRun: a second run of the same project is a peer on the same
 // gateway's wg0, listening on :443 and on the project's raw-port hatch
 // (9418). The first run reaches neither — not through the forward chain on
@@ -849,6 +907,16 @@ func liveNoCrossRun(ctx context.Context, t *testing.T, a *Adapter, h *k8sHost, n
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(string(out) + string(stderr)), code
+	}
+	// The second run restored what the first saved, through the link
+	// rootInit made, and found nothing new to save.
+	if c, _ := a.ReadExecLog(ctx, env, -1, 256<<10); !strings.Contains(string(c.Data), "→ cache live: restored") ||
+		!strings.Contains(string(c.Data), "→ cache live: not saved (saved from this commit and setup already)") {
+		t.Errorf("the second run's log does not show its cache restored:\n%s", firstLines(string(c.Data), 60))
+	}
+	if res, err := a.Exec(ctx, env, envport.Command{Script: `cat "$HOME/.live-cache/f"; readlink "$HOME/.live-cache"`, NoLog: true}); err != nil ||
+		!strings.Contains(res.Output, "live") || !strings.Contains(res.Output, "/apothecary/caches/live") {
+		t.Errorf("the restored folder in the second run: %+v %v", res, err)
 	}
 	ip, code := sh(peer, `ip -4 -o addr show dev wg0 | awk '{split($4, a, "/"); print a[1]}'`)
 	if code != 0 || !strings.HasPrefix(ip, "10.90.") {

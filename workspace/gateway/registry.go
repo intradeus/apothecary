@@ -12,7 +12,9 @@ package main
 //   :5001  writable BUILD CACHE — buildkit exports the devcontainer build's
 //          cache here (--cache-to) and imports it on the next run
 //          (--cache-from). The mirror cannot double as this one: a registry in
-//          proxy mode refuses pushes.
+//          proxy mode refuses pushes. The child listens on loopback; the
+//          gateway serves :5001 in front of it and lets only a run holding a
+//          write window push (buildcache.go).
 //
 // Why it lives HERE rather than in a sibling container: the gateway is already
 // per-project, already multi-homed onto every run's --internal network, and its
@@ -58,7 +60,9 @@ proxy:
 // buildCacheRegistryConfig is the WRITABLE registry: no proxy section (a
 // registry in proxy mode refuses pushes, which is exactly what a build cache
 // needs to do), its own storage root, and delete enabled so a wipe can be
-// surgical if it ever needs to be.
+// surgical if it ever needs to be. It listens on loopback only
+// (buildCacheUpstream): runs reach it through the gateway's own :5001
+// (buildcache.go), which decides who may write.
 func buildCacheRegistryConfig(dir string) string {
 	return `version: 0.1
 log:
@@ -71,7 +75,7 @@ storage:
   cache:
     blobdescriptor: inmemory
 http:
-  addr: :5001
+  addr: ` + buildCacheUpstream + `
   secret: apothecary-buildcache
 `
 }

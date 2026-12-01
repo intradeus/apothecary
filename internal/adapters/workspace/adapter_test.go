@@ -215,7 +215,7 @@ func TestGatewayMarkers(t *testing.T) {
 func TestRootInitDefaultsToRoot(t *testing.T) {
 	r := &ruleRunner{}
 	a := newTestAdapter(t, r)
-	if err := a.rootInit(context.Background(), "w", Workspace{ContainerID: "c", WorkspaceFolder: "/workspaces/it's"}); err != nil {
+	if err := a.rootInit(context.Background(), "w", Workspace{ContainerID: "c", WorkspaceFolder: "/workspaces/it's"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]
@@ -237,7 +237,7 @@ func TestRootInitDefaultsToRoot(t *testing.T) {
 func TestRootInitOwnsTheCheckoutForANonRootUser(t *testing.T) {
 	r := &ruleRunner{}
 	a := newTestAdapter(t, r)
-	if err := a.rootInit(context.Background(), "w", Workspace{ContainerID: "c", RemoteUser: "dev", WorkspaceFolder: "/workspaces/it's"}); err != nil {
+	if err := a.rootInit(context.Background(), "w", Workspace{ContainerID: "c", RemoteUser: "dev", WorkspaceFolder: "/workspaces/it's"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]
@@ -270,7 +270,7 @@ func TestRootInitOwnsTheCheckoutForANonRootUser(t *testing.T) {
 func TestRootInitShimDirWithoutAFolder(t *testing.T) {
 	r := &ruleRunner{}
 	a := newTestAdapter(t, r)
-	if err := a.rootInit(context.Background(), "w", Workspace{ContainerID: "c", RemoteUser: "node"}); err != nil {
+	if err := a.rootInit(context.Background(), "w", Workspace{ContainerID: "c", RemoteUser: "node"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	script := r.snapshot()[0].args[len(r.snapshot()[0].args)-1]

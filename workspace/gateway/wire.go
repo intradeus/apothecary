@@ -49,6 +49,7 @@ type Routes struct {
 	RunSubnets map[string]string    `json:"run_subnets"`
 	Peers      map[string]Peer      `json:"peers,omitempty"`
 	Open       map[string]time.Time `json:"open,omitempty"`
+	Write      map[string]time.Time `json:"write,omitempty"`
 }
 
 type Peer struct {
@@ -67,6 +68,27 @@ type RunOpen struct {
 
 type BuildCacheInfo struct {
 	Bytes int64 `json:"bytes"`
+}
+
+type CacheHead struct {
+	Name     string    `json:"name"`
+	Arch     string    `json:"arch"`
+	Version  string    `json:"version"`
+	Bytes    int64     `json:"bytes"`
+	Unpacked int64     `json:"unpacked"`
+	Files    int64     `json:"files"`
+	Commit   string    `json:"commit,omitempty"`
+	Key      string    `json:"key,omitempty"`
+	Run      string    `json:"run,omitempty"`
+	SavedAt  time.Time `json:"saved_at"`
+	UsedAt   time.Time `json:"used_at,omitzero"`
+	Hits     int64     `json:"hits,omitempty"`
+}
+
+type CacheList struct {
+	Caches []CacheHead      `json:"caches"`
+	Bytes  int64            `json:"bytes"`
+	Misses map[string]int64 `json:"misses,omitempty"`
 }
 
 type AuditRecord struct {

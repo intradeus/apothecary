@@ -11,8 +11,10 @@
 	import { api } from '$lib/api';
 	import {
 		INTERNAL_TRACKER,
+		cacheFoldersToSave,
 		envFromRows,
 		envRows,
+		type CacheFolderConfig,
 		type EnvVarRow,
 		type ExtraRepo,
 		type Flow,
@@ -178,6 +180,10 @@
 	let idleMinutes = $state(init?.workspace.idleMinutes ?? 0);
 	// The workspace's environment variables, one row each.
 	let envVars = $state<EnvVarRow[]>(envRows(init?.workspace.env));
+	// The workshop's cached folders, one row each.
+	let cacheFolders = $state<CacheFolderConfig[]>(
+		(init?.workspace.caches ?? []).map((c) => ({ ...c }))
+	);
 	// Flows are user-defined — no built-in fallback exists.
 	let defaultFlow = $state(init?.defaultFlow ?? flowNames[0] ?? '');
 
@@ -288,7 +294,8 @@
 				definition: definition || undefined,
 				custom: custom || undefined,
 				idleMinutes,
-				env: envFromRows(envVars)
+				env: envFromRows(envVars),
+				caches: cacheFoldersToSave(cacheFolders)
 			},
 			defaultFlow
 		};
@@ -448,6 +455,7 @@
 			bind:custom
 			bind:idleMinutes
 			bind:envVars
+			bind:caches={cacheFolders}
 			projectId={existing?.id}
 			bind:codeServerExtensions
 			bind:editor

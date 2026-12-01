@@ -19,7 +19,9 @@ vi.mock('$lib/api', () => ({
 			cancelEnvCheck: vi.fn(),
 			latestEnvCheck: vi.fn(),
 			buildCache: vi.fn(),
-			clearBuildCache: vi.fn()
+			clearBuildCache: vi.fn(),
+			folderCaches: vi.fn(),
+			clearFolderCache: vi.fn()
 		}
 	}
 }));
@@ -45,6 +47,7 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	vi.mocked(api.projects.latestEnvCheck).mockResolvedValue(null as never);
 	vi.mocked(api.projects.buildCache).mockResolvedValue(noCache);
+	vi.mocked(api.projects.folderCaches).mockResolvedValue(null);
 	toasts.list = [];
 	confirmState.current = null;
 });

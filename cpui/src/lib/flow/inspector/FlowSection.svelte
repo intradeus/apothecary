@@ -10,6 +10,7 @@
 	import Caption from '$lib/flow/inspector/Caption.svelte';
 	import PanelHead from '$lib/flow/inspector/PanelHead.svelte';
 	import { addKinds, setOperatesOn } from '$lib/flow/inspector/inspector';
+	import { boolParams } from '$lib/flow/params';
 	import {
 		MAIN,
 		OPERATES_ON,
@@ -36,6 +37,27 @@
 	} = $props();
 
 	const mainPhase = $derived(doc.phases?.find((p) => p.kind === 'main'));
+
+	// ---- cache: on (absent), off, or a bool $parameter ------------------------
+	// What it says already stays listed when it is none of those.
+	const cacheValue = $derived(
+		doc.cache === false ? 'false' : typeof doc.cache === 'string' ? doc.cache : ''
+	);
+	const cacheOptions = $derived.by(() => {
+		const params = boolParams(doc).map((p) => '$' + p);
+		return [
+			{ value: '', label: t('flow.insp.cacheOn') },
+			{ value: 'false', label: t('flow.insp.cacheOff') },
+			...params.map((p) => ({ value: p, label: p })),
+			...(cacheValue && cacheValue !== 'false' && !params.includes(cacheValue)
+				? [{ value: cacheValue, label: cacheValue }]
+				: [])
+		];
+	});
+	function setCache(v: string) {
+		doc.cache = v === '' ? undefined : v === 'false' ? false : v;
+		onchange();
+	}
 
 	function addChain(kind: 'watcher' | 'outcome') {
 		const ph = kind === 'watcher' ? addWatcher(doc) : addOutcome(doc);
@@ -125,6 +147,11 @@
 		}}
 	/>
 	<div class="help">{t('flow.insp.askHelp')}</div>
+</div>
+<div class="field">
+	<label for="fl-cache">{t('flow.insp.cache')}</label>
+	<Select id="fl-cache" value={cacheValue} options={cacheOptions} onchange={setCache} />
+	<div class="help">{t('flow.insp.cacheHelp')}</div>
 </div>
 <Caption text={t('flow.insp.params')} />
 <div class="help">{t('flow.insp.paramsHelp')}</div>

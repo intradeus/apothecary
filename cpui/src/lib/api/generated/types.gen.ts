@@ -424,6 +424,12 @@ export type CliLoginStarted = {
 	verification_url: string;
 };
 
+export type CacheConfig = {
+	max_size?: string;
+	name: string;
+	path: string;
+};
+
 export type CatalogField = {
 	aggs?: Array<string>;
 	id: string;
@@ -954,6 +960,7 @@ export type FlowBindingRequest = {
 export type FlowDoc = {
 	agents?: Array<Spec>;
 	ask?: DocAsk;
+	cache?: DocBool;
 	description?: string;
 	main?: Array<DocStage>;
 	mcp_servers?: Array<DocMcpServer>;
@@ -988,6 +995,29 @@ export type FlowVersion = {
 	name: string;
 	project_id: string;
 	yaml: string;
+};
+
+export type FolderCacheInfo = {
+	arch: string;
+	bytes: number;
+	commit?: string;
+	files: number;
+	hits: number;
+	name: string;
+	run?: string;
+	saved_at: string;
+	unpacked: number;
+	used_at?: string;
+	version: string;
+};
+
+export type FolderCachesInfo = {
+	available: boolean;
+	bytes: number;
+	caches: Array<FolderCacheInfo> | null;
+	misses: {
+		[key: string]: number;
+	} | null;
 };
 
 export type FromSnapshotsRequest = {
@@ -2603,6 +2633,7 @@ export type WorkspaceCommit = {
 export type WorkspaceConfig = {
 	blocked_domains?: Array<string>;
 	browser?: BrowserConfig;
+	caches?: Array<CacheConfig>;
 	code_server_extensions?: Array<string>;
 	custom?: string;
 	definition?: string;
@@ -7537,6 +7568,139 @@ export type GetBuildCacheResponses = {
 };
 
 export type GetBuildCacheResponse = GetBuildCacheResponses[keyof GetBuildCacheResponses];
+
+export type ClearFolderCachesData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/caches';
+};
+
+export type ClearFolderCachesErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ClearFolderCachesResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type ClearFolderCachesResponse =
+	ClearFolderCachesResponses[keyof ClearFolderCachesResponses];
+
+export type GetFolderCachesData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/caches';
+};
+
+export type GetFolderCachesErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type GetFolderCachesResponses = {
+	/**
+	 * OK
+	 */
+	200: FolderCachesInfo;
+};
+
+export type GetFolderCachesResponse = GetFolderCachesResponses[keyof GetFolderCachesResponses];
+
+export type ClearFolderCacheData = {
+	body?: never;
+	path: {
+		id: string;
+		name: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/caches/{name}';
+};
+
+export type ClearFolderCacheErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ClearFolderCacheResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type ClearFolderCacheResponse = ClearFolderCacheResponses[keyof ClearFolderCacheResponses];
 
 export type GetProjectEgressAuditData = {
 	body?: never;

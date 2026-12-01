@@ -70,6 +70,16 @@ func (f *fullEnvp) ClearBuildCache(_ context.Context, project string) error {
 	return f.cacheErr
 }
 
+func (f *fullEnvp) FolderCaches(_ context.Context, project string) (envport.FolderCaches, error) {
+	f.cleared = append(f.cleared, "folders:"+project)
+	return envport.FolderCaches{Available: true, Caches: []envport.FolderCache{{Name: "npm"}}}, f.cacheErr
+}
+
+func (f *fullEnvp) ClearFolderCache(_ context.Context, project, name string) error {
+	f.cleared = append(f.cleared, "clear-folder:"+project+":"+name)
+	return f.cacheErr
+}
+
 // plainEnvp hides every optional capability of the fake.
 type plainEnvp struct{ envport.EnvProvisioner }
 
@@ -653,4 +663,33 @@ func TestSSHInfo(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+func TestFolderCaches(t *testing.T) {
+	ctx := context.Background()
+	h := newFixture(t)
+	got, err := h.s.FolderCaches(ctx, "ignored")
+	if err != nil || !got.Available || len(got.Caches) != 1 {
+		t.Fatalf("FolderCaches = %+v, %v", got, err)
+	}
+	if err := h.s.ClearFolderCache(ctx, "ignored", "npm"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(h.envp.cleared, ","); got != "folders:"+fixtureProject+",clear-folder:"+fixtureProject+":npm" {
+		t.Errorf("calls = %s", got)
+	}
+	h.res.Envp = plainEnvp{h.fake}
+	if _, err := h.s.FolderCaches(ctx, "p"); !errors.Is(err, ErrFolderCachesOff) {
+		t.Errorf("err = %v", err)
+	}
+	if err := h.s.ClearFolderCache(ctx, "p", ""); !errors.Is(err, ErrFolderCachesOff) {
+		t.Errorf("err = %v", err)
+	}
+	h.s.Resolver = resolution.StaticResolver{}
+	if _, err := h.s.FolderCaches(ctx, "p"); !errors.Is(err, resolution.ErrUnresolvable) {
+		t.Errorf("err = %v", err)
+	}
+	if err := h.s.ClearFolderCache(ctx, "p", ""); !errors.Is(err, resolution.ErrUnresolvable) {
+		t.Errorf("err = %v", err)
+	}
 }

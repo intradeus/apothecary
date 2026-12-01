@@ -58,6 +58,7 @@ import (
 	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/egressport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/workspace/cachefolder"
 	"apothecary/internal/workspace/rundir"
 )
 
@@ -475,13 +476,34 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 			removeExisting = true
 		}
 	}
+	// Only a clean run writes the build cache, and only until it is ready:
+	// the window closes before anything of the agent's can run, or the
+	// provision fails.
+	caches := spec.Caches
+	if spec.CachesOff {
+		caches = nil
+		plog("→ caches: off for this run (its flow says cache: false): nothing restored, nothing saved, the build starts cold\n")
+	}
+	cacheWrite := !spec.CachesOff && a.openCacheWrite(ctx, spec.Project, name, p, caches, plog)
+	if cacheWrite {
+		defer func() {
+			if cerr := a.closeCacheWrite(ctx, spec.Project, name); cerr != nil && err == nil {
+				err = fmt.Errorf("provision %s: the build cache's write window would not close: %w", name, cerr)
+			}
+		}()
+	}
+	// The workshop's cached folders, in place before setup starts.
+	restored := a.restoreCaches(ctx, name, p, caches, plog)
 	opts := upOptions{
 		shimDir:        p.shimDir,
 		toolsDir:       p.toolsDir,
 		runDir:         p.runDir,
 		reposDir:       p.reposDir,
+		cachesDir:      p.cachesDir,
+		cachesOff:      spec.CachesOff,
 		gwIP:           p.gwIP,
 		project:        spec.Project,
+		cacheWrite:     cacheWrite,
 		removeExisting: removeExisting,
 		noCache:        spec.NoCache,
 		docker:         injectDocker,
@@ -494,7 +516,7 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 		return left, err
 	}
 	plog("→ preparing the container (container %s, user %s)\n", shortID(ws.ContainerID), orDefault(ws.RemoteUser, "root"))
-	if err := a.rootInit(ctx, name, ws); err != nil {
+	if err := a.rootInit(ctx, name, ws, caches); err != nil {
 		return left, err
 	}
 	// The repo's lifecycle hooks, now that the checkout belongs to the remote
@@ -502,6 +524,9 @@ func (a *Adapter) provision(ctx context.Context, spec envport.EnvSpec, rebuild b
 	// does not meet a root-owned tree (the engine clones as itself).
 	if err := p.def.RunUserCommands(ctx, a.defEnv(name, p.src), opts); err != nil {
 		return left, err
+	}
+	if cacheWrite {
+		a.saveCaches(ctx, name, spec, p, caches, restored, plog)
 	}
 	// What this container was built from, for the "config changed" hint.
 	a.recordConfigDigest(name, p.src, plog)
@@ -774,6 +799,99 @@ func (a *Adapter) closeProvisionEgress(ctx context.Context, project, name string
 	plog("→ egress back on the project policy\n")
 }
 
+// cleanCheckout says whether the run may write the project's build cache
+// while it provisions, and when not, why (for the log). A run is clean when
+// this provision cloned its checkout (fresh: the run's first, so nothing of
+// its agent ever ran in the sandbox; a wake, a retry or a rebuild keeps a
+// checkout and a pod the agent may have left something running in) and
+// that checkout's tree is the default branch's: its setup is the default
+// branch's own code, which every run's setup runs anyway. Judged right after
+// the clone, before anything of the repository runs.
+func (a *Adapter) cleanCheckout(ctx context.Context, name, src string, spec envport.EnvSpec, rebuild, fresh bool) (clean bool, why, commit string) {
+	switch {
+	case rebuild:
+		return false, "a rebuild keeps the run's checkout", ""
+	case !fresh:
+		return false, "its checkout was kept from an earlier provision", ""
+	case spec.DefaultBranch == "":
+		return false, "no default branch is named", ""
+	}
+	// The default branch is the workshop's word: refs/remotes/ in front keeps
+	// it from ever reading as an option.
+	def := "refs/remotes/origin/" + spec.DefaultBranch
+	out, stderr, code, err := a.host.runInner(ctx, name, "git", []string{"-C", src, "rev-parse", "HEAD", "HEAD^{tree}", def + "^{tree}"}, nil, nil)
+	if err != nil || code != 0 {
+		return false, "its tree could not be compared with origin/" + spec.DefaultBranch + "'s: " + strings.TrimSpace(shell.Tail(string(stderr)+errText(err), 200)), ""
+	}
+	revs := strings.Fields(string(out))
+	if len(revs) != 3 || revs[1] != revs[2] {
+		return false, "its tree is not origin/" + spec.DefaultBranch + "'s", ""
+	}
+	return true, "", revs[0]
+}
+
+// errText is err's message, "" for nil.
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// openCacheWrite opens the run's write window on the project's gateway when
+// the run is clean (prep.clean), until provisioning may end, and reports
+// whether it did. Any other run reads the build cache and writes nothing:
+// the gateway refuses its pushes. No gateway: nothing to say.
+func (a *Adapter) openCacheWrite(ctx context.Context, project, name string, p prep, caches []envport.CacheFolder, plog func(string, ...any)) bool {
+	if a.gw == nil || project == "" || p.gwIP == "" {
+		return false
+	}
+	// A devcontainer builds an image; a custom workspace saves only the
+	// workshop's cached folders, if it has any.
+	if _, builds := p.def.(devcontainerDef); !builds && len(caches) == 0 {
+		return false
+	}
+	if !p.clean {
+		plog("→ caches: this run reads the project's caches and saves none (%s)\n", p.cleanWhy)
+		return false
+	}
+	until := time.Now().Add(a.cfg.ProvisionTimeout + time.Minute)
+	if err := a.gw.OpenRunWrite(ctx, project, name, until); err != nil {
+		plog("→ caches: this run reads the project's caches and saves none (the gateway did not open its write window: %v)\n", err)
+		return false
+	}
+	plog("→ caches: this run may save the project's caches while it provisions (a fresh checkout of the default branch)\n")
+	return true
+}
+
+// closeCacheWrite ends the window openCacheWrite opened, whatever way
+// provisioning ends, before any agent runs in the workspace (hence its own
+// context). It tries a few times: a window left open would let the agent
+// push until its deadline, so the provision fails rather than go on.
+func (a *Adapter) closeCacheWrite(ctx context.Context, project, name string) error {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var err error
+	for range closeWriteTries {
+		if err = a.gw.CloseRunWrite(cctx, project, name); err == nil {
+			return nil
+		}
+		slog.Warn("closing the build cache's write window failed", "env", name, "err", err)
+		select {
+		case <-cctx.Done():
+			return err
+		case <-time.After(closeWriteBackoff):
+		}
+	}
+	return err
+}
+
+// closeWriteTries and closeWriteBackoff bound closeCacheWrite's retries.
+var (
+	closeWriteTries   = 3
+	closeWriteBackoff = 2 * time.Second
+)
+
 // recordGateway persists which project (by id) owns an env and the address
 // its gateway has on the run's link — two tiny markers in the run folder — so
 // EgressDenials/AllowEgress can locate the per-project gateway after an
@@ -844,7 +962,7 @@ func (a *Adapter) projectFor(name string) string {
 // restart, the shim on upgrade) whatever uid it runs as. Not recursive: the shim and the tools
 // bundle keep their owners. The gid is the one the user's processes run
 // with — a devcontainer has no way to name another.
-func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace) error {
+func (a *Adapter) rootInit(ctx context.Context, name string, res Workspace, caches []envport.CacheFolder) error {
 	user := res.RemoteUser
 	if user == "" {
 		user = "root"
@@ -881,7 +999,7 @@ for f in /opt/apothecary/tools/$libc/bin/*; do
   printf '#!/bin/sh\nset -a\n[ -r /apothecary/provider.env ] && . /apothecary/provider.env\nset +a\nexec %%s "$@"\n' "$f" > "$b"
   chmod 0755 "$b"
 done
-true`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir, homeReposScript(user, reposDir))
+%[8]strue`, shell.Quote(user), shell.Quote(res.WorkspaceFolder), codeServerState, own, rundir.Dir, reposDir, homeReposScript(user, reposDir), cacheLinksScript(user, cachefolder.Dir, caches))
 	argv := append(a.defFor(name).EnterArgs(res.ContainerID, true, false), "sh", "-c", script)
 	_, stderr, code, err := a.runInner(ctx, name, argv[0], argv[1:], nil, nil)
 	if err != nil {
@@ -1558,6 +1676,38 @@ var _ egressport.EgressPruner = (*Adapter)(nil)
 var _ envport.WorkspacePortExposer = (*Adapter)(nil)
 var _ envport.WorkspaceRebuilder = (*Adapter)(nil)
 var _ envport.EditorStarter = (*Adapter)(nil)
+
+// --- folder caches (envport.FolderCacheController) -----------------------------
+
+// FolderCaches reports the project's cached folders, as its gateway keeps
+// them. A project with no gateway up has none to report (Available false).
+func (a *Adapter) FolderCaches(ctx context.Context, project string) (envport.FolderCaches, error) {
+	if a.gw == nil || project == "" {
+		return envport.FolderCaches{}, nil
+	}
+	l, err := a.gw.Caches(ctx, project)
+	if errors.Is(err, egressgw.ErrNoGateway) {
+		return envport.FolderCaches{}, nil
+	}
+	if err != nil {
+		return envport.FolderCaches{}, err
+	}
+	out := envport.FolderCaches{Available: true, Bytes: l.Bytes, Misses: l.Misses}
+	for _, h := range l.Caches {
+		out.Caches = append(out.Caches, envport.FolderCache{Name: h.Name, Arch: h.Arch, Version: h.Version, Commit: h.Commit, Run: h.Run,
+			Bytes: h.Bytes, Unpacked: h.Unpacked, Files: h.Files, Hits: h.Hits, SavedAt: h.SavedAt, UsedAt: h.UsedAt})
+	}
+	return out, nil
+}
+
+// ClearFolderCache deletes one cached folder from the gateway ("" all of
+// them): the next clean run saves it afresh.
+func (a *Adapter) ClearFolderCache(ctx context.Context, project, name string) error {
+	if a.gw == nil || project == "" {
+		return nil
+	}
+	return a.gw.ClearCache(ctx, project, name)
+}
 
 // --- build cache (envport.BuildCacheController) --------------------------------
 

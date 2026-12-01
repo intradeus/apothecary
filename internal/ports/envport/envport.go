@@ -69,6 +69,11 @@ type EnvSpec struct {
 	// SourceBranch: the head of the merge request the run was created on,
 	// as its repository host names it (a fork's included).
 	Fetch string
+	// DefaultBranch is the repository's default branch, as the workshop
+	// names it. A run whose first provision clones a checkout with that
+	// branch's tree is clean: it may write the project's build cache while
+	// it provisions. Empty: no run is clean (a probe, an older caller).
+	DefaultBranch string
 	// Name is the human-friendly workspace/container name the engine derives
 	// from the branch (wsname.For: "apo-" + slugified branch + a
 	// short run-id tail for uniqueness, ≤32 chars). Adapters use it verbatim
@@ -136,10 +141,28 @@ type EnvSpec struct {
 	// Custom is the workshop's custom definition, parsed; read only under
 	// DefinitionCustom.
 	Custom CustomWorkspace
+	// Caches are the workshop's cached folders, checked
+	// (cachefolder.CheckRows): each restored from the project's gateway
+	// before setup and, by a clean run, saved after it.
+	Caches []CacheFolder
+	// CachesOff is the run's flow saying `cache: false`: no cached folder
+	// restored or saved, and the devcontainer built without the build cache,
+	// neither read nor written.
+	CachesOff bool
 	// GitUser/GitPass are the repository host git credential (see type
 	// comment). Empty for public repos.
 	GitUser string
 	GitPass string
+}
+
+// CacheFolder is one of a workshop's cached folders: Name keys it on the
+// project's gateway; Path is where it appears in the workspace, as the row
+// wrote it (~/.npm, /opt/x, .pnpm-store); MaxBytes is the most it may hold
+// unpacked.
+type CacheFolder struct {
+	Name     string
+	Path     string
+	MaxBytes int64
 }
 
 type Command struct {
@@ -288,6 +311,35 @@ type BuildCacheInfo struct {
 type BuildCacheController interface {
 	BuildCache(ctx context.Context, project string) (BuildCacheInfo, error)
 	ClearBuildCache(ctx context.Context, project string) error
+}
+
+// FolderCache is one of a project's cached folders as its gateway keeps
+// it, for one architecture: its current version (Version, the archive's
+// SHA-256; Bytes its size; Unpacked and Files the folder's), what saved it
+// (Commit, Run, SavedAt), and its reads (Hits, UsedAt).
+type FolderCache struct {
+	Name, Arch, Version, Commit, Run string
+	Bytes, Unpacked, Files, Hits     int64
+	SavedAt, UsedAt                  time.Time
+}
+
+// FolderCaches is what a project's gateway keeps of its cached folders.
+// Available is false when there is no gateway to ask (the project never
+// ran). Misses are the reads, by name, that found no version.
+type FolderCaches struct {
+	Available bool
+	Bytes     int64
+	Caches    []FolderCache
+	Misses    map[string]int64
+}
+
+// FolderCacheController is an OPTIONAL EnvProvisioner capability: report
+// and clear a project's cached folders (a workshop's `name:path` rows,
+// restored into each run and saved by clean ones). project is the
+// project's id; name "" clears them all.
+type FolderCacheController interface {
+	FolderCaches(ctx context.Context, project string) (FolderCaches, error)
+	ClearFolderCache(ctx context.Context, project, name string) error
 }
 
 // PortConn is one exposed workspace port as the engine consumes it: a

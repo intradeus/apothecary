@@ -26,6 +26,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { I } from '$lib/design/icons';
 	import TransportIcon from '$lib/ui/TransportIcon.svelte';
+	import FolderCachesCard from './FolderCachesCard.svelte';
 
 	let { project }: { project: Project } = $props();
 
@@ -393,6 +394,8 @@
 			{/if}
 		</div>
 	</section>
+
+	<FolderCachesCard {project} />
 </div>
 
 <style>

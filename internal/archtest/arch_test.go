@@ -90,6 +90,9 @@ var rules = []rule{
 	// The run directory's path and its two spellings, logical and physical:
 	// a leaf anything may read.
 	{pkg: "internal/workspace/rundir", mayImport: []string{}},
+	// A workshop's cached folders (`name:path` rows) and their guards: a
+	// leaf the store, the resolver and the workspace adapter read.
+	{pkg: "internal/workspace/cachefolder", mayImport: []string{}},
 	// The git steps a checkout is set up with, shared by the provisioners
 	// (before the devcontainer build) and bootstrap (inside the workspace).
 	{pkg: "internal/workspace/checkout", mayImport: []string{"internal/platform/shell"}},

@@ -49,7 +49,9 @@ parameters:
   in_progress_status: { type: string, description: "the tracker status the ticket moves to as the run starts" }
   in_review_status:   { type: string, description: "the tracker status the ticket moves to once the merge request is open" }
   done_status:        { type: string, description: "the tracker status the ticket moves to once the merge request merges" }
+  enable_cache:    { type: bool, default: true, description: "restore the workshop's cached folders and the devcontainer build cache into each run, and save them from a run on a fresh checkout of the default branch; false starts every run cold" }
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
+cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
 agents:
   - name: committer
     description: writes a one-line commit message for the build's uncommitted work

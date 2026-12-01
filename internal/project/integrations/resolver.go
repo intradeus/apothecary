@@ -415,6 +415,7 @@ func (r *Resolver) Resolve(ctx context.Context, projectID string) (*resolution.R
 		WorkspaceDefinition:    definition,
 		WorkspaceCustom:        custom,
 		WorkspaceDefinitionErr: definitionErr,
+		WorkspaceCaches:        p.Workspace.CacheFolders(),
 		ExtraRepos:             extras,
 		RepoHosts:              repoHosts,
 		HarnessKind:            defaultKind,

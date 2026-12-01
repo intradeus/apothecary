@@ -117,6 +117,19 @@ type prep struct {
 	// limits are the sandbox's CPU and memory limits as its pod has them:
 	// the workspace's size hints (wsenv.go). Zero fields: no limit.
 	limits envport.SandboxSize
+	// clean: the run may write the project's caches while it provisions
+	// (cleanCheckout); cleanWhy says why not, for the log; commit is the
+	// checkout's commit, what a clean run's saves are recorded against.
+	clean            bool
+	cleanWhy, commit string
+	// fresh: this provision cloned the checkout (the run's first), so the
+	// workshop's cached folders are restored; cachesDir is their folder on
+	// the run's volume, mounted (or linked) at cachefolder.Dir.
+	fresh     bool
+	cachesDir string
+	// sandboxImage is the sandbox's image, part of what a cached folder's
+	// contents come from (cacheSetupKey).
+	sandboxImage string
 }
 
 // sandboxFS is the small file surface the definition needs on the run folder:

@@ -131,8 +131,9 @@ func TestResolveMultiHarness(t *testing.T) {
 		ProvisionerID: mk(confstore.PortProvisioner, "counting", "c"),
 		HarnessIDs:    []string{def, alt},
 		Repo:          confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"},
-		Workspace:     confstore.WorkspaceConfig{CodeServerExtensions: []string{"golang.go"}},
-		DefaultFlow:   "builder",
+		Workspace: confstore.WorkspaceConfig{CodeServerExtensions: []string{"golang.go"},
+			Caches: []confstore.CacheConfig{{Name: "npm", Path: "~/.npm", MaxSize: "2GiB"}}},
+		DefaultFlow: "builder",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +143,10 @@ func TestResolveMultiHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer res.Release()
+	// The workshop's cached folders reach the provisioner, read.
+	if len(res.WorkspaceCaches) != 1 || res.WorkspaceCaches[0] != (envport.CacheFolder{Name: "npm", Path: "~/.npm", MaxBytes: 2 << 30}) {
+		t.Errorf("caches = %+v", res.WorkspaceCaches)
+	}
 
 	// The project's extensions and its harnesses' own (alt is an
 	// EditorExtender, the fake is not) reach the editor through its settings

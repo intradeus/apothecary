@@ -16,32 +16,59 @@ import (
 	"apothecary/internal/ports/envport"
 )
 
+// sameTrees answers the clean check: the checkout's tree is the default
+// branch's.
+var sameTrees = rule{match: "rev-parse HEAD HEAD^{tree}", resp: response{stdout: "c1\nt1\nt1\n"}}
+
 // With a gateway: the run is routed and its policy installed, the run's
 // project is recorded before the build (a blocked build must be unblockable),
-// the build runs with the egress window open, and the build cache is used and
-// refilled.
+// the build runs with the egress window open, and, the run being clean, the
+// build cache is used and refilled inside its write window.
 func TestProvisionThroughTheGateway(t *testing.T) {
-	a, r := armedAdapter(t, rule{match: "--format {{.Config.Image}}", resp: response{stdout: "img:built\n"}})
+	a, r := armedAdapter(t, rule{match: "--format {{.Config.Image}}", resp: response{stdout: "img:built\n"}}, sameTrees)
+	a.host.(*testHost).fresh = true
 	g := withGateway(t, a)
 	os.Remove(filepath.Join(a.folderFor("w"), "gwip")) // recorded by the provision, not the fixture
 	os.Remove(filepath.Join(a.folderFor("w"), "gwproject"))
 
 	var projectAtBuild string
-	var windowsAtBuild []string
+	var windowsAtBuild, writesAtBuild []string
 	r.mu.Lock()
 	r.rules = append([]rule{{match: "up --workspace-folder", fn: func([]string, []byte) *response {
 		projectAtBuild = a.projectFor("w")
 		g.mu.Lock()
 		windowsAtBuild = append([]string(nil), g.windows...)
+		writesAtBuild = append([]string(nil), g.writes...)
 		g.mu.Unlock()
 		return nil
-	}, resp: response{stdout: `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
+	}, resp: response{stdout: "#7 CACHED\n#9 CACHED\n" + `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
 	r.mu.Unlock()
 
 	spec := envport.EnvSpec{Name: "w", RepoURL: "https://git.test/r.git", Project: "P1", ProjectName: "Proj",
-		EgressDomains: []string{"github.com"}}
+		EgressDomains: []string{"github.com"}, DefaultBranch: "main"}
 	if _, err := a.Provision(context.Background(), spec); err != nil {
 		t.Fatal(err)
+	}
+	// The clean check compares the checkout with the default branch, inside
+	// the sandbox.
+	check := r.lines()[r.index("rev-parse HEAD HEAD^{tree}")]
+	if !strings.Contains(check, "refs/remotes/origin/main^{tree}") {
+		t.Errorf("clean check = %q", check)
+	}
+	// The build runs with the write window open; it closes once the cache
+	// is pushed, before the workspace is handed over.
+	if len(writesAtBuild) != 1 || writesAtBuild[0] != "open w" {
+		t.Errorf("write windows during the build = %v, want it open", writesAtBuild)
+	}
+	if len(g.writes) != 2 || g.writes[1] != "close w" {
+		t.Errorf("write windows = %v, want closed once provisioning ended", g.writes)
+	}
+	log, _ := os.ReadFile(filepath.Join(a.folderFor("w"), "exec.log"))
+	if !strings.Contains(string(log), "caches: this run may save the project's caches while it provisions") {
+		t.Errorf("the log does not say the run saves the cache:\n%s", log)
+	}
+	if !strings.Contains(string(log), "build cache: 2 build steps reused") {
+		t.Errorf("the log does not say what the cache saved:\n%s", log)
 	}
 	if projectAtBuild != "P1" {
 		t.Errorf("project marker during the build = %q", projectAtBuild)
@@ -66,7 +93,9 @@ func TestProvisionThroughTheGateway(t *testing.T) {
 	cache := egressgw.BuildCacheRef("10.77.0.2", "P1")
 	image := egressgw.BuildCacheImageRef("10.77.0.2", "P1")
 	for _, want := range []string{"--cache-from type=registry,ref=" + image, "--cache-from type=registry,ref=" + cache,
-		"--cache-to type=registry,ref=" + cache + ",mode=max,ignore-error=true"} {
+		"--cache-to type=registry,ref=" + cache + ",mode=max,ignore-error=true",
+		// The container runs the built image, which carries the cache.
+		"--update-remote-user-uid-default off"} {
 		if !strings.Contains(up, want) {
 			t.Errorf("up missing %q:\n%s", want, up)
 		}
@@ -134,6 +163,8 @@ func TestPushBuildCacheIsBestEffort(t *testing.T) {
 		{"inspect exit", []rule{fail("--format {{.Config.Image}}", 1, "")}, "could not resolve the built image", true},
 		{"inspect spawn", []rule{spawnFail("--format {{.Config.Image}}")}, "could not resolve the built image", true},
 		{"no image name", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "  \n"}}}, "could not resolve the built image", true},
+		{"a UID image", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "vsc-w-0a1b-uid\n"}}},
+			"not saved (the devcontainer sets updateRemoteUserUID", true},
 		{"tag exit", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "img\n"}}, fail("tag img", 1, "")}, "could not tag img", true},
 		{"tag spawn", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "img\n"}}, spawnFail("tag img")}, "could not tag img", true},
 		{"push exit", []rule{{match: "--format {{.Config.Image}}", resp: response{stdout: "img\n"}}, fail("push "+image, 1, "connection reset")}, "push failed (connection reset)", false},
@@ -366,7 +397,7 @@ func TestRebuildComposeResetsThenProvisions(t *testing.T) {
 	r.rules = append([]rule{{match: "up --workspace-folder", fn: func([]string, []byte) *response {
 		resetsAtBuild = len(h.resets)
 		return nil
-	}, resp: response{stdout: `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
+	}, resp: response{stdout: "#7 CACHED\n#9 CACHED\n" + `{"outcome":"success","containerId":"cid1","remoteUser":"vscode","remoteWorkspaceFolder":"/workspaces/w"}` + "\n"}}}, r.rules...)
 	r.mu.Unlock()
 	if err := a.Rebuild(context.Background(), envport.EnvSpec{Name: "w", RepoURL: "https://git.test/r.git"}); err != nil {
 		t.Fatal(err)

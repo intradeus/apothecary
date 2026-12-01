@@ -3,6 +3,7 @@ version: 5
 description: "review a merge request someone opened: notes on its lines and a summary, again after every push — reading what is already said first — until it merges or closes"
 operates_on: merge_request
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
+cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
 # A run of this flow is started on a merge request a person opened — from the
 # workshop's Repositories tab, or by a merge-request automation watching the
 # repository. It never builds and never pushes: it checks out
@@ -31,6 +32,7 @@ parameters:
   max_total_turns: 160
   review_gate:    { type: bool, default: false, description: "a person reads each review before it is posted: picks the notes to post, rewords them" }
   rereview_quiet: { type: duration, default: 10m, description: "how long the author's pushes must stop before a re-review" }
+  enable_cache:    { type: bool, default: true, description: "restore the workshop's cached folders and the devcontainer build cache into each run, and save them from a run on a fresh checkout of the default branch; false starts every run cold" }
 agents:
   - name: pr_reviewer
     description: reviews a merge request someone else wrote

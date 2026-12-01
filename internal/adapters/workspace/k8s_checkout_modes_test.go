@@ -88,8 +88,8 @@ func TestK8sCheckoutKeepsTrackedModes(t *testing.T) {
 	}}
 	_, h := k8sWith(t, k, false)
 	spec := envport.EnvSpec{RepoURL: "file://localhost" + remote, Branch: "feat/x", SourceBranch: "main", GitPass: "tok"}
-	if err := h.ensureCheckout(context.Background(), "w", src, spec, discard); err != nil {
-		t.Fatal(err)
+	if fresh, err := h.ensureCheckout(context.Background(), "w", src, spec, discard); err != nil || !fresh {
+		t.Fatalf("clone: fresh %v, %v", fresh, err)
 	}
 
 	for path, want := range map[string]os.FileMode{

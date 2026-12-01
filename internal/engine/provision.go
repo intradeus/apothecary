@@ -193,8 +193,10 @@ func (x *exec) ensureEnv() (err error) {
 		Branch:       rs.Branch,
 		SourceBranch: bootstrap.SourceBranchOr(rs.SourceBranch, x.res.RepoRef.DefaultBranch),
 		Fetch:        x.primaryFetch(),
-		Name:         workspaceName(rs.View),
-		Project:      x.res.ProjectID,
+		// What a clean run's checkout must equal to write the build cache.
+		DefaultBranch: x.res.RepoRef.DefaultBranch,
+		Name:          workspaceName(rs.View),
+		Project:       x.res.ProjectID,
 		// The name is a docker label only; the id keys the gateway and caches.
 		ProjectName:        x.res.ProjectName,
 		EgressDomains:      x.res.EgressDomains,
@@ -204,8 +206,11 @@ func (x *exec) ensureEnv() (err error) {
 		EgressAllowedCIDRs: x.res.EgressAllowedCIDRs,
 		EgressAllowedPorts: x.res.EgressAllowedPorts,
 		Docker:             x.res.WorkspaceDocker,
-		Size:               x.res.WorkspaceSize,
-		SizeCap:            x.res.WorkspaceSizeCap,
+		Caches:             x.res.WorkspaceCaches,
+		// The flow's `cache: false` (bound to the run's parameters).
+		CachesOff: rs.Flow != nil && !rs.Flow.Cache,
+		Size:      x.res.WorkspaceSize,
+		SizeCap:   x.res.WorkspaceSizeCap,
 		// For clone-first provisioners (devcontainer): the engine-side
 		// checkout needs the repository host credential before the env exists.
 		GitUser: x.res.GitUser,

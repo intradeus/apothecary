@@ -29,3 +29,4 @@ export * from './ref';
 export * from './sandbox';
 export * from './envVars';
 export * from './customWorkspace';
+export * from './cacheFolders';
