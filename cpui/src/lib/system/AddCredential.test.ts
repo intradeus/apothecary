@@ -229,6 +229,55 @@ describe('AddCredential, signing in', () => {
 		expect(start()).toBeEnabled();
 	});
 
+	describe('again, into a login', () => {
+		const login = { id: 'c9', provider: 'anth', name: 'Work', kind: 'oauth' } as Credential;
+		const again = () => {
+			const onadded = vi.fn();
+			render(AddCredential, { mode: 'signin', providers, into: login, onadded, oncancel: vi.fn() });
+			return { onadded };
+		};
+
+		it('asks for neither a provider nor a name', () => {
+			again();
+			expect(screen.queryByRole('combobox', { name: 'Provider' })).not.toBeInTheDocument();
+			expect(screen.queryByLabelText('Name (optional)')).not.toBeInTheDocument();
+			expect(screen.getByText(/Sign in to Anthropic again/)).toBeInTheDocument();
+			expect(start()).toBeEnabled();
+		});
+
+		it("signs in to the login's provider and finishes into it", async () => {
+			vi.mocked(api.credentials.signIn).mockResolvedValue(pending({ paste: true }));
+			vi.mocked(api.credentials.completeSignIn).mockResolvedValue(login);
+			const { onadded } = again();
+			await userEvent.click(start());
+			await userEvent.type(screen.getByRole('textbox', { name: /Paste the code/ }), 'code#state');
+			await userEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+
+			expect(api.credentials.signIn).toHaveBeenCalledWith('anth');
+			expect(api.credentials.completeSignIn).toHaveBeenCalledWith(
+				's1',
+				'code#state',
+				undefined,
+				'c9'
+			);
+			expect(onadded).toHaveBeenCalledWith([login], true);
+			expect(toasts.list.at(-1)?.text).toBe('Signed in again: Work');
+		});
+
+		it('polls a device sign-in into it', async () => {
+			vi.useFakeTimers();
+			const user = userEvent.setup({ delay: null });
+			vi.mocked(api.credentials.signIn).mockResolvedValue(pending({ userCode: 'AB' }));
+			vi.mocked(api.credentials.completeSignIn).mockResolvedValue(login);
+			const { onadded } = again();
+			await user.click(start());
+			await vi.advanceTimersByTimeAsync(5000);
+
+			expect(api.credentials.completeSignIn).toHaveBeenCalledWith('s1', undefined, undefined, 'c9');
+			expect(onadded).toHaveBeenCalledWith([login], true);
+		});
+	});
+
 	describe('a pasted code', () => {
 		const finish = () => screen.getByRole('button', { name: 'Finish sign-in' });
 		const paste = () => screen.getByRole('textbox', { name: /Paste the code Anthropic shows/ });
@@ -242,7 +291,12 @@ describe('AddCredential, signing in', () => {
 			await userEvent.type(paste(), ' code#state ');
 			await userEvent.click(finish());
 
-			expect(api.credentials.completeSignIn).toHaveBeenCalledWith('s1', 'code#state', 'Mine');
+			expect(api.credentials.completeSignIn).toHaveBeenCalledWith(
+				's1',
+				'code#state',
+				'Mine',
+				undefined
+			);
 			expect(onadded).toHaveBeenCalledWith([c], true);
 			expect(toasts.list.at(-1)?.text).toBe('Signed in: Signed in');
 		});
@@ -306,7 +360,7 @@ describe('AddCredential, signing in', () => {
 			await vi.advanceTimersByTimeAsync(4999);
 			expect(complete()).not.toHaveBeenCalled();
 			await vi.advanceTimersByTimeAsync(1);
-			expect(complete()).toHaveBeenCalledWith('s1', undefined, 'Mine');
+			expect(complete()).toHaveBeenCalledWith('s1', undefined, 'Mine', undefined);
 
 			await vi.advanceTimersByTimeAsync(5000);
 			expect(complete()).toHaveBeenCalledTimes(2);

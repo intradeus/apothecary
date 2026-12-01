@@ -182,6 +182,42 @@ func TestRefreshThatCannotBeStored(t *testing.T) {
 	}
 }
 
+// Signing in again puts the new tokens into the same credential: it is
+// enabled again, its notices clear, and live workspaces hear of it.
+func TestReplaceRevivesADisabledLogin(t *testing.T) {
+	store := newStore(t)
+	ctx := context.Background()
+	id := oauth(t, store, "dead", time.Now().Add(-time.Minute))
+	if err := store.DisableCredential(ctx, id, "invalid_grant"); err != nil {
+		t.Fatal(err)
+	}
+	rec := &recNotices{}
+	k := New(store, nil)
+	k.Notices = rec
+	var pushed string
+	k.OnRefresh = func(_ context.Context, got string) { pushed = got }
+	pc, err := k.Replace(ctx, id, providers.Credential{
+		Provider: "anthropic", Kind: providers.KindOAuth, Access: "new-acc", Refresh: "new-r",
+		Expires: time.Now().Add(8 * time.Hour), Extra: map[string]string{providers.ExtraEmail: "me@x"}})
+	if err != nil || pc.ID != id || pc.Meta.Status != confstore.CredentialOK || pc.Meta.Error != "" || pc.Meta.Account != "me@x" {
+		t.Fatalf("replace = %+v, %v", pc, err)
+	}
+	c, err := k.Fresh(ctx, id)
+	if err != nil || c.Access != "new-acc" || c.Refresh != "new-r" {
+		t.Errorf("fresh after replace = %+v, %v", c, err)
+	}
+	if len(rec.calls) != 1 || rec.calls[0] != "refreshed "+id || pushed != id {
+		t.Errorf("notices = %q, pushed %q", rec.calls, pushed)
+	}
+	// A store that cannot keep it says so, and tells no one.
+	rec.calls, pushed = nil, ""
+	k = New(&flakyStore{Store: store, save: errors.New("disk full")}, nil)
+	k.Notices = rec
+	if _, err := k.Replace(ctx, id, c); err == nil || len(rec.calls) != 0 {
+		t.Errorf("unstored replace = %v, notices %q", err, rec.calls)
+	}
+}
+
 // A dead login is reported dead even when recording that fails.
 func TestPermanentRefusalWithAStoreOutage(t *testing.T) {
 	store := newStore(t)

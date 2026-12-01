@@ -181,6 +181,30 @@ func (k *Keeper) Fresh(ctx context.Context, id string) (providers.Credential, er
 	return refreshed, nil
 }
 
+// Replace stores a new sign-in's tokens in place of an existing login's: the
+// same credential, so every harness integration that references it keeps
+// it. It re-enables a disabled login, clears the notices about it, and tells
+// the engine so live workspaces get the new token. Under the credential's
+// lock, so a refresh in flight finishes first and none redeems the old
+// refresh token after.
+func (k *Keeper) Replace(ctx context.Context, id string, c providers.Credential) (confstore.ProviderCredential, error) {
+	unlock := k.lock(id)
+	defer unlock()
+	c.ID = id
+	pc, err := k.store.SaveRefreshed(ctx, c)
+	if err != nil {
+		return pc, err
+	}
+	k.log.Info("login signed in again", "credential", id, "provider", c.Provider, "expires", c.Expires)
+	if k.Notices != nil {
+		k.Notices.LoginRefreshed(ctx, id)
+	}
+	if k.OnRefresh != nil {
+		k.OnRefresh(ctx, id)
+	}
+	return pc, nil
+}
+
 // Sweep refreshes every login that is due, across all users.
 func (k *Keeper) Sweep(ctx context.Context) {
 	all, err := k.store.ListCredentials(ctx, "")

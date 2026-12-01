@@ -4629,6 +4629,8 @@ components:
       type: object
     SignInComplete:
       properties:
+        credential_id:
+          type: string
         name:
           type: string
         pasted:
@@ -8882,7 +8884,7 @@ paths:
       x-apothecary-action: credential:write
   /api/credentials/signin/{sid}/complete:
     post:
-      description: 'A device sign-in answers 202 {pending: true} until the person approves; a paste sign-in exchanges what was pasted. 201 with the new credential when done.'
+      description: 'A device sign-in answers 202 {pending: true} until the person approves; a paste sign-in exchanges what was pasted. 201 with the new credential when done; with credential_id (signing in again to one of the caller''s logins), 200 with that login, its tokens replaced and enabled again.'
       operationId: completeSignIn
       parameters:
         - in: path

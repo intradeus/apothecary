@@ -2034,6 +2034,7 @@ export type SetupRequest = {
 };
 
 export type SignInComplete = {
+	credential_id?: string;
 	name?: string;
 	pasted?: string;
 };

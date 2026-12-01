@@ -2393,7 +2393,7 @@ export const startSignIn = <ThrowOnError extends boolean = false>(
 /**
  * Finish a sign-in
  *
- * A device sign-in answers 202 {pending: true} until the person approves; a paste sign-in exchanges what was pasted. 201 with the new credential when done.
+ * A device sign-in answers 202 {pending: true} until the person approves; a paste sign-in exchanges what was pasted. 201 with the new credential when done; with credential_id (signing in again to one of the caller's logins), 200 with that login, its tokens replaced and enabled again.
  */
 export const completeSignIn = <ThrowOnError extends boolean = false>(
 	options: Options<CompleteSignInData, ThrowOnError>

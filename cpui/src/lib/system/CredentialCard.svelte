@@ -2,7 +2,8 @@
 	// One model provider credential (docs/plans/model-providers-plan.md): its
 	// provider and kind, the account it belongs to, and — for a login — how
 	// long the engine-kept token is good for and when it was last refreshed.
-	// Never a key or a token: the API sends none.
+	// Never a key or a token: the API sends none. A login apothecary can sign
+	// in to is signed in to again from here: a disabled one is how it recovers.
 	import { errorMessage } from '$lib/core/errors';
 	import type { Credential, ProviderInfo } from '$lib/domain';
 	import { api } from '$lib/api';
@@ -11,6 +12,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import ConfigCard from '$lib/ui/ConfigCard.svelte';
 	import CheckChip from '$lib/ui/CheckChip.svelte';
+	import AddCredential from './AddCredential.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 
 	let {
@@ -30,7 +32,16 @@
 	let result = $state<{ ok: boolean; error?: string; warnings: string[]; at: number } | null>(null);
 	let error = $state('');
 	let removing = $state(false);
-	let renaming = $state(false);
+	/** The inline panel open under the card. */
+	let panel = $state<'' | 'rename' | 'signin'>('');
+	/** What the panel holds: kept while it collapses, so it never flips. */
+	let body = $state<'rename' | 'signin'>('rename');
+	const renaming = $derived(panel === 'rename');
+	const toggle = (p: 'rename' | 'signin') => {
+		if (panel !== p) body = p;
+		panel = panel === p ? '' : p;
+	};
+	const signable = $derived(c.kind === 'oauth' && !!provider?.signIn);
 	let name = $state('');
 	let now = $state(Date.now());
 
@@ -84,7 +95,7 @@
 		error = '';
 		try {
 			await api.credentials.rename(c.id, name.trim());
-			renaming = false;
+			panel = '';
 			onchanged();
 		} catch (err) {
 			error = errorMessage(err);
@@ -121,7 +132,7 @@
 	kind={c.kind === 'oauth' ? t('providers.kindLogin') : t('providers.kindKey')}
 	{summary}
 	{error}
-	open={renaming}
+	open={panel !== ''}
 	sub={usedBy.length
 		? t('providers.usedBy', { harnesses: usedBy.join(', ') })
 		: t('providers.unused')}
@@ -150,13 +161,22 @@
 		<button class="btn-sm" onclick={test} disabled={testing} aria-busy={testing}
 			>{t('providers.test')}</button
 		>
+		{#if signable}
+			<button
+				class="btn-sm"
+				class:btn-primary={c.status === 'disabled' && panel !== 'signin'}
+				class:btn-sel={panel === 'signin'}
+				aria-pressed={panel === 'signin'}
+				onclick={() => toggle('signin')}>{t('providers.signInAgain')}</button
+			>
+		{/if}
 		<button
 			class="btn-sm"
 			class:btn-sel={renaming}
 			aria-pressed={renaming}
 			onclick={() => {
 				name = c.name;
-				renaming = !renaming;
+				toggle('rename');
 			}}>{t('providers.rename')}</button
 		>
 		<span class="spacer"></span>
@@ -164,8 +184,22 @@
 			>{t('providers.delete')}</button
 		>
 	{/snippet}
-	<form class="row" onsubmit={rename}>
-		<input bind:value={name} required aria-label={t('providers.rename')} />
-		<button class="btn-primary btn-sm" type="submit">{t('providers.renameSave')}</button>
-	</form>
+	{#if body === 'signin' && provider}
+		<AddCredential
+			mode="signin"
+			providers={[provider]}
+			into={c}
+			onadded={() => {
+				panel = '';
+				result = null;
+				onchanged();
+			}}
+			oncancel={() => (panel = '')}
+		/>
+	{:else}
+		<form class="row" onsubmit={rename}>
+			<input bind:value={name} required aria-label={t('providers.rename')} />
+			<button class="btn-primary btn-sm" type="submit">{t('providers.renameSave')}</button>
+		</form>
+	{/if}
 </ConfigCard>

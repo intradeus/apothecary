@@ -1398,13 +1398,17 @@ export const credentials = {
 	signIn: async (provider: string): Promise<SignInPending> =>
 		map.toSignInPending(await unwrap(gen.startSignIn({ body: { provider } }))),
 
-	/** Finish a sign-in: null while a device sign-in waits for approval. */
+	/** Finish a sign-in: null while a device sign-in waits for approval.
+	 *  into: signing in again, the login whose tokens it replaces. */
 	completeSignIn: async (
 		id: string,
 		pasted?: string,
-		name?: string
+		name?: string,
+		into?: string
 	): Promise<Credential | null> => {
-		const r = await unwrap(gen.completeSignIn({ path: { sid: id }, body: { pasted, name } }));
+		const r = await unwrap(
+			gen.completeSignIn({ path: { sid: id }, body: { pasted, name, credential_id: into } })
+		);
 		return r.pending || !r.credential ? null : map.toCredential(r.credential);
 	}
 };
