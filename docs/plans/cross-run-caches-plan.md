@@ -159,12 +159,16 @@ This plan's:
 14. **Immutable versions.** Each save writes a new version; a small head
     record per (workshop, cache name, architecture) moves to it by
     compare-and-swap. Readers resolve the head, then open its archive, and
-    never see a torn one. Of two concurrent saves the later commit wins.
-    **plan's choice**
+    never see a torn one. Of two concurrent saves from the same version the
+    earlier commit wins; the later one's compare-and-swap fails, which costs
+    speed, never correctness (built in Phase 3; the plan had the later one
+    win). **plan's choice**
 15. **A clean run saves only when it is worth it**: when the cache has no
     version yet, when its head was saved from another default-branch commit,
     or after a reset. Most clean runs then restore and save nothing, and wait
-    on no upload. **plan's choice**
+    on no upload. Built as: the version a run restored carries the commit it
+    was saved from, and a run on that same commit saves nothing.
+    **plan's choice**
 16. **Where a folder lives.** Each cache is restored into `caches/<name>` on
     the run's volume, beside `rundir/` and `repos/`. It is mounted at
     `/apothecary/caches` in a devcontainer and linked there in a custom
@@ -315,12 +319,25 @@ Built 2026-12-01: `docs/notes/2026-12-01-the-build-cache-hits-and-is-capped.md`.
 ## Phase 3: folder caches, restored and saved
 
 Built 2026-12-01: `docs/notes/2026-12-01-cached-folders-are-restored-before-setup-and-saved-after.md`.
-What follows is the plan as written. The note lists where it departs:
-tar+gzip, not zstd; the gateway stores the archives opaque, and the
-extractor alone refuses an entry; the extractor runs as root, confined by
-`os.Root`; the earlier commit wins a race; the outcome events and the
-presets moved to Phase 4; a custom workspace's run-named checkout path is
-recorded as a limit.
+What follows is the plan as written. Where the build departs from it:
+
+- tar+gzip, not zstd: the shim keeps its two pinned dependencies, and the
+  disk bounds a restore, not the codec.
+- The gateway stores the archives opaque; the extractor alone refuses an
+  entry. It runs as root, confined by `os.Root`, not as an unprivileged uid.
+- The earlier commit wins a race (decision 14).
+- Restore runs on a run's first provision only (a fresh checkout); a wake,
+  a retry or a rebuild keeps the folders on the volume. A run provisioned
+  before the caches has no folders, and its paths are left as they are.
+- The caches' volume is a fixed 20Gi, like the gateway's own: no
+  provisioner setting yet.
+- "The budgets follow the global, admin-set limits" is not built. Today a
+  workshop's total is its caches' volume, and an upload that would leave
+  less than a tenth of it free is refused.
+- The outcome events and the presets moved to Phase 4.
+- The two **verify** items: a custom workspace's run-named checkout path is
+  recorded as a limit in `docs/operations.md`, not fixed. Whether a pnpm
+  store under `~` falls back to copying in a devcontainer was not measured.
 
 - **Settings.** `WorkspaceConfig.Caches` with the guards above, through the
   workshop's existing update route. `task api` if the schema moves.
@@ -406,13 +423,15 @@ recorded as a limit.
 ## Phase 4: cached folders in the workshop's settings
 
 Built 2026-12-01: `docs/notes/2026-12-01-the-workshop-names-its-cached-folders-and-sees-what-they-save.md`.
-Hits and misses are counted by the gateway, which serves every restore,
-rather than recorded as run events; a restore's time stays in each run's
-provisioning log.
+Where the build departs from what follows:
 
-- **Outcome events** (moved from Phase 3): each restore's and save's outcome
-  on the run's events (a field on `env_ready`, or an event of its own), for
-  the hit rates below. The provisioning log already says each one.
+- No outcome events. Hits and misses are counted by the gateway, which
+  serves every restore. A restore's time stays in each run's provisioning
+  log, and the page does not show it.
+- The table, the presets and the clears are in the workshop's settings and
+  its Health tab, as below.
+- The docs went to `docs/operations.md` (*Caches*) and the field's own help,
+  not a separate settings page.
 
 - **The table** under the workspace section: name, path, max size, presets.
   A test beside the component, role tokens only
@@ -428,6 +447,9 @@ provisioning log.
 ## Phase 5: the flow switch
 
 Built 2026-12-01: `docs/notes/2026-12-01-a-flow-says-whether-its-runs-use-the-caches.md`.
+One gap: a run woken from sleep builds its spec without the flow, so it does
+not see `cache: false`. It restores and saves nothing anyway (only a first
+provision does); a wake that rebuilds the image reads the build cache.
 
 `cache:` (decision 8):
 
@@ -443,7 +465,12 @@ where the engine grants a window. The switch never adds trust.
 
 ## Open questions
 
-- The default max size of a cache the user gives none.
+- ~~The default max size of a cache the user gives none.~~ Settled in
+  Phase 3: 4GiB (`cachefolder.DefaultMaxBytes`).
+- The global, admin-set budgets for the caches, and a provisioner setting
+  for the caches' volume size (Phase 3 built neither).
+- A fixed checkout path for custom workspaces, so caches that record
+  absolute paths hit there too.
 - Is a release branch ever clean, with a cache of its own? Not in this plan.
 - Can the settings warn when the repository's default branch has no
   protection (decision 6)? **verify** per repository host.
