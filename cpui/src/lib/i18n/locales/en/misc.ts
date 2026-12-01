@@ -305,6 +305,10 @@ export default {
 	'providers.finish': 'Finish sign-in',
 	'providers.finishing': 'Finishing…',
 	'providers.signedIn': 'Signed in: {name}',
+	'providers.signInAgain': 'Sign in again',
+	'providers.signInAgainText':
+		'Sign in to {provider} again: the new login replaces this one’s tokens and keeps its name, so the harnesses that use it carry on with it.',
+	'providers.signedInAgain': 'Signed in again: {name}',
 	'providers.importText': 'A credential file a harness CLI wrote',
 	'providers.importHelp':
 		'codex’s ~/.codex/auth.json, opencode’s auth.json, CLIProxyAPI login JSON, or KEY=VALUE lines. Anything apothecary does not manage is refused and listed.',

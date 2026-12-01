@@ -1080,6 +1080,15 @@ describe('what each call sends', () => {
 			const out = await credentials.completeSignIn('s', 'code', 'name');
 			expect(out === null).toBe(waits);
 		});
+
+		it('finishes a sign-in into an existing login', async () => {
+			const fn = reply('completeSignIn', answer({ credential: { id: 'c1', kind: 'oauth' } }));
+			await credentials.completeSignIn('s', undefined, undefined, 'c1');
+			expect(fn).toHaveBeenCalledWith({
+				path: { sid: 's' },
+				body: { pasted: undefined, name: undefined, credential_id: 'c1' }
+			});
+		});
 	});
 
 	describe('accounts', () => {

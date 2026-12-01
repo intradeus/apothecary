@@ -6,6 +6,8 @@
 	//     code typed there (device sign-in, polled here until approved) or a
 	//     code / address pasted back here — the tokens go to the engine;
 	//   - importing a file a harness CLI wrote.
+	// With `into`, a sign-in is to that login again: its provider is fixed,
+	// and the new tokens replace its own (same id, name and harnesses).
 	import { errorMessage } from '$lib/core/errors';
 	import { onDestroy } from 'svelte';
 	import { api } from '$lib/api';
@@ -18,11 +20,14 @@
 	let {
 		mode,
 		providers,
+		into,
 		onadded,
 		oncancel
 	}: {
 		mode: 'key' | 'signin' | 'import';
 		providers: ProviderInfo[];
+		/** Signing in again to this login (mode signin). */
+		into?: Credential;
 		/** done: close the panel (an import with refusals stays open to show them). */
 		onadded: (created: Credential[], done: boolean) => void;
 		oncancel: () => void;
@@ -88,7 +93,7 @@
 		busy = true;
 		error = '';
 		try {
-			pending = await api.credentials.signIn(provider);
+			pending = await api.credentials.signIn(into?.provider ?? provider);
 			window.open(pending.url, '_blank', 'noopener');
 			if (!pending.paste) poll();
 		} catch (err) {
@@ -107,11 +112,14 @@
 		if (!p || closed) return;
 		timer = setTimeout(async () => {
 			try {
-				const c = await api.credentials.completeSignIn(p.id, undefined, name.trim() || undefined);
+				const c = await api.credentials.completeSignIn(
+					p.id,
+					undefined,
+					name.trim() || undefined,
+					into?.id
+				);
 				if (c) {
-					toast(t('providers.signedIn', { name: c.name }));
-					pending = null;
-					onadded([c], true);
+					signedIn(c);
 					return;
 				}
 				poll();
@@ -120,6 +128,13 @@
 				pending = null;
 			}
 		}, p.intervalSeconds * 1000);
+	}
+
+	// The engine's answer to a finished sign-in: the new login, or this one again.
+	function signedIn(c: Credential) {
+		toast(t(into ? 'providers.signedInAgain' : 'providers.signedIn', { name: c.name }));
+		pending = null;
+		onadded([c], true);
 	}
 
 	async function finishPaste(e: SubmitEvent) {
@@ -131,13 +146,10 @@
 			const c = await api.credentials.completeSignIn(
 				pending.id,
 				pasted.trim(),
-				name.trim() || undefined
+				name.trim() || undefined,
+				into?.id
 			);
-			if (c) {
-				toast(t('providers.signedIn', { name: c.name }));
-				pending = null;
-				onadded([c], true);
-			}
+			if (c) signedIn(c);
 		} catch (err) {
 			error = errorMessage(err);
 		} finally {
@@ -191,27 +203,38 @@
 {:else if mode === 'signin'}
 	{#if !pending}
 		<form class="col" onsubmit={startSignIn}>
-			<Callout>{t('providers.ownLogin')}</Callout>
-			<div class="grid2">
-				<div class="field">
-					<label for="ac-{uid}-sp">{t('providers.provider')}</label>
-					<Select
-						id="ac-{uid}-sp"
-						bind:value={provider}
-						required
-						options={signable.map((p) => ({ value: p.id, label: p.name }))}
-					/>
+			{#if into}
+				<Callout>{t('providers.signInAgainText', { provider: nameOf(into.provider) })}</Callout>
+			{:else}
+				<Callout>{t('providers.ownLogin')}</Callout>
+				<div class="grid2">
+					<div class="field">
+						<label for="ac-{uid}-sp">{t('providers.provider')}</label>
+						<Select
+							id="ac-{uid}-sp"
+							bind:value={provider}
+							required
+							options={signable.map((p) => ({ value: p.id, label: p.name }))}
+						/>
+					</div>
+					<div class="field">
+						<label for="ac-{uid}-sn">{t('providers.name')}</label>
+						<input
+							id="ac-{uid}-sn"
+							bind:value={name}
+							placeholder={t('providers.namePlaceholder')}
+						/>
+					</div>
 				</div>
-				<div class="field">
-					<label for="ac-{uid}-sn">{t('providers.name')}</label>
-					<input id="ac-{uid}-sn" bind:value={name} placeholder={t('providers.namePlaceholder')} />
-				</div>
-			</div>
+			{/if}
 			{#if error}<div class="error">{error}</div>{/if}
 			<div class="form-actions">
 				<button type="button" class="btn-ghost" onclick={oncancel}>{t('common.cancel')}</button>
-				<button class="btn-primary" type="submit" disabled={busy || !provider} aria-busy={busy}
-					>{busy ? t('providers.starting') : t('providers.start')}</button
+				<button
+					class="btn-primary"
+					type="submit"
+					disabled={busy || !(into || provider)}
+					aria-busy={busy}>{busy ? t('providers.starting') : t('providers.start')}</button
 				>
 			</div>
 		</form>

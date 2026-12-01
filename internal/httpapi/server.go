@@ -113,7 +113,7 @@ type Server struct {
 	// one); SignIns runs sign-in flows. nil: tests open credentials as
 	// stored, and signing in answers 503.
 	Keeper  *logins.Keeper
-	SignIns *logins.SignIns
+	SignIns SignInFlows
 	// MRs reads merge requests from the projects' repository hosts.
 	MRs *mrs.Service
 	// Resources serves the run-page resource graphs.

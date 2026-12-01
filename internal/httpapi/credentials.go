@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -64,10 +65,13 @@ type SignInRequest struct {
 }
 
 // SignInComplete finishes one: what the person pasted (a paste flow), and an
-// optional name for the credential.
+// optional name for the credential — or, signing in again, the caller's
+// login to put the new tokens into: it keeps its id, its name and every
+// harness integration that uses it, and a disabled one is enabled again.
 type SignInComplete struct {
-	Pasted string `json:"pasted,omitempty"`
-	Name   string `json:"name,omitempty"`
+	Pasted       string `json:"pasted,omitempty"`
+	Name         string `json:"name,omitempty"`
+	CredentialID string `json:"credential_id,omitempty"`
 }
 
 // SignInResult is a finished sign-in's credential, or pending: true while a
@@ -75,6 +79,13 @@ type SignInComplete struct {
 type SignInResult struct {
 	Pending    bool                          `json:"pending"`
 	Credential *confstore.ProviderCredential `json:"credential,omitempty"`
+}
+
+// SignInFlows runs the sign-ins a person starts from apothecary
+// (logins.SignIns).
+type SignInFlows interface {
+	Start(ctx context.Context, userID, provider string) (logins.Pending, error)
+	Complete(ctx context.Context, userID, id, pasted string) (providers.Credential, error)
 }
 
 // signInFlows are the logins apothecary can start itself.
@@ -256,6 +267,23 @@ func (s *Server) completeSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := auth.UserID(r.Context())
+	// Signing in again: check the login before the sign-in is spent on it.
+	var into *confstore.ProviderCredential
+	if body.CredentialID != "" {
+		pc, err := s.Conf.GetCredential(r.Context(), body.CredentialID)
+		if err == nil && pc.UserID != user {
+			err = fmt.Errorf("credential %s: %w", body.CredentialID, confstore.ErrNotFound)
+		}
+		if err != nil {
+			confErr(w, err)
+			return
+		}
+		if pc.Kind != providers.KindOAuth {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("credential %q is an API key, not a login", pc.Name))
+			return
+		}
+		into = &pc
+	}
 	c, err := s.SignIns.Complete(r.Context(), user, r.PathValue("sid"), body.Pasted)
 	if errors.Is(err, logins.ErrPending) {
 		writeJSON(w, http.StatusAccepted, SignInResult{Pending: true})
@@ -265,12 +293,40 @@ func (s *Server) completeSignIn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if into != nil {
+		s.replaceLogin(w, r, *into, c)
+		return
+	}
 	pc, err := s.Conf.CreateCredential(r.Context(), user, c, body.Name)
 	if err != nil {
 		confErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, SignInResult{Credential: &pc})
+}
+
+// replaceLogin puts a new sign-in's tokens into an existing login, through
+// the keeper when there is one (its lock, its notices, the live workspaces).
+func (s *Server) replaceLogin(w http.ResponseWriter, r *http.Request, into confstore.ProviderCredential, c providers.Credential) {
+	if c.Provider != into.Provider {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("that sign-in is to %s, but %q is a %s login", c.Provider, into.Name, into.Provider))
+		return
+	}
+	var (
+		pc  confstore.ProviderCredential
+		err error
+	)
+	if s.Keeper != nil {
+		pc, err = s.Keeper.Replace(r.Context(), into.ID, c)
+	} else {
+		c.ID = into.ID
+		pc, err = s.Conf.SaveRefreshed(r.Context(), c)
+	}
+	if err != nil {
+		confErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, SignInResult{Credential: &pc})
 }
 
 // authBroker serves a run's omp auth broker (kinds/ompbroker.go), under the
@@ -343,7 +399,7 @@ func (s *Server) credentialRoutes() []Route {
 			Handler: s.startSignIn, Body: SignInRequest{}, Returns: logins.Pending{}, Enabled: haveConf, Action: authz.CredentialWrite},
 		{Method: "POST", Path: "/api/credentials/signin/{sid}/complete", ID: "completeSignIn", Tag: tagIntegrations,
 			Summary: "Finish a sign-in",
-			Doc:     "A device sign-in answers 202 {pending: true} until the person approves; a paste sign-in exchanges what was pasted. 201 with the new credential when done.",
+			Doc:     "A device sign-in answers 202 {pending: true} until the person approves; a paste sign-in exchanges what was pasted. 201 with the new credential when done; with credential_id (signing in again to one of the caller's logins), 200 with that login, its tokens replaced and enabled again.",
 			Handler: s.completeSignIn, Body: SignInComplete{}, Returns: SignInResult{}, Status: http.StatusCreated, Enabled: haveConf, Action: authz.CredentialWrite},
 		{Method: "GET", Path: "/api/credentials/{id}", ID: "getCredential", Tag: tagIntegrations,
 			Summary: "One credential (metadata only)",

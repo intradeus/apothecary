@@ -10,7 +10,15 @@ import { deferred } from '$test/helpers';
 import CredentialCard from './CredentialCard.svelte';
 
 vi.mock('$lib/api', () => ({
-	api: { credentials: { test: vi.fn(), rename: vi.fn(), remove: vi.fn() } }
+	api: {
+		credentials: {
+			test: vi.fn(),
+			rename: vi.fn(),
+			remove: vi.fn(),
+			signIn: vi.fn(),
+			completeSignIn: vi.fn()
+		}
+	}
 }));
 
 const credential = (over: Partial<Credential> = {}): Credential => ({
@@ -196,5 +204,72 @@ describe('CredentialCard, deleting', () => {
 
 		expect(await screen.findByText('locked')).toBeInTheDocument();
 		expect(onchanged).not.toHaveBeenCalled();
+	});
+});
+
+describe('CredentialCard, signing in again', () => {
+	const anthropic = { id: 'anthropic', name: 'Anthropic', signIn: true } as ProviderInfo;
+	const again = () => screen.queryByRole('button', { name: 'Sign in again' });
+	const login = (over: Partial<Credential> = {}) => credential({ kind: 'oauth', ...over });
+
+	it('is offered on a login apothecary can sign in to', () => {
+		setup({ credential: login(), provider: anthropic });
+		expect(again()).toBeInTheDocument();
+		expect(again()).not.toHaveClass('btn-primary');
+	});
+
+	it('is the way out of a signed-out login', () => {
+		setup({
+			credential: login({ status: 'disabled', error: 'invalid_grant' }),
+			provider: anthropic
+		});
+		expect(screen.getByText('signed out — sign in again')).toBeInTheDocument();
+		expect(again()).toHaveClass('btn-primary');
+	});
+
+	it('is not offered on a key', () => {
+		setup({ provider: anthropic });
+		expect(again()).not.toBeInTheDocument();
+	});
+
+	it('is not offered on a login only an import makes', () => {
+		setup({ credential: login(), provider: { ...anthropic, signIn: false } });
+		expect(again()).not.toBeInTheDocument();
+	});
+
+	it('opens the sign-in for this login, and closes with it done', async () => {
+		vi.mocked(api.credentials.signIn).mockResolvedValue({
+			id: 's1',
+			provider: 'anthropic',
+			url: 'https://login.test',
+			paste: true,
+			intervalSeconds: 5,
+			expiresAt: '2026-10-31T13:00:00Z'
+		});
+		vi.mocked(api.credentials.completeSignIn).mockResolvedValue(login());
+		vi.spyOn(window, 'open').mockReturnValue(null);
+		const { onchanged } = setup({ credential: login({ status: 'disabled' }), provider: anthropic });
+		await userEvent.click(again()!);
+		expect(again()).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByText(/Sign in to Anthropic again/)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Start sign-in' }));
+		await userEvent.type(screen.getByRole('textbox', { name: /Paste the code/ }), 'code#s');
+		await userEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+
+		expect(api.credentials.completeSignIn).toHaveBeenCalledWith('s1', 'code#s', undefined, 'c1');
+		expect(onchanged).toHaveBeenCalled();
+		expect(again()).toHaveAttribute('aria-pressed', 'false');
+	});
+
+	it('cancels, and switches with rename', async () => {
+		setup({ credential: login(), provider: anthropic });
+		await userEvent.click(again()!);
+		await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(again()).toHaveAttribute('aria-pressed', 'false');
+
+		await userEvent.click(again()!);
+		await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+		expect(again()).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.getByRole('button', { name: 'Rename' })).toHaveAttribute('aria-pressed', 'true');
 	});
 });

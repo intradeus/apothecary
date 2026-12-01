@@ -632,6 +632,86 @@ func TestSignInRoutes(t *testing.T) {
 	}
 }
 
+// fakeSignIns finishes every sign-in at once with the login it holds.
+type fakeSignIns struct{ c providers.Credential }
+
+func (f fakeSignIns) Start(context.Context, string, string) (logins.Pending, error) {
+	return logins.Pending{ID: "s1"}, nil
+}
+func (f fakeSignIns) Complete(context.Context, string, string, string) (providers.Credential, error) {
+	return f.c, nil
+}
+
+// Signing in again puts the new tokens into the caller's own login, keeping
+// its id and name, and enables it again; anything else is refused before the
+// sign-in is spent.
+func TestSignInAgain(t *testing.T) {
+	x := newConfEnv(t)
+	ctx := context.Background()
+	bob := x.addUser(t, "bob", false)
+	dead, err := x.conf.CreateCredential(ctx, testUser, providers.Credential{
+		Provider: "anthropic", Kind: providers.KindOAuth, Access: "a", Refresh: "r", Expires: time.Now().Add(-time.Hour),
+	}, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.conf.DisableCredential(ctx, dead.ID, "invalid_grant"); err != nil {
+		t.Fatal(err)
+	}
+	key, err := x.conf.CreateCredential(ctx, testUser, providers.Credential{
+		Provider: "openrouter", Kind: providers.KindAPIKey, Key: "sk"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := providers.Credential{Provider: "anthropic", Kind: providers.KindOAuth, Access: "a2", Refresh: "r2", Expires: time.Now().Add(8 * time.Hour)}
+	x.srv.SignIns = fakeSignIns{c: fresh}
+	complete := func(id string, as map[string]string) (*http.Response, []byte) {
+		return x.do(t, "POST", "/api/credentials/signin/s1/complete", SignInComplete{CredentialID: id, Name: "ignored"}, as)
+	}
+	for name, c := range map[string]struct {
+		id   string
+		as   map[string]string
+		want int
+	}{
+		"missing":        {"nope", nil, http.StatusNotFound},
+		"someone else's": {dead.ID, bob, http.StatusNotFound},
+		"an API key":     {key.ID, nil, http.StatusBadRequest},
+	} {
+		if res, data := complete(c.id, c.as); res.StatusCode != c.want {
+			t.Errorf("%s = %d %s", name, res.StatusCode, data)
+		}
+	}
+	// A sign-in to another provider is not this login's.
+	x.srv.SignIns = fakeSignIns{c: providers.Credential{Provider: "openai-chatgpt", Kind: providers.KindOAuth, Access: "x", Refresh: "y"}}
+	if res, data := complete(dead.ID, nil); res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "anthropic login") {
+		t.Errorf("other provider = %d %s", res.StatusCode, data)
+	}
+
+	for _, keeper := range []bool{false, true} {
+		x.srv.SignIns, x.srv.Keeper = fakeSignIns{c: fresh}, nil
+		if keeper {
+			x.srv.Keeper = logins.New(x.conf, nil)
+		}
+		res, data := complete(dead.ID, nil)
+		got := decode[SignInResult](t, data)
+		if res.StatusCode != http.StatusOK || got.Credential == nil || got.Credential.ID != dead.ID || got.Credential.Name != "work" ||
+			got.Credential.Meta.Status != confstore.CredentialOK {
+			t.Fatalf("keeper %v: sign in again = %d %s", keeper, res.StatusCode, data)
+		}
+		c, _, err := x.conf.OpenCredential(ctx, dead.ID)
+		if err != nil || c.Access != "a2" || c.Refresh != "r2" {
+			t.Errorf("keeper %v: stored = %+v, %v", keeper, c, err)
+		}
+		if err := x.conf.DisableCredential(ctx, dead.ID, "again"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, _ := x.conf.ListCredentials(ctx, testUser)
+	if len(all) != 2 {
+		t.Errorf("signing in again created a credential: %d rows", len(all))
+	}
+}
+
 func TestAuthBrokerFailure(t *testing.T) {
 	x := newEnv(t, engine.Config{})
 	x.seedLiveRun(t, "r1")
