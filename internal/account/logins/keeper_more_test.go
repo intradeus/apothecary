@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,8 +71,112 @@ func TestDueDecidesPerFlow(t *testing.T) {
 		"outside the margin":  {providers.Credential{Provider: "anthropic", Kind: providers.KindOAuth, Expires: later}, confstore.ProviderCredential{}, false},
 		"no expiry, no clock": {providers.Credential{Provider: "anthropic", Kind: providers.KindOAuth}, confstore.ProviderCredential{}, false},
 	} {
-		if got := k.due(c.cred, c.meta); got != c.want {
+		if got := k.due(c.cred, c.meta, false); got != c.want {
 			t.Errorf("%s: due = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// The sweep renews a token at its own point in its lifetime — between a
+// fifth and nine-twentieths of it left, never under the margin; Fresh still
+// waits for the margin itself.
+func TestSweepRenewsAheadOfTheDeadline(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	k := New(newStore(t), nil)
+	k.now = func() time.Time { return now }
+	k.roll = func(string) float64 { return 0.5 } // renew with 32.5% of the lifetime left
+	day := 24 * time.Hour
+	// token is a login issued so that it has life of lifetime and left of it now.
+	token := func(lifetime, left time.Duration) (providers.Credential, confstore.ProviderCredential) {
+		expires := now.Add(left)
+		return providers.Credential{Provider: "anthropic", Kind: providers.KindOAuth, Expires: expires},
+			confstore.ProviderCredential{ID: "c1", Meta: confstore.CredentialMeta{LastRefresh: expires.Add(-lifetime)}}
+	}
+	chatgpt := func(age time.Duration) (providers.Credential, confstore.ProviderCredential) {
+		return providers.Credential{Provider: "openai-chatgpt", Kind: providers.KindOAuth},
+			confstore.ProviderCredential{ID: "c1", Meta: confstore.CredentialMeta{LastRefresh: now.Add(-age)}}
+	}
+	type login struct {
+		cred providers.Credential
+		meta confstore.ProviderCredential
+	}
+	mk := func(c providers.Credential, m confstore.ProviderCredential) login { return login{c, m} }
+	for name, c := range map[string]struct {
+		login                login
+		wantFresh, wantSweep bool
+	}{
+		"8 days, past its point":     {mk(token(8*day, 62*time.Hour)), false, true},
+		"8 days, before its point":   {mk(token(8*day, 63*time.Hour)), false, false},
+		"8 hours, past its point":    {mk(token(8*time.Hour, 155*time.Minute)), false, true},
+		"8 hours, before its point":  {mk(token(8*time.Hour, 157*time.Minute)), false, false},
+		"1 hour, inside the margin":  {mk(token(time.Hour, 25*time.Minute)), true, true},
+		"1 hour, outside the margin": {mk(token(time.Hour, 35*time.Minute)), false, false},
+		"no lifetime known":          {login{providers.Credential{Provider: "anthropic", Kind: providers.KindOAuth, Expires: now.Add(k.Margin + time.Minute)}, confstore.ProviderCredential{ID: "c1"}}, false, false},
+		"refreshed after it expires": {mk(token(-time.Hour, k.Margin+time.Minute)), false, false},
+		"chatgpt never refreshed":    {login{providers.Credential{Provider: "openai-chatgpt", Kind: providers.KindOAuth}, confstore.ProviderCredential{ID: "c1"}}, true, true},
+		"chatgpt past its point":     {mk(chatgpt(k.StaleAfter - 11*time.Hour)), false, true},
+		"chatgpt before its point":   {mk(chatgpt(k.StaleAfter - 13*time.Hour)), false, false},
+	} {
+		if got := k.due(c.login.cred, c.login.meta, false); got != c.wantFresh {
+			t.Errorf("%s: due for Fresh = %v, want %v", name, got, c.wantFresh)
+		}
+		if got := k.due(c.login.cred, c.login.meta, true); got != c.wantSweep {
+			t.Errorf("%s: due for the sweep = %v, want %v", name, got, c.wantSweep)
+		}
+	}
+	// The window's edges: the roll spans LeftMin to LeftMax.
+	for roll, left := range map[float64]time.Duration{0: 96 * time.Minute, 0.999999: 216 * time.Minute} {
+		k.roll = func(string) float64 { return roll }
+		if cred, meta := token(8*time.Hour, left-time.Minute); !k.due(cred, meta, true) {
+			t.Errorf("roll %v: not renewed just past %v left", roll, left)
+		}
+		if cred, meta := token(8*time.Hour, left+time.Minute); k.due(cred, meta, true) {
+			t.Errorf("roll %v: renewed before %v left", roll, left)
+		}
+	}
+	// No window: the sweep keeps to the margin.
+	k.LeftMin, k.LeftMax = 0, 0
+	if cred, meta := token(8*time.Hour, k.Margin+time.Second); k.due(cred, meta, true) {
+		t.Error("an empty window renewed ahead of the margin")
+	}
+}
+
+// A token's point is the same at every sweep, differs between tokens, and a
+// keeper booted again draws anew.
+func TestRollIsStablePerToken(t *testing.T) {
+	k := New(newStore(t), nil)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if first, again := k.point("c1", at), k.point("c1", at); first != again {
+		t.Errorf("the same token drew %v then %v", first, again)
+	}
+	seen := map[float64]bool{}
+	for i := range 20 {
+		p := k.point("c1", at.Add(time.Duration(i)*time.Hour))
+		if p < 0 || p >= 1 {
+			t.Fatalf("point = %v, outside [0, 1)", p)
+		}
+		seen[p] = true
+	}
+	if len(seen) < 2 {
+		t.Error("every token drew the same point")
+	}
+	other := New(newStore(t), nil)
+	same := 0
+	for i := range 20 {
+		key := fmt.Sprintf("c%d", i)
+		if other.point(key, at) == k.point(key, at) {
+			same++
+		}
+	}
+	if same == 20 {
+		t.Error("two keepers drew the same points")
+	}
+}
+
+func TestWanderStaysAroundTheInterval(t *testing.T) {
+	for range 1000 {
+		if d := wander(time.Minute); d < 30*time.Second || d >= 90*time.Second {
+			t.Fatalf("wander = %v", d)
 		}
 	}
 }

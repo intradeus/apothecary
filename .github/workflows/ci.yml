@@ -336,7 +336,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0; helm-docs runs with go run
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0; actionlint runs with go run
         with:
           go-version-file: go.mod
       - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
@@ -358,6 +358,19 @@ jobs:
           tar -xJf "$RUNNER_TEMP/sc.tar.xz" -C "$RUNNER_TEMP"
           sudo install -m 0755 "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck
           shellcheck --version
+      # helm-docs, the devcontainer's (HELM_DOCS_VERSION): a release binary,
+      # not `go run`, whose newest-release lookup fails when sum.golang.org
+      # cannot serve that release.
+      - name: helm-docs
+        env:
+          HELM_DOCS_VERSION: 1.14.2 # .devcontainer/Dockerfile HELM_DOCS_VERSION
+          HELM_DOCS_SHA256: a8cf72ada34fad93285ba2a452b38bdc5bd52cc9a571236244ec31022928d6cc
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/hd.tgz" "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_Linux_x86_64.tar.gz"
+          echo "$HELM_DOCS_SHA256  $RUNNER_TEMP/hd.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/hd.tgz" -C "$RUNNER_TEMP" helm-docs
+          sudo install -m 0755 "$RUNNER_TEMP/helm-docs" /usr/local/bin/helm-docs
+          helm-docs --version
       - run: task repo:lint
 
   ui-lint:

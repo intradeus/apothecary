@@ -101,8 +101,9 @@ func TestOneNodeEverywhere(t *testing.T) {
 	}
 }
 
-// helm, task, shellcheck, k3d and kubectl: the devcontainer's ARGs are the
-// versions, and every workflow installs exactly those (a "3.x" would drift).
+// helm, helm-docs, task, shellcheck, k3d and kubectl: the devcontainer's
+// ARGs are the versions, and every workflow installs exactly those (a "3.x"
+// would drift).
 func TestToolPinsMatchCI(t *testing.T) {
 	df := read(t, ".devcontainer/Dockerfile")
 	helm, task, sc := argDefault(t, df, "HELM_VERSION"), strings.TrimPrefix(argDefault(t, df, "TASK_VERSION"), "v"), argDefault(t, df, "SHELLCHECK_VERSION")
@@ -131,12 +132,13 @@ func TestToolPinsMatchCI(t *testing.T) {
 	if m := regexp.MustCompile(`SHELLCHECK_SHA256: ([0-9a-f]{64})`).FindStringSubmatch(ci); sum == nil || m == nil || m[1] != sum[1] {
 		t.Error("ci.yml's shellcheck checksum is not the devcontainer's amd64 one")
 	}
-	// k3d and kubectl: the sandbox suites' (k8s, and kata's kubectl), the
-	// same release and the same amd64 binary in CI as in the devcontainer,
-	// in every step that installs one.
-	for _, tool := range []struct{ arg, sumVar, caseLabel string }{
-		{"K3D_VERSION", "K3D_SHA256", "k3d"},
-		{"KUBECTL_VERSION", "KUBECTL_SHA256", "kc"},
+	// k3d and kubectl (the sandbox suites': k8s, and kata's kubectl) and
+	// helm-docs (repo-lint's): the same release and the same amd64 binary in
+	// CI as in the devcontainer, in every step that installs one.
+	for _, tool := range []struct{ arg, sumVar, arch, caseLabel string }{
+		{"K3D_VERSION", "K3D_SHA256", "amd64", "k3d"},
+		{"KUBECTL_VERSION", "KUBECTL_SHA256", "amd64", "kc"},
+		{"HELM_DOCS_VERSION", "HELM_DOCS_SHA256", "x86_64", "hd"},
 	} {
 		want := argDefault(t, df, tool.arg)
 		versions := regexp.MustCompile(tool.arg+`: (\S+)`).FindAllStringSubmatch(ci, -1)
@@ -148,7 +150,7 @@ func TestToolPinsMatchCI(t *testing.T) {
 				t.Errorf("ci.yml installs %s %s, the devcontainer %s", tool.arg, m[1], want)
 			}
 		}
-		sum := regexp.MustCompile(`amd64\) a=amd64;.*\b` + tool.caseLabel + `=([0-9a-f]{64})`).FindStringSubmatch(df)
+		sum := regexp.MustCompile(`amd64\) a=` + tool.arch + `;.*\b` + tool.caseLabel + `=([0-9a-f]{64})`).FindStringSubmatch(df)
 		sums := regexp.MustCompile(tool.sumVar+`: ([0-9a-f]{64})`).FindAllStringSubmatch(ci, -1)
 		if sum == nil || len(sums) != len(versions) {
 			t.Errorf("ci.yml has %d %s for %d %s", len(sums), tool.sumVar, len(versions), tool.arg)
@@ -209,9 +211,20 @@ func TestToolPinsMatchCI(t *testing.T) {
 	}
 	// The Taskfile's guards read the same ARGs.
 	tf := read(t, "Taskfile.yml")
-	for _, arg := range []string{"HELM_VERSION", "TASK_VERSION", "SHELLCHECK_VERSION", "K3D_VERSION", "KUBECTL_VERSION"} {
+	for _, arg := range []string{"HELM_VERSION", "HELM_DOCS_VERSION", "TASK_VERSION", "SHELLCHECK_VERSION", "K3D_VERSION", "KUBECTL_VERSION"} {
 		if !strings.Contains(tf, "ARG "+arg+"=") {
 			t.Errorf("Taskfile.yml does not read %s from .devcontainer/Dockerfile", arg)
+		}
+	}
+	// helm-docs is the pinned binary, never `go run …@version`: that also
+	// looks up the newest release, and fails the check whenever
+	// sum.golang.org cannot serve it.
+	if strings.Contains(tf, "go run github.com/norwoodj/helm-docs") {
+		t.Error("Taskfile.yml runs helm-docs with go run: use the pinned binary (HELM_DOCS_VERSION)")
+	}
+	for _, task := range []string{"chart:lint", "chart:docs"} {
+		if !regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(task) + `:\n(?:    .*\n)*?    deps: \[[^\]]*\bpin:helm-docs\b`).MatchString(tf) {
+			t.Errorf("Taskfile.yml's %s does not depend on pin:helm-docs", task)
 		}
 	}
 	// The k8s suites refuse another kubectl, as they refuse another k3d.

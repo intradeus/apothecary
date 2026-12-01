@@ -42,6 +42,8 @@ vars:
     sh: sed -n 's/^ARG TASK_VERSION=v//p' .devcontainer/Dockerfile
   SHELLCHECK_VERSION:
     sh: sed -n 's/^ARG SHELLCHECK_VERSION=//p' .devcontainer/Dockerfile
+  HELM_DOCS_VERSION:
+    sh: sed -n 's/^ARG HELM_DOCS_VERSION=//p' .devcontainer/Dockerfile
   K3D_VERSION:
     sh: sed -n 's/^ARG K3D_VERSION=//p' .devcontainer/Dockerfile
   KUBECTL_VERSION:
@@ -546,6 +548,14 @@ tasks:
       - sh: 'shellcheck --version 2>/dev/null | grep -qx "version: {{.SHELLCHECK_VERSION}}"'
         msg: 'shellcheck {{.SHELLCHECK_VERSION}} is what CI and the devcontainer run (actionlint calls it): https://github.com/koalaman/shellcheck/releases/tag/v{{.SHELLCHECK_VERSION}}'
 
+  # A release binary, not `go run …@version`: that also looks up the newest
+  # release, and fails whenever sum.golang.org cannot serve it.
+  pin:helm-docs:
+    internal: true
+    preconditions:
+      - sh: 'helm-docs --version 2>/dev/null | grep -qx "helm-docs version {{.HELM_DOCS_VERSION}}"'
+        msg: 'helm-docs {{.HELM_DOCS_VERSION}} is what CI and the devcontainer run: https://github.com/norwoodj/helm-docs/releases/tag/v{{.HELM_DOCS_VERSION}}'
+
   # --- go ---------------------------------------------------------------------
   go:test:
     deps: [pin:task]
@@ -718,14 +728,13 @@ tasks:
   # Every example values file lints and renders, the schema refuses what it
   # must, and the chart's README is what helm-docs makes of values.yaml.
   chart:lint:
-    deps: [pin:helm]
+    deps: [pin:helm, pin:helm-docs]
     desc: 'helm lint + template the chart with its defaults and every ci/*-values.yaml; the schema refuses bad values; the README is current'
     preconditions:
       - sh: command -v helm
         msg: 'install helm: https://helm.sh/docs/intro/install/'
     vars:
       CHART: charts/apothecary
-      HELM_DOCS: go run github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
       VALUES:
         sh: ls charts/apothecary/ci/*-values.yaml
     cmds:
@@ -735,12 +744,13 @@ tasks:
         cmd: helm lint {{.CHART}} -f {{.ITEM}} && helm template lint {{.CHART}} -f {{.ITEM}} >/dev/null
       - for: [workspaces.runtime=gvisor, 'workspaces.runtimes={gvisor}', 'workspaces.runtimes={privileged}', access.http.ingress.enabled=true, access.http.appsDomain=apps.example.com, ssh.enabled=true, engine.replicas=2, assistant.idle=soon, assistant.volumeDays=-1, workspaces.kataRuntimeClass.handler=Kata_Runtime, 'workspaces.runtime=kata,workspaces.runtimeClassName=kata-clh,workspaces.kataRuntimeClass.create=true', workspaces.usernsRuntimeClass.handler=Runc_Userns, 'workspaces.runtime=userns,workspaces.runtimeClassName=runc-other,workspaces.usernsRuntimeClass.create=true']
         cmd: '! helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint --set {{.ITEM}} >/dev/null 2>&1 || { echo "the schema must refuse {{.ITEM}}"; exit 1; }'
-      - '{{.HELM_DOCS}} -c charts -s file --skip-version-footer -l warning -d | diff -u {{.CHART}}/README.md - || { echo "charts/apothecary/README.md is stale: run task chart:docs"; exit 1; }'
+      - 'helm-docs -c charts -s file --skip-version-footer -l warning -d | diff -u {{.CHART}}/README.md - || { echo "charts/apothecary/README.md is stale: run task chart:docs"; exit 1; }'
 
   chart:docs:
+    deps: [pin:helm-docs]
     desc: Regenerate charts/apothecary/README.md from values.yaml (helm-docs)
     cmds:
-      - go run github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2 -c charts -s file --skip-version-footer -l warning
+      - helm-docs -c charts -s file --skip-version-footer -l warning
 
   # --- sandbox ----------------------------------------------------------------
   # The images the sandbox suites run; the engine itself runs there as a test
