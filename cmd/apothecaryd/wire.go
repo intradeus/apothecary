@@ -216,6 +216,7 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 	ecfg := engine.Config{
 		EngineURL: engineURL(boot.Listen),
 		RunsDir:   boot.RunsDir,
+		PublicURL: boot.PublicURL,
 	}
 	// The capacity caps are an admin's setting (System → Limits), stored in
 	// the database and read on every admission: a change applies to the next

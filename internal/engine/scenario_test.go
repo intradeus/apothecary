@@ -410,7 +410,8 @@ func TestHappyPathFullV4Flow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, v1)
+	const origin = "https://apo.example"
+	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Config.PublicURL = origin }, v1)
 	h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
 		"planner": func(c fake.RunCall) (agentport.AgentResult, error) {
 			h.writeFile(t, c.Env, "artifacts/plan.md", "## Plan\nsteps")
@@ -496,8 +497,15 @@ func TestHappyPathFullV4Flow(t *testing.T) {
 	if !strings.HasPrefix(mr.Branch, "apothecary/") || !strings.Contains(mr.Branch, "add-login") {
 		t.Errorf("MR branch = %q", mr.Branch)
 	}
-	if got := len(h.ch.Sent()); got != 2 {
-		t.Errorf("notifications = %d, want 2 (both gates)", got)
+	if got := h.ch.Sent(); len(got) != 2 {
+		t.Errorf("notifications = %d, want 2 (both gates)", len(got))
+	} else {
+		// Each gate's message opens that gate in the UI.
+		for i, id := range []string{p.ID, fp.ID} {
+			if want := origin + "/inbox/" + id; got[i].PingID != id || got[i].URL != want {
+				t.Errorf("notification %d = ping %q URL %q, want %q", i, got[i].PingID, got[i].URL, want)
+			}
+		}
 	}
 
 	// The builder prompt embeds the plan artifact and the task.
