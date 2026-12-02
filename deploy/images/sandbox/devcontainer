@@ -1,0 +1,6 @@
+#!/bin/sh
+# devcontainer: the devcontainer CLI, its stdout and stderr made blocking
+# first (blocking-stdio.js says why). Every `devcontainer` the engine runs
+# in a sandbox is this one.
+exec node --require /usr/local/lib/apothecary/blocking-stdio.js \
+  /usr/local/lib/node_modules/@devcontainers/cli/devcontainer.js "$@"

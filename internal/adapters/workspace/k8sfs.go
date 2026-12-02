@@ -36,7 +36,7 @@ func (e execFS) sh(ctx context.Context, script string, stdin []byte) ([]byte, in
 
 func (e execFS) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	p := shell.Quote(path)
-	out, code, err := e.sh(ctx, fmt.Sprintf(`if [ ! -f %s ]; then exit 44; fi; base64 < %s`, p, p), nil)
+	out, code, err := e.sh(ctx, fmt.Sprintf(`if [ ! -f %s ]; then exit 44; fi; base64 < %s && `, p, p)+printEnd, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,13 @@ func (e execFS) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if code != 0 {
 		return nil, fmt.Errorf("read %s: exit %d", path, code)
 	}
-	return base64.StdEncoding.DecodeString(strings.ReplaceAll(string(out), "\n", ""))
+	// The same mark as a workspace read (readEnd): kubectl's stream can be
+	// cut too, and a cut on a base64 quantum would decode.
+	enc, ok := wholeAnswer(out)
+	if !ok {
+		return nil, cut("read", path, out)
+	}
+	return base64.StdEncoding.DecodeString(strings.ReplaceAll(enc, "\n", ""))
 }
 
 func (e execFS) WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode) error {

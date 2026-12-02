@@ -1229,13 +1229,37 @@ func retryRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	return v, err
 }
 
+// readEnd is the last line of a read's answer, printed once everything
+// before it was. An answer that does not end with it was cut on its way out
+// of the workspace, and says nothing about the file. Without it a cut went
+// unseen whenever it fell on a base64 quantum: the head of the file decoded,
+// and was the file. No base64 holds the line. A listing could, from a file
+// named with a newline and then the mark, and only when the cut falls right
+// after that name.
+const readEnd = ":end"
+
+// printEnd is the shell that prints readEnd, on a line of its own whatever
+// was printed before it.
+const printEnd = `printf '\n` + readEnd + `\n'`
+
+// wholeAnswer is a read's stdout without readEnd; false when the answer was
+// cut before it.
+func wholeAnswer(stdout []byte) (string, bool) {
+	return strings.CutSuffix(string(stdout), "\n"+readEnd+"\n")
+}
+
+// cut is the error for a read whose answer stopped before readEnd.
+func cut(op, path string, stdout []byte) error {
+	return fmt.Errorf("%s %s: the workspace's answer was cut short after %d bytes", op, path, len(stdout))
+}
+
 func (a *Adapter) ReadFile(ctx context.Context, env envport.EnvID, path string) ([]byte, error) {
 	return retryRead(ctx, func() ([]byte, error) { return a.readFile(ctx, env, path) })
 }
 
 func (a *Adapter) readFile(ctx context.Context, env envport.EnvID, path string) ([]byte, error) {
 	p := resolvePath(path)
-	script := containmentGuard(path) + fmt.Sprintf(`if [ ! -f %s ]; then exit 44; fi; base64 < %s`, p, p)
+	script := containmentGuard(path) + fmt.Sprintf(`if [ ! -f %s ]; then exit 44; fi; base64 < %s && `, p, p) + printEnd
 	stdout, stderr, code, err := a.inWorkspace(ctx, string(env), nil, []string{"bash", "-s"}, []byte(script), nil)
 	if err != nil {
 		return nil, execFailed{err}
@@ -1249,7 +1273,11 @@ func (a *Adapter) readFile(ctx context.Context, env envport.EnvID, path string) 
 	if code != 0 {
 		return nil, fmt.Errorf("read %s: exit %d: %s", path, code, shell.Tail(string(stderr), 512))
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(string(stdout), "\n", ""))
+	enc, ok := wholeAnswer(stdout)
+	if !ok {
+		return nil, cut("read", path, stdout)
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(enc, "\n", ""))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: decode: %w", path, err)
 	}
@@ -1270,8 +1298,8 @@ func (a *Adapter) listFiles(ctx context.Context, env envport.EnvID, dir string) 
 	p := resolvePath(dir)
 	script := containmentGuard(dir) + fmt.Sprintf(
 		`if [ ! -d %[1]s ]; then exit 44; fi; cd %[1]s && `+
-			`find . -type f -exec sh -c 'for f; do printf "%%s %%s\n" "$(wc -c < "$f" | tr -d " ")" "$f"; done' sh {} + | head -n %[2]d`,
-		p, envport.ListFilesLimit)
+			`find . -type f -exec sh -c 'for f; do printf "%%s %%s\n" "$(wc -c < "$f" | tr -d " ")" "$f"; done' sh {} + | head -n %[2]d && `,
+		p, envport.ListFilesLimit) + printEnd
 	stdout, stderr, code, err := a.inWorkspace(ctx, string(env), nil, []string{"bash", "-s"}, []byte(script), nil)
 	if err != nil {
 		return nil, execFailed{err}
@@ -1285,7 +1313,11 @@ func (a *Adapter) listFiles(ctx context.Context, env envport.EnvID, dir string) 
 	if code != 0 {
 		return nil, fmt.Errorf("list %s: exit %d: %s", dir, code, shell.Tail(string(stderr), 512))
 	}
-	return parseFileList(dir, string(stdout)), nil
+	list, ok := wholeAnswer(stdout)
+	if !ok {
+		return nil, cut("list", dir, stdout)
+	}
+	return parseFileList(dir, list), nil
 }
 
 // parseFileList reads ListFiles' "<size> ./<name>" lines into entries under
