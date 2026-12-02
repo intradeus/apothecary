@@ -533,6 +533,7 @@ func waitHeldNotices(t *testing.T, h *harness, n int) {
 
 func TestStartHeldOpensInTheOwnersHands(t *testing.T) {
 	h, r := startHeldHarness(t, nil)
+	h.e.cfg.PublicURL = "https://apo.example"
 	runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "held", testProject)
 	if err != nil {
 		t.Fatal(err)
@@ -542,7 +543,7 @@ func TestStartHeldOpensInTheOwnersHands(t *testing.T) {
 	if v := h.view(t, runID); v.State != run.Running || v.Hold == nil || v.Hold.UserID != "owner" || v.Hold.StageID != "plan" {
 		t.Fatalf("view = %s hold=%+v", v.State, v.Hold)
 	}
-	if n := sentOfType(h, notifyHeld)[0]; n.RunID != runID || n.UserID != "owner" || !strings.Contains(n.Title, "plan") {
+	if n := sentOfType(h, notifyHeld)[0]; n.RunID != runID || n.UserID != "owner" || !strings.Contains(n.Title, "plan") || n.URL != "https://apo.example/runs/"+runID {
 		t.Errorf("notification = %+v", n)
 	}
 	if _, ok := findPayload[*event.StageCompleted](h.events(t, runID)); ok {

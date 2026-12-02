@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -82,6 +83,10 @@ type Config struct {
 	// PingFileRetry is the wait between two reads of a ping's file when it
 	// is captured (publishPingFiles, up to pingFileTries reads). Default 1s.
 	PingFileRetry time.Duration
+	// PublicURL is the UI's origin as a browser reaches it
+	// (APOTHECARY_PUBLIC_URL): a notification links back to the gate or the
+	// run it is about. Empty: notifications carry no link.
+	PublicURL string
 }
 
 // Limits are the §14 caps: runs beyond MaxConcurrentRuns queue in pending
@@ -137,6 +142,7 @@ func (c *Config) withDefaults() Config {
 	if out.PingFileRetry == 0 {
 		out.PingFileRetry = time.Second
 	}
+	out.PublicURL = strings.TrimRight(out.PublicURL, "/")
 	return out
 }
 
@@ -2612,11 +2618,31 @@ func (e *Engine) notify(ctx context.Context, n notifyport.Notification) {
 	if n.UserID == "" && n.RunID != "" {
 		n.UserID = e.runOwner(ctx, n.RunID)
 	}
+	if n.URL == "" {
+		n.URL = e.notificationLink(n)
+	}
 	for _, ch := range e.channels {
 		if err := ch.Send(ctx, n); err != nil {
 			e.log.Error("notification send failed", logs.RunID, n.RunID, "err", err)
 		}
 	}
+}
+
+// notificationLink is where a notification's link opens in the UI: the ping
+// it asks the human to answer, else the run it is about; "" when the UI's
+// origin is unknown (a relative link is not clickable in a chat) or the
+// notification names neither. The paths are the CPUI's to.ping and to.run
+// (cpui/src/lib/core/urls.ts).
+func (e *Engine) notificationLink(n notifyport.Notification) string {
+	switch {
+	case e.cfg.PublicURL == "":
+		return ""
+	case n.PingID != "":
+		return e.cfg.PublicURL + "/inbox/" + url.PathEscape(n.PingID)
+	case n.RunID != "":
+		return e.cfg.PublicURL + "/runs/" + url.PathEscape(n.RunID)
+	}
+	return ""
 }
 
 func (e *Engine) finish(runID string, h *runHandle) {
