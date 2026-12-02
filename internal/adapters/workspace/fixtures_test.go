@@ -38,6 +38,10 @@ type rule struct {
 // tries what the tests pin.
 func init() { readRetryDelays = []time.Duration{0, 0} }
 
+// answered is a read's stdout as the workspace prints it whole: out, then
+// the end mark on a line of its own.
+func answered(out string) string { return out + "\n" + readEnd + "\n" }
+
 type ruleRunner struct {
 	mu    sync.Mutex
 	calls []call

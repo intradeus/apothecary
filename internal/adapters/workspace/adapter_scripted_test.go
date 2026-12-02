@@ -536,7 +536,7 @@ func TestExecLogScrubsAndCanBeSkipped(t *testing.T) {
 func TestReadFile(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString([]byte("hello devcontainer"))
 	r := &scriptRunner{responses: []response{
-		{stdout: payload + "\n"},
+		{stdout: answered(payload + "\n")},
 		{code: 44},
 	}}
 	a := newTestAdapter(t, r)
@@ -1375,7 +1375,7 @@ func TestRebuildKeepsTheCacheByDefault(t *testing.T) {
 // and reads exit 44 as a directory that is not there.
 func TestListFiles(t *testing.T) {
 	r := &scriptRunner{responses: []response{
-		{stdout: "5 ./b.png\n12 ./nested/a.png\nnot a line\n"},
+		{stdout: answered("5 ./b.png\n12 ./nested/a.png\nnot a line\n")},
 		{code: 44},
 	}}
 	a := newTestAdapter(t, r)

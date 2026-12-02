@@ -50,7 +50,9 @@ package workspace
 // the repo is served by an in-cluster git daemon.
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +62,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +70,7 @@ import (
 	"apothecary/internal/adapters/kube"
 	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/livetest"
+	"apothecary/internal/platform/shell"
 	"apothecary/internal/platform/wstunnel"
 	"apothecary/internal/ports/egressport"
 	"apothecary/internal/ports/envport"
@@ -362,6 +366,7 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	if got, err := a.ReadFile(ctx, env, "/apothecary/rt.bin"); err != nil || string(got) != string(blob) {
 		t.Fatalf("read back %q %v", got, err)
 	}
+	liveLongOutput(ctx, t, a, env, name)
 	liveRunDir(ctx, t, a, env, spec)
 	if got := a.AppPorts(ctx, env); custom && len(got) != 0 {
 		t.Errorf("AppPorts = %v: a custom workspace declares none", got)
@@ -707,6 +712,41 @@ echo "a compose project came up"
 		t.Fatalf("nesting under userns (exit %d, %v):\n%s%s", code, err, out, stderr)
 	}
 	t.Logf("userns nesting: %s", strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "; "))
+}
+
+// liveLongOutput: a long output leaves the workspace whole, whatever the
+// pace of its reader. The devcontainer CLI's exec exits with the command and
+// dropped what its stdout had not taken yet; the image's `devcontainer`
+// makes that stdout blocking (blocking-stdio.js). The reader is slow on
+// purpose, and in the pod: a kubectl on the same machine drains the pipe
+// fast enough for the CLI's own entry point to lose nothing.
+func liveLongOutput(ctx context.Context, t *testing.T, a *Adapter, env envport.EnvID, name string) {
+	t.Helper()
+	big := make([]byte, 3<<20)
+	for i := range big {
+		big[i] = byte(i*131 + i>>9)
+	}
+	if err := a.WriteFile(ctx, env, "/apothecary/big.bin", big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.ReadFile(ctx, env, "/apothecary/big.bin"); err != nil || !bytes.Equal(got, big) {
+		t.Fatalf("read back %d of %d bytes: %v", len(got), len(big), err)
+	}
+	// The definition's own exec, as the engine runs it, into a reader that
+	// takes a page at a time.
+	bin, args := a.defFor(name).ExecArgs(name)
+	enter := shell.Quote(bin)
+	for _, arg := range args {
+		enter += " " + shell.Quote(arg)
+	}
+	script := `echo 'base64 < /apothecary/big.bin' | ` + enter + ` bash -s 2>/dev/null | ` +
+		`{ n=0; while b=$(dd bs=4096 count=1 status=none | wc -c) && [ "$b" -gt 0 ]; do n=$((n+b)); done; echo "$n"; }`
+	out, stderr, code, err := a.runInner(ctx, name, "sh", []string{"-c", script}, nil, nil)
+	enc := base64.StdEncoding.EncodedLen(len(big))
+	want := strconv.Itoa(enc + (enc+75)/76) // base64's 76 columns, a newline each
+	if got := strings.TrimSpace(string(out)); err != nil || code != 0 || got != want {
+		t.Fatalf("a slow reader got %s of %s bytes (exit %d, %v): %s", got, want, code, err, stderr)
+	}
 }
 
 // liveRunDir: the run directory (the run-directory plan's C2 and C3) is

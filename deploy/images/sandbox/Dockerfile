@@ -65,10 +65,12 @@ RUN apt-get update \
 COPY --from=docker /usr/local/bin/ /usr/local/bin/
 COPY --from=docker /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 COPY --from=devcontainer-cli /out/lib/node_modules/@devcontainers/cli /usr/local/lib/node_modules/@devcontainers/cli
-RUN ln -s ../lib/node_modules/@devcontainers/cli/devcontainer.js /usr/local/bin/devcontainer
+# `devcontainer` is a wrapper, not the CLI's own entry point: the CLI's exec
+# drops the end of a long output unless its stdout blocks (blocking-stdio.js).
+COPY blocking-stdio.js /usr/local/lib/apothecary/
 COPY --from=wireguard-go /out/wireguard /usr/local/bin/wireguard-go
 COPY --from=apo-runc /out/apo-runc /usr/local/bin/apo-runc
-COPY apo-dockerd apo-wg-up apo-sandbox apo-data-disk /usr/local/bin/
+COPY apo-dockerd apo-wg-up apo-sandbox apo-data-disk devcontainer /usr/local/bin/
 ENV DOCKER_TLS_CERTDIR=
 VOLUME /var/lib/docker
 CMD ["apo-dockerd"]

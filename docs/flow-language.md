@@ -1813,8 +1813,17 @@ renders by its type — a `ticket` as the `# TASK` section, `ticket_comments` as
 the `# TICKET DISCUSSION` section, `journal` as the `# RUN JOURNAL` section, a file as `# INPUT: <name> — <description>
 (file: <path>)` and its content, a changeset as its file list, a failure or a
 verdict as what the edge carried — and the outputs as the `# OUTPUT
-CONTRACT`, each path with its shape. An agent sees the ticket only through a
-ticket port, and its comments only through a comments port: a stage opts in.
+CONTRACT`, each path with its shape.
+
+A file's content is in the prompt only when the whole of it fits in
+**16 KiB**. A longer one is passed by reference: its section says how long it
+is and where, for the agent to read there with its own tools, as much of it
+as its work needs (all of a plan, the end of a log). The prompt never holds a
+part of a file. A file the workspace would not hand over as the prompt was
+built is passed by reference too; `(file missing)` is only ever a file that
+is not there. So a plan may be as long as it needs to be, an HTML page
+included, and an agent's prompt says "the plan your prompt names", never
+"the plan in your prompt".
 
 The `# TASK` section is the run's copy of the title, the change type and the
 goal, with the ticket's key, status name and labels read when the prompt is

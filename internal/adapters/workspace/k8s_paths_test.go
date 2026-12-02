@@ -149,13 +149,13 @@ func TestK8sProvisionFailuresStopAtTheirStage(t *testing.T) {
 			if argv[0] == "bash" && strings.Contains(string(stdin), "[ -e") {
 				return "", "", 0
 			}
-			return base64.StdEncoding.EncodeToString([]byte("other\n")), "", 0
+			return answered(base64.StdEncoding.EncodeToString([]byte("other\n"))), "", 0
 		}, "publish the shim image"},
 		{"tools missing", nil, func(argv []string, stdin []byte) (string, string, int) {
 			s := string(stdin)
 			switch {
 			case strings.Contains(s, "shim.hash"):
-				return base64.StdEncoding.EncodeToString([]byte(wsassets.ShimSourceHash())), "", 0
+				return answered(base64.StdEncoding.EncodeToString([]byte(wsassets.ShimSourceHash()))), "", 0
 			case strings.Contains(s, "TOOLS_HASH"):
 				return "", "", 44
 			}
@@ -395,7 +395,7 @@ func doorPod(seen *[]string) func([]string, []byte) (string, string, int) {
 	return func(argv []string, stdin []byte) (string, string, int) {
 		if argv[0] == "bash" && strings.Contains(string(stdin), "devcontainer.json") && strings.Contains(string(stdin), "base64 <") {
 			*seen = append(*seen, strings.Join(argv, " "))
-			return base64.StdEncoding.EncodeToString([]byte(cfg)) + "\n", "", 0
+			return answered(base64.StdEncoding.EncodeToString([]byte(cfg)) + "\n"), "", 0
 		}
 		return inner(argv, stdin)
 	}
@@ -858,7 +858,7 @@ func TestK8sWaitSock(t *testing.T) {
 // stop a reattach.
 func TestK8sRefreshShimOnlyWarns(t *testing.T) {
 	k := &kubeFake{exec: func([]string, []byte) (string, string, int) {
-		return base64.StdEncoding.EncodeToString([]byte("older\n")), "", 0
+		return answered(base64.StdEncoding.EncodeToString([]byte("older\n"))), "", 0
 	}}
 	_, h := k8sWith(t, k, false)
 	if err := h.refreshShim(context.Background(), "w"); err != nil {
@@ -1027,9 +1027,15 @@ func TestExecFS(t *testing.T) {
 	_, h := k8sWith(t, k, false)
 	f := execFS{h: h, name: "w"}
 
-	k.exec = answer(base64.StdEncoding.EncodeToString([]byte("data"))+"\n", 0)
+	k.exec = answer(answered(base64.StdEncoding.EncodeToString([]byte("data"))+"\n"), 0)
 	if b, err := f.ReadFile(ctx, "/p/f"); err != nil || string(b) != "data" {
 		t.Errorf("read = %q, %v", b, err)
+	}
+	// A stream cut on a base64 quantum decodes: without the mark it is the
+	// head of the file, taken for the file.
+	k.exec = answer(base64.StdEncoding.EncodeToString([]byte("dat"))+"\n", 0)
+	if b, err := f.ReadFile(ctx, "/p/f"); err == nil || !strings.Contains(err.Error(), "read /p/f: the workspace's answer was cut short") {
+		t.Errorf("a cut read = %q, %v", b, err)
 	}
 	k.exec = answer("", 1)
 	if _, err := f.ReadFile(ctx, "/p/f"); err == nil || !strings.Contains(err.Error(), "read /p/f: exit 1") {

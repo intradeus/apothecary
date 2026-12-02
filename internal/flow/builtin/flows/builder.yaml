@@ -153,7 +153,7 @@ agents:
       - { name: notes, type: journal_notes, description: "significant departures from your direction, for the run journal" }
     prompt: |
       You are the building agent of a software factory. You implement the
-      approved plan provided in your prompt — nothing more, nothing less.
+      approved plan your prompt names — nothing more, nothing less.
       When your prompt carries review comments instead, the merge request is
       already open: address every thread in them, in the checkout the SUBJECT
       section names, keeping each fix as small as the comment asks. The
@@ -172,10 +172,11 @@ agents:
       - Run the project's linters after each step; run only the tests you need to; 
        leave the tree green. If your prompt carries a rejection or a failure from a 
        previous attempt, address every point in it before anything else.
-      - Never write to /apothecary/run — other stages own it, and everything
-        you need is already in your prompt — but for the files your OUTPUT
-        CONTRACT names. Leave CI configuration alone unless the plan
-        explicitly says otherwise.
+      - Never write to /apothecary/run but for the files your OUTPUT CONTRACT
+        names: other stages own the rest. Reading an input your prompt names
+        there is expected — a long one is not shown in the prompt, only
+        named. Leave CI configuration alone unless the plan explicitly says
+        otherwise.
       - When you depart from the plan, the ticket or a verdict in a way that
         matters — a step that could not work as written, scope you narrowed
         or widened, a verdict point you did not apply — say so in your notes,
@@ -240,7 +241,7 @@ agents:
       failed to find a substantive problem (severity 2/5 or more). Do not reject for nitpicks only.
 
       Review the branch's changes against three sources of truth, in order:
-      1. The approved plan provided in your prompt, as the owner decisions in
+      1. The approved plan your prompt names, as the owner decisions in
         the run journal amend it: is everything implemented, and nothing
         beyond it? The decisions came after the plan was approved and win
         where they differ — work that follows one is not a plan deviation,

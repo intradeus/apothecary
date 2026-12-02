@@ -363,11 +363,11 @@ func TestExecFailures(t *testing.T) {
 // package's own (zero under test, fixtures_test.go).
 func TestReadsRetryWhenTheWorkspaceDoesNotAnswer(t *testing.T) {
 	ctx := context.Background()
-	payload := base64.StdEncoding.EncodeToString([]byte("body")) + "\n"
+	payload := answered(base64.StdEncoding.EncodeToString([]byte("body")) + "\n")
 	t.Run("a blip, then the file", func(t *testing.T) {
 		r := &scriptRunner{responses: []response{
 			{code: 1, stderr: "error: stream reset"}, // kubectl, no exit code of the command
-			{stdout: "aGVsbG"},                       // cut mid-file
+			{stdout: "Ym9k\n"},                       // cut mid-file, on a quantum: it decodes, to "bod"
 			{stdout: payload},
 		}}
 		a := newTestAdapter(t, r)
@@ -379,9 +379,13 @@ func TestReadsRetryWhenTheWorkspaceDoesNotAnswer(t *testing.T) {
 		}
 	})
 	t.Run("a listing too", func(t *testing.T) {
-		r := &scriptRunner{responses: []response{{code: 1}, {stdout: "3 ./a.png\n"}}}
+		r := &scriptRunner{responses: []response{
+			{code: 1},
+			{stdout: "3 ./a.png\n"}, // cut before the second file
+			{stdout: answered("3 ./a.png\n4 ./b.png\n")},
+		}}
 		a := newTestAdapter(t, r)
-		if files, err := a.ListFiles(ctx, "w", "shots"); err != nil || len(files) != 1 {
+		if files, err := a.ListFiles(ctx, "w", "shots"); err != nil || len(files) != 2 {
 			t.Fatalf("files=%v err=%v", files, err)
 		}
 	})
@@ -458,10 +462,12 @@ func TestFileOpsFailures(t *testing.T) {
 		{"read spawn", func(a *Adapter) error { _, err := a.ReadFile(ctx, "w", "f"); return err }, response{err: errors.New("x")}, "x"},
 		{"read escape", func(a *Adapter) error { _, err := a.ReadFile(ctx, "w", "f"); return err }, response{code: escapeExit}, "symlink escape"},
 		{"read other", func(a *Adapter) error { _, err := a.ReadFile(ctx, "w", "f"); return err }, response{code: 2, stderr: "denied"}, "read f: exit 2: denied"},
-		{"read garbage", func(a *Adapter) error { _, err := a.ReadFile(ctx, "w", "f"); return err }, response{stdout: "%%%"}, "decode"},
+		{"read garbage", func(a *Adapter) error { _, err := a.ReadFile(ctx, "w", "f"); return err }, response{stdout: answered("%%%")}, "decode"},
+		{"read cut", func(a *Adapter) error { _, err := a.ReadFile(ctx, "w", "f"); return err }, response{stdout: "Ym9k\n"}, "read f: the workspace's answer was cut short after 5 bytes"},
 		{"list spawn", func(a *Adapter) error { _, err := a.ListFiles(ctx, "w", "d"); return err }, response{err: errors.New("x")}, "x"},
 		{"list escape", func(a *Adapter) error { _, err := a.ListFiles(ctx, "w", "d"); return err }, response{code: escapeExit}, "symlink escape"},
 		{"list other", func(a *Adapter) error { _, err := a.ListFiles(ctx, "w", "d"); return err }, response{code: 2, stderr: "denied"}, "list d: exit 2: denied"},
+		{"list cut", func(a *Adapter) error { _, err := a.ListFiles(ctx, "w", "d"); return err }, response{stdout: "3 ./a.png\n"}, "list d: the workspace's answer was cut short after 10 bytes"},
 		{"write spawn", func(a *Adapter) error { return a.WriteFile(ctx, "w", "f", nil, 0o644) }, response{err: errors.New("x")}, "x"},
 		{"write escape", func(a *Adapter) error { return a.WriteFile(ctx, "w", "f", nil, 0o644) }, response{code: escapeExit}, "symlink escape"},
 		{"write other", func(a *Adapter) error { return a.WriteFile(ctx, "w", "f", nil, 0o644) }, response{code: 1, stderr: "full"}, "write f: exit 1: full"},
@@ -482,7 +488,7 @@ func TestFileOpsFailures(t *testing.T) {
 // An escape is refused by the guard script that ships with the call, and an
 // absolute engine path carries none.
 func TestContainmentGuardIsInTheScript(t *testing.T) {
-	r := &ruleRunner{rules: []rule{{match: "bash", resp: response{stdout: "eA==\n"}}}}
+	r := &ruleRunner{rules: []rule{{match: "bash", resp: response{stdout: answered("eA==\n")}}}}
 	a := newTestAdapter(t, r)
 	ctx := context.Background()
 	a.ReadFile(ctx, "w", "artifacts/plan.md")

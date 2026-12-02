@@ -143,9 +143,9 @@ func inPod(seen *[]string, stdins *[][]byte) func([]string, []byte) (string, str
 		case argv[0] == "test" && argv[1] == "-d":
 			return "", "", 1 // not cloned yet
 		case argv[0] == "bash" && strings.Contains(string(stdin), "shim.hash") && strings.Contains(string(stdin), "base64 <"):
-			return base64.StdEncoding.EncodeToString([]byte(wsassets.ShimSourceHash()+"\n")) + "\n", "", 0
+			return answered(base64.StdEncoding.EncodeToString([]byte(wsassets.ShimSourceHash()+"\n")) + "\n"), "", 0
 		case argv[0] == "bash" && strings.Contains(string(stdin), "TOOLS_HASH") && strings.Contains(string(stdin), "base64 <"):
-			return base64.StdEncoding.EncodeToString([]byte(wsassets.ToolsHash()+"\n")) + "\n", "", 0
+			return answered(base64.StdEncoding.EncodeToString([]byte(wsassets.ToolsHash()+"\n")) + "\n"), "", 0
 		case argv[0] == "bash" && strings.Contains(string(stdin), "devcontainer.json") && strings.Contains(string(stdin), "[ -e"):
 			return "", "", 0
 		case argv[0] == "bash" && strings.Contains(string(stdin), "[ -e"):
@@ -366,7 +366,7 @@ func TestK8sToolsHashMismatchWarnsMissingFails(t *testing.T) {
 		drift = append(drift, err)
 	}
 	k.exec = func(argv []string, stdin []byte) (string, string, int) {
-		return base64.StdEncoding.EncodeToString([]byte("0123456789abcdef\n")) + "\n", "", 0
+		return answered(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef\n")) + "\n"), "", 0
 	}
 	if err := h.checkTools(context.Background(), "apo-x"); err != nil {
 		t.Errorf("another bundle version must only warn: %v", err)
@@ -375,7 +375,7 @@ func TestK8sToolsHashMismatchWarnsMissingFails(t *testing.T) {
 		t.Errorf("mismatch must report drift once: %v", drift)
 	}
 	k.exec = func(argv []string, stdin []byte) (string, string, int) {
-		return base64.StdEncoding.EncodeToString([]byte(wsassets.ToolsHash()+"\n")) + "\n", "", 0
+		return answered(base64.StdEncoding.EncodeToString([]byte(wsassets.ToolsHash()+"\n")) + "\n"), "", 0
 	}
 	if err := h.checkTools(context.Background(), "apo-x"); err != nil {
 		t.Errorf("matching bundle: %v", err)
@@ -445,7 +445,7 @@ func TestK8sDestroyRemovesEverything(t *testing.T) {
 
 func TestK8sShimHashMismatchFails(t *testing.T) {
 	k := &kubeFake{exec: func(argv []string, stdin []byte) (string, string, int) {
-		return base64.StdEncoding.EncodeToString([]byte("0000000000000000\n")) + "\n", "", 0
+		return answered(base64.StdEncoding.EncodeToString([]byte("0000000000000000\n")) + "\n"), "", 0
 	}}
 	a := newK8sTestAdapter(t, k, false)
 	err := a.host.(*k8sHost).checkShim(context.Background(), "apo-x")

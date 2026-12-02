@@ -129,7 +129,7 @@ func execArgs(t *testing.T, r *ruleRunner) []string {
 // The env an exec gets: `env` over the program, after the CLI's own flags
 // (the marker's --remote-env included), hints then the project's variables.
 func TestExecCarriesTheWorkspaceEnv(t *testing.T) {
-	r := &ruleRunner{}
+	r := &ruleRunner{rules: []rule{{match: "bash -s", resp: response{stdout: answered("")}}}} // a read: an empty file
 	vars := map[string]string{"JEST_MAX_WORKERS": "2", "NX_PARALLEL": "${APO_CPUS}"}
 	a := envAdapter(t, r, envport.SandboxSize{MilliCPU: 4000, MemoryMiB: 8192}, &vars)
 	ctx := context.Background()
