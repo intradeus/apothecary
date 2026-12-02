@@ -124,6 +124,11 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 	reg := registry(dev, boot)
 	conf := confstore.New(store, key)
 	conf.KindValid = reg.Valid
+	// The admin's custom model providers, before anything resolves a
+	// credential or a harness against the provider registry.
+	if err := conf.LoadCustomProviders(ctx); err != nil {
+		return nil, nil, fmt.Errorf("custom model providers: %w", err)
+	}
 
 	// The instance's one provisioner, every field empty: a deployment that
 	// knows its sandbox host (APOTHECARY_K8S_*) fills them, so a fresh

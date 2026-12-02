@@ -85,7 +85,10 @@ func (s *Service) CreateCredential(ctx context.Context, userID string, c provide
 		if !p.Key {
 			return ProviderCredential{}, invalidf("credential: %s takes no API key — sign in instead", p.Name)
 		}
-		if strings.TrimSpace(c.Key) == "" {
+		// A custom endpoint that takes no key (a stock Ollama) still gets a
+		// credential: it is what a harness integration references.
+		keyless := p.Custom != nil && !p.Custom.KeyRequired
+		if strings.TrimSpace(c.Key) == "" && !keyless {
 			return ProviderCredential{}, invalidf("credential: the API key is required")
 		}
 		if strings.HasPrefix(c.Key, maskPrefix) {

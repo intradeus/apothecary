@@ -81,6 +81,10 @@ func (h *opencodeHarness) EgressDomains() []string {
 	return uniqueSorted(append(append([]string(nil), opencodeInfra...), domains(h.held)...))
 }
 
+// EgressEndpoints (kinds.EgressEndpointer): the custom providers' raw
+// address:port pairs.
+func (h *opencodeHarness) EgressEndpoints() []string { return customEndpoints(h.held) }
+
 // uniqueSorted dedupes and sorts host names.
 func uniqueSorted(in []string) []string {
 	seen := map[string]bool{}
@@ -171,12 +175,28 @@ func (h *opencodeHarness) Models(ctx context.Context) ([]ModelInfo, error) {
 	if len(h.held) == 0 {
 		return nil, fmt.Errorf("opencode: no model provider credentials — pick some on the integration first")
 	}
+	var out []ModelInfo
+	for _, b := range h.held {
+		if b.provider.Custom != nil {
+			ms, err := customModelInfos(ctx, b)
+			if err != nil {
+				return nil, fmt.Errorf("opencode: %w", err)
+			}
+			out = append(out, ms...)
+		}
+	}
+	if customOnly(h.held) {
+		sortModels(out)
+		return out, nil
+	}
 	catalog, err := fetchCatalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var out []ModelInfo
 	for _, b := range h.held {
+		if b.provider.Custom != nil {
+			continue
+		}
 		p, ok := catalog[b.provider.Catalog]
 		if !ok {
 			continue
@@ -256,16 +276,19 @@ func liveModels(ctx context.Context, p catalogProvider, entry authEntry) ([]stri
 // their probe also says whether the model is still served, which their
 // catalog entry (they have no live list) cannot.
 func (h *opencodeHarness) CheckAuth(ctx context.Context, models []string) AuthResult {
-	return h.checkAuth(ctx, func(map[string]catalogProvider) []string { return models }, false)
+	return h.checkAuth(ctx, models, func(map[string]catalogProvider) []string { return models }, false)
 }
 
 // CheckCredentials (kinds.AuthChecker) probes every credential held. A
 // gateway's probe needs a model, so it borrows one from the catalog; that
 // model being retired leaves the key unverified.
 func (h *opencodeHarness) CheckCredentials(ctx context.Context) AuthResult {
-	return h.checkAuth(ctx, func(catalog map[string]catalogProvider) []string {
+	return h.checkAuth(ctx, nil, func(catalog map[string]catalogProvider) []string {
 		var models []string
 		for _, b := range h.held {
+			if b.provider.Custom != nil {
+				continue
+			}
 			ids := make([]string, 0, len(catalog[b.provider.Catalog].Models))
 			for id := range catalog[b.provider.Catalog].Models {
 				ids = append(ids, id)
@@ -285,14 +308,25 @@ func (h *opencodeHarness) CheckCredentials(ctx context.Context) AuthResult {
 // checkAuth probes the models pick returns; credentialOnly reports a "model
 // refused" verdict as unverified — the model was borrowed, not chosen. A
 // login needs no probe: the keeper just proved its refresh token (a disabled
-// one is a Problem, refused at run creation).
-func (h *opencodeHarness) checkAuth(ctx context.Context, pick func(map[string]catalogProvider) []string, credentialOnly bool) AuthResult {
+// one is a Problem, refused at run creation). Custom providers are probed
+// apart, against their own model list (models; every one when
+// credentialOnly), and need no catalog.
+func (h *opencodeHarness) checkAuth(ctx context.Context, models []string, pick func(map[string]catalogProvider) []string, credentialOnly bool) AuthResult {
 	var out AuthResult
 	for _, msg := range sortedProblems(h.creds.Problems) {
 		out.Rejected = append(out.Rejected, "opencode: "+msg)
 	}
+	custom := checkCustoms(ctx, "opencode", h.held, models, credentialOnly)
+	out.Rejected = append(out.Rejected, custom.Rejected...)
+	out.Unverified = append(out.Unverified, custom.Unverified...)
+	if customOnly(h.held) {
+		return out
+	}
 	byNative := map[string]bound{}
 	for _, b := range h.held {
+		if b.provider.Custom != nil {
+			continue
+		}
 		if _, taken := byNative[b.native.ID]; !taken || b.Kind == providers.KindAPIKey {
 			byNative[b.native.ID] = b
 		}
@@ -404,6 +438,9 @@ func renderOpencodeAuth(bs []bound) ([]byte, []string, error) {
 	for _, b := range bs {
 		switch b.Kind {
 		case providers.KindAPIKey:
+			if b.Key == "" {
+				continue // a keyless custom endpoint: nothing to authenticate with
+			}
 			doc[b.native.ID] = map[string]any{"type": "api", "key": b.Key}
 		case providers.KindOAuth:
 			e := map[string]any{"type": "oauth", "access": b.Access, "refresh": "", "expires": expiresMillis(b.Expires)}
@@ -432,8 +469,21 @@ func expiresMillis(t time.Time) int64 {
 	return t.UnixMilli()
 }
 
+// Prepare writes opencode's config, with a provider entry for each custom
+// provider held: its base URL and the models it serves now (opencode knows
+// only the models a config provider lists). Its key, if any, is in
+// auth.json like every other.
 func (h *opencodeHarness) Prepare(ctx context.Context, env envport.EnvID, specs []*agentspec.Spec) error {
-	return h.adapter.PrepareEnv(ctx, env, specs)
+	var custom []opencodeadapter.CustomProvider
+	for _, b := range h.held {
+		if b.provider.Custom != nil {
+			custom = append(custom, opencodeadapter.CustomProvider{
+				ID: b.native.ID, Name: b.provider.Name, BaseURL: b.provider.Custom.BaseURL,
+				Models: customModelsFor(ctx, b),
+			})
+		}
+	}
+	return h.adapter.PrepareEnv(ctx, env, specs, custom...)
 }
 
 func (h *opencodeHarness) InstallSkills(ctx context.Context, env envport.EnvID, names []string) error {

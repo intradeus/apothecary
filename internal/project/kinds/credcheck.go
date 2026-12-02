@@ -12,13 +12,24 @@ import (
 // CheckCredential probes one provider credential on its own, from the engine
 // and without spending tokens: an API key with its provider's zero-token
 // probe (the ones a harness's preflight uses), a ChatGPT login against its
-// account's model list. ok with a detail when it could not tell; an error
+// account's model list, a custom endpoint by listing its models. ok with a detail when it could not tell; an error
 // when the provider refused. Any other login is verified by refreshing it,
 // which is the keeper's (the caller's) to do.
 func CheckCredential(ctx context.Context, c providers.Credential) (unverified string, err error) {
 	p, ok := providers.Get(c.Provider)
 	if !ok {
 		return "", fmt.Errorf("provider %q is not one apothecary manages", c.Provider)
+	}
+	if p.Custom != nil {
+		// A custom endpoint's probe is its model list.
+		_, err := customModels(ctx, p, c.Key)
+		if refused, ok := err.(*customRefused); ok {
+			return "", fmt.Errorf("%s: %v", p.Name, refused)
+		}
+		if err != nil {
+			return err.Error(), nil
+		}
+		return "", nil
 	}
 	if c.Kind == providers.KindOAuth {
 		if p.Flow == providers.FlowChatGPT {

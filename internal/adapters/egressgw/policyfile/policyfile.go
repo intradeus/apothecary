@@ -42,6 +42,10 @@ type File struct {
 	// otherwise be dropped by the non-80/443 backstop.
 	AllowedCIDRs []string `json:"allowed_cidrs,omitempty"`
 	AllowedPorts []int    `json:"allowed_ports,omitempty"`
+	// AllowedEndpoints (ModeAllow) are exact "ipv4:port" pairs let through —
+	// a model endpoint on a LAN address, opened as that one port of that one
+	// host rather than as a CIDR or a port everywhere.
+	AllowedEndpoints []string `json:"allowed_endpoints,omitempty"`
 }
 
 // Normalize returns the effective mode, defaulting empty to ModeAllow.

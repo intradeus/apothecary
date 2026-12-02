@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -346,10 +347,14 @@ func (r *Resolver) Resolve(ctx context.Context, projectID string) (*resolution.R
 	// click away in the browser editor, signed in as its agent is.
 	editorExtensions := append([]string(nil), p.Workspace.CodeServerExtensions...)
 	egressContribs := [][]string{account.EgressDomains()}
+	var egressEndpoints []string
 	for _, k := range kindList {
 		h := byKind[k]
 		runners[k] = h
 		egressContribs = append(egressContribs, h.EgressDomains())
+		if ee, ok := h.(kinds.EgressEndpointer); ok {
+			egressEndpoints = append(egressEndpoints, ee.EgressEndpoints()...)
+		}
 		for ek, ev := range h.EnvVars() {
 			providerEnv[ek] = ev
 		}
@@ -373,27 +378,28 @@ func (r *Resolver) Resolve(ctx context.Context, projectID string) (*resolution.R
 	}
 
 	res := &resolution.Resolution{
-		ProjectID:            p.ID,
-		ProjectName:          p.Name,
-		UserID:               p.UserID,
-		RepoRef:              repoRef,
-		AgentsMDPath:         p.Repo.AgentsMDPath,
-		DefaultFlow:          p.DefaultFlow,
-		Commands:             p.Commands,
-		Services:             services(p.Workspace.Services),
-		GitUser:              gitUser,
-		GitPass:              gitPass,
-		GitName:              gitName,
-		GitEmail:             gitEmail,
-		ProviderEnv:          providerEnv, // union of every harness's own auth env
-		HarnessSecrets:       harnessSecrets,
-		EgressDomains:        egressDomains(p, egressContribs...),
-		EgressMode:           p.Workspace.EgressMode,
-		EgressDenylist:       p.Workspace.DeniedDomains,
-		EgressBlocked:        p.Workspace.BlockedDomains,
-		EgressAllowedCIDRs:   p.Workspace.EgressAllowedCIDRs,
-		EgressAllowedPorts:   p.Workspace.EgressAllowedPorts,
-		CodeServerExtensions: p.Workspace.CodeServerExtensions,
+		ProjectID:              p.ID,
+		ProjectName:            p.Name,
+		UserID:                 p.UserID,
+		RepoRef:                repoRef,
+		AgentsMDPath:           p.Repo.AgentsMDPath,
+		DefaultFlow:            p.DefaultFlow,
+		Commands:               p.Commands,
+		Services:               services(p.Workspace.Services),
+		GitUser:                gitUser,
+		GitPass:                gitPass,
+		GitName:                gitName,
+		GitEmail:               gitEmail,
+		ProviderEnv:            providerEnv, // union of every harness's own auth env
+		HarnessSecrets:         harnessSecrets,
+		EgressDomains:          egressDomains(p, egressContribs...),
+		EgressMode:             p.Workspace.EgressMode,
+		EgressDenylist:         p.Workspace.DeniedDomains,
+		EgressBlocked:          p.Workspace.BlockedDomains,
+		EgressAllowedCIDRs:     p.Workspace.EgressAllowedCIDRs,
+		EgressAllowedPorts:     p.Workspace.EgressAllowedPorts,
+		EgressAllowedEndpoints: uniqueStrings(egressEndpoints),
+		CodeServerExtensions:   p.Workspace.CodeServerExtensions,
 		EditorSettings: envport.EditorSettings{
 			Extensions:     editorExtensions,
 			Theme:          p.Workspace.Editor.Theme,
@@ -615,6 +621,16 @@ func (r *Resolver) Close() {
 // is no longer force-seeded here — it is offered as opt-in "sensible defaults"
 // (builtin.EgressDefaults) that a project copies into ExtraDomains via the form,
 // where the operator can see and curate every line.
+// uniqueStrings dedupes and sorts; nil for none.
+func uniqueStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 func egressDomains(p confstore.Project, contributions ...[]string) []string {
 	set := map[string]bool{}
 	if u, err := url.Parse(p.Repo.URL); err == nil && u.Hostname() != "" {

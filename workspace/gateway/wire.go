@@ -25,6 +25,8 @@ type File struct {
 	DeniedCIDRs    []string `json:"denied_cidrs,omitempty"`
 	AllowedCIDRs   []string `json:"allowed_cidrs,omitempty"`
 	AllowedPorts   []int    `json:"allowed_ports,omitempty"`
+	// AllowedEndpoints are exact "ipv4:port" pairs (ModeAllow).
+	AllowedEndpoints []string `json:"allowed_endpoints,omitempty"`
 }
 
 func (f File) normMode() Mode {

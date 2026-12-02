@@ -47,6 +47,11 @@ func cmdEnvcheck(args []string) error {
 	reg := registry(false, boot)
 	conf := confstore.New(store, key)
 	conf.KindValid = reg.Valid
+	// The admin's custom model providers, before anything resolves a
+	// credential or a harness against the provider registry.
+	if err := conf.LoadCustomProviders(ctx); err != nil {
+		return fmt.Errorf("custom model providers: %w", err)
+	}
 
 	project, err := conf.GetProjectByName(ctx, "", *projectRef)
 	if err != nil {

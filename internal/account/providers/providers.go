@@ -79,6 +79,9 @@ type Provider struct {
 	Domains []string `json:"-"`
 	// Harnesses maps a harness kind to how it consumes this provider.
 	Harnesses map[string]Native `json:"-"`
+	// Custom is set on an admin-defined endpoint (custom.go): its base URL
+	// and raw egress. nil for the table's providers.
+	Custom *Endpoint `json:"-"`
 }
 
 // Kinds lists the credential kinds the provider accepts.
@@ -192,17 +195,20 @@ var byID = func() map[string]Provider {
 	return m
 }()
 
-// All lists every provider, by id.
+// All lists every provider — the table's and the instance's custom ones —
+// by id.
 func All() []Provider {
-	out := append([]Provider(nil), table...)
+	out := append(append([]Provider(nil), table...), customs()...)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
-// Get returns one provider.
+// Get returns one provider, of the table or custom.
 func Get(id string) (Provider, bool) {
-	p, ok := byID[id]
-	return p, ok
+	if p, ok := byID[id]; ok {
+		return p, true
+	}
+	return getCustom(id)
 }
 
 // For lists the providers a harness kind consumes with at least one
@@ -218,7 +224,8 @@ func For(harness string) []Provider {
 }
 
 // ByNative finds the provider a harness calls nativeID for a credential of
-// kind: what an importer uses to read a harness's own auth file.
+// kind: what an importer uses to read a harness's own auth file. The table
+// only: an import never creates a custom provider's credential.
 func ByNative(harness, nativeID string, kind Kind) (Provider, bool) {
 	for _, p := range table {
 		if n, ok := p.Native(harness, kind); ok && n.ID == nativeID {

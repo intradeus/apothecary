@@ -20,6 +20,7 @@ import {
 	auth,
 	automations,
 	credentials,
+	customProviders,
 	egress,
 	files,
 	flows,
@@ -2666,5 +2667,52 @@ describe('the assistant stream', () => {
 		expect(FakeES.last.url).toBe('/api/assistant/stream?after=1');
 		stop();
 		expect(FakeES.last.closed).toBe(true);
+	});
+});
+
+describe('custom model providers', () => {
+	const gpu = {
+		id: 'custom-gpu',
+		name: 'GPU',
+		baseUrl: 'http://10.0.0.5:11434/v1',
+		keyRequired: false
+	};
+	const wireGpu = {
+		id: 'custom-gpu',
+		name: 'GPU',
+		base_url: 'http://10.0.0.5:11434/v1',
+		key_required: false
+	};
+
+	it('lists them, none as an empty list', async () => {
+		reply('listCustomProviders', answer(null));
+		await expect(customProviders.list()).resolves.toEqual([]);
+		reply('listCustomProviders', answer([wireGpu]));
+		await expect(customProviders.list()).resolves.toEqual([gpu]);
+	});
+
+	it('creates and updates with the wire body, the id in the path on update', async () => {
+		const created = reply('createCustomProvider', answer(wireGpu));
+		await expect(customProviders.create(gpu)).resolves.toEqual(gpu);
+		expect(created).toHaveBeenLastCalledWith({ body: wireGpu });
+		const updated = reply('updateCustomProvider', answer(wireGpu));
+		await customProviders.update(gpu);
+		expect(updated).toHaveBeenLastCalledWith({ path: { id: 'custom-gpu' }, body: wireGpu });
+	});
+
+	it('removes one', async () => {
+		const fn = reply('deleteCustomProvider');
+		await customProviders.remove('custom-gpu');
+		expect(fn).toHaveBeenLastCalledWith({ path: { id: 'custom-gpu' } });
+	});
+
+	it('tests one, reading its models', async () => {
+		reply('testCustomProvider', answer({ ok: true, models: ['acme-large'] }));
+		await expect(customProviders.test('custom-gpu')).resolves.toEqual({
+			ok: true,
+			error: undefined,
+			models: ['acme-large'],
+			warning: undefined
+		});
 	});
 });

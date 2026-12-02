@@ -180,9 +180,9 @@ func TestProvisionWaitReadyDeadline(t *testing.T) {
 
 func TestPolicyFor(t *testing.T) {
 	allow := policyFor(envport.EnvSpec{EgressDomains: []string{"a.io"}, EgressDenylist: []string{"never"}, EgressBlocked: []string{"b.io"},
-		EgressAllowedCIDRs: []string{"1.2.3.0/24"}, EgressAllowedPorts: []int{5432}})
+		EgressAllowedCIDRs: []string{"1.2.3.0/24"}, EgressAllowedPorts: []int{5432}, EgressAllowedEndpoints: []string{"10.0.0.5:11434"}})
 	if allow.Mode != policyfile.ModeAllow || allow.Domains[0] != "a.io" || allow.BlockedDomains[0] != "b.io" ||
-		allow.AllowedCIDRs[0] != "1.2.3.0/24" || allow.AllowedPorts[0] != 5432 {
+		allow.AllowedCIDRs[0] != "1.2.3.0/24" || allow.AllowedPorts[0] != 5432 || allow.AllowedEndpoints[0] != "10.0.0.5:11434" {
 		t.Errorf("allow = %+v", allow)
 	}
 	deny := policyFor(envport.EnvSpec{EgressMode: "deny", EgressDomains: []string{"never"}, EgressDenylist: []string{"evil.io"}, EgressBlocked: []string{"b.io"},

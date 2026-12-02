@@ -34,6 +34,10 @@ type ProviderInfo struct {
 	SignIn bool `json:"sign_in"`
 	// Harnesses are the harness kinds that use it.
 	Harnesses []string `json:"harnesses"`
+	// Custom: an endpoint the instance admin added (OpenAI-compatible).
+	// KeyOptional: a credential for it may carry no key.
+	Custom      bool `json:"custom"`
+	KeyOptional bool `json:"key_optional"`
 }
 
 // CredentialRequest creates an API-key credential.
@@ -105,7 +109,8 @@ func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]ProviderInfo, 0, len(list))
 	for _, p := range list {
-		info := ProviderInfo{ID: p.ID, Name: p.Name, Key: p.Key, Login: p.Flow != "", SignIn: signInFlow(p.Flow), Harnesses: []string{}}
+		info := ProviderInfo{ID: p.ID, Name: p.Name, Key: p.Key, Login: p.Flow != "", SignIn: signInFlow(p.Flow), Harnesses: []string{},
+			Custom: p.Custom != nil, KeyOptional: p.Custom != nil && !p.Custom.KeyRequired}
 		for _, h := range []string{providers.ClaudeCode, providers.Codex, providers.Omp, providers.Opencode} {
 			if _, ok := p.Harnesses[h]; ok {
 				info.Harnesses = append(info.Harnesses, h)

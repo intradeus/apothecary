@@ -710,11 +710,12 @@ func policyFor(spec envport.EnvSpec) policyfile.File {
 		}
 	}
 	return policyfile.File{
-		Mode:           policyfile.ModeAllow,
-		Domains:        spec.EgressDomains,
-		BlockedDomains: spec.EgressBlocked,
-		AllowedCIDRs:   spec.EgressAllowedCIDRs,
-		AllowedPorts:   spec.EgressAllowedPorts,
+		Mode:             policyfile.ModeAllow,
+		Domains:          spec.EgressDomains,
+		BlockedDomains:   spec.EgressBlocked,
+		AllowedCIDRs:     spec.EgressAllowedCIDRs,
+		AllowedPorts:     spec.EgressAllowedPorts,
+		AllowedEndpoints: spec.EgressAllowedEndpoints,
 	}
 }
 

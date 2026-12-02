@@ -3,7 +3,9 @@
 	// logins, which harness integrations reference. Add an API key, sign in
 	// from the engine, or import a file a CLI wrote; each card shows what the
 	// engine keeps: the account, how long the token is good for, when it was
-	// last refreshed — never the key or the token.
+	// last refreshed — never the key or the token. An admin also manages the
+	// instance's custom endpoints here, the providers everyone adds
+	// credentials for.
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount } from 'svelte';
 	import { flip } from 'svelte/animate';
@@ -13,6 +15,8 @@
 	import AddCard from '$lib/system/AddCard.svelte';
 	import AddCredential from '$lib/system/AddCredential.svelte';
 	import CredentialCard from '$lib/system/CredentialCard.svelte';
+	import CustomProviders from '$lib/system/CustomProviders.svelte';
+	import { session } from '$lib/app/session.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import SectionHeader from '$lib/ui/SectionHeader.svelte';
@@ -122,6 +126,9 @@
 			<EmptyState inline title={t('providers.none')} text={t('providers.noneText')} />
 		{/if}
 	</section>
+	{#if session.admin}
+		<CustomProviders onchanged={refresh} />
+	{/if}
 {/if}
 
 <style>

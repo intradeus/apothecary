@@ -226,3 +226,27 @@ func TestRenderNFTOpenRunsInAllowModeOnly(t *testing.T) {
 		t.Errorf("deny mode accepts everything already; no source rule expected:\n%s", deny)
 	}
 }
+
+// An allowed endpoint opens exactly that address and port, after the
+// protected drop; a malformed one never reaches the rule text.
+func TestRenderNFTAllowedEndpoints(t *testing.T) {
+	f := File{Mode: ModeAllow, AllowedEndpoints: []string{"192.168.1.50:11434", " 10.0.0.7:8443 ", "gpu.lan:11434", "[fd00::1]:80",
+		"10.0.0.8:0", "10.0.0.9:x", "10.0.0.10", "1.2.3.4:5; flush ruleset"}}
+	out := renderNFT("eth0", 9040, f, []*net.IPNet{{IP: net.IPv4(169, 254, 0, 0), Mask: net.CIDRMask(16, 32)}}, 0, nil)
+	rule := `add rule ip apo forward iifname != "eth0" ip daddr . tcp dport { 192.168.1.50 . 11434, 10.0.0.7 . 8443 } accept`
+	acc, prot := strings.Index(out, rule), strings.Index(out, `ip daddr { 169.254.0.0/16 } drop`)
+	if acc < 0 || prot < 0 || prot > acc {
+		t.Errorf("endpoint rule missing or before the protected drop:\n%s", out)
+	}
+	for _, junk := range []string{"gpu.lan", "fd00", "10.0.0.8", "10.0.0.9", "10.0.0.10", "1.2.3.4", "ruleset"} {
+		if strings.Contains(out, junk) {
+			t.Errorf("%q reached the ruleset:\n%s", junk, out)
+		}
+	}
+	if none := renderNFT("eth0", 9040, File{Mode: ModeAllow, AllowedEndpoints: []string{"bad"}}, nil, 0, nil); strings.Contains(none, "dport {  }") || strings.Contains(none, "ip daddr . tcp dport") {
+		t.Errorf("an all-malformed list rendered a rule:\n%s", none)
+	}
+	if deny := renderNFT("eth0", 9040, File{Mode: ModeDeny, AllowedEndpoints: []string{"192.168.1.50:11434"}}, nil, 0, nil); strings.Contains(deny, "192.168.1.50") {
+		t.Errorf("deny mode accepts everything already:\n%s", deny)
+	}
+}

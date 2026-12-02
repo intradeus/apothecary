@@ -73,12 +73,42 @@ func (a *Adapter) InstallSkills(ctx context.Context, env envport.EnvID, names []
 	return acpagent.InstallSkills(ctx, a.envp, env, path.Join(a.configDir(ctx, env), "skills"), names)
 }
 
+// CustomProvider is an admin's OpenAI-compatible endpoint, as opencode's
+// config declares it (a `provider` entry on @ai-sdk/openai-compatible, which
+// opencode 1.17.8 bundles: nothing is fetched at runtime).
+type CustomProvider struct {
+	ID, Name, BaseURL string
+	// Models are the ids it serves: opencode routes only to a model its
+	// config provider lists.
+	Models []string
+}
+
+// customProviderConfig is the `provider` section for custom endpoints. The
+// key is not here: opencode merges a provider's auth.json entry as its key.
+func customProviderConfig(custom []CustomProvider) map[string]any {
+	out := map[string]any{}
+	for _, c := range custom {
+		models := map[string]any{}
+		for _, m := range c.Models {
+			models[m] = map[string]any{"name": m}
+		}
+		out[c.ID] = map[string]any{
+			"npm":     "@ai-sdk/openai-compatible",
+			"name":    c.Name,
+			"options": map[string]any{"baseURL": c.BaseURL},
+			"models":  models,
+		}
+	}
+	return out
+}
+
 // PrepareEnv generates harness-native config from the project's agent
 // library specs (§5.2, DESIGN3 §1): one agent markdown per spec plus the
-// ask_human MCP registration (written even for zero specs). Config
-// lands in the workspace user's config dir — outside the repo, so nothing
-// needs git-excluding, regenerated every provision.
-func (a *Adapter) PrepareEnv(ctx context.Context, env envport.EnvID, specs []*agentspec.Spec) error {
+// ask_human MCP registration (written even for zero specs), and a provider
+// entry per custom endpoint. Config lands in the workspace user's config
+// dir — outside the repo, so nothing needs git-excluding, regenerated every
+// provision.
+func (a *Adapter) PrepareEnv(ctx context.Context, env envport.EnvID, specs []*agentspec.Spec, custom ...CustomProvider) error {
 	cfgDir := a.configDir(ctx, env)
 	servers := mcpNames(specs)
 	for _, s := range specs {
@@ -108,6 +138,9 @@ func (a *Adapter) PrepareEnv(ctx context.Context, env envport.EnvID, specs []*ag
 				"timeout": mcpTimeout.Milliseconds(),
 			},
 		},
+	}
+	if len(custom) > 0 {
+		cfg["provider"] = customProviderConfig(custom)
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
