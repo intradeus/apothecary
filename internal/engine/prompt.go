@@ -9,7 +9,6 @@ import (
 	"apothecary/internal/flow"
 	"apothecary/internal/flow/agentspec"
 	"apothecary/internal/flow/reviewfile"
-	"apothecary/internal/platform/shell"
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/run/event"
 	"apothecary/internal/run/runinput"
@@ -64,7 +63,8 @@ func (x *exec) answerReply(asks []ask, written []string) string {
 // assemblePrompt builds the agent prompt per the §3.2 template. The ticket
 // is assembled from the stage's ports (FLOWLANG §4): each input renders by
 // its type — a ticket as the TASK section, its comments as the TICKET
-// DISCUSSION, a file as its content, a changeset as its file list (never the
+// DISCUSSION, a file as its content when the whole of it fits and as its
+// path when it does not (fileShown), a changeset as its file list (never the
 // full diff), a failure or a verdict as what the entering edge carried — and
 // the outputs as the OUTPUT CONTRACT. An agent sees the ticket only through
 // a ticket port; the ticket's key, status, labels and comments are read as
@@ -288,16 +288,39 @@ func (x *exec) writeInputs(b *strings.Builder, st *flow.Stage, iter int, desc fu
 			continue
 		}
 		content := "(file missing)"
-		if data, err := x.readFile(path); err == nil {
-			content = shell.Tail(string(data), 16<<10)
+		data, err := x.readFile(path)
+		switch {
+		case err == nil:
+			content = fileShown(wsPath(path), data)
 			if readableThreads && in.Type == agentspec.TypeMRThreads {
 				if th, perr := reviewfile.ParseThreads(path, data); perr == nil {
 					content = th.Markdown()
 				}
 			}
+		case !absent(err):
+			// The workspace did not answer: that says nothing about the
+			// file, which its reader finds where it is.
+			content = fmt.Sprintf("Not shown here: the workspace did not hand it over. It is at %s: read it there. Nothing of it is here.", wsPath(path))
 		}
 		fmt.Fprintf(b, "# INPUT: %s%s (file: %s)\n%s\n", in.Name, desc(in), wsPath(path), content)
 	}
+}
+
+// promptFileShown is the most a prompt shows of a file input.
+const promptFileShown = 16 << 10
+
+// fileShown is what a prompt, or a person's brief, holds of a file input:
+// the file, when the whole of it fits; else where it is and how long, for
+// its reader to open there. Never a part of it. A part reads as the file,
+// and what this showed before, the last 16 KiB, was a plan without its goal
+// and its first steps. How much of a long file to read is its reader's call:
+// all of a plan, the end of a log.
+func fileShown(path string, data []byte) string {
+	if len(data) <= promptFileShown {
+		return string(data)
+	}
+	return fmt.Sprintf("Not shown here: it is %s, and a file is shown only when all of it fits in %s. It is at %s: read it there, as much of it as your work needs. Nothing of it is here.",
+		humanSize(int64(len(data))), humanSize(promptFileShown), path)
 }
 
 // promptFilesListed caps the files a files input lists in a prompt.

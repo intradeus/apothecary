@@ -149,7 +149,9 @@ describe('AgentEditor', () => {
 			expect(text).toContain('# INPUT: diff — the changed files, listed (never the diff)');
 			expect(text).toContain('# INPUT: app — the link');
 			expect(text).toContain('# INPUT: shots — the directory’s path, its files to read');
-			expect(text).toContain('# INPUT: plan — the file’s path and its content');
+			expect(text).toContain(
+				'# INPUT: plan — the file’s path, and its content when all of it fits in 16 KiB'
+			);
 			expect(text).toContain('# OUTPUT CONTRACT');
 			expect(text).toContain('- <path> — out: file');
 			expect(text).toContain('- <path/> — dir: files');

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -593,6 +594,139 @@ main:
 	}
 	if strings.Contains(builds[1], "PREVIOUS ATTEMPT FEEDBACK") { //nolint:staticcheck // retired header must never reappear
 		t.Errorf("build[1] should use the named feedback header, not the generic one:\n%s", builds[1])
+	}
+}
+
+// A file input is in the prompt whole or not at all: one that fits is shown,
+// a longer one is named, with its size, for the agent to read at its path.
+// The prompt used to hold the last 16 KiB of it, as if that were the file.
+func TestAFileTooLongForAPromptIsPassedByReference(t *testing.T) {
+	doc := `name: longplan
+version: 2
+parameters: { harness: fake, model: fake/model }
+main:
+  - { id: plan,  type: agent, harness: $harness, model: $model, agent: planner, on_success: build,
+      output: { plan: { to: artifacts/plan.html, type: file } } }
+  - { id: build, type: agent, harness: $harness, model: $model, agent: builder, on_success: done,
+      input: { plan: { from: artifacts/plan.html, type: file } } }
+`
+	head, tail := "<h1>GOAL-AT-THE-TOP</h1>\n", "<p>LAST-STEP-AT-THE-END</p>\n"
+	for name, c := range map[string]struct {
+		filler int
+		shown  bool
+	}{
+		"it fits":     {promptFileShown - len(head) - len(tail), true},
+		"a byte over": {promptFileShown - len(head) - len(tail) + 1, false},
+		"a long page": {150 << 10, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := head + strings.Repeat("x", c.filler) + tail
+			h := newHarness(t, mustFlowWith(t, doc, map[string]*agentspec.Spec{
+				"planner": {Outputs: []agentspec.OutputDecl{{Name: "plan", Type: agentspec.TypeFile}}},
+				"builder": {Inputs: []agentspec.InputDecl{{Name: "plan", Description: "the approved plan", Type: agentspec.TypeFile}}},
+			}))
+			var prompt string
+			h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
+				"planner": func(c fake.RunCall) (agentport.AgentResult, error) {
+					h.writeFile(t, c.Env, "artifacts/plan.html", plan)
+					return agentport.AgentResult{}, nil
+				},
+				"builder": func(c fake.RunCall) (agentport.AgentResult, error) {
+					prompt = c.In.Prompt
+					return agentport.AgentResult{}, nil
+				},
+			})
+			runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "longplan", testProject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.e.Wait(runID)
+			if v := h.view(t, runID); v.State != run.Completed {
+				t.Fatalf("state = %s: %v", v.State, eventTypes(h.events(t, runID)))
+			}
+			section := "# INPUT: plan — the approved plan (file: /apothecary/run/artifacts/plan.html)\n"
+			if !strings.Contains(prompt, section) {
+				t.Fatalf("no plan section:\n%.400s", prompt)
+			}
+			if c.shown {
+				if !strings.Contains(prompt, section+plan) {
+					t.Errorf("a plan that fits is not shown whole:\n%.400s", prompt)
+				}
+				return
+			}
+			for _, part := range []string{"GOAL-AT-THE-TOP", "LAST-STEP-AT-THE-END", "xxxx"} {
+				if strings.Contains(prompt, part) {
+					t.Errorf("the prompt holds a part of the plan (%s)", part)
+				}
+			}
+			want := section + "Not shown here: it is " + humanSize(int64(len(plan))) +
+				", and a file is shown only when all of it fits in 16.0 KB. It is at /apothecary/run/artifacts/plan.html: read it there, as much of it as your work needs. Nothing of it is here.\n"
+			if !strings.Contains(prompt, want) {
+				t.Errorf("the prompt does not send the agent to the file:\n%.600s", prompt)
+			}
+		})
+	}
+}
+
+// An input the workspace would not hand over as the prompt was built is not
+// a missing file: it was there a moment before (the input check), and the
+// prompt sends the agent to it.
+func TestAnInputThePromptCouldNotReadIsPassedByReference(t *testing.T) {
+	doc := `name: blip
+version: 2
+parameters: { harness: fake, model: fake/model }
+main:
+  - { id: plan,  type: agent, harness: $harness, model: $model, agent: planner, on_success: build,
+      output: { plan: { to: artifacts/plan.md, type: file } } }
+  - { id: build, type: agent, harness: $harness, model: $model, agent: builder, on_success: done,
+      input: { plan: { from: artifacts/plan.md, type: file } } }
+`
+	// run fails the failAt-th read of the plan (none for 0), and returns the
+	// builder's prompt and how many reads came before the builder ran.
+	run := func(failAt int32) (string, int32) {
+		h := newHarness(t, mustFlowWith(t, doc, map[string]*agentspec.Spec{
+			"planner": {Outputs: []agentspec.OutputDecl{{Name: "plan", Type: agentspec.TypeFile}}},
+			"builder": {Inputs: []agentspec.InputDecl{{Name: "plan", Description: "the approved plan", Type: agentspec.TypeFile}}},
+		}))
+		var reads, before atomic.Int32
+		h.envp.ReadErr = func(path string) error {
+			if strings.HasSuffix(path, "artifacts/plan.md") && reads.Add(1) == failAt {
+				return errors.New("error: stream reset")
+			}
+			return nil
+		}
+		var prompt string
+		h.agentScript(map[string]func(fake.RunCall) (agentport.AgentResult, error){
+			"planner": func(c fake.RunCall) (agentport.AgentResult, error) {
+				h.writeFile(t, c.Env, "artifacts/plan.md", "## Plan\nsteps")
+				return agentport.AgentResult{}, nil
+			},
+			"builder": func(c fake.RunCall) (agentport.AgentResult, error) {
+				prompt = c.In.Prompt
+				before.Store(reads.Load())
+				return agentport.AgentResult{}, nil
+			},
+		})
+		runID, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "blip", testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait(runID)
+		if v := h.view(t, runID); v.State != run.Completed {
+			t.Fatalf("state = %s: %v", v.State, eventTypes(h.events(t, runID)))
+		}
+		return prompt, before.Load()
+	}
+	shown, reads := run(0)
+	if !strings.Contains(shown, "## Plan\nsteps") || reads == 0 {
+		t.Fatalf("the plan is not shown (%d reads):\n%.400s", reads, shown)
+	}
+	// The prompt's read is the last one before the builder runs.
+	prompt, _ := run(reads)
+	want := "# INPUT: plan — the approved plan (file: /apothecary/run/artifacts/plan.md)\n" +
+		"Not shown here: the workspace did not hand it over. It is at /apothecary/run/artifacts/plan.md: read it there. Nothing of it is here.\n"
+	if !strings.Contains(prompt, want) || strings.Contains(prompt, "(file missing)") {
+		t.Errorf("an unreadable plan is not passed by reference:\n%.600s", prompt)
 	}
 }
 

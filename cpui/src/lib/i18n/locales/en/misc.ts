@@ -1386,7 +1386,7 @@ export default {
 	'flow.agents.addsFeed': 'the {type} the edge carried, when one entered (attempt n of m)',
 	'flow.agents.addsChangeset': 'the changed files, listed (never the diff)',
 	'flow.agents.addsLink': 'the link',
-	'flow.agents.addsFile': 'the file’s path and its content',
+	'flow.agents.addsFile': 'the file’s path, and its content when all of it fits in 16 KiB',
 	'flow.agents.addsFiles': 'the directory’s path, its files to read',
 	'flow.agents.addsAskHuman':
 		'# ASKING THE HUMAN — the ask_human tool as the harness lists it, its three types, that it waits for the answer',
