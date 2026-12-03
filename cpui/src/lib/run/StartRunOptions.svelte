@@ -34,6 +34,7 @@
 		layerId = '',
 		open = false,
 		ready = $bindable(true),
+		declared = $bindable(undefined),
 		idPrefix = 'sro',
 		top,
 		bottom
@@ -66,6 +67,9 @@
 		open?: boolean;
 		/** Out: false while a merge request is still to be picked. */
 		ready?: boolean;
+		/** Out: the names of the parameters the flow declares, once it is
+		 *  read (undefined before, or when it cannot be). */
+		declared?: string[];
 		idPrefix?: string;
 		/** Inside Customize, first: the flow picker of a start by hand. */
 		top?: Snippet;
@@ -132,6 +136,7 @@
 		const name = flowName;
 		if (!pid || !name) {
 			flow = null;
+			declared = undefined;
 			loadError = '';
 			return;
 		}
@@ -143,16 +148,18 @@
 			([f, hs]) => {
 				if (!live) return;
 				flow = f;
+				declared = f.parameters.map((d) => d.name);
 				harnesses = hs.map((h) => ({ kind: h.kind, label: `${h.kind} · ${h.name}`, id: h.id }));
 				loadError = '';
 				// Overrides of parameters this flow does not declare are dropped.
-				const declared = new Set(f.parameters.map((d) => d.name));
-				const kept = Object.fromEntries(Object.entries(params).filter(([k]) => declared.has(k)));
+				const names = new Set(declared);
+				const kept = Object.fromEntries(Object.entries(params).filter(([k]) => names.has(k)));
 				if (Object.keys(kept).length !== Object.keys(params).length) params = kept;
 			},
 			(e: unknown) => {
 				if (!live) return;
 				flow = null;
+				declared = undefined;
 				loadError = errorMessage(e);
 			}
 		);

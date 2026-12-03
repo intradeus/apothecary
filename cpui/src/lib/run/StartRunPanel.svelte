@@ -92,6 +92,7 @@
 	let chosen = $state<Configuration | undefined>(undefined);
 	let loaded = $state(false);
 	let ready = $state(true);
+	let declared = $state<string[] | undefined>(undefined);
 	let picker = $state<ReturnType<typeof ConfigurationPicker> | undefined>(undefined);
 	const byHand = $derived(loaded && !configuration);
 	const flowName = $derived(chosen?.flowName ?? (byHand ? flow.trim() : ''));
@@ -101,9 +102,20 @@
 	const canStart = $derived(loaded && ready && !!flowName);
 
 	// What "Save as a configuration…" keeps: this start's values over the
-	// configuration's, and its skillsets as they stand.
+	// configuration's, and its skillsets as they stand. A value for a
+	// parameter the flow no longer declares is not kept: a start ignores it,
+	// and a save refuses it. An empty field is the layer's value.
 	let saving = $state(false);
-	const savedParams = $derived({ ...(chosen?.params ?? {}), ...params });
+	const savedParams = $derived.by(() => {
+		const names = new Set(declared ?? []);
+		const merged = {
+			...(chosen?.params ?? {}),
+			...Object.fromEntries(Object.entries(params).filter(([, v]) => v !== ''))
+		};
+		return declared
+			? Object.fromEntries(Object.entries(merged).filter(([k]) => names.has(k)))
+			: merged;
+	});
 	const savedSkillsets = $derived(skillsets?.map((s) => s.id) ?? chosen?.skillsets ?? []);
 	const foreign = $derived(
 		isOwner ? 0 : savedSkillsets.filter((id) => !chosen?.skillsets.includes(id)).length
@@ -172,6 +184,7 @@
 				bind:mr
 				bind:skillsets
 				bind:ready
+				bind:declared
 				askMR={kind !== 'merge_request'}
 				{baseSkillsets}
 				under={chosen?.params ?? {}}

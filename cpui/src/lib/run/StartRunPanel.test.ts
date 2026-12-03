@@ -321,6 +321,31 @@ describe('StartRunPanel', () => {
 			expect(toasts.list.map((t) => t.text)).toContain('Configuration All tests saved');
 		});
 
+		it('drops a stored value for a parameter its flow no longer declares', async () => {
+			vi.mocked(api.configurations.list).mockResolvedValue([
+				careful,
+				aConfiguration({ ...fast, params: { verify: 'test-unit', depth: '3' } }),
+				docs,
+				reviewer
+			]);
+			vi.mocked(api.configurations.create).mockResolvedValue(
+				aConfiguration({ id: 'c-new', name: 'Shallow' })
+			);
+			setup();
+			await screen.findByLabelText(/^verify/);
+			await userEvent.click(screen.getByRole('button', { name: 'Save as a configuration…' }));
+			await userEvent.type(screen.getByLabelText('Name'), 'Shallow');
+			await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+			expect(api.configurations.create).toHaveBeenCalledExactlyOnceWith('p1', {
+				name: 'Shallow',
+				description: '',
+				flowName: 'builder',
+				params: { verify: 'test-unit' },
+				skillsets: ['o1']
+			});
+		});
+
 		it('refuses the starter’s own skillsets when the starter is not the owner', async () => {
 			fleet.projects = [maintainer()];
 			vi.mocked(api.skillsets.list).mockResolvedValue([
