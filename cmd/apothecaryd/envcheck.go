@@ -107,7 +107,9 @@ func cmdEnvcheck(args []string) error {
 
 // cliConfiguredFlow is the flow whose agents and stages the check probes,
 // as the API's check picks it: the configuration ref names (by name or id),
-// else the ticket default for any type, else the first default. With none
+// else the ticket default for any type, else the first default — resolved
+// with the configuration's values, as its runs are. With none, or one that
+// does not resolve (its flow gone, broken or left with a parameter unbound),
 // the check still probes the environment, and noFlow says why the model and
 // harness steps skip; a ref naming no configuration is an error.
 func cliConfiguredFlow(ctx context.Context, conf *confstore.Service, projectID, ref string) (agents []*agentspec.Spec, stages []flow.Stage, noFlow string, err error) {
@@ -146,8 +148,23 @@ func cliConfiguredFlow(ctx context.Context, conf *confstore.Service, projectID, 
 	if err != nil {
 		return nil, nil, fmt.Sprintf("configuration %s: flow %q: %v", c.Name, c.FlowName, err), nil
 	}
+	// The configuration's values over the flow's defaults; one for a
+	// parameter the flow no longer declares is dropped, as a start drops it.
+	values := map[string]string{}
+	for k, v := range c.Params {
+		if fl.Param(k) != nil {
+			values[k] = v
+		}
+	}
+	bound, err := fl.Resolve(values)
+	if err == nil {
+		err = flow.UnboundError(bound.Unbound())
+	}
+	if err != nil {
+		return nil, nil, fmt.Sprintf("configuration %s: flow %q: %v", c.Name, c.FlowName, err), nil
+	}
 	fmt.Printf("configuration %s (flow %s)\n", c.Name, c.FlowName)
-	return fl.WorkspaceAgents(), fl.Stages, "", nil
+	return bound.WorkspaceAgents(), bound.Stages, "", nil
 }
 
 // startProbeListener serves 204s on the host loopback for the tunnel check.
