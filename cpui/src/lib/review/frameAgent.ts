@@ -240,7 +240,7 @@ export function frameAgent(
 
 	// A link never takes the review document away: one to elsewhere opens in
 	// a new tab (the web only — never a script or data URL), an in-page
-	// #fragment scrolls as it would.
+	// #fragment is scrolled to by onFragment.
 	const onClick = (e: MouseEvent) => {
 		const t = e.target as Element | null;
 		const a = t && typeof t.closest === 'function' ? t.closest('a[href]') : null;
@@ -250,12 +250,43 @@ export function frameAgent(
 		if (/^(https?|mailto):/i.test(href)) win.open(href, '_blank', 'noopener');
 	};
 
+	// An in-page #fragment scrolls inside the frame. A srcdoc page's links
+	// resolve against the review page's URL, so left alone the click would
+	// load the app into the frame, not scroll it; base-uri 'none' rules out a
+	// <base>. It listens last, on the window as the click bubbles out, so a
+	// page script that handles its own #links (tabs) and prevents the click
+	// keeps it. The target is found as the HTML spec finds an indicated
+	// element: an id, else an <a name>, the fragment as written then
+	// percent-decoded; "#" or a missing "#top" is the top of the page.
+	const onFragment = (e: MouseEvent) => {
+		if (e.defaultPrevented) return;
+		const t = e.target as Element | null;
+		const a = t && typeof t.closest === 'function' ? t.closest('a[href]') : null;
+		const href = a?.getAttribute('href') ?? '';
+		if (!href.startsWith('#')) return;
+		e.preventDefault();
+		const raw = href.slice(1);
+		let decoded: string | null = null;
+		try {
+			decoded = decodeURIComponent(raw);
+		} catch {
+			// A malformed escape: only the fragment as written can match.
+		}
+		const find = (f: string) =>
+			doc.getElementById(f) ??
+			Array.from(doc.querySelectorAll('a[name]')).find((n) => n.getAttribute('name') === f);
+		const el = raw ? (find(raw) ?? (decoded === null ? undefined : find(decoded))) : undefined;
+		if (el) el.scrollIntoView();
+		else if (!raw || decoded?.toLowerCase() === 'top') win.scrollTo(0, 0);
+	};
+
 	// ---- start and stop ------------------------------------------------------
 
 	doc.addEventListener('mouseup', onUp);
 	doc.addEventListener('touchend', onUp);
 	doc.addEventListener('keyup', onKeyUp);
 	doc.addEventListener('click', onClick, true);
+	win.addEventListener('click', onFragment);
 	win.addEventListener('scroll', onScroll);
 	win.addEventListener('message', onMessage);
 	// The agent runs before the page's body exists: the rest waits for it.
@@ -275,6 +306,7 @@ export function frameAgent(
 		doc.removeEventListener('touchend', onUp);
 		doc.removeEventListener('keyup', onKeyUp);
 		doc.removeEventListener('click', onClick, true);
+		win.removeEventListener('click', onFragment);
 		doc.removeEventListener('DOMContentLoaded', start);
 		win.removeEventListener('scroll', onScroll);
 		win.removeEventListener('message', onMessage);
