@@ -61,6 +61,10 @@ are a person's library, like skills.
 - **Starting the custom way.** The owner and `project:author` holders name
   any flow the workshop resolves; anyone else a flow a configuration of the
   workshop names, or a built-in its owner did not shadow (403 otherwise).
+  A rerun is held to the same rule for the flow it runs on: the one it
+  names, else the original's, so leaving `flow` out does not rerun an
+  owner's run on a flow no configuration names
+  (`TestOperatorRerunOfAnUnconfiguredFlowIsRefused`).
 - **Secrets.** A flow that reads a workshop secret runs there only when
   someone holding `project:secrets` agreed to the pairing: saving a
   configuration of it needs `project:secrets`; a start or a rerun of it runs

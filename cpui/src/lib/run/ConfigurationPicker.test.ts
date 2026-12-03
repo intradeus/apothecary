@@ -86,14 +86,22 @@ describe('ConfigurationPicker', () => {
 			expect(props.value).toBe(careful.id);
 		});
 
-		it('else the first configuration starting on the kind', async () => {
+		it('else none, though configurations start on the kind: no default is no pick', async () => {
 			vi.mocked(api.configurations.defaults).mockResolvedValue([]);
 			const { props } = mount();
 			await ready();
-			expect(props.value).toBe(careful.id);
+			expect(props.value).toBe('');
+			expect(props.chosen).toBeUndefined();
+			expect(field()).toHaveTextContent('No configuration — pick a flow by hand');
+			expect(await optionsOf('Configuration')).toEqual([
+				expect.stringMatching(/^Builder — careful review/),
+				expect.stringMatching(/^Fast builder/),
+				expect.stringMatching(/^One-time reviewer/),
+				'No configuration — pick a flow by hand'
+			]);
 		});
 
-		it('else none', async () => {
+		it('else none, with nothing starting on the kind', async () => {
 			vi.mocked(api.configurations.defaults).mockResolvedValue([]);
 			const { props } = mount({ opensOn: { kind: 'merge_request' }, kinds: ['nothing'] });
 			await ready();
@@ -101,13 +109,13 @@ describe('ConfigurationPicker', () => {
 			expect(field()).toHaveTextContent('No configuration — pick a flow by hand');
 		});
 
-		it('passes over a default whose flow no longer starts on the kind', async () => {
+		it('passes over a default whose flow no longer starts on the kind, to none', async () => {
 			vi.mocked(api.configurations.defaults).mockResolvedValue([
 				aDefault({ kind: 'ticket', type: '', configurationId: nightly.id })
 			]);
 			const { props } = mount({ opensOn: { kind: 'ticket' } });
 			await ready();
-			expect(props.value).toBe(careful.id);
+			expect(props.value).toBe('');
 		});
 	});
 
@@ -168,7 +176,9 @@ describe('ConfigurationPicker', () => {
 			problem: 'run_ref $verify is not a command of this workshop'
 		});
 		vi.mocked(api.configurations.list).mockResolvedValue([broken]);
-		vi.mocked(api.configurations.defaults).mockResolvedValue([]);
+		vi.mocked(api.configurations.defaults).mockResolvedValue([
+			aDefault({ kind: 'ticket', type: '', configurationId: broken.id })
+		]);
 		mount();
 		expect(await screen.findByRole('alert')).toHaveTextContent(
 			'This configuration has a problem: run_ref $verify is not a command of this workshop.'

@@ -5,8 +5,8 @@
 	// with a problem dotted and its problem said under the field; "No
 	// configuration" last, for a flow picked by hand. Given the item it opens
 	// on (opensOn), it picks that item's default once the list is in: its
-	// type's own, else the kind's any-type one, else the first that starts on
-	// the kind.
+	// type's own, else the kind's any-type one, else "No configuration" — a
+	// workshop that set no default has not said which configuration to use.
 	import { untrack } from 'svelte';
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
@@ -69,7 +69,7 @@
 				if (!live) return;
 				list = cs;
 				fallback = opening ? defaultFor(ds, opening.kind, opening.type ?? '') : undefined;
-				if (opening) value = openingPick(opening.kind);
+				if (opening) value = openingPick();
 				loaded = true;
 			},
 			(e: unknown) => {
@@ -85,10 +85,9 @@
 		};
 	});
 
-	/** The item's default when it fits, else the first starting on its kind. */
-	function openingPick(kind: DefaultKind): string {
-		const fit = fits.find((c) => c.id === fallback?.configurationId);
-		return (fit ?? fits.find((c) => c.operatesOn === kind))?.id ?? '';
+	/** The item's default when it fits, else none: no default is no pick. */
+	function openingPick(): string {
+		return fits.find((c) => c.id === fallback?.configurationId)?.id ?? '';
 	}
 
 	const fits = $derived(

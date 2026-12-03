@@ -6830,7 +6830,7 @@ export const rebuildWorkspace = <ThrowOnError extends boolean = false>(
 /**
  * Run the ticket again as a new run in a fresh workspace
  *
- * An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Unknown body fields are 400.
+ * An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Without either, the original's flow is held to the custom-start rule as if named (403 for a caller without project:author when no configuration names it and it is no built-in). Unknown body fields are 400.
  */
 export const rerunRun = <ThrowOnError extends boolean = false>(
 	options: Options<RerunRunData, ThrowOnError>

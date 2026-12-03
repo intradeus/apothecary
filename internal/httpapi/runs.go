@@ -182,8 +182,10 @@ func (s *Server) postArchive(w http.ResponseWriter, r *http.Request) {
 // new run id. 409 when the run is active/non-terminal, or another run of its
 // ticket is (run_id names that one), 404 when unknown or the configuration
 // named is not the run's workshop's, 403 for a secret the caller may not hand
-// the flow, 400 when the re-preflight refuses (config drifted since the
-// original). The optional body {configuration | flow, goal, attachment_ids}
+// the flow or a flow they may not choose (the custom-start rule, held to the
+// original's flow when the body names none), 400 when the re-preflight
+// refuses (config drifted since the original). The optional body
+// {configuration | flow, goal, attachment_ids}
 // steers THIS attempt — a rerun after a failure is when a human most wants to
 // give direction.
 func (s *Server) postRerun(w http.ResponseWriter, r *http.Request) {
@@ -193,12 +195,19 @@ func (s *Server) postRerun(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	id := r.PathValue("id")
-	_, projectID, err := s.runOwner(ctx, id)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, "run "+id+" not found")
+	orig, ok := s.runView(w, r, id)
+	if !ok {
 		return
 	}
-	in, ok := s.personStart(w, r, projectID, body.Configuration, body.Flow)
+	// The flow the rerun runs on: the one named, else (no configuration
+	// named either) the original's, re-read by name. The custom-start rule
+	// holds for it either way; in.Flow stays as the request says, so the
+	// rerun keeps the original's values and skillsets.
+	effective := body.Flow
+	if effective == "" && body.Configuration == "" {
+		effective = orig.FlowName
+	}
+	in, ok := s.personStart(w, r, orig.ProjectID, body.Configuration, effective)
 	if !ok {
 		return
 	}
@@ -358,7 +367,7 @@ func (s *Server) runRoutes() []Route {
 			Tool: &Tool{Name: "retry_run", Doc: "Try a failed run again: it re-enters its failed stage in the same workspace, on its flow's current document when that still fits (and reads no secret you may not hand it), else the one it ran.", Args: map[string]string{"id": "The run's id, from list_runs or start_run."}}},
 		{Method: "POST", Path: "/api/runs/{id}/rerun", ID: "rerunRun", Tag: tagRuns,
 			Summary: "Run the ticket again as a new run in a fresh workspace",
-			Doc:     "An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Unknown body fields are 400.",
+			Doc:     "An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Without either, the original's flow is held to the custom-start rule as if named (403 for a caller without project:author when no configuration names it and it is no built-in). Unknown body fields are 400.",
 			Handler: s.postRerun, Body: RerunRequest{}, Returns: RunRef{}, Status: http.StatusCreated, Scope: ScopeRun, Action: authz.RunOperate},
 		{Method: "POST", Path: "/api/runs/{id}/rebuild", ID: "rebuildWorkspace", Tag: tagWorkspace,
 			Summary: "Recreate the run's container in place, keeping the checkout",

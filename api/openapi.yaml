@@ -16835,7 +16835,7 @@ paths:
       x-apothecary-action: run:operate
   /api/runs/{id}/rerun:
     post:
-      description: An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Unknown body fields are 400.
+      description: An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Without either, the original's flow is held to the custom-start rule as if named (403 for a caller without project:author when no configuration names it and it is no built-in). Unknown body fields are 400.
       operationId: rerunRun
       parameters:
         - in: path

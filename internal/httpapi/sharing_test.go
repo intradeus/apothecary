@@ -856,6 +856,12 @@ func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 	more := decode[skillstore.Skill](t, x.expect(t, "owner", nil, "POST", "/api/skills", skillBody("more", "d"), http.StatusCreated)).ID
 	x.expect(t, "owner", nil, "PUT", "/api/skillsets/"+owners.ID, SkillsetRequest{Name: "owner", SkillIDs: append(owners.SkillIDs, more)}, http.StatusOK)
 
+	// A configuration names the flow, so the operator may rerun the owner's
+	// runs on it.
+	if _, err := x.srv.Conf.SaveFlow(t.Context(), testUser, "loop", loopFlowDoc, nil); err != nil {
+		t.Fatal(err)
+	}
+	x.configure(t, testProject, "loop", "loop", nil)
 	rerun := "/api/runs/" + theirs + "/rerun"
 	if data := x.expect(t, "operator", op, "POST", rerun, map[string]any{"skillsets": []skills.Ref{{ID: owners.ID, Seq: 2}}}, http.StatusNotFound); !strings.Contains(string(data), "skillset "+owners.ID) {
 		t.Errorf("operator's rerun naming a newer version of the owner's set = %s", data)
@@ -872,9 +878,6 @@ func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 	}
 
 	// The owner configures the workshop's flow with their set.
-	if _, err := x.srv.Conf.SaveFlow(t.Context(), testUser, "loop", loopFlowDoc, nil); err != nil {
-		t.Fatal(err)
-	}
 	cfg := decode[confstore.ConfigurationView](t, x.expect(t, "owner", nil, "POST", "/api/projects/"+testProject+"/configurations",
 		ConfigurationRequest{Name: "with-set", FlowName: "loop", Skillsets: []string{owners.ID}}, http.StatusCreated)).ID
 	if p := pins(start("operator", op, runs, map[string]any{"configuration": cfg})); len(p) != 1 || p[0].ID != owners.ID || p[0].Seq != 2 {
@@ -1102,4 +1105,34 @@ func TestStartsNameWhatTheWorkshopRuns(t *testing.T) {
 	if res.StatusCode == http.StatusCreated {
 		x.e.Wait(decode[RunRef](t, data).RunID)
 	}
+}
+
+// A rerun that names neither a flow nor a configuration runs on the
+// original's flow, so the custom-start rule holds for that flow: an
+// operator cannot rerun the owner's run on a private flow no configuration
+// names by leaving the flow out, any more than by naming it.
+func TestOperatorRerunOfAnUnconfiguredFlowIsRefused(t *testing.T) {
+	x := newEnv(t, engine.Config{}, loopFlowDoc)
+	op := x.account(t, "op", auth.RoleMember)
+	x.share(t, testProject, "op", "operator")
+	runs := ticketPath(testProject, x.newTicket(t, "T", "")) + "/runs"
+	if _, err := x.srv.Conf.SaveFlow(t.Context(), testUser, "loop", loopFlowDoc, nil); err != nil {
+		t.Fatal(err)
+	}
+	owners := decode[RunRef](t, x.expect(t, "owner's custom start", nil, "POST", runs, StartRunRequest{Flow: "loop"}, http.StatusCreated)).RunID
+	x.e.Wait(owners)
+	rerun := "/api/runs/" + owners + "/rerun"
+
+	x.expect(t, "operator naming the flow", op, "POST", rerun, RerunRequest{Flow: "loop"}, http.StatusForbidden)
+	if data := x.expect(t, "operator leaving the flow out", op, "POST", rerun, nil, http.StatusForbidden); !strings.Contains(string(data), `loop`) || !strings.Contains(string(data), "project:author") {
+		t.Errorf("refusal = %s", data)
+	}
+	x.expect(t, "operator with an empty body object", op, "POST", rerun, RerunRequest{Goal: "again"}, http.StatusForbidden)
+
+	// Once a configuration names it, the operator reruns as it ran.
+	x.configure(t, testProject, "loop", "loop", nil)
+	again := decode[RunRef](t, x.expect(t, "operator's rerun of a configured flow", op, "POST", rerun, nil, http.StatusCreated)).RunID
+	x.e.Wait(again)
+	// The owner reruns any flow as it ran.
+	x.e.Wait(decode[RunRef](t, x.expect(t, "owner's rerun", nil, "POST", rerun, nil, http.StatusCreated)).RunID)
 }
