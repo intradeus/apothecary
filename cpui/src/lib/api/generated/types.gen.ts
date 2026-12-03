@@ -672,7 +672,7 @@ export type DocBool = boolean | string;
 
 export type DocEdge = {
 	feed?: string;
-	max?: number | null;
+	max?: DocInt;
 	then?: DocEdge;
 	to: string;
 };

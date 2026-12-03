@@ -1629,6 +1629,86 @@ func TestParamSites(t *testing.T) {
 	}
 }
 
+// An edge link's max reads an int parameter at any depth of its chain; the
+// link's rules (>= 1, -1 only with a person on it, nothing after -1) run on
+// the bound value and name the parameter, and the read is recorded where it
+// is written.
+func TestEdgeMaxParam(t *testing.T) {
+	params := "name: t\nversion: 5\nparameters: { harness: fake, model: fake/model, tries: { type: int, default: 2 }, rounds: { type: int, default: 3 }, s: { type: string, default: x }, z: { type: int, default: 0 }, inf: { type: int, default: -1 } }\n"
+	chain := func(onFail string) string {
+		return params + commonAgents + "main:\n" +
+			"  - { id: build, type: agent, harness: $harness, model: $model, agent: b }\n" +
+			"  - { id: test, type: command, run: t,\n      on_fail: " + onFail + ",\n" +
+			"      on_timeout: { to: test, max: 1, then: { to: build, max: $rounds, then: abort } } }\n"
+	}
+	doc := chain("{ to: build, max: $tries }")
+	f, err := Parse("t.yaml", []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := f.Stage("test").Edge(EdgeFail); e == nil || e.To != "build" || e.Max != 2 {
+		t.Errorf("on_fail = %+v, want the default 2", e)
+	}
+	if e := f.Stage("test").Edge(EdgeTimeout); e == nil || e.Max != 1 || e.Then == nil || e.Then.Max != 3 || e.Then.Then == nil || e.Then.Then.To != TerminalAbort {
+		t.Errorf("on_timeout = %+v, want the then link at the default 3", e)
+	}
+	for _, want := range []ParamRef{
+		{Param: "tries", Phase: MainPhase, Stage: "test", Field: "on_fail.max"},
+		{Param: "rounds", Phase: MainPhase, Stage: "test", Field: "on_timeout.then.max"},
+	} {
+		if !slices.Contains(f.Refs, want) {
+			t.Errorf("refs = %+v, want %+v", f.Refs, want)
+		}
+	}
+	for _, w := range f.Warnings {
+		if strings.Contains(w, "nothing reads it") && (strings.Contains(w, `"tries"`) || strings.Contains(w, `"rounds"`)) {
+			t.Errorf("warned unread: %s", w)
+		}
+	}
+	r, err := f.Resolve(map[string]string{"tries": "12", "rounds": "4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stage("test").Edge(EdgeFail).Max != 12 || r.Stage("test").Edge(EdgeTimeout).Then.Max != 4 {
+		t.Errorf("resolved: on_fail %+v on_timeout.then %+v", r.Stage("test").Edge(EdgeFail), r.Stage("test").Edge(EdgeTimeout).Then)
+	}
+	if f.Stage("test").Edge(EdgeFail).Max != 2 {
+		t.Errorf("receiver changed: %+v", f.Stage("test").Edge(EdgeFail))
+	}
+	if _, err := f.Resolve(map[string]string{"tries": "0"}); err == nil || !strings.Contains(err.Error(), `max must be >= 1 (or -1 for unlimited, with a person on the link), got 0 (parameter "tries")`) {
+		t.Errorf("bound 0: %v", err)
+	}
+
+	for _, tc := range []struct{ name, doc, want string }{
+		{"undeclared", chain("{ to: build, max: $nope }"), `parameter "nope" is not declared`},
+		{"a string parameter", chain("{ to: build, max: $s }"), `parameter "s" is a string, and this field takes a int`},
+		{"not a parameter", chain("{ to: build, max: three }"), "is not an integer or a $parameter"},
+		{"zero", chain("{ to: build, max: $z }"), `got 0 (parameter "z")`},
+		{"unlimited into an agent", chain("{ to: build, max: $inf }"), `max -1 (parameter "inf") (unlimited) requires a human on the link`},
+		{"then after unlimited", chain("{ to: build, max: $inf, then: abort }"), `then after an unlimited link (max -1 (parameter "inf")) is unreachable`},
+		{"on a terminal", chain("{ to: abort, max: $tries }"), "max does not apply when to is"},
+		{"on the debug leaf", chain("{ to: debug, max: $tries }"), "max does not apply when to is"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse("t.yaml", []byte(tc.doc)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	// The editor's document keeps the reference.
+	d, err := ParseDoc("t.yaml", []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := d.Main[1].OnFail.Max; m == nil || m.Ref != "$tries" {
+		t.Errorf("doc on_fail.max = %+v", m)
+	}
+	if out, err := json.Marshal(d.Main[1].OnTimeout); err != nil || !strings.Contains(string(out), `"max":"$rounds"`) {
+		t.Errorf("doc on_timeout = %s, %v", out, err)
+	}
+}
+
 // Resolve re-parses the document with bound values in place of the defaults:
 // every value-level rule runs on the binding, the hash is the document's, and
 // the receiver is untouched.

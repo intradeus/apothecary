@@ -67,7 +67,7 @@ func schema() obj {
 				"required":             []string{"to"},
 				"properties": obj{
 					"to":   str("a stage of the same chain, or end, done, abort, debug, impasse (on_reject only) — fail inside a sequence"),
-					"max":  obj{"type": "integer", "description": "how many times this link may send the run there (-1: no limit, where a person decides each time)"},
+					"max":  intOrParam("how many times this link may send the run there (-1: no limit, where a person decides each time), or an int $parameter"),
 					"then": obj{"$ref": "#/$defs/edge", "description": "where the run goes once this link is spent"},
 				},
 			},

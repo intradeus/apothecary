@@ -61,6 +61,25 @@ func TestImpasseLeaf(t *testing.T) {
 	if _, err := Parse("t.yaml", []byte(impasseDoc("{ to: build, max: 1 }", gate))); err != nil {
 		t.Errorf("a gate's on_reject: impasse: %v", err)
 	}
+
+	// The rounds before the impasse may read an int parameter; a binding
+	// moves them, and the stage stays skippable.
+	doc := strings.Replace(impasseDoc("{ to: build, max: $rounds, then: impasse }", ""),
+		"parameters: { harness: fake, model: fake/model }", "parameters: { harness: fake, model: fake/model, rounds: { type: int, default: 5 } }", 1)
+	pf, err := Parse("t.yaml", []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rf, err := pf.Resolve(map[string]string{"rounds": "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if re := rf.Stage("review").Edge(EdgeReject); re == nil || re.Max != 2 || re.Then == nil || re.Then.To != ReservedImpasse {
+		t.Errorf("bound review on_reject = %+v, want two rounds then the impasse", re)
+	}
+	if !rf.Stage("review").Skippable() {
+		t.Error("a parameterised chain into the impasse still makes the stage skippable")
+	}
 }
 
 func TestImpasseLeafRefusals(t *testing.T) {

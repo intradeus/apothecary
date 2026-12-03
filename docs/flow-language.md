@@ -409,6 +409,7 @@ server's `env` or `headers` (above) — at these sites only:
 | an agent stage's `harness_options` | a string — a model option a string that may wait for a value, like `model`; an enum option an enum parameter whose values all sit within the option's |
 | an action setting (`with:`) | a string — an enum setting needs an enum parameter whose values all sit within the setting's; a list setting (`create_mr`'s `labels`) a list of strings |
 | a watcher's or an outcome's `on.start`, a watcher's `on.quiet_for`, `on.max` | an enum within `auto \| confirm \| manual`; a duration; an int |
+| an edge link's `max` (`on_fail`, `on_reject`, `on_timeout`, and any `then:` link) | an int |
 | an agent stage's `start_held` | a bool |
 | the flow's `cache` | a bool |
 | a stage's `run_if` | a bool |
@@ -734,7 +735,7 @@ sequences:
           input: { failure: { from: edge.failure, type: failure, optional: true } },
           on_fail: { to: build, max: 2, then: debug } }
       - { id: ship,   sequence: ship, on_fail: { to: build, max: 5, then: debug } }
-      - { id: review, type: agent, harness: $harness, model: $model, agent: reviewer, on_reject: { to: build, max: 5, then: impasse } }
+      - { id: review, type: agent, harness: $harness, model: $model, agent: reviewer, on_reject: { to: build, max: $review_rounds, then: impasse } }
 
 main:
   - { id: plan, type: agent, harness: $harness, model: $model, agent: planner }
@@ -1448,7 +1449,7 @@ on_success: build            # a stage id, `end`, `done` or `abort`
 on_success: done             # the run is done
 on_fail:    { to: build, max: 5, then: debug }
 on_reject:  { to: build, max: 3 }
-on_reject:  { to: build, max: 5, then: impasse }   # then a person decides
+on_reject:  { to: build, max: $review_rounds, then: impasse }   # an int parameter; then a person decides
 on_timeout: { to: test,  max: 1 }
 on_reject:  abort            # scalar sugar for the deliberate stop
 on_fail:    debug            # scalar sugar for the debug leaf
@@ -1467,7 +1468,11 @@ costs no turns and no dollars).
 
 **Edges** are the recoverable redirects. Each carries its own `max`, and when a
 link is exhausted the *next* failure falls through to its `then` — retry, then
-escalate. An exhausted chain with no `then` is a dead end (below).
+escalate. An exhausted chain with no `then` is a dead end (below). A link's
+`max` may read an int parameter (`max: $review_rounds`), so a configuration
+sets the budget without copying the flow; the value it binds is checked as a
+literal would be (at least 1, `-1` only with a person on the link and nothing
+after it), and refused with the parameter named.
 
 **What `max` counts.** A counter belongs to one *link* — the triple
 (source stage, edge kind, position in the `then` chain) — and counts how many
@@ -2172,7 +2177,8 @@ setting left out. A flow cannot be saved with any of these.
 over the pinned bytes with a configuration's values or a run's overrides laid in:
 a `run_ref` given as something that is no command slug, a model without a
 provider, a value outside its enum or of the wrong type, a name
-the flow does not declare. Refused where the value is given — saving the
+the flow does not declare, an edge link's `max` bound to 0 (or to -1 where
+no person is on the link). Refused where the value is given — saving the
 workshop's configuration, run creation — with the parameter named.
 
 **Warnings** — advisory, returned alongside a successful parse by
@@ -2312,6 +2318,7 @@ parameters:
   verify:          { default: verify, description: "the project command that runs the tests" }
   review_model:    { type: string, default: $model, description: "the reviewer's model — set a second vendor's" }
   plan_gate:       { default: true, description: "stop for a human to approve the plan before building" }
+  review_rounds:   { type: int, default: 6, description: "rejected rounds before a person decides at the impasse" }
   conflicts_start: { default: confirm, enum: [auto, confirm, manual] }
   review_start:    { default: auto,    enum: [auto, confirm, manual] }
   # No default: each configuration names its tracker's status for each move,
@@ -2430,7 +2437,7 @@ main:
     output:
       verdict: { to: artifacts/verdict.yaml, type: verdict }
     on_success: redact
-    on_reject: { to: build, max: 5, then: impasse }
+    on_reject: { to: build, max: $review_rounds, then: impasse }
     on_fail: { to: review, max: 1, then: debug }
 
   - { id: push, type: action, action: push_branch, on_success: mr, on_fail: debug }

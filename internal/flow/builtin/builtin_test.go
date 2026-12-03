@@ -181,11 +181,18 @@ func TestDefaultFlowPhilosophy(t *testing.T) {
 	if st := f.Stage("review"); st == nil || st.TypedOutput(agentspec.TypeVerdict) == nil {
 		t.Error("the review stage must state where its verdict goes, or on_reject has nothing to read")
 	}
-	// A rejection is a verdict, not a failure: five rounds back to the
-	// builder, then a person decides at the impasse — never the debug leaf.
-	if re := f.Stage("review").Edge(flow.EdgeReject); re == nil || re.To != "build" || re.Max != 5 ||
+	// A rejection is a verdict, not a failure: review_rounds (6 unless a
+	// configuration says otherwise) back to the builder, then a person
+	// decides at the impasse — never the debug leaf.
+	if pr := f.Param("review_rounds"); pr == nil || pr.Type != flow.ParamInt || pr.Default != "6" {
+		t.Errorf("review_rounds = %+v, want an int defaulting to 6", pr)
+	}
+	if re := f.Stage("review").Edge(flow.EdgeReject); re == nil || re.To != "build" || re.Max != 6 ||
 		re.Then == nil || re.Then.To != flow.ReservedImpasse {
-		t.Errorf("review.on_reject = %+v, want five rounds to build then the impasse", re)
+		t.Errorf("review.on_reject = %+v, want six rounds to build then the impasse", re)
+	}
+	if bound, err := f.Resolve(map[string]string{"review_rounds": "12"}); err != nil || bound.Stage("review").Edge(flow.EdgeReject).Max != 12 {
+		t.Errorf("review_rounds bound to 12: %v", err)
 	}
 	for i := range f.Stages {
 		s := &f.Stages[i]

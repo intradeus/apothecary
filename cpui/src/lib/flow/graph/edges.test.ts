@@ -98,6 +98,7 @@ describe('failure edges', () => {
 	it.each<[string, Parameters<typeof failing>[0], string, string]>([
 		['a counted retry', { to: 'b', max: 3 }, 'on_fail|a|0', 'fail ×3'],
 		['an unlimited one', { to: 'b', max: -1 }, 'on_fail|a|0', 'fail ×∞'],
+		['one reading a parameter', { to: 'b', max: '$rounds' }, 'on_fail|a|0', 'fail ×$rounds'],
 		['one with no count', { to: 'b' }, 'on_fail|a|0', 'fail ×?'],
 		['abort', { to: ABORT }, 'on_fail|a|0', 'fail → abort'],
 		['end', { to: END }, 'on_fail|a|0', 'fail → end'],

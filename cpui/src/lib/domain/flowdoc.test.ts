@@ -1166,6 +1166,14 @@ describe('docToYaml', () => {
 		it('keeps an unlimited retry', () => {
 			expect(edgeOut({ to: 'a', max: -1 })).toEqual({ to: 'a', max: -1 });
 		});
+
+		it('keeps a link reading a parameter, at any depth', () => {
+			expect(edgeOut({ to: 'a', max: 2, then: { to: 'b', max: '$review_rounds' } })).toEqual({
+				to: 'a',
+				max: 2,
+				then: { to: 'b', max: '$review_rounds' }
+			});
+		});
 	});
 
 	describe('the parameters', () => {

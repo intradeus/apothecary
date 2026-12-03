@@ -1234,7 +1234,8 @@ export default {
 	'flow.insp.successCarries':
 		'success: where the chain goes once this stage approves — carrying edge.verdict when the approval said something',
 	'flow.insp.routeCarries': '{kind}: carries {sentinel} to its target',
-	'flow.insp.maxTitle': 'How many times this link may send the run to its target',
+	'flow.insp.maxTitle':
+		'How many times this link may send the run to its target: a whole number, or an int $parameter',
 	'flow.insp.limitAgain': 'No limit — click to give the link one again',
 	'flow.insp.removeLink': 'Remove this link',
 	'flow.insp.thenLink': 'then',

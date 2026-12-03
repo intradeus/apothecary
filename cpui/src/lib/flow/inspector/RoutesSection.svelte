@@ -7,6 +7,7 @@
 	import { EDGE_HUE } from '$lib/design/hues';
 	import { I } from '$lib/design/icons';
 	import Caption from '$lib/flow/inspector/Caption.svelte';
+	import { isParamRef } from '$lib/flow/params';
 	import {
 		ABORT,
 		DEBUG,
@@ -118,11 +119,13 @@
 		onchange();
 	}
 	// A link's limit: how many times it may send the run to its target
-	// (a whole number from 1), or none — a human decides each time.
+	// (a whole number from 1, or an int $parameter), or none — a human
+	// decides each time.
 	function setMax(link: DocEdge, text: string) {
-		const n = Number(text);
-		if (text.trim() === '' || !Number.isInteger(n) || n < 1) return;
-		link.max = n;
+		const v = text.trim();
+		if (/^\d+$/.test(v) && Number(v) >= 1) link.max = Number(v);
+		else if (isParamRef(v)) link.max = v;
+		else return;
 		onchange();
 	}
 	function setUnlimited(link: DocEdge, on: boolean) {
@@ -227,8 +230,7 @@
 								<input
 									id="rt-{kind}-{depth}-max"
 									class="mono max"
-									type="number"
-									min="1"
+									list="flow-int-params"
 									aria-label={t('flow.insp.max')}
 									title={t('flow.insp.maxTitle')}
 									value={link.max ?? 1}

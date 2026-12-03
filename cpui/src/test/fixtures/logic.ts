@@ -114,7 +114,7 @@ main:
       plan: { to: artifacts/plan.md, type: file }
       verdict: { to: artifacts/verdict.json, type: verdict, schema: report }
     on_success: gate
-    on_fail: { to: plan, max: 2, then: { to: repair, max: 1, then: debug } }
+    on_fail: { to: plan, max: 2, then: { to: repair, max: $retries, then: debug } }
     on_reject: { to: plan, max: -1 }
     on_timeout: abort
   - id: gate

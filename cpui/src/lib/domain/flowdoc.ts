@@ -52,14 +52,14 @@ export const CURRENT_VERSION = 5;
 // falls through to `then` (retry-then-escalate). A link with to: abort
 // stops the run, one with to: debug parks it for a human, one with to:
 // impasse (on_reject only) asks a person what follows; none carries
-// max/then.
+// max/then. A link's max is a number, or an int parameter ("$name").
 //
 // An edge does not say what it carries: its kind decides that (edge.verdict
 // for a rejection, edge.failure for a failure), and the TARGET stage binds it
 // as an input.
 export interface DocEdge {
 	to: string;
-	max?: number;
+	max?: number | string;
 	then?: DocEdge;
 }
 

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -145,6 +146,44 @@ main:
 	}
 	if f.Stage("bare.t").OnSuccess != TerminalDone {
 		t.Errorf("bare.t on_success = %q", f.Stage("bare.t").OnSuccess)
+	}
+}
+
+// An edge's max that reads a parameter keeps the reference through a
+// sequence: inside it, and spliced in by fail from the sequence stage's
+// on_fail. Each expanded stage records its own read, and a binding moves
+// every one.
+func TestSequenceEdgeMaxReadsAParameter(t *testing.T) {
+	doc := "name: t\nversion: 5\nparameters: { harness: fake, model: fake/model, n: { type: int, default: 2 } }\n" + `sequences:
+  - id: inner
+    stages:
+      - { id: t, type: command, run: x, on_fail: { to: t, max: $n, then: fail } }
+main:
+  - { id: a, type: command, run: x }
+  - { id: one, sequence: inner, on_fail: { to: a, max: $n } }
+  - { id: two, sequence: inner, on_fail: { to: a, max: 1 }, on_success: done }
+`
+	f, err := Parse("t.yaml", []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := f.Stage("one.t").Edge(EdgeFail); e == nil || e.Max != 2 || e.Then == nil || e.Then.To != "a" || e.Then.Max != 2 {
+		t.Errorf("one.t on_fail = %+v / %+v", e, e.Then)
+	}
+	if e := f.Stage("two.t").Edge(EdgeFail); e == nil || e.Max != 2 || e.Then == nil || e.Then.Max != 1 {
+		t.Errorf("two.t on_fail = %+v / %+v", e, e.Then)
+	}
+	for _, want := range []string{"one.t/on_fail.max", "one.t/on_fail.then.max", "two.t/on_fail.max"} {
+		if !slices.ContainsFunc(f.Refs, func(r ParamRef) bool { return r.Param == "n" && r.Stage+"/"+r.Field == want }) {
+			t.Errorf("refs = %+v, want %s", f.Refs, want)
+		}
+	}
+	r, err := f.Resolve(map[string]string{"n": "7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := r.Stage("one.t").Edge(EdgeFail); e.Max != 7 || e.Then.Max != 7 || r.Stage("two.t").Edge(EdgeFail).Max != 7 || r.Stage("two.t").Edge(EdgeFail).Then.Max != 1 {
+		t.Errorf("resolved one.t %+v / %+v, two.t %+v", e, e.Then, r.Stage("two.t").Edge(EdgeFail))
 	}
 }
 
