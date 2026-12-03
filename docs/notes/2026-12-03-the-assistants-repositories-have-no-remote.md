@@ -49,6 +49,12 @@ sits below it, where nothing parses arguments.
 - **The working directory is the first repository's checkout** (the
   primary, when it came), which the rules read; with none, the session's
   home.
+- **The primary goes by its URL's name, or by `repo` when an extra has
+  that name.** An extra's name is the person's (any slug but `repo`), the
+  primary's comes from its URL, so a primary at `…/api.git` and an extra
+  named `api` would share a folder and a git tool name, and the fetch
+  refuses a folder named twice: no repository would come. `repo`, the
+  name runs give the primary, no extra may take.
 - **The prompt says what the turn has, every turn**: the repositories that
   came with their paths and git tool names, the working directory marked;
   those that failed and why; or no repository and why (no workshop on
@@ -94,6 +100,7 @@ sits below it, where nothing parses arguments.
   rules and git tool follow the repositories, turn after turn),
   `TestAWarmFetchesAndATurnWaitsForIt`, `TestInstructionsClaimNoRepository`.
 - `cmd/apothecaryd`: `TestAssistantAdapters` (a multi-repository
-  workshop's branches). `internal/httpapi`: `TestAssistantWarm`.
+  workshop's branches; an extra named like the primary's URL).
+  `internal/httpapi`: `TestAssistantWarm`.
 - CPUI: `conversation.svelte.test.ts` (warm per workshop),
   `AssistantPanel.test.ts` ("No workshop on screen"), `api/index.test.ts`.

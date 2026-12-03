@@ -236,7 +236,16 @@ func (w workshopRepos) Repos(ctx context.Context, person, workshop string) ([]as
 	item := func(name, rawURL, branch string) assistantport.FetchItem {
 		return assistantport.FetchItem{Repo: assistantport.Repo{Workshop: workshop, WorkshopName: res.ProjectName, Name: name, URL: rawURL}, Cred: cred, Branch: branch}
 	}
-	out := []assistantport.FetchItem{item(repoName(res.RepoRef.URL), res.RepoRef.URL, res.RepoRef.DefaultBranch)}
+	// The primary goes by its URL's name, unless an extra has that name for
+	// the git tool: then by the name runs give it, which no extra may take.
+	// One workshop's repositories never share a folder or a git tool name.
+	primary := repoName(res.RepoRef.URL)
+	for _, x := range res.ExtraRepos {
+		if assistant.RepoName(assistantport.Repo{Name: x.Name}) == assistant.RepoName(assistantport.Repo{Name: primary}) {
+			primary = event.PrimaryCheckoutName
+		}
+	}
+	out := []assistantport.FetchItem{item(primary, res.RepoRef.URL, res.RepoRef.DefaultBranch)}
 	for _, x := range res.ExtraRepos {
 		out = append(out, item(x.Name, x.URL, x.DefaultBranch))
 	}
