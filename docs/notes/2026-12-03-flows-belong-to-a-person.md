@@ -72,10 +72,17 @@ are a person's library, like skills.
   (`runinput.Input.MaySecrets`, checked where the engine resolves the flow);
   a retry re-pins to a document reading a secret the pinned one did not only
   under the same condition, else keeps its pin. On a library write, a
-  document reading `${secrets.` saved by a scoped token needs that token to
+  document reading a secret saved by a scoped token needs that token to
   hold `project:secrets` with no workshop limit; a person's session or a
   full-access token always may. This replaces the per-workshop
-  `flowSecretsAllowed`.
+  `flowSecretsAllowed`. Which secrets a document reads, for both gates and
+  the configuration's view, is `flow.DocSecrets`: the references in its
+  MCP servers' env and headers as YAML decodes them (every declared
+  server, used or not), with any the bytes spell. A scan of the bytes
+  alone missed a quoted escape (`"${\x73ecrets.key}"`) a run decodes into a
+  reference (`TestDocSecretsAreTheDecodedDocuments`, and the escaped cases
+  of `TestAuthoringStopsAtSecretsAndRuns` and
+  `TestStartsNameWhatTheWorkshopRuns`).
 - **A limited token never writes a flow.** Every workshop of the owner runs
   the library, so `flow:write` reaches past any workshop limit: the upgrade
   gives `flow:read` and `flow:write` only to tokens holding

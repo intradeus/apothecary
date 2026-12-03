@@ -164,12 +164,12 @@ func (s *Server) libraryConfiguredIn(ctx context.Context) (map[string][]FlowConf
 }
 
 // flowSecretsAllowed: a flow that reads a workshop's secrets
-// (${secrets.<name>}) reads them in every workshop of its owner that runs
-// it, so a token writes one only when it holds project:secrets and is
-// limited to no workshop. A person's session, or a full-access token (the
-// account itself), always may.
+// (${secrets.<name>}, as the document decodes) reads them in every
+// workshop of its owner that runs it, so a token writes one only when it
+// holds project:secrets and is limited to no workshop. A person's session,
+// or a full-access token (the account itself), always may.
 func flowSecretsAllowed(w http.ResponseWriter, r *http.Request, yaml string) bool {
-	if len(flow.SecretRefs(yaml)) == 0 {
+	if len(flow.DocSecrets([]byte(yaml))) == 0 {
 		return true
 	}
 	p, _ := auth.PrincipalFrom(r.Context())

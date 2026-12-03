@@ -1097,6 +1097,18 @@ func TestStartsNameWhatTheWorkshopRuns(t *testing.T) {
 	x.expect(t, "configuring it by a name the save trims", noSecrets, "POST", "/api/projects/"+testProject+"/configurations",
 		ConfigurationRequest{Name: "reads", FlowName: " reads "}, http.StatusForbidden)
 	x.expect(t, "the secret", nil, "PUT", "/api/projects/"+testProject+"/secrets/deploy_key", ProjectSecretRequest{Value: "s3cret"}, http.StatusOK)
+	// The reference the flow's YAML decodes counts, though its bytes do not
+	// spell it: neither a new configuration nor an edited one pairs it.
+	escaped := strings.NewReplacer("name: reads", "name: escaped", "${secrets.", `${\x73ecrets.`).Replace(readsSecretFlowDoc)
+	if _, err := x.srv.Conf.SaveFlow(ctx, testUser, "escaped", escaped, nil); err != nil {
+		t.Fatal(err)
+	}
+	if data := x.expect(t, "configuring an escaped reference", noSecrets, "POST", "/api/projects/"+testProject+"/configurations",
+		ConfigurationRequest{Name: "escaped", FlowName: "escaped"}, http.StatusForbidden); !strings.Contains(string(data), "deploy_key") {
+		t.Errorf("refusal = %s", data)
+	}
+	x.expect(t, "a configuration edited onto it", noSecrets, "PUT", "/api/projects/"+testProject+"/configurations/"+cfg,
+		ConfigurationRequest{Name: "loop", FlowName: "escaped"}, http.StatusForbidden)
 	x.configure(t, testProject, "reads", "reads", nil)
 	res, data := x.do(t, "POST", runs, StartRunRequest{Flow: "reads"}, noSecrets)
 	if res.StatusCode == http.StatusForbidden {

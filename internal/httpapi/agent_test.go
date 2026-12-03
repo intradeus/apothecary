@@ -269,6 +269,12 @@ main:
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "project:secrets") {
 		t.Errorf("a flow edited to read a secret = %+v", res)
 	}
+	// What counts is the reference the YAML decodes, not the one its bytes
+	// spell: a quoted escape reads the secret all the same.
+	escaped := strings.Replace(reads, "${secrets.", `${\x73ecrets.`, 1)
+	x.expect(t, "a flow reading a secret through an escape", author, "POST", "/api/flows", CreateFlowRequest{Name: "reads", YAML: escaped}, 403)
+	x.expect(t, "a flow edited to read one through an escape", author, "PUT", "/api/flows/plain",
+		UpdateFlowRequest{YAML: strings.Replace(escaped, "name: reads", "name: plain", 1)}, 403)
 	x.expect(t, "copying a plain flow", author, "POST", "/api/flows/plain/copy", CopyFlowRequest{Name: "plain2"}, 201)
 	// With project:secrets and no workshop limit, a token writes it.
 	withSecrets, _, err := x.srv.Auth.NewToken(ctx, testUser, "author with secrets", nil, auth.Grant{Actions: append(slices.Clone(grant), "project:secrets")})

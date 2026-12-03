@@ -112,7 +112,7 @@ func (s *Service) check(ctx context.Context, p Project, c Configuration) (config
 	if _, saved := s.db.GetFlow(ctx, p.UserID, c.FlowName); errors.Is(saved, ErrNotFound) {
 		out.builtin = true
 	}
-	out.secrets = flowSecrets(src)
+	out.secrets = flow.DocSecrets([]byte(src))
 	f, err := flow.Parse(c.FlowName, []byte(src))
 	if err != nil {
 		return failed(out, fmt.Sprintf("flow %q does not parse: %v", c.FlowName, err)), nil
@@ -150,17 +150,6 @@ func failed(c configCheck, problem string) configCheck {
 		c.problem = problem
 	}
 	return c
-}
-
-// flowSecrets are the workshop secrets a document reads, in order, once each.
-func flowSecrets(src string) []string {
-	var out []string
-	for _, name := range flow.SecretRefs(src) {
-		if !slices.Contains(out, name) {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // stored is the workshop's stored side, as a configuration is checked
@@ -405,7 +394,7 @@ func (s *Service) FlowSecrets(ctx context.Context, projectID, flowName string) (
 	if err != nil {
 		return nil, err
 	}
-	return flowSecrets(src), nil
+	return flow.DocSecrets([]byte(src)), nil
 }
 
 // ConfigurationProblems are the configurations of userID's workshops that

@@ -106,6 +106,25 @@ func TestMCPServers(t *testing.T) {
 	}
 }
 
+// What a document asks to read is what YAML decodes it to, as a run reads
+// it: a quoted escape or a !!binary scalar spells a reference its bytes do
+// not, and a declared server no agent uses yet still counts.
+func TestDocSecretsAreTheDecodedDocuments(t *testing.T) {
+	doc := `name: t
+mcp_servers:
+  - { name: a, command: [a], env: { A: "${\x73ecrets.escaped}" } }
+  - { name: b, url: "https://b.test", headers: { B: !!binary JHtzZWNyZXRzLmJpbmFyeX0= } }
+  - { name: c, command: [c], env: { C: "${secrets.plain}", D: "${secrets.escaped}" } }
+main: []
+`
+	if got, want := DocSecrets([]byte(doc)), []string{"plain", "escaped", "binary"}; !slices.Equal(got, want) {
+		t.Errorf("DocSecrets = %v, want %v", got, want)
+	}
+	if got := DocSecrets([]byte("name: t\nmain: [\n# ${secrets.held}\n")); !slices.Equal(got, []string{"held"}) {
+		t.Errorf("a document that does not decode = %v, want its bytes' references", got)
+	}
+}
+
 func TestServicesRefused(t *testing.T) {
 	cases := []struct{ name, from, to, want string }{
 		{"unknown do", "    do: start\n", "    do: reboot\n", `do "reboot" must be`},
