@@ -106,6 +106,24 @@ func (a engineConfigurations) FlowConfigured(ctx context.Context, projectID, flo
 	return a.conf.FlowConfigured(ctx, projectID, flowName)
 }
 
+// Defaults are the workshop's defaults as stored, each with its
+// configuration.
+func (a engineConfigurations) Defaults(ctx context.Context, projectID string) ([]engine.ConfigurationDefault, error) {
+	defs, err := a.conf.ListConfigurationDefaults(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]engine.ConfigurationDefault, 0, len(defs))
+	for _, d := range defs {
+		c, err := a.conf.RunConfiguration(ctx, projectID, d.ConfigurationID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, engine.ConfigurationDefault{Kind: d.Kind, Type: d.Type, Configuration: toEngineConfiguration(c)})
+	}
+	return out, nil
+}
+
 // app is the daemon, built: what serving and the background loops need.
 type app struct {
 	log         *slog.Logger

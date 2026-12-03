@@ -33,6 +33,13 @@ type Configuration struct {
 	Skillsets []string
 }
 
+// ConfigurationDefault is one of a workshop's defaults as stored: the
+// configuration a start on an item of Kind, of type Type ("" = any), gets.
+type ConfigurationDefault struct {
+	Kind, Type    string
+	Configuration Configuration
+}
+
 // Configurations is the storage plane's configurations, read when a run is
 // created (confstore, through cmd's adapter).
 type Configurations interface {
@@ -49,6 +56,10 @@ type Configurations interface {
 	// the flow: what lets a flow that reads the workshop's secrets run
 	// there, whoever starts it.
 	FlowConfigured(ctx context.Context, projectID, flowName string) (bool, error)
+	// Defaults are the workshop's defaults as stored, each whether or not
+	// its configuration's flow still starts on its kind: what preflight
+	// checks.
+	Defaults(ctx context.Context, projectID string) ([]ConfigurationDefault, error)
 }
 
 // resolveParams layers a run's parameter values: the flow's defaults, then
@@ -125,8 +136,8 @@ func (e *Engine) configuredFlow(ctx context.Context, projectID string, c Configu
 }
 
 // defaultConfigurations are the configurations the workshop's defaults
-// name, each once, by kind (registration order: tickets first) then type
-// (any type first).
+// name as a start looks them up (DefaultConfiguration), each once, by kind
+// (registration order: tickets first) then type (any type first).
 func (e *Engine) defaultConfigurations(ctx context.Context, projectID string) ([]Configuration, error) {
 	if e.configurations == nil {
 		return nil, nil
@@ -146,6 +157,29 @@ func (e *Engine) defaultConfigurations(ctx context.Context, projectID string) ([
 		}
 	}
 	return out, nil
+}
+
+// defaultRows are the workshop's defaults as stored — a default its
+// configuration's flow no longer fits included — in the order of
+// defaultConfigurations.
+func (e *Engine) defaultRows(ctx context.Context, projectID string) ([]ConfigurationDefault, error) {
+	if e.configurations == nil {
+		return nil, nil
+	}
+	rows, err := e.configurations.Defaults(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	rank := map[string]int{}
+	for _, k := range e.items.Kinds() {
+		for _, typ := range append([]string{""}, k.Types()...) {
+			rank[k.Name()+"/"+typ] = len(rank)
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b ConfigurationDefault) int {
+		return cmp.Compare(rank[a.Kind+"/"+a.Type], rank[b.Kind+"/"+b.Type])
+	})
+	return rows, nil
 }
 
 // ConfiguredFlow is a configuration's flow resolved with its values, and the
@@ -209,6 +243,12 @@ func (e *Engine) startConfiguration(ctx context.Context, t runinput.Ticket, flow
 			return &c, nil
 		}
 	}
+	return nil, fmt.Errorf("%w for runs on %s — set one in the workshop's configurations, or name a configuration or a flow", ErrNoDefault, e.itemsOf(kind, typ))
+}
+
+// itemsOf names the items of kind, of type typ ("" = any), for a person:
+// "tickets of type fix", "merge requests", "nothing".
+func (e *Engine) itemsOf(kind, typ string) string {
 	what := kind
 	if k, ok := e.items.Get(kind); ok {
 		what = k.Noun()
@@ -219,7 +259,7 @@ func (e *Engine) startConfiguration(ctx context.Context, t runinput.Ticket, flow
 	if typ != "" {
 		what += " of type " + typ
 	}
-	return nil, fmt.Errorf("%w for runs on %s — set one in the workshop's configurations, or name a configuration or a flow", ErrNoDefault, what)
+	return what
 }
 
 // startSkillsets pins a start's skillsets. A custom start installs the

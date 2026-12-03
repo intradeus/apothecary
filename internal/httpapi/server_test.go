@@ -131,6 +131,27 @@ func (a engineConfs) FlowConfigured(ctx context.Context, projectID, flowName str
 	return a.conf.FlowConfigured(ctx, projectID, flowName)
 }
 
+func (a engineConfs) Defaults(ctx context.Context, projectID string) ([]engine.ConfigurationDefault, error) {
+	defs, err := a.conf.ListConfigurationDefaults(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []engine.ConfigurationDefault
+	for _, d := range defs {
+		c, err := a.conf.RunConfiguration(ctx, projectID, d.ConfigurationID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, engine.ConfigurationDefault{Kind: d.Kind, Type: d.Type, Configuration: toEngineConf(c)})
+	}
+	if len(out) == 0 && a.fallback != nil {
+		if name := a.fallback(); name != "" {
+			out = append(out, engine.ConfigurationDefault{Kind: "ticket", Configuration: engine.Configuration{ID: "cfg-default", Name: "default", FlowName: name}})
+		}
+	}
+	return out, nil
+}
+
 // signIn wires accounts onto the server: the test user (an admin) with a
 // personal token every request carries. Called before the httptest server
 // starts, by both harnesses.

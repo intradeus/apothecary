@@ -1001,21 +1001,30 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 		}
 		return "", fmt.Errorf("flow %q: %w", flowName, err)
 	}
+	// From here on, what refuses a configuration's start names it: a
+	// workshop may hold several configurations of one flow, and its next
+	// start is where one that broke since its save is found.
+	named := func(err error) error {
+		if conf == nil {
+			return err
+		}
+		return fmt.Errorf("configuration %q: %w", conf.Name, err)
+	}
 	if err := e.items.StartsOn(fl.Name, fl.OperatesOn, items); err != nil {
-		return "", err
+		return "", named(err)
 	}
 	params, err := e.resolveParams(fl, projectID, configured, in.Params)
 	if err != nil {
-		return "", fmt.Errorf("preflight: parameters: %w", err)
+		return "", named(fmt.Errorf("preflight: parameters: %w", err))
 	}
 	if fl, err = fl.Resolve(params); err != nil {
-		return "", fmt.Errorf("preflight: parameters: %w", err)
+		return "", named(fmt.Errorf("preflight: parameters: %w", err))
 	}
 	// A model or a harness the flow left to the configuration, still
 	// unbound: the run cannot say what its agents run on. Refused here,
 	// before any workspace, naming where a value comes from.
 	if err := flow.UnboundError(fl.Unbound()); err != nil {
-		return "", fmt.Errorf("preflight: parameters: %w", err)
+		return "", named(fmt.Errorf("preflight: parameters: %w", err))
 	}
 	if in.Starter != "" && conf == nil && !in.MaySecrets {
 		if err := e.secretsAllowed(ctx, projectID, fl, nil); err != nil {
@@ -1023,14 +1032,14 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 		}
 	}
 	if err := e.preflight(ctx, res, fl); err != nil {
-		return "", err
+		return "", named(err)
 	}
 	if err := e.preflightTicket(ctx, res, fl, t); err != nil {
-		return "", err
+		return "", named(err)
 	}
 	pins, err := e.startSkillsets(ctx, res.UserID, in.Starter, conf, in.Skillsets)
 	if err != nil {
-		return "", fmt.Errorf("preflight: skillsets: %w", err)
+		return "", named(fmt.Errorf("preflight: skillsets: %w", err))
 	}
 	pins = append(pins, carried...)
 	e.warmBrowser(res, fl)
@@ -2812,6 +2821,7 @@ func (e *Engine) PreflightProject(ctx context.Context, projectID, configurationI
 	steps = append(steps, step("definition", checkDefinition(ctx, res)))
 
 	var confs []Configuration
+	var defaults []ConfigurationDefault
 	if configurationID != "" {
 		c, cerr := e.configuration(ctx, projectID, configurationID)
 		if cerr != nil {
@@ -2819,23 +2829,40 @@ func (e *Engine) PreflightProject(ctx context.Context, projectID, configurationI
 		}
 		confs = []Configuration{c}
 	} else {
-		if confs, err = e.defaultConfigurations(ctx, projectID); err != nil {
+		// Every default as stored, not as a start looks it up: one whose
+		// flow now starts on another kind is skipped by a start, and is
+		// what this check must show.
+		if defaults, err = e.defaultRows(ctx, projectID); err != nil {
 			return append(steps, step("flow", err))
 		}
-		if len(confs) == 0 {
+		if len(defaults) == 0 {
 			return append(steps, PreflightStep{ID: "flow", Skipped: true,
 				Error: "no default configuration in this workshop — set one, or name a configuration to check its flow"})
 		}
+		seen := map[string]bool{}
+		for _, d := range defaults {
+			if !seen[d.Configuration.ID] {
+				seen[d.Configuration.ID] = true
+				confs = append(confs, d.Configuration)
+			}
+		}
 	}
 	for _, c := range confs {
-		steps = append(steps, e.preflightConfiguration(ctx, res, c)...)
+		var named []ConfigurationDefault
+		for _, d := range defaults {
+			if d.Configuration.ID == c.ID {
+				named = append(named, d)
+			}
+		}
+		steps = append(steps, e.preflightConfiguration(ctx, res, c, named)...)
 	}
 	return steps
 }
 
 // preflightConfiguration is the flow steps of one configuration: its flow,
-// its values, what the flow names, its models and its harnesses' logins.
-func (e *Engine) preflightConfiguration(ctx context.Context, res *resolution.Resolution, c Configuration) []PreflightStep {
+// each of defaults (the ones naming it) its flow still fits, its values,
+// what the flow names, its models and its harnesses' logins.
+func (e *Engine) preflightConfiguration(ctx context.Context, res *resolution.Resolution, c Configuration, defaults []ConfigurationDefault) []PreflightStep {
 	var steps []PreflightStep
 	add := func(id string, err error) {
 		s := preflightStep(id, err)
@@ -2848,6 +2875,9 @@ func (e *Engine) preflightConfiguration(ctx context.Context, res *resolution.Res
 		return steps
 	}
 	add("flow", nil)
+	for _, d := range defaults {
+		add("default:"+d.Kind+"/"+d.Type, e.defaultFits(d, fl))
+	}
 	// The configuration's values, applied: a configured harness, model or
 	// run_ref is then checked below exactly like a literal one.
 	add("parameters", err)
@@ -2876,6 +2906,16 @@ func (e *Engine) preflightConfiguration(ctx context.Context, res *resolution.Res
 		add("harness_auth", aerr)
 	}
 	return steps
+}
+
+// defaultFits: d's configuration's flow, fl, still starts on d's kind. One
+// that no longer does is skipped by a start, which falls through to the
+// kind's default for any type, or to none.
+func (e *Engine) defaultFits(d ConfigurationDefault, fl *flow.Flow) error {
+	if fl.OperatesOn == d.Kind {
+		return nil
+	}
+	return fmt.Errorf("the default for runs on %s is skipped: its flow %q starts its runs on %s", e.itemsOf(d.Kind, d.Type), fl.Name, fl.OperatesOn)
 }
 
 // preflightFlowRefs checks what the flow names against the project: its

@@ -26,8 +26,10 @@ the thing that does: a **configuration**.
   lists, credential probes — stays at the start and in preflight.
 - **A configuration can break later** (its flow edited, a command gone). Its
   view carries `problem`, what the same check says now; the next start finds
-  it as any start is checked. A value for a parameter the flow no longer
-  declares is dropped with a warning at the start, as a binding's was.
+  it as any start is checked, and its refusal names the configuration (a
+  workshop may hold several of one flow). A value for a parameter the flow
+  no longer declares is dropped with a warning at the start, as a binding's
+  was.
 - **Defaults per kind and type** (`configuration_defaults`): which
   configuration a start that names none gets, per kind of work item
   (`workitem.Kind.Types`, `Type`; the ticket kind lists the change types)
@@ -70,8 +72,11 @@ the thing that does: a **configuration**.
   cascades whatever the order. Deleting a configuration takes its defaults.
   A skillset a configuration lists is not deleted (409, naming them).
 - **Preflight** checks the configuration named, or each one a default
-  names; the workshop-wide steps run once, the flow steps carry the
-  configuration's name, and with no default they are reported skipped.
+  names, read from the defaults as stored (not the start's lookup, which
+  skips a default its flow no longer fits): the workshop-wide steps run
+  once, the flow steps carry the configuration's name, each default gets a
+  `default:<kind>/<type>` step that fails where its flow now starts on
+  another kind, and with no default they are reported skipped.
   **The environment check** takes one configuration (the request's, else the
   ticket default for any type, else the first default) and says when the
   model and harness steps were skipped, where it used to pass them silently.

@@ -333,10 +333,13 @@ main:
 }
 
 // The workshop's preflight checks its own steps once, then each
-// configuration a default names (once each), or the one named; with no
-// default it says the flow steps were skipped.
+// configuration a default names (once each), or the one named, with a step
+// per default it is (failed where its flow no longer starts on the kind);
+// with no default it says the flow steps were skipped.
 func TestPreflightPerConfiguration(t *testing.T) {
-	h := configHarness(t)
+	h := configHarness(t, mustFlow(t, "name: rev\nversion: 5\noperates_on: merge_request\nparameters: { harness: fake, model: fake/model }\n"+
+		"main:\n  - { id: look, type: command, run: \"true\", on_success: done }\n"))
+	h.confs.set(Configuration{ID: "cfg-rev", Name: "review", FlowName: "rev"})
 	ctx := context.Background()
 	flowSteps := func(steps []PreflightStep) []string {
 		var out []string
@@ -376,6 +379,24 @@ func TestPreflightPerConfiguration(t *testing.T) {
 	}
 	if strings.Count(stepIDs(steps), "definition") != 1 {
 		t.Errorf("several: the workshop's own steps once: %s", stepIDs(steps))
+	}
+	if s := stepNamed(steps, "default:ticket/fix"); s == nil || !s.OK || s.Configuration != "manual" {
+		t.Errorf("several: a default its flow fits = %+v", s)
+	}
+
+	// The fixes' default whose flow now starts on merge requests: a start
+	// skips it for the any-ticket default; the check names it, failed.
+	h.confs.defaults = map[string]string{"ticket/": harnessConfigID, "ticket/fix": "cfg-rev"}
+	steps = h.e.PreflightProject(ctx, testProject, "")
+	if got := flowSteps(steps); len(got) != 2 || got[0] != "default" || got[1] != "review" {
+		t.Errorf("drifted: flow steps for %v, want default then review", got)
+	}
+	if s := stepNamed(steps, "default:ticket/fix"); s == nil || s.OK || s.Configuration != "review" ||
+		!strings.Contains(s.Error, `the default for runs on tickets of type fix is skipped: its flow "rev" starts its runs on merge_request`) {
+		t.Errorf("drifted: default step = %+v", s)
+	}
+	if s := stepNamed(steps, "default:ticket/"); s == nil || !s.OK || s.Configuration != "default" {
+		t.Errorf("drifted: the any-ticket default = %+v", s)
 	}
 
 	if got := flowSteps(h.e.PreflightProject(ctx, testProject, "cfg-manual")); len(got) != 1 || got[0] != "manual" {
@@ -417,5 +438,36 @@ func TestConfiguredFlow(t *testing.T) {
 	}
 	if _, _, err := h.e.ConfiguredFlow(ctx, testProject, "ghost"); !errors.Is(err, ErrNoConfiguration) {
 		t.Errorf("unknown: err = %v", err)
+	}
+}
+
+// A start on a configuration that broke since its save names it: two
+// configurations of one flow lose the workshop's command they both run.
+func TestBrokenConfigurationIsNamedAtItsStart(t *testing.T) {
+	h := configHarness(t)
+	ctx := context.Background()
+	delete(h.res.Commands, "verify")
+	for _, c := range []struct {
+		in   runinput.Input
+		name string
+	}{
+		{runinput.Input{}, "default"},
+		{runinput.Input{Configuration: "cfg-manual"}, "manual"},
+		{runinput.Input{Configuration: "cfg-manual", Params: map[string]string{"mode": "auto"}}, "manual"},
+	} {
+		_, err := h.e.CreateRunWith(ctx, runinput.Ticket{Title: "T"}, "", testProject, c.in)
+		want := `configuration "` + c.name + `": preflight: stage "test": run_ref "verify" not found`
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%+v: err = %v, want it to start %q", c.in, err, want)
+			continue
+		}
+		if inner := errors.Unwrap(err); inner == nil || !strings.HasPrefix(inner.Error(), "preflight: ") {
+			t.Errorf("%+v: the cause is not kept: %v", c.in, inner)
+		}
+	}
+	// A custom start of the same flow names no configuration.
+	if _, err := h.e.CreateRunWith(ctx, runinput.Ticket{Title: "T"}, "knobs", testProject, runinput.Input{}); err == nil ||
+		!strings.HasPrefix(err.Error(), "preflight: ") {
+		t.Errorf("custom start: err = %v", err)
 	}
 }

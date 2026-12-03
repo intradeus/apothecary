@@ -71,6 +71,15 @@ func (s *staticConfigurations) FlowConfigured(_ context.Context, _, flowName str
 	return false, nil
 }
 
+func (s *staticConfigurations) Defaults(context.Context, string) ([]ConfigurationDefault, error) {
+	var out []ConfigurationDefault
+	for key, id := range s.defaults {
+		kind, typ, _ := strings.Cut(key, "/")
+		out = append(out, ConfigurationDefault{Kind: kind, Type: typ, Configuration: s.byID[id]})
+	}
+	return out, nil
+}
+
 const paramFlowDoc = `name: knobs
 version: 5
 parameters:

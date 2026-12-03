@@ -215,6 +215,9 @@ func TestDevBootRunsAFlowAndRecoversIt(t *testing.T) {
 	if c, ok, err := a.conf.DefaultConfiguration(ctx, p.ID, "ticket", "feat"); err != nil || !ok || c.FlowName != "dev" || len(p.HarnessIDs) != 1 {
 		t.Fatalf("seeded project = %+v, its tickets' default = %+v %v %v", p, c, ok, err)
 	}
+	if defs, err := (engineConfigurations{a.conf}).Defaults(ctx, p.ID); err != nil || len(defs) != 1 || defs[0].Kind != "ticket" || defs[0].Configuration.FlowName != "dev" {
+		t.Fatalf("the seed's defaults, as the engine reads them = %+v, %v", defs, err)
+	}
 	// The four fakes, and the internal tracker the dev workshop reads.
 	all, err := a.conf.ListIntegrations(ctx, "")
 	if err != nil || len(all) != 5 {

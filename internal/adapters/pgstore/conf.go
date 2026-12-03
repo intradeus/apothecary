@@ -596,7 +596,7 @@ func (s *Store) DeleteFlow(ctx context.Context, userID, name string) error {
 	runs, err := s.names(ctx, "run ", `
 		SELECT run_id FROM runs
 		WHERE project_id IN (SELECT id FROM projects WHERE user_id=$1) AND flow_name=$2
-		  AND state IN ('pending','provisioning','running','waiting_on_human','in_review')`, userID, name)
+		  AND state IN ('pending','provisioning','running','waiting_on_human','in_review','paused')`, userID, name)
 	if err != nil {
 		return err
 	}

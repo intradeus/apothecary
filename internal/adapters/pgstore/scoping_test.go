@@ -437,8 +437,15 @@ func TestDeleteFlowReferences(t *testing.T) {
 	if err := s.DeleteFlow(ctx, "u2", "f"); err != nil {
 		t.Errorf("another person's run blocked the delete: %v", err)
 	}
+	// A paused run is resumable: it still holds the flow.
+	if _, err := s.Append(ctx, "r1", &event.RunPaused{Reason: event.PauseUser}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFlow(ctx, "u1", "f"); !errors.Is(err, confstore.ErrReferenced) || !strings.Contains(err.Error(), "run r1") {
+		t.Fatalf("paused run = %v", err)
+	}
 	// A finished run no longer pins it; a configuration of u1's still does.
-	if _, err := s.Append(ctx, "r1", &event.RunFailed{Reason: "x"}); err != nil {
+	if _, err := s.Append(ctx, "r1", &event.RunAbandoned{Reason: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []confstore.Configuration{
