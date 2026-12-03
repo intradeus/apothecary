@@ -5,8 +5,10 @@
 	// with a problem dotted and its problem said under the field; "No
 	// configuration" last, for a flow picked by hand. Given the item it opens
 	// on (opensOn), it picks that item's default once the list is in: its
-	// type's own, else the kind's any-type one — each only while its flow
-	// starts on that kind — else "No configuration": a workshop that set no
+	// type's own, else the kind's any-type one — each skipped while its flow
+	// starts on another kind, but kept, with its problem said, when its flow
+	// is gone or no longer parses (as a start refuses it by name rather than
+	// falling through) — else "No configuration": a workshop that set no
 	// default has not said which configuration to use.
 	import { untrack } from 'svelte';
 	import { errorMessage } from '$lib/core/errors';
@@ -71,7 +73,7 @@
 				list = cs;
 				fallback = opening
 					? defaultFor(ds, opening.kind, opening.type ?? '', (id) =>
-							cs.some((c) => c.id === id && c.operatesOn === opening.kind)
+							cs.some((c) => c.id === id && (c.operatesOn === opening.kind || c.operatesOn === ''))
 						)
 					: undefined;
 				if (opening) value = openingPick();
@@ -95,9 +97,13 @@
 		return fits.find((c) => c.id === fallback?.configurationId)?.id ?? '';
 	}
 
+	// A configuration whose flow is gone or broken starts on no kind: it is
+	// listed only as the item's default, which a start would refuse by name.
 	const fits = $derived(
 		list
-			.filter((c) => c.operatesOn !== '' && kinds.includes(c.operatesOn))
+			.filter((c) =>
+				c.operatesOn === '' ? c.id === fallback?.configurationId : kinds.includes(c.operatesOn)
+			)
 			.sort(
 				(a, b) =>
 					Number(b.id === fallback?.configurationId) - Number(a.id === fallback?.configurationId) ||
@@ -120,7 +126,7 @@
 		[
 			c.flowName,
 			c.description,
-			kinds.length > 1 && c.operatesOn !== kinds[0]
+			kinds.length > 1 && c.operatesOn && c.operatesOn !== kinds[0]
 				? t(`run.config.on.${c.operatesOn as OperatesOn}`)
 				: '',
 			c.id === fallback?.configurationId

@@ -191,6 +191,20 @@
 		params = next;
 	}
 
+	// Overrides belong to the layer they were typed over: another layer —
+	// another configuration, even of the same flow — starts with none, so
+	// one choice's values never travel with the next. The overrides a form
+	// mounts with stay.
+	let layerKey = untrack(() => `${layer} ${layerId}`);
+	$effect(() => {
+		const key = `${layer} ${layerId}`;
+		if (key === layerKey) return;
+		layerKey = key;
+		untrack(() => {
+			if (Object.keys(params).length) params = {};
+		});
+	});
+
 	// Skillsets: the layer's still ticked, then the starter's own added. A
 	// new layer — another configuration, even one listing the same sets —
 	// starts untouched again.

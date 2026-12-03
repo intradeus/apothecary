@@ -266,6 +266,35 @@ describe('StartRunOptions', () => {
 			flushSync(() => (props.flowName = 'hotfix'));
 			await vi.waitFor(() => expect(props.params).toEqual({}));
 		});
+
+		it('drops the overrides typed over one configuration when another of the same flow is chosen', async () => {
+			flowIs({ parameters: [aParam({ name: 'depth' })] });
+			const props = mount({ layerId: 'cfg-a', under: { depth: 'shallow' } });
+			await userEvent.type(await screen.findByLabelText(/^depth/), 'deep');
+			expect(props.params).toEqual({ depth: 'deep' });
+
+			flushSync(() => {
+				props.layerId = 'cfg-b';
+				props.under = { depth: 'medium' };
+			});
+
+			await vi.waitFor(() => expect(props.params).toEqual({}));
+			expect(await screen.findByText('configuration: medium')).toBeInTheDocument();
+			expect(screen.queryByText(/change/)).not.toBeInTheDocument();
+		});
+
+		it('drops them when the start leaves the configuration for a flow by hand', async () => {
+			flowIs({ parameters: [aParam({ name: 'depth' })] });
+			const props = mount({ layerId: 'cfg-a' });
+			await userEvent.type(await screen.findByLabelText(/^depth/), 'deep');
+
+			flushSync(() => {
+				props.layer = 'flow';
+				props.layerId = '';
+			});
+
+			await vi.waitFor(() => expect(props.params).toEqual({}));
+		});
 	});
 
 	describe('the merge request', () => {

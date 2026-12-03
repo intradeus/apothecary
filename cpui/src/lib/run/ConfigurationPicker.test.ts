@@ -145,6 +145,40 @@ describe('ConfigurationPicker', () => {
 			expect(props.value).toBe(careful.id);
 			expect(props.chosen).toEqual(careful);
 		});
+
+		describe('a type default whose flow is gone', () => {
+			const orphan = aConfiguration({
+				id: 'c-orphan',
+				name: 'Fixes — gone flow',
+				flowName: 'deleted-builder',
+				operatesOn: '',
+				problem: 'flow "deleted-builder" not found'
+			});
+
+			it('keeps it, saying why, rather than falling through to the any-type one', async () => {
+				vi.mocked(api.configurations.list).mockResolvedValue([...all, orphan]);
+				vi.mocked(api.configurations.defaults).mockResolvedValue([
+					aDefault({ kind: 'ticket', type: '', configurationId: careful.id }),
+					aDefault({ kind: 'ticket', type: 'fix', configurationId: orphan.id })
+				]);
+				const { props } = mount();
+				await ready();
+				expect(props.value).toBe(orphan.id);
+				expect(props.chosen).toEqual(orphan);
+				expect(screen.getByRole('alert')).toHaveTextContent(
+					'This configuration has a problem: flow "deleted-builder" not found.'
+				);
+			});
+
+			it('lists it only as the item’s default', async () => {
+				vi.mocked(api.configurations.list).mockResolvedValue([...all, orphan]);
+				mount();
+				await ready();
+				expect(await optionsOf('Configuration')).not.toContainEqual(
+					expect.stringMatching(/gone flow/)
+				);
+			});
+		});
 	});
 
 	it('lists the default first, then the page’s kind, then the others, with none last', async () => {
