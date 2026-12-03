@@ -1188,6 +1188,12 @@ describe('what each call sends', () => {
 			await flows.workshopVersions('p', 'f');
 			expect(versions).toHaveBeenCalledWith({ path: { id: 'p', name: 'f' } });
 		});
+
+		it('reads a run’s pinned version through the run', async () => {
+			const version = reply('getRunFlowVersion', answer({ hash: 'h' }));
+			await flows.runVersion('r');
+			expect(version).toHaveBeenCalledWith({ path: { id: 'r' } });
+		});
 	});
 
 	describe('integrations and credentials', () => {

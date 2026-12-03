@@ -338,7 +338,7 @@ func (e *Engine) secretsAllowed(ctx context.Context, projectID string, fl *flow.
 // resolved with the values recorded then. Every loader of a running run's
 // flow goes through here, so they all see the same resolved flow.
 func (e *Engine) RunFlow(ctx context.Context, v run.View) (*flow.Flow, error) {
-	fl, err := e.pinnedFlow(ctx, v.ProjectID, v.FlowName, v.FlowHash)
+	fl, err := e.pinnedFlow(ctx, v)
 	if err != nil {
 		return nil, err
 	}

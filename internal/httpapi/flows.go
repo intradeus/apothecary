@@ -527,6 +527,27 @@ func (s *Server) getWorkshopFlowVersion(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, v)
 }
 
+// getRunFlowVersion is the flow version a run is pinned to, read by what
+// the run recorded (its owner and the hash), never through its workshop: a
+// run's page outlives the workshop it ran in. Only the run's own hash is
+// served, to whoever may read the run.
+func (s *Server) getRunFlowVersion(w http.ResponseWriter, r *http.Request) {
+	v, ok := s.runView(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if v.FlowHash == "" {
+		writeErr(w, http.StatusNotFound, "run "+v.RunID+" is pinned to no flow version")
+		return
+	}
+	fv, err := s.Conf.FlowVersion(r.Context(), v.UserID, v.FlowHash)
+	if err != nil {
+		confErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, fv)
+}
+
 // flowRoutes is the flow library, the flow language's catalogue, and a
 // workshop's flows read through it.
 func (s *Server) flowRoutes() []Route {
@@ -605,5 +626,9 @@ func (s *Server) flowRoutes() []Route {
 			Summary: "One flow version a workshop ran, by content hash",
 			Doc:     "One a run of the workshop is pinned to, or a built-in's; with project:author, any version of its owner's library. 404 otherwise.",
 			Handler: s.getWorkshopFlowVersion, Returns: confstore.FlowVersion{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectRead},
+		{Method: "GET", Path: "/api/runs/{id}/flow-version", ID: "getRunFlowVersion", Tag: tagFlows,
+			Summary: "The flow version a run is pinned to",
+			Doc:     "Read by the run's owner and its recorded hash, so a run keeps its stage view after its workshop is deleted. 404 for a run pinned to no version, or one no longer stored.",
+			Handler: s.getRunFlowVersion, Returns: confstore.FlowVersion{}, Enabled: haveConf, Scope: ScopeRun, Action: authz.RunRead},
 	}
 }

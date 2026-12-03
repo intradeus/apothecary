@@ -51,13 +51,10 @@ func (fs *flowSource) Get(ctx context.Context, projectID, name string) (*flow.Fl
 
 // GetVersion serves the immutable content-addressed version, so a run keeps
 // executing the document it started with however the name is later edited
-// (flow.PinnedSource, PLAN5 M19). Versions are the run's owner's — its
-// workshop's — and read by hash.
-func (fs *flowSource) GetVersion(ctx context.Context, projectID, name, hash string) (*flow.Flow, error) {
-	userID, err := fs.owner(ctx, projectID, name)
-	if err != nil {
-		return nil, err
-	}
+// (flow.PinnedSource, PLAN5 M19). Versions are read by the run's owner and
+// the hash: the run's record names both, so a run of a deleted workshop
+// still reads its own.
+func (fs *flowSource) GetVersion(ctx context.Context, userID, name, hash string) (*flow.Flow, error) {
 	v, err := fs.svc.db.GetFlowVersion(ctx, userID, hash)
 	if errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("flow %q version %s: %w", name, hash, flow.ErrNotFound)

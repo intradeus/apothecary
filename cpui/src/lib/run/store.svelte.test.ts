@@ -32,7 +32,7 @@ vi.mock('$lib/api', () => ({
 		egress: { denials: vi.fn() },
 		projects: { get: vi.fn() },
 		tickets: { get: vi.fn() },
-		flows: { workshopVersion: vi.fn(), getInWorkshop: vi.fn() },
+		flows: { runVersion: vi.fn(), getInWorkshop: vi.fn() },
 		pings: { answer: vi.fn() }
 	}
 }));
@@ -115,7 +115,7 @@ beforeEach(() => {
 	vi.mocked(api.egress.denials).mockResolvedValue([]);
 	vi.mocked(api.projects.get).mockResolvedValue(aProject());
 	vi.mocked(api.tickets.get).mockResolvedValue(aRecord());
-	vi.mocked(api.flows.workshopVersion).mockResolvedValue({ yaml: RECIPE } as never);
+	vi.mocked(api.flows.runVersion).mockResolvedValue({ yaml: RECIPE } as never);
 	vi.mocked(api.flows.getInWorkshop).mockResolvedValue({ yaml: RECIPE } as never);
 	vi.mocked(fleet.refresh).mockResolvedValue();
 });
@@ -484,7 +484,7 @@ describe('start', () => {
 		await settled();
 		expect(rs.loadError).toBe('no such run');
 		expect(api.projects.get).not.toHaveBeenCalled();
-		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
+		expect(api.flows.runVersion).not.toHaveBeenCalled();
 		stop();
 	});
 
@@ -967,10 +967,10 @@ describe('held hosts', () => {
 describe('loadRecipe', () => {
 	const run = aRun({ projectId: 'proj', flowHash: 'abc', flowName: 'builder' });
 
-	it('reads the stages of the flow version the run pinned', async () => {
+	it('reads the stages of the flow version the run pinned, through the run', async () => {
 		const rs = store(run);
 		await rs.loadRecipe(run);
-		expect(api.flows.workshopVersion).toHaveBeenCalledWith('proj', 'abc');
+		expect(api.flows.runVersion).toHaveBeenCalledWith(run.id);
 		expect(api.flows.getInWorkshop).not.toHaveBeenCalled();
 		expect(rs.stageDefs?.map((s) => s.id)).toEqual(['plan', 'check.lint', 'open']);
 		expect(rs.stageDefs?.[0]).toEqual({
@@ -988,7 +988,7 @@ describe('loadRecipe', () => {
 	});
 
 	it('sees that it does not', async () => {
-		vi.mocked(api.flows.workshopVersion).mockResolvedValue({
+		vi.mocked(api.flows.runVersion).mockResolvedValue({
 			yaml: 'name: f\nversion: 5\nmain:\n  - { id: a, type: action, action: commit }\n'
 		} as never);
 		const rs = store(run);
@@ -997,7 +997,7 @@ describe('loadRecipe', () => {
 	});
 
 	it('falls back to the current document when the version is gone', async () => {
-		vi.mocked(api.flows.workshopVersion).mockRejectedValue(new Error('not found'));
+		vi.mocked(api.flows.runVersion).mockRejectedValue(new Error('not found'));
 		const rs = store(run);
 		await rs.loadRecipe(run);
 		expect(api.flows.getInWorkshop).toHaveBeenCalledWith('proj', 'builder');
@@ -1008,7 +1008,7 @@ describe('loadRecipe', () => {
 		const unpinned = aRun({ projectId: 'proj', flowHash: '' });
 		const rs = store(unpinned);
 		await rs.loadRecipe(unpinned);
-		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
+		expect(api.flows.runVersion).not.toHaveBeenCalled();
 		expect(api.flows.getInWorkshop).toHaveBeenCalledOnce();
 	});
 
@@ -1016,7 +1016,7 @@ describe('loadRecipe', () => {
 		['a document that will not parse', () => ({ yaml: 'main: [' })],
 		['a document with nothing in it', () => ({ yaml: '' })]
 	])('leaves the strip to the log for %s', async (_, doc) => {
-		vi.mocked(api.flows.workshopVersion).mockResolvedValue(doc() as never);
+		vi.mocked(api.flows.runVersion).mockResolvedValue(doc() as never);
 		vi.mocked(api.flows.getInWorkshop).mockResolvedValue(doc() as never);
 		const rs = store(run);
 		rs.stageDefs = [{ id: 'stale', type: '' }];
@@ -1025,7 +1025,7 @@ describe('loadRecipe', () => {
 	});
 
 	it('leaves the strip to the log when no document reads', async () => {
-		vi.mocked(api.flows.workshopVersion).mockRejectedValue(new Error('gone'));
+		vi.mocked(api.flows.runVersion).mockRejectedValue(new Error('gone'));
 		vi.mocked(api.flows.getInWorkshop).mockRejectedValue(new Error('gone'));
 		const rs = store(run);
 		await rs.loadRecipe(run);
@@ -1035,7 +1035,7 @@ describe('loadRecipe', () => {
 	it('does nothing for a run outside a project', async () => {
 		const rs = store();
 		await rs.loadRecipe(aRun());
-		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
+		expect(api.flows.runVersion).not.toHaveBeenCalled();
 		expect(api.flows.getInWorkshop).not.toHaveBeenCalled();
 	});
 });

@@ -15987,6 +15987,50 @@ paths:
       tags:
         - files
       x-apothecary-action: run:read
+  /api/runs/{id}/flow-version:
+    get:
+      description: Read by the run's owner and its recorded hash, so a run keeps its stage view after its workshop is deleted. 404 for a run pinned to no version, or one no longer stored.
+      operationId: getRunFlowVersion
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowVersion'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: The flow version a run is pinned to
+      tags:
+        - flows
+      x-apothecary-action: run:read
   /api/runs/{id}/history:
     get:
       description: 'What journal_read gives the run''s own agents, for whoever may read the run: with no ref every decision, note and attempt''s record with its verdict; with ref (<stage>#<n> (review#5), <stage>#<n>/decision#<k>, <stage>#<n>/note#<k>, run, or run/decision#<k>) one entry whole, an attempt with its outputs and its log.'

@@ -322,6 +322,9 @@ import type {
 	GetRunFilesData,
 	GetRunFilesErrors,
 	GetRunFilesResponses,
+	GetRunFlowVersionData,
+	GetRunFlowVersionErrors,
+	GetRunFlowVersionResponses,
 	GetRunMrStatusData,
 	GetRunMrStatusErrors,
 	GetRunMrStatusResponses,
@@ -6383,6 +6386,33 @@ export const downloadRunFiles = <ThrowOnError extends boolean = false>(
 		url: '/api/runs/{id}/files.zip',
 		...options
 	});
+
+/**
+ * The flow version a run is pinned to
+ *
+ * Read by the run's owner and its recorded hash, so a run keeps its stage view after its workshop is deleted. 404 for a run pinned to no version, or one no longer stored.
+ */
+export const getRunFlowVersion = <ThrowOnError extends boolean = false>(
+	options: Options<GetRunFlowVersionData, ThrowOnError>
+): RequestResult<GetRunFlowVersionResponses, GetRunFlowVersionErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetRunFlowVersionResponses, GetRunFlowVersionErrors, ThrowOnError>(
+		{
+			security: [
+				{
+					in: 'cookie',
+					name: 'apothecary_session',
+					type: 'apiKey'
+				},
+				{
+					key: 'personalToken',
+					scheme: 'bearer',
+					type: 'http'
+				}
+			],
+			url: '/api/runs/{id}/flow-version',
+			...options
+		}
+	);
 
 /**
  * The run's journal as a person reads it: every record, or one entry by its reference

@@ -17,12 +17,14 @@ are a person's library, like skills.
   `flow_versions` `(user_id, hash)`. A workshop resolves a name in its
   owner's library, then in the built-ins (`flowSource` looks the owner up by
   the workshop; `flow.Source` keeps its signature). Pinned versions are read
-  by the run's owner and the hash: one owner's rows of a hash are one
-  document, its name being inside the hash. Saved flows are dropped by the
-  upgrade; versions stay, re-keyed by their workshop's owner, so runs made
-  before keep their stage view and runs in flight their document. A
-  workshop's deletion no longer takes flows with it. `schema` and `validate`
-  are reserved names.
+  by the run's owner and the hash, as `run_created` recorded them, never
+  through the workshop (`flow.PinnedSource` takes the owner where it took
+  the workshop): one owner's rows of a hash are one document, its name being
+  inside the hash, and a run of a deleted workshop still reads its own.
+  Saved flows are dropped by the upgrade; versions stay, re-keyed by their
+  workshop's owner, so runs made before keep their stage view and runs in
+  flight their document. A workshop's deletion no longer takes flows with
+  it. `schema` and `validate` are reserved names.
 - **Saving under a built-in's name** shadows it in every workshop of that
   person (the design's choice). A save and a delete answer with the
   configurations of the person's workshops that now have a problem
@@ -47,6 +49,10 @@ are a person's library, like skills.
   declares `project:author`. `…/flow-versions/{hash}` serves a version a run
   of the workshop is pinned to, or a built-in's; `project:author` reads any
   of the owner's. A hash alone opens nothing: hashes travel in telemetry.
+  The run page does not read through the workshop, which the plan had it
+  do: a workshop is deleted once its runs are archived, and its runs stay.
+  `GET /api/runs/{id}/flow-version` (`run:read`) serves the run's own
+  version by its recorded owner and hash, and nothing else.
   The configuration sheet reads the workshop's harnesses, their models and
   the owner's skillsets' names through the workshop too
   (`…/harnesses`, `…/harnesses/{hid}/models`, `…/skillsets`): a maintainer's
@@ -134,7 +140,9 @@ unlimited token), `TestNobodyReadsAnotherPersonsLibrary`,
 `flows_test.go` (confstore); `TestSecretsRule`,
 `TestRetryKeepsThePinOnANewSecret` (engine); `TestFlowRoutes`,
 `TestBuiltinDefaultsAPI`, `TestLibraryOutage`,
-`TestSharedWorkshopReadsFlowsThrough`, `TestStartsNameWhatTheWorkshopRuns`,
+`TestSharedWorkshopReadsFlowsThrough`,
+`TestRunReadsItsFlowVersionAfterItsWorkshopIsGone`,
+`TestStartsNameWhatTheWorkshopRuns`,
 `TestAuthoringStopsAtSecretsAndRuns`,
 `TestAssistantWritesTheLibraryByConfirmedActs`, `TestMCPCatalog`,
 `TestMCPPurposesCoverTheTools` (internal/httpapi); `TestPolicyMatrix`,

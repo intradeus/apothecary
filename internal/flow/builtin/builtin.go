@@ -111,9 +111,9 @@ func (s layeredSource) Get(ctx context.Context, projectID, name string) (*flow.F
 // GetVersion layers the built-in under the store's version history: a run
 // pinned to a built-in's hash keeps resolving after a restart, since the
 // compiled-in document was never written to the database (flow.PinnedSource).
-func (s layeredSource) GetVersion(ctx context.Context, projectID, name, hash string) (*flow.Flow, error) {
+func (s layeredSource) GetVersion(ctx context.Context, userID, name, hash string) (*flow.Flow, error) {
 	if ps, ok := s.next.(flow.PinnedSource); ok {
-		f, err := ps.GetVersion(ctx, projectID, name, hash)
+		f, err := ps.GetVersion(ctx, userID, name, hash)
 		if err == nil {
 			return f, nil
 		}

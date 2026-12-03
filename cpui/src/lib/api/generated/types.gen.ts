@@ -11557,6 +11557,48 @@ export type DownloadRunFilesResponses = {
 
 export type DownloadRunFilesResponse = DownloadRunFilesResponses[keyof DownloadRunFilesResponses];
 
+export type GetRunFlowVersionData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/runs/{id}/flow-version';
+};
+
+export type GetRunFlowVersionErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type GetRunFlowVersionResponses = {
+	/**
+	 * OK
+	 */
+	200: FlowVersion;
+};
+
+export type GetRunFlowVersionResponse =
+	GetRunFlowVersionResponses[keyof GetRunFlowVersionResponses];
+
 export type ReadRunHistoryData = {
 	body?: never;
 	path: {

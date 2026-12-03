@@ -1657,9 +1657,15 @@ export const flows = {
 			map.toFlowVersion
 		),
 
-	/** A version a run of the workshop pinned (or a built-in's). */
+	/** A version of the workshop owner's library (with authoring), one a run
+	 *  of the workshop pinned, or a built-in's. */
 	workshopVersion: async (projectId: string, hash: string): Promise<FlowVersion> =>
-		map.toFlowVersion(await unwrap(gen.getWorkshopFlowVersion({ path: { id: projectId, hash } })))
+		map.toFlowVersion(await unwrap(gen.getWorkshopFlowVersion({ path: { id: projectId, hash } }))),
+
+	/** The version a run is pinned to, read through the run: it outlives the
+	 *  workshop it ran in. */
+	runVersion: async (runId: string): Promise<FlowVersion> =>
+		map.toFlowVersion(await unwrap(gen.getRunFlowVersion({ path: { id: runId } })))
 };
 
 // --- configurations ----------------------------------------------------------

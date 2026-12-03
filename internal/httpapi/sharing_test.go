@@ -273,6 +273,50 @@ func TestSharedWorkshopReadsFlowsThrough(t *testing.T) {
 	}
 }
 
+// A run's page reads the version it ran by the run: its owner and hash, as
+// it recorded them. Deleting its workshop once the run is archived leaves
+// the run's stage view, and opens no other hash.
+func TestRunReadsItsFlowVersionAfterItsWorkshopIsGone(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	ctx := context.Background()
+	viewer := x.account(t, "viewer", auth.RoleMember)
+	stranger := x.account(t, "stranger", auth.RoleMember)
+	x.share(t, testProject, "viewer", confstore.MemberViewer)
+	loop, err := x.srv.Conf.SaveFlow(ctx, testUser, "loop", loopFlowDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.srv.Conf.SaveFlow(ctx, testUser, "loop", loopFlowDoc+"# later\n", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.store.Append(ctx, "r-pinned",
+		&event.RunCreated{ProjectID: testProject, UserID: testUser, FlowName: "loop", FlowHash: loop.Hash}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.store.Append(ctx, "r-unpinned", &event.RunCreated{ProjectID: testProject, UserID: testUser, FlowName: "loop"}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/runs/r-pinned/flow-version"
+	for who, hdr := range map[string]map[string]string{"owner": nil, "viewer": viewer} {
+		if v := decode[confstore.FlowVersion](t, x.expect(t, who+" the run's version", hdr, "GET", path, nil, 200)); v.Hash != loop.Hash || v.Name != "loop" {
+			t.Errorf("%s: the run's version = %+v", who, v)
+		}
+	}
+	x.expect(t, "stranger", stranger, "GET", path, nil, 404)
+	x.expect(t, "a run pinned to nothing", nil, "GET", "/api/runs/r-unpinned/flow-version", nil, 404)
+
+	if _, err := x.store.Append(ctx, "r-pinned", &event.RunAbandoned{Reason: "done"}, &event.RunArchived{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.srv.Conf.DeleteProject(ctx, testProject); err != nil {
+		t.Fatal(err)
+	}
+	x.expect(t, "the workshop's read", nil, "GET", "/api/projects/"+testProject+"/flow-versions/"+loop.Hash, nil, 404)
+	if v := decode[confstore.FlowVersion](t, x.expect(t, "an archived run of a deleted workshop", nil, "GET", path, nil, 200)); v.Hash != loop.Hash || !strings.Contains(v.YAML, "name: loop") {
+		t.Errorf("the archived run's version = %+v", v)
+	}
+}
+
 // Past its checkouts, a workspace is the terminal's reach: the owner's
 // injected credentials live there. A viewer reads the run's checkouts and
 // nothing else; a maintainer (run:shell) reaches what the terminal does.

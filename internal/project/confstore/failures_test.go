@@ -951,7 +951,7 @@ func TestFlowSource(t *testing.T) {
 	if _, err := svc.SaveFlow(ctx, p.UserID, "v1", strings.Replace(testFlowDoc, "build the thing", "changed", 1), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := pinned.GetVersion(ctx, p.ID, "v1", old); err != nil || got != f {
+	if got, err := pinned.GetVersion(ctx, p.UserID, "v1", old); err != nil || got != f {
 		t.Errorf("a run keeps its document: %v", err)
 	}
 	if got, err := src.Get(ctx, p.ID, "v1"); err != nil || got.Hash == old {
@@ -960,33 +960,35 @@ func TestFlowSource(t *testing.T) {
 	if _, err := src.Get(ctx, p.ID, "nope"); !errors.Is(err, flow.ErrNotFound) {
 		t.Errorf("missing = %v", err)
 	}
-	if _, err := pinned.GetVersion(ctx, p.ID, "v1", "nope"); !errors.Is(err, flow.ErrNotFound) {
+	if _, err := pinned.GetVersion(ctx, p.UserID, "v1", "nope"); !errors.Is(err, flow.ErrNotFound) {
 		t.Errorf("missing version = %v", err)
+	}
+	// Versions are the owner's: another person's hash of it is not theirs.
+	if _, err := pinned.GetVersion(ctx, "someone-else", "v1", old); !errors.Is(err, flow.ErrNotFound) {
+		t.Errorf("another owner's version = %v", err)
 	}
 
 	db.fail["GetFlow"], db.fail["GetFlowVersion"] = true, true
 	if _, err := src.Get(ctx, p.ID, "v1"); !errors.Is(err, errDB) {
 		t.Errorf("store failure = %v", err)
 	}
-	if _, err := pinned.GetVersion(ctx, p.ID, "v1", old); !errors.Is(err, errDB) {
+	if _, err := pinned.GetVersion(ctx, p.UserID, "v1", old); !errors.Is(err, errDB) {
 		t.Errorf("store failure = %v", err)
 	}
 	db.fail["GetFlow"], db.fail["GetFlowVersion"] = false, false
 
-	// A workshop gone runs nothing; one that cannot be read is the store's
-	// failure.
+	// A workshop gone runs nothing new; one that cannot be read is the
+	// store's failure. A pinned version never reads the workshop: a run
+	// outlives it.
 	if _, err := src.Get(ctx, "gone", "v1"); !errors.Is(err, flow.ErrNotFound) {
 		t.Errorf("no workshop = %v", err)
-	}
-	if _, err := pinned.GetVersion(ctx, "gone", "v1", old); !errors.Is(err, flow.ErrNotFound) {
-		t.Errorf("no workshop's version = %v", err)
 	}
 	db.fail["GetProject"] = true
 	if _, err := src.Get(ctx, p.ID, "v1"); !errors.Is(err, errDB) {
 		t.Errorf("workshop read = %v", err)
 	}
-	if _, err := pinned.GetVersion(ctx, p.ID, "v1", old); !errors.Is(err, errDB) {
-		t.Errorf("workshop read = %v", err)
+	if got, err := pinned.GetVersion(ctx, p.UserID, "v1", old); err != nil || got != f {
+		t.Errorf("a pinned read went through the workshop: %v", err)
 	}
 	db.fail["GetProject"] = false
 

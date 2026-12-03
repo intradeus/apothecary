@@ -1,8 +1,9 @@
 // What the lists show about a run beyond its row: what it has cost, which
 // attempt its current stage is on, and what TYPE that stage is. Spend and
 // attempts come with the run itself (its folded facts); the stage type is
-// read lazily from the run's pinned flow document, cached per (workshop,
-// flow hash), which never changes.
+// read lazily from the run's pinned flow document, through the run (it
+// outlives its workshop), cached per flow hash: the hash is of the document's
+// bytes, so one hash is one document whoever's library holds it.
 //
 // Read-only GETs. A failed fetch degrades to "unknown" — the cells that read
 // these show nothing rather than a wrong number.
@@ -41,9 +42,9 @@ export function runFacts(run: Run): RunGlance {
 const docs = new SvelteMap<string, Record<string, StageKind>>();
 const docsInflight = new Set<string>();
 
-async function loadDoc(key: string, projectId: string, hash: string) {
+async function loadDoc(key: string, runId: string) {
 	try {
-		const v = await api.flows.workshopVersion(projectId, hash);
+		const v = await api.flows.runVersion(runId);
 		const doc = expandDoc(normalizeDoc(parse(v.yaml)));
 		docs.set(key, Object.fromEntries(doc.stages.map((s) => [s.id, s.type])));
 	} catch {
@@ -57,13 +58,13 @@ async function loadDoc(key: string, projectId: string, hash: string) {
  *  undefined when unknown. A run waiting on a human is at a gate or an
  *  agent's question; the flow document says which. */
 export function stageType(run: Run): StageKind | undefined {
-	if (!run.currentStage || !run.projectId || !run.flowHash) return undefined;
-	const key = `${run.projectId}@${run.flowHash}`;
+	if (!run.currentStage || !run.flowHash) return undefined;
+	const key = run.flowHash;
 	const m = docs.get(key);
 	if (!m && !docsInflight.has(key)) {
-		const { projectId, flowHash } = run;
+		const runId = run.id;
 		docsInflight.add(key);
-		queueMicrotask(() => loadDoc(key, projectId, flowHash));
+		queueMicrotask(() => loadDoc(key, runId));
 	}
 	return m?.[run.currentStage];
 }
