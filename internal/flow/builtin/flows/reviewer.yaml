@@ -3,7 +3,7 @@ version: 5
 description: "review a merge request someone opened: notes on its lines and a summary, again after every push — reading what is already said first — until it merges or closes"
 operates_on: merge_request
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
-cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
+cache: $enable_cache  # the project's caches: on unless a configuration sets enable_cache false, or a run overrides it
 # A run of this flow is started on a merge request a person opened — from the
 # workshop's Repositories tab, or by a merge-request automation watching the
 # repository. It never builds and never pushes: it checks out
@@ -22,8 +22,8 @@ cache: $enable_cache  # the project's caches: on unless a workshop binds enable_
 # picks the notes to post, rewords them — and what they drop is never
 # proposed again in this run. The merge request merging or closing ends the
 # run: there is nothing left to review.
-# model has no default on purpose: the project binds it (Workshop → Flows →
-# Configure), a run may override it, and the agent stage reads it as $model.
+# model has no default on purpose: a configuration sets it (Workshop →
+# Configurations), a run may override it, and the agent stage reads it as $model.
 parameters:
   harness: opencode
   timeout: 20m

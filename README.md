@@ -41,7 +41,8 @@ query. Between the start and the end, it does whatever your flow says.
 
 ## Features
 
-- **Your flows.** Edit them as a graph or as YAML ([the flow
+- **Your flows.** A library of your own, like your skills (*Flows*,
+  `/flows`): edit them as a graph or as YAML ([the flow
   language](docs/flow-language.md)). Five ship built in:
   - `builder`: ticket → plan → build → review → merge request.
   - `reviewer`: reviews someone's merge request, and again after each push.
@@ -50,8 +51,11 @@ query. Between the start and the end, it does whatever your flow says.
   - `workspace-only`: a durable workspace, nothing else — started from
     *New run* with no ticket (`operates_on: nothing`).
 
-  Each flow carries its own agents. *Configure* binds a built-in flow's
-  harness and model per workshop; *Copy to edit* makes it yours.
+  Each flow carries its own agents. A workshop runs them through
+  **configurations** (Workshop → Configurations): a flow, values for its
+  parameters (harness, model, …) and the owner's skillsets, with a default
+  per kind of work item and per ticket type. *Copy to edit* puts a
+  built-in in your library.
 - **Humans where the flow puts them.** Gates (approve a plan, curate review
   replies), questions the agent asks mid-run, and a debug stop when a stage
   keeps failing. All of them land in one Inbox.
@@ -295,7 +299,7 @@ Everything is configured in the UI and stored encrypted in the database.
 3. **New workshop** (a workshop is one repository's project). The form walks
    through:
    - **Repository:** the account, the repository, extra repositories.
-   - **Workshop:** name, default flow, and commands (`verify` is what test
+   - **Workshop:** name and commands (`verify` is what test
      stages run, `setup` is optional).
    - **Ticket source:** where the workshop's tickets live, read live: your
      built-in tracker (the default) or a ticket source integration. Several
@@ -309,17 +313,21 @@ Everything is configured in the UI and stored encrypted in the database.
    The repository needs an `AGENTS.md`, and a `.devcontainer/` unless the
    workshop sets its workspace up itself (Workspace → Workspace definition:
    [set up here](docs/custom-workspace.md)).
-4. **Workshop → Flows:** *Configure* a built-in flow (bind its harness and
-   model), or copy one to edit. `builder` and `hands-on` also bind the
-   statuses they move a ticket to, each your source's own name:
-   `todo_status`, `in_progress_status`, `in_review_status` and `done_status`
-   (`To do`, `In progress`, `In review`, `Done` on the built-in tracker).
-   Until all four are bound, their runs are refused.
+4. **Workshop → Configurations:** make a configuration of a built-in flow
+   (or one of your library's) and set its harness and model, then make it
+   the default for tickets, merge requests or runs on nothing. `builder`
+   and `hands-on` also need the statuses they move a ticket to, set per
+   configuration, each your source's own name: `todo_status`,
+   `in_progress_status`, `in_review_status` and `done_status` (`To do`,
+   `In progress`, `In review`, `Done` on the built-in tracker). Until all
+   four have a value, the configuration's runs are refused.
 5. **Workshop → Health:** **Preflight** checks the configuration without
    building anything. **Envcheck** provisions a throwaway workspace and proves
    it end to end, egress included.
-6. **Start a run** from a ticket or a merge request, or let an automation
-   start it. Answer what reaches the Inbox.
+6. **Start a run** from a ticket or a merge request — *Start* opens on the
+   default configuration, so two clicks — pick another configuration, or
+   customize (a flow by hand, your skillsets, values). Or let an automation
+   start it on a configuration. Answer what reaches the Inbox.
 
 Instance-wide settings live under **System**: limits, reaper, storage,
 notification channels (Matrix, Slack, Discord), users (admins only). Each

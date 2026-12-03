@@ -483,7 +483,7 @@ describe('RunPage', () => {
 		const started = anEvent(1, 'stage_started', { stage_id: 'build', attempt: 1 });
 
 		beforeEach(() => {
-			vi.mocked(api.flows.version).mockResolvedValue({ yaml: RECIPE } as never);
+			vi.mocked(api.flows.runVersion).mockResolvedValue({ yaml: RECIPE } as never);
 		});
 
 		it('opens the session of a stage still going', async () => {

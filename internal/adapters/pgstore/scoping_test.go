@@ -25,7 +25,7 @@ func seedIntegration(t *testing.T, s *Store, id, user string) {
 
 func mkProject(id, name, user, integ string) confstore.Project {
 	return confstore.Project{ID: id, UserID: user, Name: name, RepoAccountID: integ, ProvisionerID: integ,
-		TicketSourceID: integ, DefaultFlow: "builder", CreatedAt: testNow, UpdatedAt: testNow}
+		TicketSourceID: integ, CreatedAt: testNow, UpdatedAt: testNow}
 }
 
 func seedProject(t *testing.T, s *Store, p confstore.Project) {
@@ -169,24 +169,30 @@ func TestProjectsScopeAndConflicts(t *testing.T) {
 	}
 }
 
-// A project's default flow must be its own or a built-in: another project's
-// flow of the same name is a different document.
-func TestProjectCannotBorrowAnotherProjectsFlow(t *testing.T) {
+// A flow is one person's: nobody reads another's library, its rows or its
+// history, by name or by hash — nor through a workshop's id.
+func TestNobodyReadsAnotherPersonsLibrary(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
 	seedIntegration(t, s, "i1", "u1")
 	seedProject(t, s, mkProject("p1", "a", "u1", "i1"))
-	seedProject(t, s, mkProject("p2", "b", "u1", "i1"))
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "mine", YAML: "y", Hash: "h", UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "mine", YAML: "y", Hash: "h", UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
-	p := mkProject("p2", "b", "u1", "i1")
-	p.DefaultFlow = "mine"
-	if err := s.UpsertProject(ctx, p); !errors.Is(err, confstore.ErrInvalid) {
-		t.Errorf("borrowed flow = %v, want ErrInvalid", err)
+	if _, err := s.GetFlow(ctx, "u2", "mine"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("another's flow = %v", err)
 	}
-	if got, _ := s.GetProject(ctx, "p2"); got.DefaultFlow != "builder" {
-		t.Errorf("refused update wrote: %+v", got)
+	if _, err := s.GetFlowVersion(ctx, "u2", "h"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("another's version = %v", err)
+	}
+	if list, err := s.ListFlows(ctx, "u2"); err != nil || len(list) != 0 {
+		t.Errorf("another's library = %+v, %v", list, err)
+	}
+	if list, err := s.ListFlowVersions(ctx, "u2", "mine"); err != nil || len(list) != 0 {
+		t.Errorf("another's history = %+v, %v", list, err)
+	}
+	if _, err := s.GetFlow(ctx, "p1", "mine"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("by workshop = %v", err)
 	}
 }
 
@@ -346,101 +352,127 @@ func TestListInternalTickets(t *testing.T) {
 func TestFlowsLayoutAndHistory(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
-	seedIntegration(t, s, "i1", "u1")
-	seedProject(t, s, mkProject("p1", "a", "u1", "i1"))
-	seedProject(t, s, mkProject("p2", "b", "u1", "i1"))
 
-	if _, err := s.GetFlow(ctx, "p1", "nope"); !errors.Is(err, confstore.ErrNotFound) {
+	if _, err := s.GetFlow(ctx, "u1", "nope"); !errors.Is(err, confstore.ErrNotFound) {
 		t.Errorf("missing flow = %v", err)
 	}
 	layout := []byte(`{"nodes": []}`)
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "f", YAML: "one", Hash: "h1", Layout: layout, UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "f", YAML: "one", Hash: "h1", Layout: layout, UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	// A YAML-tab edit carries no layout and must not wipe the node positions.
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "f", YAML: "two", Hash: "h2", UpdatedAt: testNow.Add(time.Minute)}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "f", YAML: "two", Hash: "h2", UpdatedAt: testNow.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.GetFlow(ctx, "p1", "f")
+	got, err := s.GetFlow(ctx, "u1", "f")
 	if err != nil || got.YAML != "two" || got.Hash != "h2" || !strings.Contains(string(got.Layout), "nodes") {
 		t.Fatalf("after layoutless save = %+v (%s), %v", got, got.Layout, err)
 	}
 	// A new layout replaces the old one.
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "f", YAML: "two", Hash: "h2", Layout: []byte(`{"moved": true}`), UpdatedAt: testNow.Add(2 * time.Minute)}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "f", YAML: "two", Hash: "h2", Layout: []byte(`{"moved": true}`), UpdatedAt: testNow.Add(2 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.GetFlow(ctx, "p1", "f"); !strings.Contains(string(got.Layout), "moved") {
+	if got, _ := s.GetFlow(ctx, "u1", "f"); !strings.Contains(string(got.Layout), "moved") {
 		t.Errorf("layout = %s", got.Layout)
 	}
 
-	// History is keyed by content, once per project: resaving a hash is a no-op,
-	// and it keeps the first save's time.
-	versions, err := s.ListFlowVersions(ctx, "p1", "f")
+	// History is keyed by content, once per person: resaving a hash is a
+	// no-op, and it keeps the first save's time.
+	versions, err := s.ListFlowVersions(ctx, "u1", "f")
 	if err != nil || len(versions) != 2 || versions[0].Hash != "h2" || versions[1].Hash != "h1" {
 		t.Fatalf("versions = %+v, %v (newest first)", versions, err)
 	}
 	if !versions[0].CreatedAt.Equal(testNow.Add(time.Minute)) {
 		t.Errorf("resave moved the version: %v", versions[0].CreatedAt)
 	}
-	if v, err := s.GetFlowVersion(ctx, "p1", "h1"); err != nil || v.YAML != "one" {
+	if v, err := s.GetFlowVersion(ctx, "u1", "h1"); err != nil || v.YAML != "one" {
 		t.Errorf("version h1 = %+v, %v", v, err)
 	}
-	if _, err := s.GetFlowVersion(ctx, "p2", "h1"); !errors.Is(err, confstore.ErrNotFound) {
-		t.Errorf("another project's version = %v", err)
-	}
 
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p2", Name: "g", YAML: "x", Hash: "h9", UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u2", Name: "g", YAML: "x", Hash: "h9", UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p2", Name: "a", YAML: "x", Hash: "h8", UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u2", Name: "a", YAML: "x", Hash: "h8", UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "ghost", Name: "a", YAML: "x", Hash: "h7", UpdatedAt: testNow}); err == nil {
-		t.Error("flow of a missing project stored")
-	}
-	two, err := s.ListFlows(ctx, "p2")
+	two, err := s.ListFlows(ctx, "u2")
 	if err != nil || len(two) != 2 || two[0].Name != "a" || two[1].Name != "g" {
-		t.Errorf("ListFlows p2 = %+v, %v", two, err)
+		t.Errorf("ListFlows u2 = %+v, %v", two, err)
 	}
 	all, err := s.ListFlows(ctx, "")
-	if err != nil || len(all) != 3 || all[0].ProjectID != "p1" || len(all[0].Layout) == 0 || len(all[1].Layout) != 0 {
+	if err != nil || len(all) != 3 || all[0].UserID != "u1" || len(all[0].Layout) == 0 || len(all[1].Layout) != 0 {
 		t.Errorf("ListFlows all = %+v, %v", all, err)
 	}
 }
 
-// DeleteFlow's reference check: this project's default, this project's live
-// runs, and nothing else.
+// DeleteFlow's reference check: live runs of any of the owner's workshops,
+// configurations of them unless a built-in of the name is underneath, and
+// nothing of anyone else's.
 func TestDeleteFlowReferences(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
 	seedIntegration(t, s, "i1", "u1")
+	seedIntegration(t, s, "i2", "u2")
 	seedProject(t, s, mkProject("p1", "a", "u1", "i1"))
 	seedProject(t, s, mkProject("p2", "b", "u1", "i1"))
-	for _, pid := range []string{"p1", "p2"} {
-		if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: pid, Name: "f", YAML: "y", Hash: "h-" + pid, UpdatedAt: testNow}); err != nil {
+	seedProject(t, s, mkProject("p3", "c", "u2", "i2"))
+	for _, u := range []string{"u1", "u2"} {
+		for _, name := range []string{"f", "builder"} {
+			if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: u, Name: name, YAML: "y", Hash: "h-" + u + name, UpdatedAt: testNow}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.DeleteFlow(ctx, "u1", "nope"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("missing flow = %v", err)
+	}
+	// A live run in another of u1's workshops is on f: refused, naming it.
+	if _, err := s.Append(ctx, "r1", &event.RunCreated{TicketTitle: "t", FlowName: "f", ProjectID: "p2", UserID: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFlow(ctx, "u1", "f"); !errors.Is(err, confstore.ErrReferenced) || !strings.Contains(err.Error(), "run r1") {
+		t.Fatalf("live run = %v", err)
+	}
+	// u2's flow of the same name is a different document.
+	if err := s.DeleteFlow(ctx, "u2", "f"); err != nil {
+		t.Errorf("another person's run blocked the delete: %v", err)
+	}
+	// A paused run is resumable: it still holds the flow.
+	if _, err := s.Append(ctx, "r1", &event.RunPaused{Reason: event.PauseUser}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFlow(ctx, "u1", "f"); !errors.Is(err, confstore.ErrReferenced) || !strings.Contains(err.Error(), "run r1") {
+		t.Fatalf("paused run = %v", err)
+	}
+	// A finished run no longer pins it; a configuration of u1's still does.
+	if _, err := s.Append(ctx, "r1", &event.RunAbandoned{Reason: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []confstore.Configuration{
+		{ID: "c1", ProjectID: "p1", Name: "fast", FlowName: "f"},
+		{ID: "c2", ProjectID: "p1", Name: "own", FlowName: "builder"},
+		{ID: "c3", ProjectID: "p3", Name: "theirs", FlowName: "builder"},
+	} {
+		c.CreatedAt, c.UpdatedAt = testNow, testNow
+		if err := s.UpsertConfiguration(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.DeleteFlow(ctx, "p1", "nope"); !errors.Is(err, confstore.ErrNotFound) {
-		t.Errorf("missing flow = %v", err)
+	if err := s.DeleteFlow(ctx, "u1", "f"); !errors.Is(err, confstore.ErrReferenced) || !strings.Contains(err.Error(), "configuration fast of workshop a") {
+		t.Fatalf("configured flow = %v", err)
 	}
-	// p1 has a live run on f: refused, naming it.
-	if _, err := s.Append(ctx, "r1", &event.RunCreated{TicketTitle: "t", FlowName: "f", ProjectID: "p1"}); err != nil {
+	if err := s.DeleteConfiguration(ctx, "c1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteFlow(ctx, "p1", "f"); !errors.Is(err, confstore.ErrReferenced) || !strings.Contains(err.Error(), "run r1") {
-		t.Fatalf("live run = %v", err)
+	if err := s.DeleteFlow(ctx, "u1", "f"); err != nil {
+		t.Errorf("an unreferenced flow = %v", err)
 	}
-	// p2's flow of the same name is a different document.
-	if err := s.DeleteFlow(ctx, "p2", "f"); err != nil {
-		t.Errorf("another project's run blocked the delete: %v", err)
+	// A built-in underneath: the delete is the reset to it.
+	if err := s.DeleteFlow(ctx, "u1", "builder"); err != nil {
+		t.Errorf("reset to the built-in = %v", err)
 	}
-	// A finished run no longer pins it.
-	if _, err := s.Append(ctx, "r1", &event.RunFailed{Reason: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DeleteFlow(ctx, "p1", "f"); err != nil {
-		t.Errorf("finished run blocked the delete: %v", err)
+	if _, err := s.GetFlow(ctx, "u2", "builder"); err != nil {
+		t.Errorf("another person's copy went: %v", err)
 	}
 }
 
@@ -531,11 +563,15 @@ func TestCredentialsListAndMisses(t *testing.T) {
 	}
 }
 
-func TestFlowBindingAndAutomationEdges(t *testing.T) {
+// A configuration and an automation need their project; an automation
+// needs the configuration it names, and one with none stays off — the table
+// refuses it on, whoever writes the row.
+func TestConfigurationAndAutomationEdges(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
-	if err := s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "ghost", FlowName: "f", Params: map[string]string{}, UpdatedAt: testNow}); err == nil {
-		t.Error("binding of a missing project stored")
+	if err := s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: "ghost", Name: "n", FlowName: "f",
+		CreatedAt: testNow, UpdatedAt: testNow}); !errors.Is(err, confstore.ErrInvalid) {
+		t.Errorf("configuration of a missing project = %v", err)
 	}
 	if err := s.UpsertAutomation(ctx, confstore.Automation{ID: "a1", ProjectID: "ghost", Name: "n", Kind: confstore.AutomationCron, CreatedAt: testNow, UpdatedAt: testNow}); !errors.Is(err, confstore.ErrInvalid) {
 		t.Errorf("automation of a missing project = %v", err)
@@ -543,8 +579,34 @@ func TestFlowBindingAndAutomationEdges(t *testing.T) {
 	if _, err := s.GetAutomation(ctx, "a1"); !errors.Is(err, confstore.ErrNotFound) {
 		t.Errorf("refused automation = %v", err)
 	}
-	if list, err := s.ListFlowBindings(ctx, "ghost"); err != nil || len(list) != 0 {
-		t.Errorf("bindings of nothing = %+v, %v", list, err)
+	if list, err := s.ListConfigurationDefaults(ctx, "ghost"); err != nil || len(list) != 0 {
+		t.Errorf("defaults of nothing = %+v, %v", list, err)
+	}
+	if err := s.PutConfigurationDefault(ctx, confstore.ConfigurationDefault{ProjectID: "ghost", Kind: "ticket", ConfigurationID: "c1"}); !errors.Is(err, confstore.ErrInvalid) {
+		t.Errorf("default of a missing project = %v", err)
+	}
+
+	seedIntegration(t, s, "i1", "u1")
+	seedProject(t, s, mkProject("p1", "a", "u1", "i1"))
+	if err := s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: "p1", Name: "n", FlowName: "f",
+		CreatedAt: testNow, UpdatedAt: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	a := confstore.Automation{ID: "a1", ProjectID: "p1", Name: "nightly", Kind: confstore.AutomationCron,
+		ConfigurationID: "ghost", Enabled: true, CreatedAt: testNow, UpdatedAt: testNow}
+	if err := s.UpsertAutomation(ctx, a); !errors.Is(err, confstore.ErrInvalid) {
+		t.Errorf("automation naming a missing configuration = %v", err)
+	}
+	a.ConfigurationID = "c1"
+	if err := s.UpsertAutomation(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE automations SET configuration_id = NULL`); err == nil {
+		t.Error("an enabled automation lost its configuration")
+	}
+	// The key is the backstop behind DeleteConfiguration's refusal.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM flow_configurations WHERE id = 'c1'`); err == nil {
+		t.Error("a configuration an automation names was deleted")
 	}
 }
 

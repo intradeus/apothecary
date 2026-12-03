@@ -88,8 +88,8 @@ func TestSkillFill(t *testing.T) {
 }
 
 func TestPageContext(t *testing.T) {
-	c := pages[KindFlow].Context(json.RawMessage(`{"yaml":"name: x","errors":["no stages"],"params":{"model":"acme/one","harness":"fake"}}`))
-	if !strings.Contains(c, "```yaml\nname: x\n```") || !strings.Contains(c, "no stages") || !strings.Contains(c, "harness=fake model=acme/one") {
+	c := pages[KindFlow].Context(json.RawMessage(`{"yaml":"name: x","errors":["no stages"]}`))
+	if !strings.Contains(c, "```yaml\nname: x\n```") || !strings.Contains(c, "no stages") {
 		t.Errorf("flow context = %q", c)
 	}
 	if c := pages[KindTicket].Context(json.RawMessage(`{"title":"t"}`)); !strings.Contains(c, `"title": "t"`) {

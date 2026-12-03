@@ -15,10 +15,13 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"apothecary/internal/account/auth"
 	"apothecary/internal/adapters/pgstore/pgtest"
 	"apothecary/internal/engine/ask"
 	"apothecary/internal/project/confstore"
+	"apothecary/internal/run/event"
 )
 
 func openDSN(t *testing.T, dsn string) *Store {
@@ -114,12 +117,12 @@ func TestMigrateRefusesUnknownVersion(t *testing.T) {
 	dsn := pgtest.Empty(t)
 	s := openDSN(t, dsn)
 	if _, err := s.pool.Exec(context.Background(),
-		`INSERT INTO schema_migrations (version) VALUES (23)`); err != nil {
+		`INSERT INTO schema_migrations (version) VALUES (999)`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
-	if _, err := Open(context.Background(), dsn); err == nil || !strings.Contains(err.Error(), "migration 23") {
-		t.Fatalf("Open = %v, want refusal naming migration 23", err)
+	if _, err := Open(context.Background(), dsn); err == nil || !strings.Contains(err.Error(), "migration 999") {
+		t.Fatalf("Open = %v, want refusal naming migration 999", err)
 	}
 }
 
@@ -459,14 +462,16 @@ func TestLiveTicketsMigration(t *testing.T) {
 		}
 	}
 
-	if a, err := s.GetAutomation(ctx, "a1"); err != nil || !a.Enabled || a.LastError != "" {
+	// 0022 later switches every automation off until it names a
+	// configuration: what 0006 kept reads back with no error.
+	if a, err := s.GetAutomation(ctx, "a1"); err != nil || a.LastError != "" {
 		t.Errorf("automation on its workshop's source = %+v, %v", a, err)
 	}
 	if a, err := s.GetAutomation(ctx, "a2"); err != nil || a.Enabled ||
 		!strings.Contains(a.LastError, "GH issues") || !strings.Contains(a.LastError, "Apothecary tickets (built in)") {
 		t.Errorf("automation polling another tracker = %+v, %v", a, err)
 	}
-	if a, err := s.GetAutomation(ctx, "a3"); err != nil || !a.Enabled || a.LastError != "" {
+	if a, err := s.GetAutomation(ctx, "a3"); err != nil || a.LastError != "" {
 		t.Errorf("cron automation = %+v, %v", a, err)
 	}
 	// A pinned ticket must be of the workshop's source: a hand-written one
@@ -475,7 +480,7 @@ func TestLiveTicketsMigration(t *testing.T) {
 		!strings.Contains(a.LastError, "ticket t4") || !strings.Contains(a.LastError, "Apothecary tickets (built in)") {
 		t.Errorf("cron pinned to an internal ticket on a remote workshop = %+v, %v", a, err)
 	}
-	if a, err := s.GetAutomation(ctx, "a5"); err != nil || !a.Enabled || a.LastError != "" {
+	if a, err := s.GetAutomation(ctx, "a5"); err != nil || a.LastError != "" {
 		t.Errorf("cron pinned to its workshop's source = %+v, %v", a, err)
 	}
 	if a, err := s.GetAutomation(ctx, "a6"); err != nil || a.Enabled ||
@@ -750,9 +755,10 @@ func TestSplitTokenActionsMigration(t *testing.T) {
 		got[tk.ID] = tk.Actions
 	}
 	for id, want := range map[string][]string{
-		"full":  nil,
-		"runs":  {"run:read", "run:operate", "run:answer", "run:egress"},
-		"setup": {"project:read", "project:write", "project:author", "project:secrets"},
+		"full": nil,
+		"runs": {"run:read", "run:operate", "run:answer", "run:egress"},
+		// 0023 later gives an unlimited project:author the flow actions.
+		"setup": {"project:read", "project:write", "project:author", "project:secrets", "flow:read", "flow:write"},
 		"read":  {"ticket:read"},
 	} {
 		if !slices.Equal(got[id], want) {
@@ -814,5 +820,115 @@ func TestVersionsMigration(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM ticket_versions) + (SELECT count(*) FROM analytics_dashboard_versions)
 		+ (SELECT count(*) FROM analytics_scorecard_versions)`).Scan(&total); err != nil || total != 0 {
 		t.Errorf("versions left after their parents went = %d, %v", total, err)
+	}
+}
+
+// 0022: nothing is carried over into configurations — the bindings and the
+// default flow go, and an automation keeps what it watches but is off and
+// names no configuration until someone chooses one.
+func TestFlowConfigurationsMigration(t *testing.T) {
+	dsn := pgtest.Empty(t)
+	ctx := context.Background()
+	old := openSrc(t, dsn, upTo(t, 21))
+	if _, err := old.pool.Exec(ctx, `
+		INSERT INTO integrations (id, port, kind, name, created_at, updated_at, user_id) VALUES
+		  ('repo1', 'repository', 'github', 'gh', now(), now(), 'u1');
+		INSERT INTO projects (id, name, repo_account_id, provisioner_id, ticket_source_id, repo, default_flow, created_at, updated_at, user_id) VALUES
+		  ('p1', 'mine', 'repo1', 'repo1', 'repo1', '{}', 'builder', now(), now(), 'u1');
+		INSERT INTO flow_bindings (project_id, flow_name, params, updated_at) VALUES
+		  ('p1', 'builder', '{"plan_gate": "false"}', now());
+		INSERT INTO automations (id, project_id, name, kind, query, schedule, ticket_id, repo, flow, params, enabled, created_at, updated_at) VALUES
+		  ('a1', 'p1', 'nightly', 'cron', 'q', '0 3 * * *', 't1', 'api', 'builder', '{"plan_gate": "false"}', true, now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := openDSN(t, dsn)
+	a, err := s.GetAutomation(ctx, "a1")
+	if err != nil || a.Enabled || a.ConfigurationID != "" || a.Schedule != "0 3 * * *" || a.Query != "q" || a.TicketID != "t1" || a.Repo != "api" {
+		t.Errorf("automation = %+v, %v; want it off, naming nothing, watching what it watched", a, err)
+	}
+	if p, err := s.GetProject(ctx, "p1"); err != nil || p.Name != "mine" {
+		t.Errorf("project = %+v, %v", p, err)
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name = 'flow_bindings'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("flow_bindings is still there (%d, %v)", n, err)
+	}
+}
+
+// 0023: saved flows are dropped; their versions stay, one per owner and
+// hash (the oldest of two workshops' copies), for the runs pinned to them;
+// and only a token that could author every workshop of its owner's gains
+// the flow actions.
+func TestFlowLibraryMigration(t *testing.T) {
+	dsn := pgtest.Empty(t)
+	ctx := context.Background()
+	old := openSrc(t, dsn, upTo(t, 22))
+	if _, err := old.pool.Exec(ctx, `
+		INSERT INTO users (id, handle, email, name, created_at, updated_at) VALUES
+		  ('u1', 'one', 'o@x', 'One', now(), now()), ('u2', 'two', 't@x', 'Two', now(), now());
+		INSERT INTO integrations (id, port, kind, name, created_at, updated_at, user_id) VALUES
+		  ('repo1', 'repository', 'github', 'gh', now(), now(), 'u1'),
+		  ('repo2', 'repository', 'github', 'gh', now(), now(), 'u2');
+		INSERT INTO projects (id, name, repo_account_id, provisioner_id, ticket_source_id, repo, created_at, updated_at, user_id) VALUES
+		  ('p1', 'one', 'repo1', 'repo1', 'repo1', '{}', now(), now(), 'u1'),
+		  ('p2', 'two', 'repo1', 'repo1', 'repo1', '{}', now(), now(), 'u1'),
+		  ('p3', 'theirs', 'repo2', 'repo2', 'repo2', '{}', now(), now(), 'u2');
+		INSERT INTO flows (project_id, name, yaml, hash, updated_at) VALUES
+		  ('p1', 'main', 'a', 'h1', now()), ('p2', 'main', 'a', 'h1', now()), ('p3', 'main', 'b', 'h2', now());
+		INSERT INTO flow_versions (project_id, hash, name, yaml, created_at) VALUES
+		  ('p2', 'h1', 'main', 'a', '2026-01-02T00:00:00Z'),
+		  ('p1', 'h1', 'main', 'a', '2026-01-01T00:00:00Z'),
+		  ('p1', 'h0', 'main', 'z', '2026-01-03T00:00:00Z'),
+		  ('p3', 'h2', 'main', 'b', '2026-01-01T00:00:00Z');
+		INSERT INTO api_tokens (id, user_id, name, hash, prefix, created_at, actions, project_ids) VALUES
+		  ('author', 'u1', 'author', 'th1', 'p', now(), ARRAY['project:read', 'project:author'], NULL),
+		  ('limited', 'u1', 'limited', 'th2', 'p', now(), ARRAY['project:author'], ARRAY['p1']),
+		  ('reader', 'u1', 'reader', 'th3', 'p', now(), ARRAY['project:read'], NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Append(ctx, "r1", &event.RunCreated{UserID: "u1", ProjectID: "p2", FlowName: "main", FlowHash: "h1"}); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := openDSN(t, dsn)
+	if all, err := s.ListFlows(ctx, ""); err != nil || len(all) != 0 {
+		t.Errorf("flows = %+v, %v; want none", all, err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT user_id || '/' || hash || '@' || created_at::date FROM flow_versions ORDER BY 1`)
+	got, err := collect(rows, err, func(r pgx.Row) (string, error) {
+		var v string
+		err := r.Scan(&v)
+		return v, err
+	})
+	if want := []string{"u1/h0@2026-01-03", "u1/h1@2026-01-01", "u2/h2@2026-01-01"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("versions = %v, %v; want %v", got, err, want)
+	}
+	// The run pinned in p2 finds its document in its owner's library.
+	v, _, err := s.RunView(ctx, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fv, err := s.GetFlowVersion(ctx, v.UserID, v.FlowHash); err != nil || fv.YAML != "a" {
+		t.Errorf("the run's version = %+v, %v", fv, err)
+	}
+	toks, err := s.ListTokens(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string][]string{}
+	for _, tk := range toks {
+		actions[tk.ID] = tk.Actions
+	}
+	for id, want := range map[string][]string{
+		"author":  {"project:read", "project:author", "flow:read", "flow:write"},
+		"limited": {"project:author"},
+		"reader":  {"project:read"},
+	} {
+		if !slices.Equal(actions[id], want) {
+			t.Errorf("%s = %v, want %v", id, actions[id], want)
+		}
 	}
 }

@@ -1,7 +1,7 @@
 // Which of a flow's parameters name a tracker status: those an action
-// stage reads at a setting that may wait for a binding (ticket_transition's
-// to). The workshop binds them as its tracker writes its statuses, so the
-// Configure sheet suggests the names of the workshop's ticket source.
+// stage reads at a setting that may wait for a value (ticket_transition's
+// to). A configuration sets them as its tracker writes its statuses, so the
+// configuration sheet suggests the names of the workshop's ticket source.
 import { parse } from 'yaml';
 import type { ActionSpec } from '$lib/domain';
 import { allStages, normalizeDoc } from '$lib/domain/flowdoc';

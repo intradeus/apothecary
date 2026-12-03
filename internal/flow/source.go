@@ -28,11 +28,15 @@ type Source interface {
 // whatever the name resolves to now (PLAN5 M19). Since v3 the document
 // carries its agents, so this pins the prompts too.
 //
+// A version is read by the run's owner (run_created's user, whose library
+// the run's workshop resolved the name in) and the hash, never through the
+// workshop: a run outlives its workshop, and its version stays readable.
+//
 // Optional: a Source that does not implement it (MapSource in tests) simply
 // keeps the by-name behavior. ErrNotFound means "that version is gone" and
 // the caller falls back to the current document.
 type PinnedSource interface {
-	GetVersion(ctx context.Context, projectID, name, hash string) (*Flow, error)
+	GetVersion(ctx context.Context, userID, name, hash string) (*Flow, error)
 }
 
 // MapSource is the in-memory Source used by tests and `apothecaryd validate`:

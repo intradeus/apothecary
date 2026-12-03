@@ -56,38 +56,48 @@ type RunRef struct {
 }
 
 // RerunRequest re-runs a finished run's ticket as a NEW run: same ticket,
-// fresh workspace. Every field is optional and overrides what the original
-// used.
+// fresh workspace. Every field is optional: nothing named runs it as the
+// original ran (its configuration recorded again); configuration runs that
+// configuration of the run's workshop as it is now; flow is a custom start
+// (not with configuration).
 type RerunRequest struct {
+	Configuration string   `json:"configuration,omitempty"`
 	Flow          string   `json:"flow,omitempty"`
 	Goal          string   `json:"goal,omitempty"`
 	SourceBranch  string   `json:"source_branch,omitempty"`
 	AttachmentIDs []string `json:"attachment_ids,omitempty"`
-	// Params override the parameter values the original ran with.
+	// Params override the parameter values the original (or the named
+	// configuration) ran with.
 	Params map[string]string `json:"params,omitempty"`
 	// MR moves the rerun to another merge request ("" = the one the
 	// original was started on, if it was).
 	MR *runinput.MR `json:"mr,omitempty"`
-	// Skillsets are the caller's and replace the original's (absent = the
-	// original's: the caller's at their latest version, anyone else's at the
-	// version the original installed; an empty list = none).
-	Skillsets []skills.Ref `json:"skillsets,omitempty"`
+	// Skillsets replace the original's (absent = the original's: the
+	// caller's at their latest version, anyone else's at the version the
+	// original installed; an empty list = none). omitzero, not omitempty:
+	// a client encoding [] sends it.
+	Skillsets []skills.Ref `json:"skillsets,omitzero"`
 }
 
-// StartRunRequest starts one attempt on a ticket.
+// StartRunRequest starts one attempt on a ticket: of configuration (an id of
+// the workshop's), or a custom start of flow, or — neither named — the
+// workshop's default configuration for the ticket's type.
 type StartRunRequest struct {
+	Configuration string   `json:"configuration,omitempty"`
 	Flow          string   `json:"flow,omitempty"`
 	Goal          string   `json:"goal,omitempty"`
 	SourceBranch  string   `json:"source_branch,omitempty"`
 	AttachmentIDs []string `json:"attachment_ids,omitempty"`
-	// Params override the workshop's parameter bindings for this attempt.
+	// Params override the configuration's values (or the flow's defaults)
+	// for this attempt.
 	Params map[string]string `json:"params,omitempty"`
 	// MR starts the run on a merge request someone opened, for a flow
 	// whose runs are started on one (operates_on: merge_request).
 	MR *runinput.MR `json:"mr,omitempty"`
-	// Skillsets are the caller's skillsets to install into the workspace,
-	// each at a version (seq 0 or absent = latest).
-	Skillsets []skills.Ref `json:"skillsets,omitempty"`
+	// Skillsets to install into the workspace, each at a version (seq 0 =
+	// latest): the caller's own, or ones the configuration lists (latest
+	// only). Absent = the configuration's; an empty list = none.
+	Skillsets []skills.Ref `json:"skillsets,omitzero"`
 }
 
 // --- skills -----------------------------------------------------------------
@@ -523,8 +533,12 @@ type FolderCachesInfo struct {
 
 // EnvCheckRequest starts a throwaway provision to prove a project's workspace
 // config actually builds. Keep leaves the container up for inspection.
+// Configuration (an id of the workshop's) is the one whose models and
+// harnesses it probes ("" = the ticket default for any type, else the first
+// default).
 type EnvCheckRequest struct {
-	Keep bool `json:"keep"`
+	Keep          bool   `json:"keep"`
+	Configuration string `json:"configuration,omitempty"`
 }
 
 // EnvCheckRef names the check to poll.
@@ -548,21 +562,11 @@ type UpdateFlowRequest struct {
 	Layout json.RawMessage `json:"layout,omitempty"`
 }
 
-// CopyFlowRequest clones a flow — one of a project's, or a compiled-in
-// template — into a project. Name renames the copy; empty keeps the source's
-// name. The copy is a new document with its own history — editing it never
-// reaches back to the original.
+// CopyFlowRequest copies a flow of one's library — or a built-in — to a new
+// name in it. The copy is a new document with its own history: editing it
+// never reaches back to the original.
 type CopyFlowRequest struct {
-	ToProjectID string `json:"to_project_id"`
-	Name        string `json:"name,omitempty"`
-}
-
-// FlowBindingRequest is a project's values for a flow's parameters: every
-// key a parameter the flow declares (the engine-known names included), every
-// value one it accepts; an empty value unbinds that parameter. The whole
-// binding is replaced, and one left with no values is removed.
-type FlowBindingRequest struct {
-	Params map[string]string `json:"params"`
+	Name string `json:"name"`
 }
 
 // AutomationRequest creates or replaces an automation: a way a run begins
@@ -573,20 +577,41 @@ type FlowBindingRequest struct {
 // A cron automation's ticket is ticket_key, the key of a row of the
 // workshop's live list (its record made when the issue has none), or
 // ticket_id, a ticket record's id (the one it already has); not both.
-// flow (one whose operates_on fits: merge_request for a merge_request
-// automation, ticket otherwise) + params say what each firing creates.
-// enabled defaults to true.
+// configuration_id (a configuration of the workshop whose flow's operates_on
+// fits: merge_request for a merge_request automation, ticket otherwise) is
+// what each firing runs; an enabled automation needs one. enabled defaults
+// to true.
 type AutomationRequest struct {
-	Name      string            `json:"name"`
-	Kind      string            `json:"kind"`
-	Query     string            `json:"query,omitempty"`
-	Schedule  string            `json:"schedule,omitempty"`
-	TicketID  string            `json:"ticket_id,omitempty"`
-	TicketKey string            `json:"ticket_key,omitempty"`
-	Repo      string            `json:"repo,omitempty"`
-	Flow      string            `json:"flow"`
-	Params    map[string]string `json:"params,omitempty"`
-	Enabled   *bool             `json:"enabled,omitempty"`
+	Name            string `json:"name"`
+	Kind            string `json:"kind"`
+	Query           string `json:"query,omitempty"`
+	Schedule        string `json:"schedule,omitempty"`
+	TicketID        string `json:"ticket_id,omitempty"`
+	TicketKey       string `json:"ticket_key,omitempty"`
+	Repo            string `json:"repo,omitempty"`
+	ConfigurationID string `json:"configuration_id"`
+	Enabled         *bool  `json:"enabled,omitempty"`
+}
+
+// ConfigurationRequest creates or replaces a configuration of a workshop: a
+// named flow of the owner's library (or a built-in) with values for its
+// parameters and the owner's skillsets (ids, installed at latest) its runs
+// get.
+type ConfigurationRequest struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	FlowName    string            `json:"flow_name"`
+	Params      map[string]string `json:"params,omitempty"`
+	Skillsets   []string          `json:"skillsets,omitempty"`
+}
+
+// ConfigurationDefaultRequest makes a configuration the one a start on kind
+// (ticket, merge_request or nothing) of type ("" = any) runs when it names
+// none.
+type ConfigurationDefaultRequest struct {
+	Kind            string `json:"kind"`
+	Type            string `json:"type,omitempty"`
+	ConfigurationID string `json:"configuration_id"`
 }
 
 // StartPhaseRequest starts a phase by hand. Subject is the checkout whose
@@ -596,9 +621,6 @@ type StartPhaseRequest struct {
 	Subject string `json:"subject,omitempty"`
 }
 
-// ValidateFlowRequest checks a flow document without saving it. Params, when
-// given, are bound values to validate it with too (a workshop's bindings): a
-// value that breaks a rule is reported like any error.
 // ValidateCustomWorkspaceRequest is a custom workspace document to check.
 type ValidateCustomWorkspaceRequest struct {
 	Document string `json:"document"`
@@ -611,6 +633,9 @@ type CustomWorkspaceValidation struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
+// ValidateFlowRequest checks a flow document without saving it. Params, when
+// given, are values to validate it with too (a configuration's): a value
+// that breaks a rule is reported like any error.
 type ValidateFlowRequest struct {
 	YAML   string            `json:"yaml"`
 	Params map[string]string `json:"params,omitempty"`

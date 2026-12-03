@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -72,6 +73,56 @@ var (
 	_ analytics.Store     = (*pgstore.Store)(nil)
 	_ notices.Store       = (*pgstore.Store)(nil)
 )
+
+// engineConfigurations is the config store's configurations as the engine
+// reads them at a start: a configuration that is not the workshop's is the
+// engine's ErrNoConfiguration, which the API answers 404.
+type engineConfigurations struct{ conf *confstore.Service }
+
+func toEngineConfiguration(c confstore.Configuration) engine.Configuration {
+	return engine.Configuration{ID: c.ID, Name: c.Name, FlowName: c.FlowName, Params: c.Params, Skillsets: c.Skillsets}
+}
+
+func (a engineConfigurations) Configuration(ctx context.Context, projectID, id string) (engine.Configuration, error) {
+	c, err := a.conf.RunConfiguration(ctx, projectID, id)
+	if errors.Is(err, confstore.ErrNotFound) {
+		return engine.Configuration{}, fmt.Errorf("configuration %s: %w", id, engine.ErrNoConfiguration)
+	}
+	if err != nil {
+		return engine.Configuration{}, err
+	}
+	return toEngineConfiguration(c), nil
+}
+
+func (a engineConfigurations) DefaultConfiguration(ctx context.Context, projectID, kind, typ string) (engine.Configuration, bool, error) {
+	c, ok, err := a.conf.DefaultConfiguration(ctx, projectID, kind, typ)
+	if err != nil || !ok {
+		return engine.Configuration{}, false, err
+	}
+	return toEngineConfiguration(c), true, nil
+}
+
+func (a engineConfigurations) FlowConfigured(ctx context.Context, projectID, flowName string) (bool, error) {
+	return a.conf.FlowConfigured(ctx, projectID, flowName)
+}
+
+// Defaults are the workshop's defaults as stored, each with its
+// configuration.
+func (a engineConfigurations) Defaults(ctx context.Context, projectID string) ([]engine.ConfigurationDefault, error) {
+	defs, err := a.conf.ListConfigurationDefaults(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]engine.ConfigurationDefault, 0, len(defs))
+	for _, d := range defs {
+		c, err := a.conf.RunConfiguration(ctx, projectID, d.ConfigurationID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, engine.ConfigurationDefault{Kind: d.Kind, Type: d.Type, Configuration: toEngineConfiguration(c)})
+	}
+	return out, nil
+}
 
 // app is the daemon, built: what serving and the background loops need.
 type app struct {
@@ -294,6 +345,9 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 	attachments := filestore.NewAttachments(store, blobs, boot.UploadMaxBytes, boot.UploadMimeAllow)
 	snapshots := filestore.NewSnapshots(store, blobs, boot.SnapshotMaxBytes)
 	skillLib := skillstore.New(store, blobs)
+	// A configuration's skillsets are its workshop owner's: the save check
+	// asks the skill store whose each one is.
+	conf.Skillsets = skillLib.SkillsetOwner
 	// The project browser (the builtin `browser` MCP server): one pod per
 	// project beside the sandboxes, a Chromium per agent session, from
 	// Microsoft's Playwright MCP image seeded with the release's shim; the
@@ -345,13 +399,13 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 		Flows:    builtin.FlowSource(conf.FlowSource()),
 		Settings: limits,
 		Channels: []notifyport.NotificationChannel{chreg},
-		// A project's parameter bindings are laid over a flow's defaults at
-		// run creation; the config store holds them beside the flow.
-		Bindings:    conf,
-		Sink:        evSink,
-		Attachments: attachments,
-		Snapshots:   snapshots,
-		Skills:      skillLib,
+		// A workshop's configurations (flow, values, skillsets) and its
+		// defaults are what a start runs; the config store holds them.
+		Configurations: engineConfigurations{conf},
+		Sink:           evSink,
+		Attachments:    attachments,
+		Snapshots:      snapshots,
+		Skills:         skillLib,
 		// A run starts from its ticket as it is now (a remote issue read
 		// live), its base branch named by the run's workshop; a rerun too,
 		// not from the old run's copy.

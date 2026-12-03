@@ -2,17 +2,25 @@
 	// Workshop merge requests tab: the repository's open merge requests —
 	// what the repository integration brings in — and the runs done on each.
 	// One stacked on another (it targets that one's branch) says so, here and
-	// when a run is started on it: what it merges lands in that branch. Any
-	// flow of the workshop whose runs are started on a merge request
-	// (operates_on: merge_request) starts on one from here; which flow, and so
-	// what the run does, is the person's pick. A merge request belongs to no
-	// ticket: its runs are the ones with it in their data, and its page
-	// (title link) is where a run is started with every option.
+	// when a run is started on it: what it merges lands in that branch. Each
+	// configuration of the workshop whose flow starts on a merge request
+	// (operates_on: merge_request) starts on one from here, the workshop's
+	// default for merge requests first; which, and so what the run does, is
+	// the person's pick. A merge request belongs to no ticket: its runs are
+	// the ones with it in their data, and its page (title link) is where a
+	// run is started with every option.
 	import { errorMessage } from '$lib/core/errors';
 	import { goto } from '$app/navigation';
 	import { t } from '$lib/i18n/index.svelte';
 	import { api } from '$lib/api';
-	import { projectCan, type Flow, type MergeRequestRow, type Project } from '$lib/domain';
+	import {
+		defaultFor,
+		projectCan,
+		type Configuration,
+		type ConfigurationDefault,
+		type MergeRequestRow,
+		type Project
+	} from '$lib/domain';
 	import { ago, fmtAbs } from '$lib/core/format';
 	import { to } from '$lib/core/urls';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -25,7 +33,16 @@
 	import { I } from '$lib/design/icons';
 	import MrMeta from '$lib/mrs/MrMeta.svelte';
 
-	let { project, flows }: { project: Project; flows: Flow[] | null } = $props();
+	let {
+		project,
+		configurations,
+		defaults
+	}: {
+		project: Project;
+		/** null while loading (or when they could not be listed). */
+		configurations: Configuration[] | null;
+		defaults: ConfigurationDefault[] | null;
+	} = $props();
 
 	/** Starting a run on a merge request needs run:operate. */
 	const canOperate = $derived(projectCan(project, 'run:operate'));
@@ -49,11 +66,19 @@
 		return () => clearInterval(timer);
 	});
 
-	// What can start on a merge request: every flow of the workshop whose
-	// runs are started on one.
-	const starts = $derived((flows ?? []).filter((f) => f.operatesOn === 'merge_request'));
+	// What can start on a merge request: every configuration whose flow
+	// starts on one, the default first, then by name.
+	const defaultId = $derived(defaultFor(defaults ?? [], 'merge_request')?.configurationId);
+	const starts = $derived(
+		(configurations ?? [])
+			.filter((c) => c.operatesOn === 'merge_request')
+			.sort(
+				(a, b) =>
+					Number(b.id === defaultId) - Number(a.id === defaultId) || a.name.localeCompare(b.name)
+			)
+	);
 
-	// The flow picker, anchored on the row's button.
+	// The configuration picker, anchored on the row's button.
 	let pickFor = $state<MergeRequestRow | null>(null);
 	let pickOpen = $state(false);
 	let anchor = $state<HTMLElement | null>(null);
@@ -63,13 +88,15 @@
 		pickOpen = true;
 	}
 
-	async function start(row: MergeRequestRow, flow: string) {
+	async function start(row: MergeRequestRow, c: Configuration) {
 		pickOpen = false;
 		if (busy !== null) return;
 		busy = row.mr.iid;
 		try {
-			const started = await api.projects.startRunOnMR(project.id, row.mr.iid, { flow });
-			toast(t('workshop.mrs.started', { flow, iid: String(row.mr.iid) }), {
+			const started = await api.projects.startRunOnMR(project.id, row.mr.iid, {
+				configuration: c.id
+			});
+			toast(t('workshop.mrs.started', { name: c.name, iid: String(row.mr.iid) }), {
 				action: { label: t('workshop.mrs.openRun'), run: () => void goto(to.run(started.runId)) }
 			});
 			await load();
@@ -83,8 +110,8 @@
 
 <p class="lede">{t('workshop.mrs.lede')}</p>
 
-{#if flows && !starts.length}
-	<div class="help hue-warning">{t('workshop.mrs.noFlow')}</div>
+{#if configurations && !starts.length}
+	<div class="help hue-warning">{t('workshop.mrs.noConfiguration')}</div>
 {/if}
 
 {#if error && !rows}
@@ -146,7 +173,7 @@
 								? t('common.needsPermission')
 								: starts.length
 									? ''
-									: t('workshop.mrs.noFlow')}
+									: t('workshop.mrs.noConfiguration')}
 							onclick={(ev) => pick(row, ev)}
 							><TransportIcon kind="play" /> {t('workshop.mrs.start')}</button
 						>
@@ -171,9 +198,12 @@
 		<span class="muted faint small"
 			>{t('workshop.mrs.pick', { iid: String(pickFor?.mr.iid ?? '') })}</span
 		>
-		{#each starts as f (f.name)}
-			<button class="menu-item mono" onclick={() => pickFor && start(pickFor, f.name)}
-				>{f.name}</button
+		{#each starts as c (c.id)}
+			<button class="menu-item" onclick={() => pickFor && start(pickFor, c)}
+				>{c.name}
+				<span class="faint small"
+					>{c.flowName}{#if c.id === defaultId}{` · ${t('workshop.mrs.default')}`}{/if}</span
+				></button
 			>
 		{/each}
 	</div>

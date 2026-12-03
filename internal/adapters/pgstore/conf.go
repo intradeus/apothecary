@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -184,28 +185,19 @@ func (s *Store) UpsertProject(ctx context.Context, p confstore.Project) error {
 	if err != nil {
 		return err
 	}
-	// The SELECT gate is the atomic replacement for the 0004 FK, made
-	// builtin-aware: built-in flows are compiled into the binary, never rows,
-	// so a plain FK rejected them. The flow must be THIS project's own or a
-	// built-in template — another project's flow of the same name is a
-	// different document. When the gate yields no row (the flow vanished
-	// between the service-layer validation and this write, and isn't a
-	// built-in) nothing is inserted, no conflict fires, and RowsAffected
-	// reads 0.
 	// The owner (user_id) is set at insert and never by an update.
-	tag, err := s.pool.Exec(ctx, `
+	_, err = s.pool.Exec(ctx, `
 		INSERT INTO projects (id, name, repo_account_id, provisioner_id,
-		                      repo, commands, workspace, default_flow, created_at, updated_at, harnesses, repos, user_id,
+		                      repo, commands, workspace, created_at, updated_at, harnesses, repos, user_id,
 		                      ticket_source_id)
-		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$13,$14,$15
-		WHERE EXISTS (SELECT 1 FROM flows WHERE project_id=$1 AND name=$8) OR $8 = ANY($12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT (id) DO UPDATE SET
 			name=$2, repo_account_id=$3, provisioner_id=$4,
-			repo=$5, commands=$6, workspace=$7, default_flow=$8, updated_at=$10, harnesses=$11, repos=$13,
-			ticket_source_id=$15`,
+			repo=$5, commands=$6, workspace=$7, updated_at=$9, harnesses=$10, repos=$11,
+			ticket_source_id=$13`,
 		p.ID, p.Name, p.RepoAccountID, p.ProvisionerID,
-		repo, cmds, ws, p.DefaultFlow, p.CreatedAt, p.UpdatedAt, harnesses,
-		builtin.FlowNames(), repos, p.UserID, p.TicketSourceID)
+		repo, cmds, ws, p.CreatedAt, p.UpdatedAt, harnesses,
+		repos, p.UserID, p.TicketSourceID)
 	if isUnique(err) {
 		return fmt.Errorf("project %s: %w", p.Name, confstore.ErrConflict)
 	}
@@ -213,22 +205,16 @@ func (s *Store) UpsertProject(ctx context.Context, p confstore.Project) error {
 		// FK backstop: a referenced integration (repository host,
 		// provisioner, ticket source) vanished between the service-layer
 		// validation and this write.
-		return fmt.Errorf("project %s references a missing flow or integration: %w", p.Name, confstore.ErrInvalid)
+		return fmt.Errorf("project %s references a missing integration: %w", p.Name, confstore.ErrInvalid)
 	}
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("project %s references a missing flow or integration: %w", p.Name, confstore.ErrInvalid)
-	}
-	return nil
+	return err
 }
 
 func scanProject(row pgx.Row) (confstore.Project, error) {
 	var p confstore.Project
 	var repo, cmds, ws, harnesses, repos []byte
 	err := row.Scan(&p.ID, &p.Name, &p.RepoAccountID, &p.ProvisionerID,
-		&repo, &cmds, &ws, &p.DefaultFlow, &p.CreatedAt, &p.UpdatedAt, &harnesses, &repos, &p.UserID, &p.TicketSourceID)
+		&repo, &cmds, &ws, &p.CreatedAt, &p.UpdatedAt, &harnesses, &repos, &p.UserID, &p.TicketSourceID)
 	if err != nil {
 		return p, err
 	}
@@ -255,7 +241,7 @@ func scanProject(row pgx.Row) (confstore.Project, error) {
 }
 
 const projectCols = `id, name, repo_account_id, provisioner_id,
-	repo, commands, workspace, default_flow, created_at, updated_at, harnesses, repos, user_id, ticket_source_id`
+	repo, commands, workspace, created_at, updated_at, harnesses, repos, user_id, ticket_source_id`
 
 func (s *Store) GetProject(ctx context.Context, id string) (confstore.Project, error) {
 	p, err := scanProject(s.pool.QueryRow(ctx,
@@ -541,110 +527,84 @@ func (s *Store) UpsertFlow(ctx context.Context, row confstore.FlowRow) error {
 		layout = row.Layout
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO flows (project_id, name, yaml, hash, layout, updated_at) VALUES ($1,$2,$3,$4,$5,$6)
-		ON CONFLICT (project_id, name) DO UPDATE SET yaml=$3, hash=$4,
+		INSERT INTO flows (user_id, name, yaml, hash, layout, updated_at) VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (user_id, name) DO UPDATE SET yaml=$3, hash=$4,
 			layout=COALESCE($5, flows.layout), updated_at=$6`,
-		row.ProjectID, row.Name, row.YAML, row.Hash, layout, row.UpdatedAt); err != nil {
+		row.UserID, row.Name, row.YAML, row.Hash, layout, row.UpdatedAt); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO flow_versions (project_id, hash, name, yaml, created_at) VALUES ($1,$2,$3,$4,$5)
-		ON CONFLICT (project_id, hash) DO NOTHING`,
-		row.ProjectID, row.Hash, row.Name, row.YAML, row.UpdatedAt); err != nil {
+		INSERT INTO flow_versions (user_id, hash, name, yaml, created_at) VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT (user_id, hash) DO NOTHING`,
+		row.UserID, row.Hash, row.Name, row.YAML, row.UpdatedAt); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-func (s *Store) GetFlow(ctx context.Context, projectID, name string) (confstore.FlowRow, error) {
+func scanFlow(row pgx.Row) (confstore.FlowRow, error) {
 	var r confstore.FlowRow
 	var layout []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT project_id, name, yaml, hash, layout, updated_at FROM flows WHERE project_id=$1 AND name=$2`,
-		projectID, name).
-		Scan(&r.ProjectID, &r.Name, &r.YAML, &r.Hash, &layout, &r.UpdatedAt)
+	err := row.Scan(&r.UserID, &r.Name, &r.YAML, &r.Hash, &layout, &r.UpdatedAt)
 	r.Layout = layout
+	return r, err
+}
+
+const flowCols = `user_id, name, yaml, hash, layout, updated_at`
+
+func (s *Store) GetFlow(ctx context.Context, userID, name string) (confstore.FlowRow, error) {
+	r, err := scanFlow(s.pool.QueryRow(ctx,
+		`SELECT `+flowCols+` FROM flows WHERE user_id=$1 AND name=$2`, userID, name))
 	if err == pgx.ErrNoRows {
 		return r, fmt.Errorf("flow %s: %w", name, confstore.ErrNotFound)
 	}
 	return r, err
 }
 
-// ListFlows returns one project's flows, or every project's when projectID is
-// empty — what the cross-project overview lists, and where copying starts.
-func (s *Store) ListFlows(ctx context.Context, projectID string) ([]confstore.FlowRow, error) {
-	const q = `SELECT project_id, name, yaml, hash, layout, updated_at FROM flows`
-	var rows pgx.Rows
-	var err error
-	if projectID == "" {
-		rows, err = s.pool.Query(ctx, q+` ORDER BY project_id, name`)
-	} else {
-		rows, err = s.pool.Query(ctx, q+` WHERE project_id=$1 ORDER BY name`, projectID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []confstore.FlowRow
-	for rows.Next() {
-		var r confstore.FlowRow
-		var layout []byte
-		if err := rows.Scan(&r.ProjectID, &r.Name, &r.YAML, &r.Hash, &layout, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		r.Layout = layout
-		out = append(out, r)
-	}
-	return out, rows.Err()
+// ListFlows returns one person's library, or every person's when userID is
+// empty.
+func (s *Store) ListFlows(ctx context.Context, userID string) ([]confstore.FlowRow, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+flowCols+` FROM flows
+		WHERE $1 = '' OR user_id=$1 ORDER BY user_id, name`, userID)
+	return collect(rows, err, scanFlow)
 }
 
-// DeleteFlow refuses while THIS project still points at the flow or has a
-// live run pinned to it. A default a built-in template answers to points at
-// nothing the delete takes away: that delete is the reset to the template.
-// Another project's flow of the same name is a different document and never
-// blocks.
-func (s *Store) DeleteFlow(ctx context.Context, projectID, name string) error {
-	var refs []string
-	prows, err := s.pool.Query(ctx,
-		`SELECT name FROM projects WHERE id=$1 AND default_flow=$2 AND NOT default_flow = ANY($3) ORDER BY name`,
-		projectID, name, builtin.FlowNames())
-	if err != nil {
-		return err
-	}
-	defer prows.Close()
-	for prows.Next() {
+// names collects a query's one text column, each with a prefix.
+func (s *Store) names(ctx context.Context, prefix, q string, args ...any) ([]string, error) {
+	rows, err := s.pool.Query(ctx, q, args...)
+	return collect(rows, err, func(r pgx.Row) (string, error) {
 		var n string
-		if err := prows.Scan(&n); err != nil {
-			return err
-		}
-		refs = append(refs, "project "+n)
-	}
-	if err := prows.Err(); err != nil {
-		return err
-	}
-	rrows, err := s.pool.Query(ctx, `
-		SELECT run_id FROM runs
-		WHERE project_id=$1 AND flow_name=$2
-		  AND state IN ('pending','provisioning','running','waiting_on_human','in_review')
-		ORDER BY run_id`, projectID, name)
+		err := r.Scan(&n)
+		return prefix + n, err
+	})
+}
+
+// DeleteFlow refuses while a live run of one of the owner's workshops is on
+// the flow, or — unless a built-in of the name is underneath, when the delete
+// is the reset to it — while a configuration of one of them names it.
+// Another person's flow of the same name is a different document and never
+// blocks.
+func (s *Store) DeleteFlow(ctx context.Context, userID, name string) error {
+	refs, err := s.names(ctx, "", `
+		SELECT 'configuration ' || c.name || ' of workshop ' || p.name
+		  FROM flow_configurations c JOIN projects p ON p.id = c.project_id
+		 WHERE p.user_id=$1 AND c.flow_name=$2 AND NOT $2 = ANY($3)`,
+		userID, name, builtin.FlowNames())
 	if err != nil {
 		return err
 	}
-	defer rrows.Close()
-	for rrows.Next() {
-		var r string
-		if err := rrows.Scan(&r); err != nil {
-			return err
-		}
-		refs = append(refs, "run "+r)
-	}
-	if err := rrows.Err(); err != nil {
+	runs, err := s.names(ctx, "run ", `
+		SELECT run_id FROM runs
+		WHERE project_id IN (SELECT id FROM projects WHERE user_id=$1) AND flow_name=$2
+		  AND state IN ('pending','provisioning','running','waiting_on_human','in_review','paused')`, userID, name)
+	if err != nil {
 		return err
 	}
-	if len(refs) > 0 {
+	if refs = append(refs, runs...); len(refs) > 0 {
+		sort.Strings(refs)
 		return fmt.Errorf("flow %s is referenced by %s: %w", name, strings.Join(refs, ", "), confstore.ErrReferenced)
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM flows WHERE project_id=$1 AND name=$2`, projectID, name)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM flows WHERE user_id=$1 AND name=$2`, userID, name)
 	if err != nil {
 		return err
 	}
@@ -654,113 +614,182 @@ func (s *Store) DeleteFlow(ctx context.Context, projectID, name string) error {
 	return nil // versions stay: immutable forever (§7)
 }
 
-// --- flow bindings ----------------------------------------------------------
+// --- configurations ---------------------------------------------------------
 
-func (s *Store) PutFlowBinding(ctx context.Context, b confstore.FlowBinding) error {
-	params, err := json.Marshal(b.Params)
+// UpsertConfiguration writes the row and replaces its skillset list in one
+// transaction. The project and created_at are set at insert.
+func (s *Store) UpsertConfiguration(ctx context.Context, c confstore.Configuration) error {
+	params := c.Params
+	if params == nil {
+		params = map[string]string{}
+	}
+	pj, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `
-		INSERT INTO flow_bindings (project_id, flow_name, params, updated_at) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (project_id, flow_name) DO UPDATE SET params=$3, updated_at=$4`,
-		b.ProjectID, b.FlowName, params, b.UpdatedAt)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO flow_configurations (id, project_id, name, description, flow_name, params, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (id) DO UPDATE SET name=$3, description=$4, flow_name=$5, params=$6, updated_at=$8`,
+		c.ID, c.ProjectID, c.Name, c.Description, c.FlowName, pj, c.CreatedAt, c.UpdatedAt)
+	if isUnique(err) {
+		return fmt.Errorf("configuration %s: %w", c.Name, confstore.ErrConflict)
+	}
+	if isFK(err) {
+		return fmt.Errorf("configuration %s references a missing project: %w", c.Name, confstore.ErrInvalid)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM flow_configuration_skillsets WHERE configuration_id=$1`, c.ID); err != nil {
+		return err
+	}
+	for i, id := range c.Skillsets {
+		_, err := tx.Exec(ctx, `INSERT INTO flow_configuration_skillsets (configuration_id, skillset_id, position)
+			VALUES ($1,$2,$3)`, c.ID, id, i)
+		if isFK(err) || isUnique(err) {
+			return fmt.Errorf("configuration %s: skillset %s is missing or listed twice: %w", c.Name, id, confstore.ErrInvalid)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
-func (s *Store) GetFlowBinding(ctx context.Context, projectID, flowName string) (confstore.FlowBinding, error) {
-	var b confstore.FlowBinding
+const configurationCols = `c.id, c.project_id, c.name, c.description, c.flow_name, c.params,
+	ARRAY(SELECT s.skillset_id FROM flow_configuration_skillsets s WHERE s.configuration_id = c.id ORDER BY s.position),
+	c.created_at, c.updated_at`
+
+func scanConfiguration(row pgx.Row) (confstore.Configuration, error) {
+	var c confstore.Configuration
 	var params []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT project_id, flow_name, params, updated_at FROM flow_bindings WHERE project_id=$1 AND flow_name=$2`,
-		projectID, flowName).
-		Scan(&b.ProjectID, &b.FlowName, &params, &b.UpdatedAt)
+	if err := row.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Description, &c.FlowName, &params,
+		&c.Skillsets, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		return c, err
+	}
+	if len(c.Skillsets) == 0 {
+		c.Skillsets = nil
+	}
+	c.Params = map[string]string{}
+	return c, json.Unmarshal(params, &c.Params)
+}
+
+func (s *Store) GetConfiguration(ctx context.Context, id string) (confstore.Configuration, error) {
+	c, err := scanConfiguration(s.pool.QueryRow(ctx,
+		`SELECT `+configurationCols+` FROM flow_configurations c WHERE c.id=$1`, id))
 	if err == pgx.ErrNoRows {
-		return b, fmt.Errorf("flow binding %s: %w", flowName, confstore.ErrNotFound)
+		return c, fmt.Errorf("configuration %s: %w", id, confstore.ErrNotFound)
 	}
-	if err != nil {
-		return b, err
-	}
-	err = json.Unmarshal(params, &b.Params)
-	return b, err
+	return c, err
 }
 
-func (s *Store) ListFlowBindings(ctx context.Context, projectID string) ([]confstore.FlowBinding, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT project_id, flow_name, params, updated_at FROM flow_bindings WHERE project_id=$1 ORDER BY flow_name`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []confstore.FlowBinding
-	for rows.Next() {
-		var b confstore.FlowBinding
-		var params []byte
-		if err := rows.Scan(&b.ProjectID, &b.FlowName, &params, &b.UpdatedAt); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(params, &b.Params); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+func (s *Store) ListConfigurations(ctx context.Context, projectID string) ([]confstore.Configuration, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+configurationCols+` FROM flow_configurations c
+		WHERE $1 = '' OR c.project_id=$1 ORDER BY c.project_id, c.name`, projectID)
+	return collect(rows, err, scanConfiguration)
 }
 
-func (s *Store) DeleteFlowBinding(ctx context.Context, projectID, flowName string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM flow_bindings WHERE project_id=$1 AND flow_name=$2`, projectID, flowName)
+// DeleteConfiguration refuses while an automation names it (the key is NO
+// ACTION, the backstop); the defaults naming it cascade.
+func (s *Store) DeleteConfiguration(ctx context.Context, id string) error {
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT name FROM flow_configurations WHERE id=$1`, id).Scan(&name)
+	if err == pgx.ErrNoRows {
+		return fmt.Errorf("configuration %s: %w", id, confstore.ErrNotFound)
+	}
+	if err != nil {
+		return err
+	}
+	refs, err := s.names(ctx, "automation ",
+		`SELECT name FROM automations WHERE configuration_id=$1 ORDER BY name`, id)
+	if err != nil {
+		return err
+	}
+	if len(refs) > 0 {
+		return fmt.Errorf("configuration %s is named by %s: %w", name, strings.Join(refs, ", "), confstore.ErrReferenced)
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM flow_configurations WHERE id=$1`, id)
+	if isFK(err) {
+		return fmt.Errorf("configuration %s is named by an automation: %w", name, confstore.ErrReferenced)
+	}
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("flow binding %s: %w", flowName, confstore.ErrNotFound)
+		return fmt.Errorf("configuration %s: %w", id, confstore.ErrNotFound)
 	}
 	return nil
 }
 
+// PutConfigurationDefault writes only when the configuration is the
+// project's: the gate yields no row otherwise.
+func (s *Store) PutConfigurationDefault(ctx context.Context, d confstore.ConfigurationDefault) error {
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO configuration_defaults (project_id, kind, type, configuration_id)
+		SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM flow_configurations WHERE id=$4 AND project_id=$1)
+		ON CONFLICT (project_id, kind, type) DO UPDATE SET configuration_id=$4`,
+		d.ProjectID, d.Kind, d.Type, d.ConfigurationID)
+	if isFK(err) || (err == nil && tag.RowsAffected() == 0) {
+		return fmt.Errorf("default for %s names configuration %s, which is not the project's: %w", d.Kind, d.ConfigurationID, confstore.ErrInvalid)
+	}
+	return err
+}
+
+func (s *Store) DeleteConfigurationDefault(ctx context.Context, projectID, kind, typ string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM configuration_defaults WHERE project_id=$1 AND kind=$2 AND type=$3`,
+		projectID, kind, typ)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("default %s/%s: %w", kind, typ, confstore.ErrNotFound)
+	}
+	return nil
+}
+
+func (s *Store) ListConfigurationDefaults(ctx context.Context, projectID string) ([]confstore.ConfigurationDefault, error) {
+	rows, err := s.pool.Query(ctx, `SELECT project_id, kind, type, configuration_id FROM configuration_defaults
+		WHERE project_id=$1 ORDER BY kind, type`, projectID)
+	return collect(rows, err, func(r pgx.Row) (confstore.ConfigurationDefault, error) {
+		var d confstore.ConfigurationDefault
+		err := r.Scan(&d.ProjectID, &d.Kind, &d.Type, &d.ConfigurationID)
+		return d, err
+	})
+}
+
 // --- automations ------------------------------------------------------------
 
-const automationCols = `id, project_id, name, kind, query, schedule, ticket_id, flow, params, ` +
+const automationCols = `id, project_id, name, kind, query, schedule, ticket_id, COALESCE(configuration_id, ''), ` +
 	`enabled, last_polled_at, last_fired_at, last_error, created_at, updated_at, repo`
 
 func scanAutomation(row pgx.Row) (confstore.Automation, error) {
 	var a confstore.Automation
-	var params []byte
 	err := row.Scan(&a.ID, &a.ProjectID, &a.Name, &a.Kind, &a.Query, &a.Schedule, &a.TicketID,
-		&a.Flow, &params, &a.Enabled, &a.LastPolledAt, &a.LastFiredAt, &a.LastError, &a.CreatedAt, &a.UpdatedAt, &a.Repo)
-	if err != nil {
-		return a, err
-	}
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &a.Params); err != nil {
-			return a, err
-		}
-	}
-	if len(a.Params) == 0 {
-		a.Params = nil
-	}
-	return a, nil
+		&a.ConfigurationID, &a.Enabled, &a.LastPolledAt, &a.LastFiredAt, &a.LastError, &a.CreatedAt, &a.UpdatedAt, &a.Repo)
+	return a, err
 }
 
 func (s *Store) UpsertAutomation(ctx context.Context, a confstore.Automation) error {
-	params, err := json.Marshal(a.Params)
-	if err != nil {
-		return err
+	if a.Enabled && a.ConfigurationID == "" {
+		return fmt.Errorf("automation %s is enabled with no configuration: %w", a.ID, confstore.ErrInvalid)
 	}
-	if a.Params == nil {
-		params = []byte("{}")
-	}
-	_, err = s.pool.Exec(ctx, `
-		INSERT INTO automations (id, project_id, name, kind, query, schedule, ticket_id, flow, params,
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO automations (id, project_id, name, kind, query, schedule, ticket_id, configuration_id,
 			enabled, last_polled_at, last_fired_at, last_error, created_at, updated_at, repo)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8, ''),$9,$10,$11,$12,$13,$14,$15)
 		ON CONFLICT (id) DO UPDATE SET
-			name=$3, kind=$4, query=$5, schedule=$6, ticket_id=$7, flow=$8, params=$9,
-			enabled=$10, last_polled_at=$11, last_fired_at=$12, last_error=$13, updated_at=$15, repo=$16`,
-		a.ID, a.ProjectID, a.Name, a.Kind, a.Query, a.Schedule, a.TicketID, a.Flow, params,
+			name=$3, kind=$4, query=$5, schedule=$6, ticket_id=$7, configuration_id=NULLIF($8, ''),
+			enabled=$9, last_polled_at=$10, last_fired_at=$11, last_error=$12, updated_at=$14, repo=$15`,
+		a.ID, a.ProjectID, a.Name, a.Kind, a.Query, a.Schedule, a.TicketID, a.ConfigurationID,
 		a.Enabled, a.LastPolledAt, a.LastFiredAt, a.LastError, a.CreatedAt, a.UpdatedAt, a.Repo)
 	if isFK(err) {
-		return fmt.Errorf("automation %s references a missing project: %w", a.ID, confstore.ErrInvalid)
+		return fmt.Errorf("automation %s references a missing project or configuration: %w", a.ID, confstore.ErrInvalid)
 	}
 	return err
 }
@@ -782,19 +811,7 @@ func (s *Store) ListAutomations(ctx context.Context, projectID string) ([]confst
 	} else {
 		rows, err = s.pool.Query(ctx, q+` WHERE project_id=$1 ORDER BY created_at, id`, projectID)
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []confstore.Automation
-	for rows.Next() {
-		a, err := scanAutomation(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return collect(rows, err, scanAutomation)
 }
 
 func (s *Store) DeleteAutomation(ctx context.Context, id string) error {
@@ -808,35 +825,26 @@ func (s *Store) DeleteAutomation(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *Store) GetFlowVersion(ctx context.Context, projectID, hash string) (confstore.FlowVersion, error) {
+func scanFlowVersion(row pgx.Row) (confstore.FlowVersion, error) {
 	var v confstore.FlowVersion
-	err := s.pool.QueryRow(ctx,
-		`SELECT project_id, hash, name, yaml, created_at FROM flow_versions WHERE project_id=$1 AND hash=$2`,
-		projectID, hash).
-		Scan(&v.ProjectID, &v.Hash, &v.Name, &v.YAML, &v.CreatedAt)
+	err := row.Scan(&v.UserID, &v.Hash, &v.Name, &v.YAML, &v.CreatedAt)
+	return v, err
+}
+
+func (s *Store) GetFlowVersion(ctx context.Context, userID, hash string) (confstore.FlowVersion, error) {
+	v, err := scanFlowVersion(s.pool.QueryRow(ctx,
+		`SELECT user_id, hash, name, yaml, created_at FROM flow_versions WHERE user_id=$1 AND hash=$2`, userID, hash))
 	if err == pgx.ErrNoRows {
 		return v, fmt.Errorf("flow version %s: %w", hash, confstore.ErrNotFound)
 	}
 	return v, err
 }
 
-func (s *Store) ListFlowVersions(ctx context.Context, projectID, name string) ([]confstore.FlowVersion, error) {
+func (s *Store) ListFlowVersions(ctx context.Context, userID, name string) ([]confstore.FlowVersion, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT project_id, hash, name, yaml, created_at FROM flow_versions
-		 WHERE project_id=$1 AND name=$2 ORDER BY created_at DESC`, projectID, name)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []confstore.FlowVersion
-	for rows.Next() {
-		var v confstore.FlowVersion
-		if err := rows.Scan(&v.ProjectID, &v.Hash, &v.Name, &v.YAML, &v.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+		`SELECT user_id, hash, name, yaml, created_at FROM flow_versions
+		 WHERE user_id=$1 AND name=$2 ORDER BY created_at DESC`, userID, name)
+	return collect(rows, err, scanFlowVersion)
 }
 
 // --- settings ---------------------------------------------------------------

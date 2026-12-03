@@ -32,8 +32,9 @@ type Service struct {
 	HashCost HashCost
 	// CheckGrant validates a scoped token's actions against the action
 	// vocabulary (authz.ValidateGrant: the vocabulary lives with the
-	// policies, which import this package). Nil refuses every scoped token.
-	CheckGrant func(actions []string) error
+	// policies, which import this package); limited is a token limited to
+	// some workshops. Nil refuses every scoped token.
+	CheckGrant func(actions []string, limited bool) error
 
 	now   func() time.Time
 	newID func() string
@@ -440,7 +441,7 @@ func (s *Service) NewToken(ctx context.Context, userID, name string, expires *ti
 		if s.CheckGrant == nil {
 			return "", Token{}, invalidf("this server cannot mint limited tokens")
 		}
-		if err := s.CheckGrant(g.Actions); err != nil {
+		if err := s.CheckGrant(g.Actions, len(g.ProjectIDs) > 0); err != nil {
 			return "", Token{}, invalidf("%v", err)
 		}
 		g.Actions = slices.Clone(g.Actions)

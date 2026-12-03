@@ -14,38 +14,6 @@ import (
 	"apothecary/internal/run/event"
 )
 
-// A project may reference a BUILT-IN flow — compiled into the binary, no
-// flows row. This is the case the 0004 FK wrongly rejected: the service
-// layer validates default_flow against the DB-then-builtins layering, and
-// the store must accept the same set. A name that resolves nowhere still
-// bounces with ErrInvalid.
-func TestProjectDefaultFlowBuiltin(t *testing.T) {
-	s := openConf(t)
-	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	in := confstore.StoredIntegration{
-		ID: "int1", Port: "repository", Kind: "gitlab", Name: "gl",
-		Config: map[string]any{}, Sealed: []byte{1}, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := s.UpsertIntegration(ctx, in); err != nil {
-		t.Fatal(err)
-	}
-	p := confstore.Project{
-		ID: "prj1", Name: "web", RepoAccountID: "int1", ProvisionerID: "int1", TicketSourceID: "int1", HarnessIDs: []string{"int1"},
-		DefaultFlow: "builder", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := s.UpsertProject(ctx, p); err != nil {
-		t.Fatalf("builtin default_flow upsert = %v", err)
-	}
-	if gp, err := s.GetProject(ctx, "prj1"); err != nil || gp.DefaultFlow != "builder" {
-		t.Fatalf("roundtrip = %+v, %v", gp, err)
-	}
-	p.DefaultFlow = "nope"
-	if err := s.UpsertProject(ctx, p); !errors.Is(err, confstore.ErrInvalid) {
-		t.Fatalf("missing flow upsert = %v, want ErrInvalid", err)
-	}
-}
-
 // openConf is open(): every table starts empty, the config plane included.
 func openConf(t *testing.T) *Store {
 	t.Helper()
@@ -67,8 +35,8 @@ func TestAutomationRoundtripAndCascade(t *testing.T) {
 	}
 	p := confstore.Project{
 		ID: "prj1", Name: "web", RepoAccountID: "int1", ProvisionerID: "int1", TicketSourceID: "int1", HarnessIDs: []string{"int1"},
-		Repo:        confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42", DefaultBranch: "main", AgentsMDPath: "AGENTS.md"},
-		DefaultFlow: "builder", CreatedAt: now, UpdatedAt: now,
+		Repo:      confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42", DefaultBranch: "main", AgentsMDPath: "AGENTS.md"},
+		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
@@ -81,28 +49,31 @@ func TestAutomationRoundtripAndCascade(t *testing.T) {
 	if got, err := s.GetTicket(ctx, "tk1"); err != nil || got.AutomationID != "au1" || got.ChangeType != trackerport.ChangeFix || got.SourceType != "Bug" {
 		t.Fatalf("ticket automation_id = %q, %v", got.AutomationID, err)
 	}
+	if err := s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: p.ID, Name: "nightly",
+		FlowName: "builder", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
 	a := confstore.Automation{ID: "au1", ProjectID: p.ID, Name: "nightly", Kind: confstore.AutomationCron,
-		Schedule: "0 3 * * *", TicketID: "tk1", Flow: "default", Params: map[string]string{"plan_gate": "false"},
-		Enabled: true, CreatedAt: now, UpdatedAt: now}
+		Schedule: "0 3 * * *", TicketID: "tk1", ConfigurationID: "c1", Enabled: true, CreatedAt: now, UpdatedAt: now}
 	if err := s.UpsertAutomation(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetAutomation(ctx, "au1")
-	if err != nil || got.Params["plan_gate"] != "false" || got.LastFiredAt != nil || got.LastPolledAt != nil || !got.Enabled {
+	if err != nil || got.ConfigurationID != "c1" || got.LastFiredAt != nil || got.LastPolledAt != nil || !got.Enabled {
 		t.Fatalf("roundtrip = %+v, %v", got, err)
 	}
 	fired := now.Add(time.Hour)
-	got.LastFiredAt, got.LastPolledAt, got.LastError, got.Params = &fired, &fired, "boom", nil
+	got.LastFiredAt, got.LastPolledAt, got.LastError = &fired, &fired, "boom"
 	if err := s.UpsertAutomation(ctx, got); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := s.GetAutomation(ctx, "au1"); err != nil || again.LastFiredAt == nil || !again.LastFiredAt.Equal(fired) || again.LastError != "boom" || again.Params != nil {
+	if again, err := s.GetAutomation(ctx, "au1"); err != nil || again.LastFiredAt == nil || !again.LastFiredAt.Equal(fired) || again.LastError != "boom" {
 		t.Fatalf("marked = %+v, %v", again, err)
 	}
 	// A merge_request automation passes the kind check (0006) and keeps its
 	// repo.
 	mrw := confstore.Automation{ID: "au2", ProjectID: p.ID, Name: "review others", Kind: confstore.AutomationMergeRequest,
-		Repo: "api", Flow: "rev", Enabled: true, CreatedAt: now, UpdatedAt: now}
+		Repo: "api", CreatedAt: now, UpdatedAt: now}
 	if err := s.UpsertAutomation(ctx, mrw); err != nil {
 		t.Fatal(err)
 	}
@@ -132,64 +103,43 @@ func TestAutomationRoundtripAndCascade(t *testing.T) {
 	}
 }
 
-// Bindings live beside the flow and die with the project: an upsert, the
-// per-project listing, a delete, and the cascade.
-func TestFlowBindingRoundtripAndCascade(t *testing.T) {
+// A configuration's skillsets are keys into skillsets: a missing one is
+// ErrInvalid and nothing of the write lands, and a listed one cannot be
+// deleted — refused naming the configuration, not by the key's error.
+func TestConfigurationSkillsets(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	in := confstore.StoredIntegration{
-		ID: "int1", Port: "repository", Kind: "gitlab", Name: "gl",
-		Config: map[string]any{"base_url": "https://gitlab.com"},
-		Sealed: []byte{1, 2, 3}, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := s.UpsertIntegration(ctx, in); err != nil {
+	seedIntegration(t, s, "i1", "u1")
+	seedProject(t, s, mkProject("p1", "web", "u1", "i1"))
+	if _, err := s.pool.Exec(ctx, `INSERT INTO skillsets (id, user_id, name, created_at, updated_at)
+		VALUES ('s1','u1','lint',now(),now()), ('s2','u1','docs',now(),now())`); err != nil {
 		t.Fatal(err)
 	}
-	p := confstore.Project{
-		ID: "prj1", Name: "web", RepoAccountID: "int1", ProvisionerID: "int1", TicketSourceID: "int1", HarnessIDs: []string{"int1"},
-		Repo:        confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42", DefaultBranch: "main", AgentsMDPath: "AGENTS.md"},
-		Commands:    map[string]string{"verify": "make test"},
-		DefaultFlow: "builder", CreatedAt: now, UpdatedAt: now,
+	c := confstore.Configuration{ID: "c1", ProjectID: "p1", Name: "fast", FlowName: "builder",
+		Skillsets: []string{"s1", "ghost"}, CreatedAt: testNow, UpdatedAt: testNow}
+	if err := s.UpsertConfiguration(ctx, c); !errors.Is(err, confstore.ErrInvalid) {
+		t.Fatalf("missing skillset = %v, want ErrInvalid", err)
 	}
-	if err := s.UpsertProject(ctx, p); err != nil {
+	if _, err := s.GetConfiguration(ctx, "c1"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Fatalf("a refused write landed: %v", err)
+	}
+	c.Skillsets = []string{"s2", "s1"}
+	if err := s.UpsertConfiguration(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.GetFlowBinding(ctx, p.ID, "default"); !errors.Is(err, confstore.ErrNotFound) {
-		t.Fatalf("missing binding err = %v, want ErrNotFound", err)
+	if got, err := s.GetConfiguration(ctx, "c1"); err != nil || strings.Join(got.Skillsets, ",") != "s2,s1" {
+		t.Fatalf("skillsets = %v, %v", got.Skillsets, err)
 	}
-	b := confstore.FlowBinding{ProjectID: p.ID, FlowName: "default", Params: map[string]string{"harness": "fake"}, UpdatedAt: now}
-	if err := s.PutFlowBinding(ctx, b); err != nil {
+	err := s.DeleteSkillset(ctx, "s1")
+	if !errors.Is(err, confstore.ErrReferenced) || !strings.Contains(err.Error(), "configuration fast of workshop web") {
+		t.Fatalf("delete listed skillset = %v", err)
+	}
+	c.Skillsets = []string{"s2"}
+	if err := s.UpsertConfiguration(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	b.Params["plan_gate"] = "false"
-	b.UpdatedAt = now.Add(time.Second)
-	if err := s.PutFlowBinding(ctx, b); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetFlowBinding(ctx, p.ID, "default")
-	if err != nil || len(got.Params) != 2 || got.Params["plan_gate"] != "false" || !got.UpdatedAt.Equal(b.UpdatedAt) {
-		t.Fatalf("roundtrip = %+v, %v", got, err)
-	}
-	if err := s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: p.ID, FlowName: "knobs", Params: map[string]string{}, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	list, err := s.ListFlowBindings(ctx, p.ID)
-	if err != nil || len(list) != 2 || list[0].FlowName != "default" || list[1].FlowName != "knobs" || list[1].Params == nil {
-		t.Fatalf("list = %+v, %v", list, err)
-	}
-	if err := s.DeleteFlowBinding(ctx, p.ID, "knobs"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DeleteFlowBinding(ctx, p.ID, "knobs"); !errors.Is(err, confstore.ErrNotFound) {
-		t.Errorf("second delete err = %v, want ErrNotFound", err)
-	}
-	// The project takes its bindings with it.
-	if err := s.DeleteProject(ctx, p.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.GetFlowBinding(ctx, p.ID, "default"); !errors.Is(err, confstore.ErrNotFound) {
-		t.Errorf("binding outlived its project: %v", err)
+	if err := s.DeleteSkillset(ctx, "s1"); err != nil {
+		t.Fatalf("delete unlisted skillset = %v", err)
 	}
 }
 
@@ -205,8 +155,8 @@ func TestProjectSecretsRoundtripAndCascade(t *testing.T) {
 	}
 	p := confstore.Project{
 		ID: "prj1", Name: "web", RepoAccountID: "int1", ProvisionerID: "int1", TicketSourceID: "int1", HarnessIDs: []string{"int1"},
-		Repo:        confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42"},
-		DefaultFlow: "builder", CreatedAt: now, UpdatedAt: now,
+		Repo:      confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42"},
+		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
@@ -263,23 +213,13 @@ func TestConfCRUDRoundtrip(t *testing.T) {
 		t.Fatalf("dup err = %v", err)
 	}
 
-	// A flow belongs to a project, so the project comes first — and it starts
-	// on the built-in template, which is the only thing that can resolve
-	// before it has flows of its own.
 	p := confstore.Project{
-		ID: "prj1", Name: "web", RepoAccountID: "int1", ProvisionerID: "int1", TicketSourceID: "int1", HarnessIDs: []string{"int1"},
-		Repo:        confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42", DefaultBranch: "main", AgentsMDPath: "AGENTS.md"},
-		Commands:    map[string]string{"verify": "make test"},
-		Workspace:   confstore.WorkspaceConfig{ExtraDomains: []string{"pypi.org"}},
-		DefaultFlow: "builder", CreatedAt: now, UpdatedAt: now,
+		ID: "prj1", UserID: "u1", Name: "web", RepoAccountID: "int1", ProvisionerID: "int1", TicketSourceID: "int1", HarnessIDs: []string{"int1"},
+		Repo:      confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42", DefaultBranch: "main", AgentsMDPath: "AGENTS.md"},
+		Commands:  map[string]string{"verify": "make test"},
+		Workspace: confstore.WorkspaceConfig{ExtraDomains: []string{"pypi.org"}},
+		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.UpsertProject(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: p.ID, Name: "v1", YAML: "a", Hash: "h1", UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	p.DefaultFlow = "v1"
 	if err := s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -295,16 +235,22 @@ func TestConfCRUDRoundtrip(t *testing.T) {
 		t.Fatalf("referenced delete = %v", err)
 	}
 
-	// A second flow version accumulates immutable history.
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: p.ID, Name: "v1", YAML: "b", Hash: "h2", UpdatedAt: now.Add(time.Second)}); err != nil {
-		t.Fatal(err)
+	// A flow is its owner's; a second version accumulates immutable history.
+	for i, h := range []string{"h1", "h2"} {
+		if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "v1", YAML: h, Hash: h, UpdatedAt: now.Add(time.Duration(i) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	versions, err := s.ListFlowVersions(ctx, p.ID, "v1")
+	versions, err := s.ListFlowVersions(ctx, "u1", "v1")
 	if err != nil || len(versions) != 2 {
 		t.Fatalf("versions = %v, %v", versions, err)
 	}
-	if err := s.DeleteFlow(ctx, p.ID, "v1"); !errors.Is(err, confstore.ErrReferenced) {
-		t.Fatalf("default_flow delete = %v", err)
+	if err := s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: p.ID, Name: "fast", FlowName: "v1",
+		CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFlow(ctx, "u1", "v1"); !errors.Is(err, confstore.ErrReferenced) {
+		t.Fatalf("delete of a configured flow = %v", err)
 	}
 
 	// Settings.
@@ -317,7 +263,7 @@ func TestConfCRUDRoundtrip(t *testing.T) {
 	}
 
 	// Project deletion blocked by a non-archived run (runs projection).
-	if _, err := s.Append(ctx, "r1", &event.RunCreated{TicketTitle: "t", FlowName: "v1", ProjectID: "prj1"}); err != nil {
+	if _, err := s.Append(ctx, "r1", &event.RunCreated{TicketTitle: "t", FlowName: "v1", ProjectID: "prj1", UserID: "u1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteProject(ctx, "prj1"); !errors.Is(err, confstore.ErrReferenced) {
@@ -334,28 +280,21 @@ func TestConfCRUDRoundtrip(t *testing.T) {
 	if _, err := s.Append(ctx, "r1", &event.RunArchived{}); err != nil {
 		t.Fatal(err)
 	}
-	// Deleting the FLOW keeps its versions (§7: immutable forever) — the
-	// project has to stop pointing at it first, which is the reference the
-	// guard above refuses to break.
-	p.DefaultFlow = "builder"
-	if err := s.UpsertProject(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DeleteFlow(ctx, p.ID, "v1"); err != nil {
-		t.Fatalf("flow delete = %v", err)
-	}
-	if _, err := s.GetFlowVersion(ctx, p.ID, "h1"); err != nil {
-		t.Errorf("versions must survive flow deletion: %v", err)
-	}
 
-	// Deleting the PROJECT takes its flows and their history with it: a flow
-	// is only meaningful inside the project whose commands it names, and
-	// nothing else can reach it.
+	// Deleting the PROJECT takes its configurations, not its owner's flows:
+	// those are a library every workshop of the owner runs.
 	if err := s.DeleteProject(ctx, "prj1"); err != nil {
 		t.Fatalf("archived-run project delete = %v", err)
 	}
-	if _, err := s.GetFlowVersion(ctx, p.ID, "h2"); !errors.Is(err, confstore.ErrNotFound) {
-		t.Errorf("a deleted project's flow history = %v, want gone", err)
+	if _, err := s.GetFlow(ctx, "u1", "v1"); err != nil {
+		t.Errorf("the owner's flow went with the workshop: %v", err)
+	}
+	// With nothing naming it, the flow deletes; its versions stay (§7).
+	if err := s.DeleteFlow(ctx, "u1", "v1"); err != nil {
+		t.Fatalf("flow delete = %v", err)
+	}
+	if _, err := s.GetFlowVersion(ctx, "u1", "h1"); err != nil {
+		t.Errorf("versions must survive flow deletion: %v", err)
 	}
 }
 
@@ -377,7 +316,7 @@ func TestDeleteTicketSource(t *testing.T) {
 		}
 	}
 	p := confstore.Project{ID: "prj1", Name: "web", RepoAccountID: "repo1", ProvisionerID: "repo1", TicketSourceID: "jira1",
-		DefaultFlow: "builder", CreatedAt: now, UpdatedAt: now}
+		CreatedAt: now, UpdatedAt: now}
 	if err := s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
 	}

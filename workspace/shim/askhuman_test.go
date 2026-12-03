@@ -700,13 +700,14 @@ func TestInflightRemoveKeepsANewerCallWithTheSameID(t *testing.T) {
 // engine requests and returns once they have stopped, saying nothing more.
 func TestServeMCPEOFEndsTheServersCalls(t *testing.T) {
 	fastProtocol(t)
-	var ended atomic.Bool
+	var polling, ended atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			w.Header().Set("X-Ping-Id", "p1")
 			w.WriteHeader(204)
 			return
 		}
+		polling.Store(true)
 		<-r.Context().Done() // the long-poll the human never answers
 		ended.Store(true)
 	}))
@@ -717,7 +718,9 @@ func TestServeMCPEOFEndsTheServersCalls(t *testing.T) {
 
 	s := newMCPSession(t, true)
 	s.send(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask_human","arguments":{"type":"blocker","question":"q"},"_meta":{"progressToken":"tok"}}}`)
-	waitFor(t, func() bool { return strings.Contains(s.out.String(), "notifications/progress") })
+	// Progress ticks on its own, before the long-poll may have left: wait
+	// for both, or EOF can end the call before the engine ever holds it.
+	waitFor(t, func() bool { return strings.Contains(s.out.String(), "notifications/progress") && polling.Load() })
 
 	start := time.Now()
 	s.close()

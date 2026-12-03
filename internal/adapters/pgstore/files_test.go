@@ -209,7 +209,8 @@ func TestListSnapshotsRefusesAnUnknownSort(t *testing.T) {
 }
 
 // A skillset pinned by a live run cannot be deleted: the pin is in the JSON
-// view, so the check is a containment query. A finished run lets go.
+// view, so the check is a containment query. A paused run still pins it (it
+// may resume); a finished run lets go.
 func TestDeleteSkillsetRefusesLivePin(t *testing.T) {
 	s := openSkills(t)
 	ctx := context.Background()
@@ -230,7 +231,13 @@ func TestDeleteSkillsetRefusesLivePin(t *testing.T) {
 	if err := s.DeleteSkillset(ctx, "set2"); err != nil {
 		t.Errorf("unpinned delete = %v", err)
 	}
-	if _, err := s.Append(ctx, "r1", &event.RunCompleted{}); err != nil {
+	if _, err := s.Append(ctx, "r1", &event.RunPaused{Reason: event.PauseUser}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSkillset(ctx, "set1"); !errors.Is(err, errReferenced()) || !strings.Contains(err.Error(), "r1") {
+		t.Fatalf("paused run's pin deleted = %v", err)
+	}
+	if _, err := s.Append(ctx, "r1", &event.RunAbandoned{Reason: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteSkillset(ctx, "set1"); err != nil {

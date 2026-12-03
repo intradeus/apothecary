@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,10 @@ type Service struct {
 	// KindValid reports whether (port, kind) is registered; nil accepts any
 	// (unit tests). Wired to the kinds registry at serve time.
 	KindValid func(port, kind string) bool
+	// Skillsets says whose a skillset is and its name, for a
+	// configuration's check; nil leaves skillsets unchecked (unit tests).
+	// Wired to the skill store at serve time.
+	Skillsets SkillsetOwner
 	// Notices hears statuses and types a tracker added; nil = silent.
 	Notices TrackerListNotices
 
@@ -527,37 +532,26 @@ func (s *Service) validateProject(ctx context.Context, p *Project) error {
 		return invalidf("project: harness_ids is required (at least one harness integration)")
 	}
 	p.HarnessIDs = norm
-	// default_flow is the project's own choice — the UI offers the flows it
-	// can run, templates included — never a name the code knows. It resolves
-	// against the DB first, then the built-ins (same layering the engine's
-	// flow source uses).
-	if p.DefaultFlow == "" {
-		return invalidf("project: default_flow is required")
-	}
-	if _, err := s.db.GetFlow(ctx, p.ID, p.DefaultFlow); errors.Is(err, ErrNotFound) {
-		if builtin.Flow(p.DefaultFlow) == nil {
-			return invalidf("project: default_flow %q: %v", p.DefaultFlow, err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("project: default_flow %q: %w", p.DefaultFlow, err)
-	}
 	return nil
 }
 
 // --- flows ------------------------------------------------------------------
 
+// ReservedFlowNames are names no saved flow may take: the library's routes
+// put them beside /api/flows/{name}.
+var ReservedFlowNames = []string{"schema", "validate"}
+
 // SaveFlow validates the YAML through the flow parser (line-precise errors
-// travel to the API verbatim, §7) and upserts current + immutable version.
-// The document's name must match the addressed name — names are ids.
-// layout is the graph editor's display metadata (DESIGN3 §2.2): nil keeps
-// the stored one (a YAML-tab edit must not wipe node positions), non-nil
-// replaces it; it never influences the hash or versions.
-func (s *Service) SaveFlow(ctx context.Context, projectID, name, yamlSrc string, layout json.RawMessage) (FlowRow, error) {
-	if projectID == "" {
-		return FlowRow{}, invalidf("flow: a project is required (flows belong to one project)")
-	}
-	if _, err := s.db.GetProject(ctx, projectID); err != nil {
-		return FlowRow{}, fmt.Errorf("flow: project %s: %w", projectID, err)
+// travel to the API verbatim, §7) and upserts current + immutable version in
+// userID's library. The document's name must match the addressed name —
+// names are ids. layout is the graph editor's display metadata (DESIGN3
+// §2.2): nil keeps the stored one (a YAML-tab edit must not wipe node
+// positions), non-nil replaces it; it never influences the hash or versions.
+// A built-in's name is allowed: the saved flow shadows the built-in in every
+// workshop of userID.
+func (s *Service) SaveFlow(ctx context.Context, userID, name, yamlSrc string, layout json.RawMessage) (FlowRow, error) {
+	if slices.Contains(ReservedFlowNames, name) {
+		return FlowRow{}, invalidf("flow name %q is reserved", name)
 	}
 	f, err := flow.Parse(name, []byte(yamlSrc))
 	if err != nil {
@@ -569,80 +563,50 @@ func (s *Service) SaveFlow(ctx context.Context, projectID, name, yamlSrc string,
 	if len(layout) > 0 && !json.Valid(layout) {
 		return FlowRow{}, invalidf("flow %s: layout is not valid JSON", name)
 	}
-	row := FlowRow{ProjectID: projectID, Name: name, YAML: yamlSrc, Hash: f.Hash,
+	row := FlowRow{UserID: userID, Name: name, YAML: yamlSrc, Hash: f.Hash,
 		Layout: layout, UpdatedAt: s.now().UTC()}
 	if err := s.db.UpsertFlow(ctx, row); err != nil {
 		return FlowRow{}, err
 	}
 	if len(layout) == 0 {
 		// Reflect the kept layout back to the caller.
-		if cur, err := s.db.GetFlow(ctx, projectID, name); err == nil {
+		if cur, err := s.db.GetFlow(ctx, userID, name); err == nil {
 			row.Layout = cur.Layout
 		}
 	}
 	return row, nil
 }
 
-// CopyFlow clones one project's flow into another. This is how a good flow
-// spreads now that flows are owned rather than shared: the copy is a NEW
-// document in the target project, with its own history from this moment —
-// editing it never reaches back, which is the whole point of ownership.
-//
-// The source may be a built-in template (no project row of that name), which
-// is how a project adopts one for editing.
-func (s *Service) CopyFlow(ctx context.Context, fromProject, fromName, toProject, toName string) (FlowRow, error) {
+// CopyFlow copies a flow of userID's library — or a built-in, which is how
+// one is adopted for editing — to a new name in the library. The copy is a
+// new document with its own history: editing it never reaches back.
+// Copying onto a name the library already has is refused rather than
+// replacing that flow.
+func (s *Service) CopyFlow(ctx context.Context, userID, fromName, toName string) (FlowRow, error) {
 	if toName == "" {
 		toName = fromName
 	}
-	if fromProject == toProject && fromName == toName {
-		return FlowRow{}, invalidf("flow %q: copying onto itself needs a different name", fromName)
-	}
-	yamlSrc, err := s.flowText(ctx, fromProject, fromName)
+	yamlSrc, err := s.flowText(ctx, userID, fromName)
 	if err != nil {
 		return FlowRow{}, err
 	}
-	return s.saveCopy(ctx, yamlSrc, fromName, toProject, toName)
-}
-
-// CopyTemplate adopts a compiled-in template into a project, optionally under
-// a new name. A template belongs to no project, so unlike CopyFlow there is no
-// source project to address — and no "copy onto itself" to refuse: adopting
-// the template under its own name is exactly what shadows it for that project.
-func (s *Service) CopyTemplate(ctx context.Context, name, toProject, toName string) (FlowRow, error) {
-	if toName == "" {
-		toName = name
-	}
-	yamlSrc, ok := builtin.FlowYAML(name)
-	if !ok {
-		return FlowRow{}, notFound("flow template", name)
-	}
-	return s.saveCopy(ctx, yamlSrc, name, toProject, toName)
-}
-
-// saveCopy lands a document under a new owner. The document names itself, and
-// the name is its id: a copy under a new name must say so in the YAML, or the
-// save would refuse it. Copying onto a name the target already has refuses
-// rather than silently replacing someone else's flow.
-func (s *Service) saveCopy(ctx context.Context, yamlSrc, fromName, toProject, toName string) (FlowRow, error) {
-	if toName != fromName {
-		var err error
-		yamlSrc, err = flow.Rename(yamlSrc, toName)
-		if err != nil {
-			return FlowRow{}, invalidf("%v", err)
-		}
-	}
-	if _, err := s.db.GetFlow(ctx, toProject, toName); err == nil {
-		return FlowRow{}, fmt.Errorf("flow %q already exists in the target project: %w", toName, ErrConflict)
+	if _, err := s.db.GetFlow(ctx, userID, toName); err == nil {
+		return FlowRow{}, fmt.Errorf("flow %q already exists in your library: %w", toName, ErrConflict)
 	} else if !errors.Is(err, ErrNotFound) {
 		return FlowRow{}, err
 	}
-	return s.SaveFlow(ctx, toProject, toName, yamlSrc, nil)
+	if toName != fromName {
+		if yamlSrc, err = flow.Rename(yamlSrc, toName); err != nil {
+			return FlowRow{}, invalidf("%v", err)
+		}
+	}
+	return s.SaveFlow(ctx, userID, toName, yamlSrc, nil)
 }
 
-// flowText reads a flow's YAML from a project, falling back to the built-in
-// template of that name — the same layering the engine resolves through.
-func (s *Service) flowText(ctx context.Context, projectID, name string) (string, error) {
-	row, err := s.db.GetFlow(ctx, projectID, name)
+// flowText reads a flow's YAML from userID's library, falling back to the
+// built-in of that name — the same layering the engine resolves through.
+func (s *Service) flowText(ctx context.Context, userID, name string) (string, error) {
+	row, err := s.db.GetFlow(ctx, userID, name)
 	if err == nil {
 		return row.YAML, nil
 	}
@@ -655,11 +619,21 @@ func (s *Service) flowText(ctx context.Context, projectID, name string) (string,
 	return "", err
 }
 
-// ParsedFlow is the project's flow name as a run would start it — its own
-// document, else the built-in of that name — parsed. A document that does
-// not parse is an invalid request, not a missing flow.
+// ProjectFlowText is the YAML of the flow name as the project runs it: its
+// owner's, else the built-in.
+func (s *Service) ProjectFlowText(ctx context.Context, projectID, name string) (string, error) {
+	p, err := s.db.GetProject(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	return s.flowText(ctx, p.UserID, name)
+}
+
+// ParsedFlow is the project's flow name as a run would start it — its
+// owner's document, else the built-in of that name — parsed. A document that
+// does not parse is an invalid request, not a missing flow.
 func (s *Service) ParsedFlow(ctx context.Context, projectID, name string) (*flow.Flow, error) {
-	src, err := s.flowText(ctx, projectID, name)
+	src, err := s.ProjectFlowText(ctx, projectID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -670,50 +644,52 @@ func (s *Service) ParsedFlow(ctx context.Context, projectID, name string) (*flow
 	return f, nil
 }
 
-func (s *Service) GetFlow(ctx context.Context, projectID, name string) (FlowRow, error) {
-	return s.db.GetFlow(ctx, projectID, name)
+// GetFlow is a saved flow of userID's library (ErrNotFound for a built-in
+// nobody saved).
+func (s *Service) GetFlow(ctx context.Context, userID, name string) (FlowRow, error) {
+	return s.db.GetFlow(ctx, userID, name)
 }
 
-// ListFlows returns one project's flows, or every project's when projectID is
-// empty (the cross-project overview).
-func (s *Service) ListFlows(ctx context.Context, projectID string) ([]FlowRow, error) {
-	return s.db.ListFlows(ctx, projectID)
+// ListFlows returns userID's library, or every person's when userID is empty
+// (the daemon's usage count).
+func (s *Service) ListFlows(ctx context.Context, userID string) ([]FlowRow, error) {
+	return s.db.ListFlows(ctx, userID)
 }
 
-// DeleteFlow removes the project's document. Its binding goes with it —
-// unless a built-in template of that name is underneath: then the delete
-// is a reset to the template, which the project keeps configured.
-func (s *Service) DeleteFlow(ctx context.Context, projectID, name string) error {
-	if err := s.db.DeleteFlow(ctx, projectID, name); err != nil {
-		return err
-	}
-	if _, template := builtin.FlowYAML(name); template {
-		return nil
-	}
-	if err := s.db.DeleteFlowBinding(ctx, projectID, name); err != nil && !errors.Is(err, ErrNotFound) {
-		return err
-	}
-	return nil
+// DeleteFlow removes userID's document (DB.DeleteFlow says when it may):
+// with a built-in of the name underneath, it is the reset to the built-in,
+// and the configurations that named it run on that.
+func (s *Service) DeleteFlow(ctx context.Context, userID, name string) error {
+	return s.db.DeleteFlow(ctx, userID, name)
 }
 
-func (s *Service) FlowVersions(ctx context.Context, projectID, name string) ([]FlowVersion, error) {
-	return s.db.ListFlowVersions(ctx, projectID, name)
+func (s *Service) FlowVersions(ctx context.Context, userID, name string) ([]FlowVersion, error) {
+	return s.db.ListFlowVersions(ctx, userID, name)
 }
 
-// FlowVersion is one version of a project's flow by content hash: a saved
-// one, else the built-in of that hash. A run started on a built-in nobody
-// saved is pinned to its hash, which was never written to the database (the
+// FlowVersion is one version of userID's flow by content hash: a saved one,
+// else the built-in of that hash. A run started on a built-in nobody saved
+// is pinned to its hash, which was never written to the database (the
 // engine's source resolves it the same way: builtin.FlowSource).
-func (s *Service) FlowVersion(ctx context.Context, projectID, hash string) (FlowVersion, error) {
-	v, err := s.db.GetFlowVersion(ctx, projectID, hash)
+func (s *Service) FlowVersion(ctx context.Context, userID, hash string) (FlowVersion, error) {
+	v, err := s.db.GetFlowVersion(ctx, userID, hash)
 	if !errors.Is(err, ErrNotFound) {
 		return v, err
 	}
+	if bv, ok := BuiltinVersion(hash); ok {
+		bv.UserID = userID
+		return bv, nil
+	}
+	return v, err
+}
+
+// BuiltinVersion is the built-in flow of that content hash, if one is.
+func BuiltinVersion(hash string) (FlowVersion, bool) {
 	for _, name := range builtin.FlowNames() {
 		if f := builtin.Flow(name); f != nil && f.Hash == hash {
 			src, _ := builtin.FlowYAML(name)
-			return FlowVersion{ProjectID: projectID, Hash: hash, Name: name, YAML: src}, nil
+			return FlowVersion{Hash: hash, Name: name, YAML: src}, true
 		}
 	}
-	return v, err
+	return FlowVersion{}, false
 }

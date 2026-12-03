@@ -2,12 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BeforeNavigate } from '@sveltejs/kit';
 import { goto } from '$app/navigation';
 import { api } from '$lib/api';
-import type { Flow, FlowValidation, FlowVersion } from '$lib/domain';
+import type {
+	ConfigurationProblem,
+	Flow,
+	FlowSaved,
+	FlowValidation,
+	FlowVersion
+} from '$lib/domain';
 import { docToYaml } from '$lib/domain/flowdoc';
 import { confirmDialog } from '$lib/ui/confirm.svelte';
 import { toast } from '$lib/ui/toast.svelte';
-import { fleet } from '$lib/app/fleet.svelte';
-import { aProject, aViewerProject } from '$test/fixtures';
+import { session } from '$lib/app/session.svelte';
+import type { Me } from '$lib/domain';
 import { readDoc } from '$test/fixtures/logic';
 import { deferred } from '$test/helpers';
 import { FlowEditor } from './flowEditor.svelte';
@@ -22,7 +28,10 @@ vi.mock('$lib/api', () => ({
 			save: vi.fn(),
 			create: vi.fn(),
 			remove: vi.fn(),
-			version: vi.fn()
+			version: vi.fn(),
+			getInWorkshop: vi.fn(),
+			workshopVersions: vi.fn(),
+			workshopVersion: vi.fn()
 		},
 		system: { actions: vi.fn(), signals: vi.fn(), harnessOptions: vi.fn() }
 	}
@@ -40,7 +49,6 @@ main:
 const NEWER = YAML.replace('run: a', 'run: changed');
 
 const aFlowRow = (over: Partial<Flow> = {}): Flow => ({
-	projectId: 'p1',
 	name: 'builder',
 	yaml: YAML,
 	hash: 'aaaaaaaa11111111',
@@ -49,6 +57,7 @@ const aFlowRow = (over: Partial<Flow> = {}): Flow => ({
 	shadowsBuiltin: false,
 	parameters: [],
 	phases: [],
+	configuredIn: [],
 	...over
 });
 const savedFlow = (over: Partial<Flow> = {}) =>
@@ -76,14 +85,18 @@ const refused = (errors: string[] = ['line 3: nope']): FlowValidation => ({
 });
 
 const flows = vi.mocked(api.flows);
+const signIn = (role: 'member' | 'guest') =>
+	(session.me = {
+		user: { id: 'u1', handle: 'ada', name: 'Ada', role },
+		methods: []
+	} as unknown as Me);
+/** What the engine answers a write: the flow, and no configuration hurt. */
+const wrote = (flow: Flow, problems: ConfigurationProblem[] = []) => ({ flow, problems });
 const wireCopy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 async function opened(row: Flow = aFlowRow()) {
 	flows.get.mockResolvedValue(row);
-	const ed = new FlowEditor(
-		() => 'p1',
-		() => row.name
-	);
+	const ed = new FlowEditor(() => row.name);
 	await ed.load();
 	return ed;
 }
@@ -95,7 +108,7 @@ function edit(ed: FlowEditor) {
 }
 
 beforeEach(() => {
-	fleet.projects = [aProject({ id: 'p1' })];
+	signIn('member');
 	flows.versions.mockResolvedValue([]);
 	flows.validate.mockImplementation(async (yaml) => valid(yaml));
 	flows.schema.mockResolvedValue({ type: 'object' });
@@ -106,7 +119,7 @@ beforeEach(() => {
 
 describe('without project:write', () => {
 	it('saves nothing, by hand or for the layout', async () => {
-		fleet.projects = [aViewerProject({ id: 'p1' })];
+		signIn('guest');
 		const ed = await opened();
 		expect(ed.canWrite).toBe(false);
 		edit(ed);
@@ -120,7 +133,7 @@ describe('opening a flow', () => {
 		const versions: FlowVersion[] = [{ hash: 'h', name: 'builder', yaml: YAML, createdAt: '' }];
 		flows.versions.mockResolvedValue(versions);
 		const ed = await opened();
-		expect(flows.get).toHaveBeenCalledWith('p1', 'builder');
+		expect(flows.get).toHaveBeenCalledWith('builder');
 		expect(ed.flow?.name).toBe('builder');
 		expect(ed.yaml).toBe(YAML);
 		expect(ed.doc?.stages.map((s) => s.id)).toEqual(['a', 'b']);
@@ -169,10 +182,7 @@ describe('opening a flow', () => {
 
 	it('shows why a flow would not load', async () => {
 		flows.get.mockRejectedValue(new Error('no such flow'));
-		const ed = new FlowEditor(
-			() => 'p1',
-			() => 'gone'
-		);
+		const ed = new FlowEditor(() => 'gone');
 		await ed.load();
 		expect(ed.error).toBe('no such flow');
 		expect(ed.flow).toBeNull();
@@ -220,10 +230,7 @@ describe('changing the document', () => {
 	});
 
 	it('is clean with no flow', () => {
-		const ed = new FlowEditor(
-			() => 'p1',
-			() => 'x'
-		);
+		const ed = new FlowEditor(() => 'x');
 		ed.graphDirty = true;
 		expect(ed.dirty).toBe(false);
 	});
@@ -259,10 +266,7 @@ describe('changing the document', () => {
 	});
 
 	it('ignores a connection with no document', () => {
-		const ed = new FlowEditor(
-			() => 'p1',
-			() => 'x'
-		);
+		const ed = new FlowEditor(() => 'x');
 		expect(() => ed.onlink('a', 'success', 'b')).not.toThrow();
 	});
 });
@@ -449,11 +453,11 @@ describe('save', () => {
 		const ed = await opened();
 		edit(ed);
 		const yaml = docToYaml(ed.doc!);
-		flows.save.mockResolvedValue(savedFlow({ yaml }));
+		flows.save.mockResolvedValue(wrote(savedFlow({ yaml })));
 		const before = ed.replaced;
 		await ed.save();
 		expect(ed.replaced).toBe(before + 1);
-		expect(flows.save).toHaveBeenCalledWith('p1', 'builder', yaml, { nodes: ed.layout });
+		expect(flows.save).toHaveBeenCalledWith('builder', yaml, { nodes: ed.layout });
 		expect(ed.yaml).toBe(yaml);
 		expect(ed.dirty).toBe(false);
 		expect(ed.busy).toBe(false);
@@ -465,18 +469,18 @@ describe('save', () => {
 		const ed = await opened();
 		ed.switchTab('yaml');
 		ed.yaml = NEWER;
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		await ed.save();
-		expect(flows.save.mock.calls[0][2]).toBe(NEWER);
+		expect(flows.save.mock.calls[0][1]).toBe(NEWER);
 	});
 
 	it('saves the graph’s changes even from the YAML tab, when they are newer', async () => {
 		const ed = await opened();
 		edit(ed);
 		ed.tab = 'yaml';
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		await ed.save();
-		expect(flows.save.mock.calls[0][2]).toContain('run: changed');
+		expect(flows.save.mock.calls[0][1]).toContain('run: changed');
 	});
 
 	it('reads the saved document back and the history', async () => {
@@ -484,7 +488,7 @@ describe('save', () => {
 		edit(ed);
 		const versions: FlowVersion[] = [{ hash: 'b', name: 'builder', yaml: NEWER, createdAt: '' }];
 		flows.versions.mockResolvedValue(versions);
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		await ed.save();
 		expect(flows.validate).toHaveBeenLastCalledWith(NEWER);
 		expect(ed.doc?.stages[0].run).toBe('changed');
@@ -494,15 +498,17 @@ describe('save', () => {
 	it('names a copy saved from a template', async () => {
 		const ed = await opened(aFlowRow({ builtin: true }));
 		edit(ed);
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		await ed.save();
-		expect(toast).toHaveBeenCalledWith('Saved as this workshop’s own copy · @bbbbbbbb');
+		expect(toast).toHaveBeenCalledWith(
+			'Saved as your own copy · @bbbbbbbb — every workshop of yours that names it now runs it'
+		);
 	});
 
 	it('keeps the warnings a save came back with in view', async () => {
 		const ed = await opened();
 		edit(ed);
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		flows.validate.mockResolvedValue(valid(NEWER, { warnings: ['w'], stages: 2 }));
 		await ed.save();
 		expect(ed.validation).toEqual({
@@ -531,14 +537,7 @@ describe('save', () => {
 
 	it.each<[string, () => FlowEditor | Promise<FlowEditor>]>([
 		['clean', () => opened()],
-		[
-			'empty',
-			() =>
-				new FlowEditor(
-					() => 'p1',
-					() => 'x'
-				)
-		]
+		['empty', () => new FlowEditor(() => 'x')]
 	])('does nothing when there is nothing to save: %s', async (_, make) => {
 		const ed = await make();
 		await ed.save();
@@ -548,13 +547,13 @@ describe('save', () => {
 	it('saves once while busy', async () => {
 		const ed = await opened();
 		edit(ed);
-		const pending = deferred<Flow>();
+		const pending = deferred<FlowSaved>();
 		flows.save.mockReturnValue(pending.promise);
 		const first = ed.save();
 		expect(ed.busy).toBe(true);
 		await ed.save();
 		expect(flows.save).toHaveBeenCalledOnce();
-		pending.resolve(savedFlow());
+		pending.resolve(wrote(savedFlow()));
 		await first;
 	});
 
@@ -563,7 +562,7 @@ describe('save', () => {
 	it('does not call a save refused once the engine took it', async () => {
 		const ed = await opened();
 		edit(ed);
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		flows.versions.mockRejectedValue(new Error('history is down'));
 		await ed.save();
 		expect(ed.validation?.title).not.toBe('Save refused');
@@ -572,7 +571,7 @@ describe('save', () => {
 	it('finishes a save the engine took when reading it back fails', async () => {
 		const ed = await opened();
 		edit(ed);
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		flows.validate.mockRejectedValue(new Error('parser is down'));
 		await ed.save();
 		expect(ed.validation).toBeNull();
@@ -592,14 +591,14 @@ describe('the layout autosave', () => {
 
 	const settle = () => vi.advanceTimersByTimeAsync(0);
 	/** Run a drag's debounce out, leaving its save in flight. */
-	const dragged = async (ed: FlowEditor, pending: Promise<Flow>) => {
+	const dragged = async (ed: FlowEditor, pending: Promise<FlowSaved>) => {
 		flows.save.mockReturnValueOnce(pending);
 		ed.onmove('a', 10, 20);
 		await vi.advanceTimersByTimeAsync(800);
 	};
 
 	it('keeps a move to the screen without project:write', async () => {
-		fleet.projects = [aViewerProject({ id: 'p1' })];
+		signIn('guest');
 		const ed = await opened();
 		ed.onmove('a', 10, 20);
 		await vi.advanceTimersByTimeAsync(800);
@@ -609,21 +608,21 @@ describe('the layout autosave', () => {
 
 	it('saves a move once it settles: same text, new positions', async () => {
 		const ed = await opened();
-		flows.save.mockResolvedValue(aFlowRow());
+		flows.save.mockResolvedValue(wrote(aFlowRow()));
 		ed.onmove('a', 10, 20);
 		expect(ed.layout.a).toEqual({ x: 10, y: 20 });
 		await vi.advanceTimersByTimeAsync(799);
 		expect(flows.save).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(1);
 		expect(flows.save).toHaveBeenCalledOnce();
-		const [project, name, yaml, layout] = flows.save.mock.calls[0];
-		expect([project, name, yaml]).toEqual(['p1', 'builder', YAML]);
+		const [name, yaml, layout] = flows.save.mock.calls[0];
+		expect([name, yaml]).toEqual(['builder', YAML]);
 		expect(layout?.nodes.a).toEqual({ x: 10, y: 20 });
 	});
 
 	it('saves a drag’s last position, once', async () => {
 		const ed = await opened();
-		flows.save.mockResolvedValue(aFlowRow());
+		flows.save.mockResolvedValue(wrote(aFlowRow()));
 		ed.onmove('a', 1, 1);
 		await vi.advanceTimersByTimeAsync(500);
 		ed.onmove('a', 2, 2);
@@ -631,12 +630,12 @@ describe('the layout autosave', () => {
 		ed.onmove('a', 3, 3);
 		await vi.advanceTimersByTimeAsync(800);
 		expect(flows.save).toHaveBeenCalledOnce();
-		expect(flows.save.mock.calls[0][3]?.nodes.a).toEqual({ x: 3, y: 3 });
+		expect(flows.save.mock.calls[0][2]?.nodes.a).toEqual({ x: 3, y: 3 });
 	});
 
 	it('takes the answer as the flow', async () => {
 		const ed = await opened();
-		flows.save.mockResolvedValue(aFlowRow({ updatedAt: 'later' }));
+		flows.save.mockResolvedValue(wrote(aFlowRow({ updatedAt: 'later' })));
 		ed.onmove('a', 1, 1);
 		await vi.advanceTimersByTimeAsync(800);
 		expect(ed.flow?.updatedAt).toBe('later');
@@ -671,25 +670,25 @@ describe('the layout autosave', () => {
 		const ed = await opened();
 		edit(ed);
 		ed.onmove('a', 9, 9);
-		flows.save.mockResolvedValue(savedFlow());
+		flows.save.mockResolvedValue(wrote(savedFlow()));
 		await ed.save();
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(flows.save).toHaveBeenCalledOnce();
-		expect(flows.save.mock.calls[0][3]?.nodes.a).toEqual({ x: 9, y: 9 });
+		expect(flows.save.mock.calls[0][2]?.nodes.a).toEqual({ x: 9, y: 9 });
 	});
 
 	describe('racing an explicit save', () => {
 		it('keeps the explicit save when the autosave answers after it', async () => {
 			const ed = await opened();
-			const layoutSave = deferred<Flow>();
+			const layoutSave = deferred<FlowSaved>();
 			await dragged(ed, layoutSave.promise);
 
 			edit(ed);
-			flows.save.mockResolvedValueOnce(savedFlow());
+			flows.save.mockResolvedValueOnce(wrote(savedFlow()));
 			await ed.save();
 			expect(ed.flow?.yaml).toBe(NEWER);
 
-			layoutSave.resolve(aFlowRow());
+			layoutSave.resolve(wrote(aFlowRow()));
 			await settle();
 
 			expect(ed.flow?.yaml).toBe(NEWER);
@@ -699,19 +698,19 @@ describe('the layout autosave', () => {
 
 		it('keeps the explicit save when the autosave answers in the middle of it', async () => {
 			const ed = await opened();
-			const layoutSave = deferred<Flow>();
-			const explicit = deferred<Flow>();
+			const layoutSave = deferred<FlowSaved>();
+			const explicit = deferred<FlowSaved>();
 			await dragged(ed, layoutSave.promise);
 
 			edit(ed);
 			flows.save.mockReturnValueOnce(explicit.promise);
 			const saving = ed.save();
 
-			layoutSave.resolve(aFlowRow());
+			layoutSave.resolve(wrote(aFlowRow()));
 			await settle();
 			expect(ed.flow?.hash).toBe('aaaaaaaa11111111');
 
-			explicit.resolve(savedFlow());
+			explicit.resolve(wrote(savedFlow()));
 			await saving;
 			expect(ed.flow?.yaml).toBe(NEWER);
 			expect(ed.dirty).toBe(false);
@@ -719,11 +718,11 @@ describe('the layout autosave', () => {
 
 		it('leaves a newer explicit save alone when the autosave fails after it', async () => {
 			const ed = await opened();
-			const layoutSave = deferred<Flow>();
+			const layoutSave = deferred<FlowSaved>();
 			await dragged(ed, layoutSave.promise);
 
 			edit(ed);
-			flows.save.mockResolvedValueOnce(savedFlow());
+			flows.save.mockResolvedValueOnce(wrote(savedFlow()));
 			await ed.save();
 
 			layoutSave.reject(new Error('down'));
@@ -735,14 +734,14 @@ describe('the layout autosave', () => {
 
 		it('does not take the autosave’s old flow back after a refused save', async () => {
 			const ed = await opened();
-			const layoutSave = deferred<Flow>();
+			const layoutSave = deferred<FlowSaved>();
 			await dragged(ed, layoutSave.promise);
 
 			edit(ed);
 			flows.save.mockRejectedValueOnce(new Error('refused'));
 			await ed.save();
 
-			layoutSave.resolve(aFlowRow({ updatedAt: 'old' }));
+			layoutSave.resolve(wrote(aFlowRow({ updatedAt: 'old' })));
 			await settle();
 
 			expect(ed.dirty).toBe(true);
@@ -751,53 +750,53 @@ describe('the layout autosave', () => {
 
 		it('saves the newer text on the next move, not what the autosave held', async () => {
 			const ed = await opened();
-			const layoutSave = deferred<Flow>();
+			const layoutSave = deferred<FlowSaved>();
 			await dragged(ed, layoutSave.promise);
 
 			edit(ed);
-			flows.save.mockResolvedValueOnce(savedFlow());
+			flows.save.mockResolvedValueOnce(wrote(savedFlow()));
 			await ed.save();
-			layoutSave.resolve(aFlowRow());
+			layoutSave.resolve(wrote(aFlowRow()));
 			await settle();
 
-			flows.save.mockResolvedValueOnce(savedFlow({ updatedAt: 'after' }));
+			flows.save.mockResolvedValueOnce(wrote(savedFlow({ updatedAt: 'after' })));
 			ed.onmove('b', 5, 5);
 			await vi.advanceTimersByTimeAsync(800);
 
 			expect(flows.save).toHaveBeenCalledTimes(3);
-			expect(flows.save.mock.calls[2][2]).toBe(NEWER);
+			expect(flows.save.mock.calls[2][1]).toBe(NEWER);
 			expect(ed.flow?.updatedAt).toBe('after');
 		});
 
 		it('lets only the last of two autosaves land, in either order', async () => {
 			const ed = await opened();
-			const first = deferred<Flow>();
-			const second = deferred<Flow>();
+			const first = deferred<FlowSaved>();
+			const second = deferred<FlowSaved>();
 			await dragged(ed, first.promise);
 			flows.save.mockReturnValueOnce(second.promise);
 			ed.onmove('a', 30, 30);
 			await vi.advanceTimersByTimeAsync(800);
 
-			second.resolve(aFlowRow({ updatedAt: 'second' }));
+			second.resolve(wrote(aFlowRow({ updatedAt: 'second' })));
 			await settle();
-			first.resolve(aFlowRow({ updatedAt: 'first' }));
+			first.resolve(wrote(aFlowRow({ updatedAt: 'first' })));
 			await settle();
 			expect(ed.flow?.updatedAt).toBe('second');
 		});
 
 		it('drops the first of two autosaves that answers first too', async () => {
 			const ed = await opened();
-			const first = deferred<Flow>();
-			const second = deferred<Flow>();
+			const first = deferred<FlowSaved>();
+			const second = deferred<FlowSaved>();
 			await dragged(ed, first.promise);
 			flows.save.mockReturnValueOnce(second.promise);
 			ed.onmove('a', 30, 30);
 			await vi.advanceTimersByTimeAsync(800);
 
-			first.resolve(aFlowRow({ updatedAt: 'first' }));
+			first.resolve(wrote(aFlowRow({ updatedAt: 'first' })));
 			await settle();
 			expect(ed.flow?.updatedAt).toBe('');
-			second.resolve(aFlowRow({ updatedAt: 'second' }));
+			second.resolve(wrote(aFlowRow({ updatedAt: 'second' })));
 			await settle();
 			expect(ed.flow?.updatedAt).toBe('second');
 		});
@@ -805,13 +804,13 @@ describe('the layout autosave', () => {
 		it('sends no autosave while an explicit save holds the document', async () => {
 			const ed = await opened();
 			edit(ed);
-			const explicit = deferred<Flow>();
+			const explicit = deferred<FlowSaved>();
 			flows.save.mockReturnValueOnce(explicit.promise);
 			const saving = ed.save();
 			ed.onmove('a', 40, 40);
 			await vi.advanceTimersByTimeAsync(800);
 			expect(flows.save).toHaveBeenCalledOnce();
-			explicit.resolve(savedFlow());
+			explicit.resolve(wrote(savedFlow()));
 			await saving;
 		});
 
@@ -823,8 +822,8 @@ describe('the layout autosave', () => {
 			edit(ed);
 			// What went over the wire, then: the layout is a live object here.
 			const sent: Flow['layout'][] = [];
-			const explicit = deferred<Flow>();
-			flows.save.mockImplementation((_project, _name, _yaml, layout) => {
+			const explicit = deferred<FlowSaved>();
+			flows.save.mockImplementation((_name, _yaml, layout) => {
 				sent.push(wireCopy(layout));
 				return explicit.promise;
 			});
@@ -832,7 +831,7 @@ describe('the layout autosave', () => {
 
 			ed.onmove('a', 40, 40);
 			await vi.advanceTimersByTimeAsync(800);
-			explicit.resolve(savedFlow());
+			explicit.resolve(wrote(savedFlow()));
 			await saving;
 
 			await vi.advanceTimersByTimeAsync(5000);
@@ -853,7 +852,7 @@ describe('placing the nodes', () => {
 		const ed = await opened();
 		ed.layout.a = { x: 999, y: 999 };
 		const refit = ed.mainRefit;
-		flows.save.mockResolvedValue(aFlowRow());
+		flows.save.mockResolvedValue(wrote(aFlowRow()));
 		ed.autoArrange({ a: { width: 400, height: 100 } });
 		expect(ed.layout.a.x).toBe(0);
 		expect(ed.layout.b.x).toBe(456);
@@ -863,10 +862,7 @@ describe('placing the nodes', () => {
 	});
 
 	it('does nothing to arrange without a document', () => {
-		const ed = new FlowEditor(
-			() => 'p1',
-			() => 'x'
-		);
+		const ed = new FlowEditor(() => 'x');
 		ed.autoArrange();
 		expect(ed.layout).toEqual({});
 	});
@@ -894,25 +890,25 @@ describe('placing the nodes', () => {
 describe('clone', () => {
 	it('creates a flow under the new name, with the layout, and goes there', async () => {
 		const ed = await opened();
-		flows.create.mockResolvedValue(aFlowRow({ name: 'copy' }));
+		flows.create.mockResolvedValue(wrote(aFlowRow({ name: 'copy' })));
 		await ed.clone('copy');
-		const [project, name, yaml, layout] = flows.create.mock.calls[0];
-		expect([project, name]).toEqual(['p1', 'copy']);
+		const [name, yaml, layout] = flows.create.mock.calls[0];
+		expect(name).toBe('copy');
 		expect(yaml).toContain('name: copy\n');
 		expect(yaml).not.toContain('name: builder');
 		expect(layout).toEqual({ nodes: ed.layout });
 		expect(ed.cloning).toBe(false);
 		expect(toast).toHaveBeenCalledWith('Cloned as copy');
-		expect(goto).toHaveBeenCalledWith('/w/p1/flows/copy');
+		expect(goto).toHaveBeenCalledWith('/flows/copy');
 	});
 
 	it('renames the flow alone, not a `name:` deeper in the document', async () => {
 		const ed = await opened();
 		ed.doc!.agents = [{ name: 'builder', prompt: 'p' }];
 		ed.markChanged();
-		flows.create.mockResolvedValue(aFlowRow());
+		flows.create.mockResolvedValue(wrote(aFlowRow()));
 		await ed.clone('copy');
-		expect(flows.create.mock.calls[0][2]).toContain('- name: builder');
+		expect(flows.create.mock.calls[0][1]).toContain('- name: builder');
 	});
 
 	it('does not leave when the clone is refused', async () => {
@@ -926,10 +922,7 @@ describe('clone', () => {
 	});
 
 	it('does nothing with no flow', async () => {
-		const ed = new FlowEditor(
-			() => 'p1',
-			() => 'x'
-		);
+		const ed = new FlowEditor(() => 'x');
 		await ed.clone('copy');
 		expect(flows.create).not.toHaveBeenCalled();
 	});
@@ -945,7 +938,7 @@ describe('loading a version', () => {
 		flows.version.mockResolvedValue({ ...v, yaml: NEWER });
 		await ed.loadVersion(v);
 		expect(ed.replaced).toBe(loaded + 1);
-		expect(flows.version).toHaveBeenCalledWith('p1', v.hash);
+		expect(flows.version).toHaveBeenCalledWith(v.hash);
 		expect(ed.yaml).toBe(NEWER);
 		expect(ed.tab).toBe('yaml');
 		expect(ed.graphDirty).toBe(false);
@@ -978,23 +971,38 @@ describe('loading a version', () => {
 });
 
 describe('remove', () => {
-	it.each<[string, boolean, string, string]>([
-		['deletes a flow', false, 'Delete builder?', 'builder deleted'],
-		[
-			'resets one that shadows a template',
-			true,
-			'Reset builder to built-in?',
-			'builder reset to the built-in template'
-		]
-	])('%s', async (_, shadows, title, done) => {
-		const ed = await opened(aFlowRow({ shadowsBuiltin: shadows }));
+	it('deletes a flow and goes back to the library', async () => {
+		const ed = await opened();
 		vi.mocked(confirmDialog).mockResolvedValue(true);
-		flows.remove.mockResolvedValue(undefined);
+		flows.remove.mockResolvedValue([]);
 		await ed.remove();
-		expect(vi.mocked(confirmDialog).mock.calls[0][0].title).toBe(title);
-		expect(flows.remove).toHaveBeenCalledWith('p1', 'builder');
-		expect(toast).toHaveBeenCalledWith(done);
-		expect(goto).toHaveBeenCalledWith('/w/p1?tab=flows');
+		expect(vi.mocked(confirmDialog).mock.calls[0][0].title).toBe('Delete builder?');
+		expect(flows.remove).toHaveBeenCalledWith('builder');
+		expect(toast).toHaveBeenCalledWith('builder deleted');
+		expect(goto).toHaveBeenCalledWith('/flows');
+	});
+
+	it('resets a copy that shadows a built-in in place, and lists the configurations it hurt', async () => {
+		const ed = await opened(aFlowRow({ shadowsBuiltin: true }));
+		vi.mocked(confirmDialog).mockResolvedValue(true);
+		vi.mocked(goto).mockClear();
+		const hurt: ConfigurationProblem[] = [
+			{
+				projectId: 'p1',
+				projectName: 'apothecary',
+				configurationId: 'c1',
+				name: 'Fast',
+				problem: 'unbound'
+			}
+		];
+		flows.remove.mockResolvedValue(hurt);
+		flows.get.mockResolvedValue(aFlowRow({ builtin: true }));
+		await ed.remove();
+		expect(vi.mocked(confirmDialog).mock.calls[0][0].title).toBe('Reset builder to built-in?');
+		expect(toast).toHaveBeenCalledWith('builder reset to the built-in template');
+		expect(goto).not.toHaveBeenCalled();
+		expect(ed.flow?.builtin).toBe(true);
+		expect(ed.problems).toEqual(hurt);
 	});
 
 	it('does nothing when it is told no', async () => {
@@ -1068,10 +1076,72 @@ describe('leaving', () => {
 	it('lets its own clone leave, however dirty', async () => {
 		const ed = await opened();
 		edit(ed);
-		flows.create.mockResolvedValue(aFlowRow());
+		flows.create.mockResolvedValue(wrote(aFlowRow()));
 		await ed.clone('copy');
 		const nav = leaving();
 		ed.beforeLeave(nav);
 		expect(nav.cancel).not.toHaveBeenCalled();
+	});
+});
+
+describe('the configurations a save hurt', () => {
+	it('lists them after a save, and clears them on the next load', async () => {
+		const ed = await opened();
+		edit(ed);
+		const hurt: ConfigurationProblem[] = [
+			{
+				projectId: 'p1',
+				projectName: 'apothecary',
+				configurationId: 'c1',
+				name: 'Fast',
+				problem: 'unbound'
+			}
+		];
+		flows.save.mockResolvedValue(wrote(savedFlow(), hurt));
+		await ed.save();
+		expect(ed.problems).toEqual(hurt);
+		await ed.load();
+		expect(ed.problems).toEqual([]);
+	});
+});
+
+describe('a flow read through a workshop', () => {
+	async function through(versions: Promise<FlowVersion[]>) {
+		flows.getInWorkshop.mockResolvedValue(aFlowRow());
+		flows.workshopVersions.mockReturnValue(versions);
+		const ed = new FlowEditor(
+			() => 'builder',
+			() => 'p1'
+		);
+		await ed.load();
+		return ed;
+	}
+
+	it('reads the workshop’s flow and its history, and writes nothing', async () => {
+		const v: FlowVersion = { hash: 'h1', name: 'builder', yaml: YAML, createdAt: '' };
+		const ed = await through(Promise.resolve([v]));
+		expect(flows.getInWorkshop).toHaveBeenCalledWith('p1', 'builder');
+		expect(flows.get).not.toHaveBeenCalled();
+		expect(ed.versions).toEqual([v]);
+		expect(ed.canWrite).toBe(false);
+		edit(ed);
+		await ed.save();
+		expect(flows.save).not.toHaveBeenCalled();
+	});
+
+	it('loads a version the workshop pinned', async () => {
+		const v: FlowVersion = { hash: 'h1', name: 'builder', yaml: YAML, createdAt: '' };
+		const ed = await through(Promise.resolve([v]));
+		flows.workshopVersion.mockResolvedValue({ ...v, yaml: NEWER });
+		await ed.loadVersion(v);
+		expect(flows.workshopVersion).toHaveBeenCalledWith('p1', 'h1');
+		expect(ed.yaml).toBe(NEWER);
+	});
+
+	it('shows the flow without its history to a member who may not read it', async () => {
+		const ed = await through(Promise.reject(new Error('forbidden')));
+		expect(ed.flow?.name).toBe('builder');
+		expect(ed.versions).toEqual([]);
+		expect(ed.error).toBe('');
 	});
 });

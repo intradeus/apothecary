@@ -23,7 +23,7 @@ func newSvc(t *testing.T) (*Service, *Mem) {
 
 const testFlowDoc = `name: v1
 version: 5
-parameters: { harness: fake, model: fake/model }
+parameters: { harness: opencode, model: fake/model }
 agents:
   - name: builder
     prompt: build the thing
@@ -31,8 +31,8 @@ main:
   - { id: build, type: agent, harness: $harness, model: $model, agent: builder }
 `
 
-// seedProject creates the integrations + flow a valid project needs and
-// returns the project.
+// seedProject creates the integrations a valid project needs, the project,
+// and flow v1 in its owner's library; returns the project.
 func seedProject(t *testing.T, svc *Service) Project {
 	t.Helper()
 	ctx := context.Background()
@@ -50,18 +50,11 @@ func seedProject(t *testing.T, svc *Service) Project {
 		Name: "p1", RepoAccountID: repoHost.ID, ProvisionerID: prov.ID, HarnessIDs: []string{harness.ID},
 		Repo:      RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42"},
 		Workspace: WorkspaceConfig{},
-		// A project starts on the built-in template: its own flows cannot
-		// exist before it does.
-		DefaultFlow: "builder",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveFlow(ctx, p.ID, "v1", testFlowDoc, nil); err != nil {
-		t.Fatal(err)
-	}
-	p.DefaultFlow = "v1"
-	if p, err = svc.UpdateProject(ctx, p.ID, p); err != nil {
+	if _, err := svc.SaveFlow(ctx, p.UserID, "v1", testFlowDoc, nil); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -131,18 +124,8 @@ func TestProjectValidation(t *testing.T) {
 
 	base := Project{
 		Name: "p", RepoAccountID: repoHost.ID, ProvisionerID: prov.ID, HarnessIDs: []string{harness.ID},
-		Repo:        RepoConfig{URL: "https://gitlab.com/g/p.git"},
-		Workspace:   WorkspaceConfig{},
-		DefaultFlow: "builder",
-	}
-
-	// A project names its default flow: the code knows no flow to fall back
-	// to.
-	fb := base
-	fb.Name = "p-no-default-flow"
-	fb.DefaultFlow = ""
-	if _, err := svc.CreateProject(ctx, fb); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "default_flow is required") {
-		t.Errorf("empty default_flow = %v, want a refusal naming it", err)
+		Repo:      RepoConfig{URL: "https://gitlab.com/g/p.git"},
+		Workspace: WorkspaceConfig{},
 	}
 
 	// Wrong-port reference is refused naming the field.
@@ -150,13 +133,6 @@ func TestProjectValidation(t *testing.T) {
 	bad.HarnessIDs = []string{repoHost.ID}
 	if _, err := svc.CreateProject(ctx, bad); err == nil || !strings.Contains(err.Error(), "harness_id") {
 		t.Errorf("wrong-port ref err = %v", err)
-	}
-
-	// Unknown default flow refused.
-	bad = base
-	bad.DefaultFlow = "nope"
-	if _, err := svc.CreateProject(ctx, bad); err == nil || !errors.Is(err, ErrInvalid) {
-		t.Errorf("default_flow err = %v", err)
 	}
 
 	// A repository URL with a password is refused, without quoting it: the
@@ -205,9 +181,8 @@ func TestProjectHarnessSet(t *testing.T) {
 
 	base := Project{
 		Name: "p", RepoAccountID: repoHost.ID, ProvisionerID: prov.ID, HarnessIDs: []string{oc.ID},
-		Repo:        RepoConfig{URL: "https://gitlab.com/g/p.git"},
-		Workspace:   WorkspaceConfig{},
-		DefaultFlow: "builder",
+		Repo:      RepoConfig{URL: "https://gitlab.com/g/p.git"},
+		Workspace: WorkspaceConfig{},
 	}
 
 	// A single-harness set round-trips (no default designation).
@@ -267,8 +242,12 @@ func TestDeleteRules(t *testing.T) {
 		t.Errorf("delete referenced integration = %v", err)
 	}
 
-	// Flow referenced as default_flow.
-	if err := svc.DeleteFlow(ctx, p.ID, "v1"); !errors.Is(err, ErrReferenced) {
+	// Flow named by a configuration of one of its owner's workshops.
+	c, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: p.ID, Name: "c", FlowName: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteFlow(ctx, p.UserID, "v1"); !errors.Is(err, ErrReferenced) || !strings.Contains(err.Error(), "configuration c of workshop p1") {
 		t.Errorf("delete referenced flow = %v", err)
 	}
 
@@ -279,25 +258,25 @@ func TestDeleteRules(t *testing.T) {
 	}
 	mem.BlockingRuns = nil
 
-	// Orderly teardown works; flow versions survive flow deletion, and go
-	// with the project. The project has to stop pointing at the flow first —
-	// that reference is exactly what the guard above refuses to break.
-	row, _ := svc.GetFlow(ctx, p.ID, "v1")
-	p.DefaultFlow = "builder"
-	if _, err := svc.UpdateProject(ctx, p.ID, p); err != nil {
+	// Orderly teardown works; flow versions survive the flow's deletion and
+	// the workshop's: they are the owner's history. The configuration has to
+	// go first — that reference is exactly what the guard above refuses to
+	// break.
+	row, _ := svc.GetFlow(ctx, p.UserID, "v1")
+	if err := svc.DeleteConfiguration(ctx, p.ID, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteFlow(ctx, p.ID, "v1"); err != nil {
+	if err := svc.DeleteFlow(ctx, p.UserID, "v1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.FlowVersion(ctx, p.ID, row.Hash); err != nil {
+	if _, err := svc.FlowVersion(ctx, p.UserID, row.Hash); err != nil {
 		t.Errorf("flow versions must outlive their flow: %v", err)
 	}
 	if err := svc.DeleteProject(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.FlowVersion(ctx, p.ID, row.Hash); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a deleted project's flow history = %v, want gone", err)
+	if _, err := svc.FlowVersion(ctx, p.UserID, row.Hash); err != nil {
+		t.Errorf("flow versions must outlive the workshop: %v", err)
 	}
 	if err := svc.DeleteIntegration(ctx, p.RepoAccountID); err != nil {
 		t.Fatal(err)
@@ -308,11 +287,11 @@ func TestFlowNameIsImmutableID(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
 	p := seedProject(t, svc)
-	if _, err := svc.SaveFlow(ctx, p.ID, "other", testFlowDoc, nil); err == nil || !strings.Contains(err.Error(), "immutable") {
+	if _, err := svc.SaveFlow(ctx, p.UserID, "other", testFlowDoc, nil); err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Errorf("name mismatch err = %v", err)
 	}
 	// Line-precise parser errors surface verbatim.
-	_, err := svc.SaveFlow(ctx, p.ID, "v1", "name: v1\nversion: 5\nparameters: { harness: fake, model: nope }\nmain: []\n", nil)
+	_, err := svc.SaveFlow(ctx, p.UserID, "v1", "name: v1\nversion: 5\nparameters: { harness: fake, model: nope }\nmain: []\n", nil)
 	if err == nil || !strings.Contains(err.Error(), "provider/model") {
 		t.Errorf("parser err = %v", err)
 	}
@@ -373,15 +352,15 @@ func TestABuiltinsVersionReadsAsTheBuiltin(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
 	b := builtin.Flow("builder")
-	v, err := svc.FlowVersion(ctx, "prj", b.Hash)
+	v, err := svc.FlowVersion(ctx, "u1", b.Hash)
 	if err != nil {
 		t.Fatalf("the built-in's version = %v", err)
 	}
 	want, _ := builtin.FlowYAML("builder")
-	if v.Name != "builder" || v.Hash != b.Hash || v.YAML != want || v.ProjectID != "prj" {
+	if v.Name != "builder" || v.Hash != b.Hash || v.YAML != want || v.UserID != "u1" {
 		t.Errorf("version = %+v", v)
 	}
-	if _, err := svc.FlowVersion(ctx, "prj", "no-such-hash"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.FlowVersion(ctx, "u1", "no-such-hash"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an unknown hash = %v, want not found", err)
 	}
 }

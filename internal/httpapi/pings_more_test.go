@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"apothecary/internal/account/auth"
+	"apothecary/internal/account/authz"
 	"apothecary/internal/adapters/fake"
 	"apothecary/internal/engine"
 	"apothecary/internal/ports/agentport"
@@ -466,18 +469,26 @@ func TestRunOwnerPrefersTheProjection(t *testing.T) {
 // The body-named project check answers like the guard.
 func TestOwnsProject(t *testing.T) {
 	x := newEnv(t, engine.Config{})
-	other := x.addUser(t, "other", false)
+	h := func(w http.ResponseWriter, r *http.Request) {
+		if x.srv.projectIn(w, r, authz.ProjectAuthor, r.URL.Query().Get("p")) {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
 	for name, c := range map[string]struct {
-		body map[string]any
-		hdr  map[string]string
-		want int
+		project, user string
+		want          int
 	}{
-		"none named":     {map[string]any{"name": "mine"}, nil, http.StatusBadRequest},
-		"nobody's":       {map[string]any{"name": "mine", "to_project_id": "nope"}, nil, http.StatusNotFound},
-		"someone else's": {map[string]any{"name": "mine", "to_project_id": testProject}, other, http.StatusNotFound},
+		"none named":     {"", testUser, http.StatusBadRequest},
+		"nobody's":       {"nope", testUser, http.StatusNotFound},
+		"someone else's": {testProject, "other", http.StatusNotFound},
+		"one's own":      {testProject, testUser, http.StatusNoContent},
 	} {
-		if res, body := x.do(t, "POST", "/api/flow-templates/builder/copy", c.body, c.hdr); res.StatusCode != c.want {
-			t.Errorf("%s = %d %s, want %d", name, res.StatusCode, body, c.want)
+		req := httptest.NewRequest("POST", "/?p="+c.project, nil)
+		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{User: auth.User{ID: c.user, Role: auth.RoleMember}}))
+		w := httptest.NewRecorder()
+		h(w, req)
+		if w.Code != c.want {
+			t.Errorf("%s = %d %s, want %d", name, w.Code, w.Body, c.want)
 		}
 	}
 }

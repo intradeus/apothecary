@@ -217,12 +217,12 @@ func TestServiceAddressesAndProbes(t *testing.T) {
 	}
 }
 
-func TestServicesAvailable(t *testing.T) {
+func TestServicesStored(t *testing.T) {
 	f := parse(t, flowHead+`main:
   - { id: app, type: service, service: web }
 `)
 	r := &Resolution{Services: []Service{{Name: "db"}, {Name: "web"}}}
-	if err := r.ServicesAvailable(f); err != nil {
+	if err := StoredRefs(r.Stored(), f); err != nil {
 		t.Errorf("declared = %v", err)
 	}
 	if got := r.Service("db"); got == nil || got != &r.Services[0] {
@@ -232,10 +232,10 @@ func TestServicesAvailable(t *testing.T) {
 		t.Errorf("unknown = %v", got)
 	}
 	other := &Resolution{Services: []Service{{Name: "db"}, {Name: "cache"}}}
-	if err := other.ServicesAvailable(f); err == nil || !strings.Contains(err.Error(), `service "web"`) || !strings.Contains(err.Error(), "db, cache") {
+	if err := StoredRefs(other.Stored(), f); err == nil || !strings.Contains(err.Error(), `service "web"`) || !strings.Contains(err.Error(), "db, cache") {
 		t.Errorf("undeclared = %v", err)
 	}
-	if err := (&Resolution{}).ServicesAvailable(f); err == nil || !strings.Contains(err.Error(), "none — declare it") {
+	if err := StoredRefs((&Resolution{}).Stored(), f); err == nil || !strings.Contains(err.Error(), "none — declare it") {
 		t.Errorf("none declared = %v", err)
 	}
 }
@@ -250,10 +250,10 @@ agents:
 main:
   - { id: m, type: agent, harness: $harness, model: $model, agent: a }
 `)
-	if err := (&Resolution{}).MCPAvailable(withSecret, true); err == nil || !strings.Contains(err.Error(), `project secret "tracker_key"`) {
+	if err := StoredRefs((&Resolution{}).Stored(), withSecret); err == nil || !strings.Contains(err.Error(), `project secret "tracker_key"`) {
 		t.Errorf("missing secret = %v", err)
 	}
-	if err := (&Resolution{Secrets: map[string]string{"tracker_key": "x"}}).MCPAvailable(withSecret, false); err != nil {
+	if err := StoredRefs((&Resolution{HarnessKind: "fake", Secrets: map[string]string{"tracker_key": "x"}}).Stored(), withSecret); err != nil {
 		t.Errorf("secret held = %v", err)
 	}
 

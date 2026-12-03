@@ -27,7 +27,7 @@ The list's open/done filter sets the state, over any typed is:/state: word.
 Reads: GET /api/v4/user (Test), GET /api/v4/projects/:id/issues, /groups/:id/issues or /issues (the list, a page at a time, and tracker_query automations), GET /api/v4/projects/:id/issues/:iid (one issue), GET /api/v4/projects/:id/issues/:iid/notes (comments), and GET /api/v4/projects/:id/uploads/:secret/:filename for each file the description links (GitLab 17.4+; a file that cannot be downloaded is skipped with a warning and its link kept).
 
 Writes happen ONLY when a flow runs a tracker action on a ticket from here (or you change its status, labels or comments in apothecary):
-• ticket_transition — PUT the issue's state_event: "to" takes opened (or open; reopens) or closed (closes) verbatim, or a string parameter the workshop binds; an issue already there is left alone.
+• ticket_transition — PUT the issue's state_event: "to" takes opened (or open; reopens) or closed (closes) verbatim, or a string parameter a configuration sets; an issue already there is left alone.
 • ticket_comment / ticket_link — POST /api/v4/projects/:id/issues/:iid/notes (a link is a note GitLab autolinks). A comment with attachments first uploads each file to POST /api/v4/projects/:id/uploads.
 • ticket_set_field — PUT the issue: the writable fields are labels, assignees (usernames, via GET /users) and milestone (by title, the project's or a parent group's); GitLab issues have no custom fields.
 

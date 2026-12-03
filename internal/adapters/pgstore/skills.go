@@ -236,33 +236,38 @@ func (s *Store) SkillsetsContaining(ctx context.Context, skillID string) ([]skil
 		ORDER BY s.name, s.id`, skillID)
 }
 
-// DeleteSkillset refuses while a live run pins the skillset: the runs
-// projection's view carries the run's pins (run.View.Skillsets).
+// DeleteSkillset refuses while a live run pins the skillset (the runs
+// projection's view carries the run's pins, run.View.Skillsets; a paused
+// run is live, it may resume and rebuild its workspace) or a configuration
+// lists it (the key is NO ACTION, the backstop).
 func (s *Store) DeleteSkillset(ctx context.Context, id string) error {
-	rows, err := s.pool.Query(ctx, `
+	runs, err := s.names(ctx, "", `
 		SELECT run_id FROM runs
-		WHERE state IN ('pending','provisioning','running','waiting_on_human','in_review')
+		WHERE state IN ('pending','provisioning','running','waiting_on_human','in_review','paused')
 		  AND view @> jsonb_build_object('skillsets', jsonb_build_array(jsonb_build_object('id', $1::text)))
 		ORDER BY run_id`, id)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var refs []string
-	for rows.Next() {
-		var r string
-		if err := rows.Scan(&r); err != nil {
-			return err
-		}
-		refs = append(refs, r)
+	if len(runs) > 0 {
+		return fmt.Errorf("skillset is pinned by run %s: %w", strings.Join(runs, ", "), confstore.ErrReferenced)
 	}
-	if err := rows.Err(); err != nil {
+	configs, err := s.names(ctx, "", `
+		SELECT 'configuration ' || c.name || ' of workshop ' || p.name
+		  FROM flow_configuration_skillsets x
+		  JOIN flow_configurations c ON c.id = x.configuration_id
+		  JOIN projects p ON p.id = c.project_id
+		 WHERE x.skillset_id=$1 ORDER BY p.name, c.name`, id)
+	if err != nil {
 		return err
 	}
-	if len(refs) > 0 {
-		return fmt.Errorf("skillset is pinned by run %s: %w", strings.Join(refs, ", "), confstore.ErrReferenced)
+	if len(configs) > 0 {
+		return fmt.Errorf("skillset is listed by %s: %w", strings.Join(configs, ", "), confstore.ErrReferenced)
 	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM skillsets WHERE id=$1`, id)
+	if isFK(err) {
+		return fmt.Errorf("skillset %s is listed by a configuration: %w", id, confstore.ErrReferenced)
+	}
 	if err != nil {
 		return err
 	}

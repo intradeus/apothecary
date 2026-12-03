@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"apothecary/internal/account/auth"
 	"apothecary/internal/account/authz"
 	"apothecary/internal/engine"
+	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/filestore"
 	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/project/confstore"
@@ -715,25 +717,33 @@ func (s *Server) restoreWorkshopTicketVersion(w http.ResponseWriter, r *http.Req
 
 // startWorkshopTicketRun starts a new run (attempt) on an issue of the
 // workshop's source, in this workshop, making its record first when it has
-// none. Everything in the body is per-attempt and optional: {flow} overrides
-// the workshop's default, while {goal, attachment_ids} add direction and
-// files for THIS try on top of the ticket's own. The engine reads the
-// ticket now at the start and names the base branch by this workshop's
-// format unless the record has one. A ticket has one active run at a time,
-// across workshops: 409 with run_id naming it (runStartErr).
+// none. Everything in the body is per-attempt and optional: {configuration}
+// or {flow} overrides the workshop's default configuration for the ticket's
+// type, while {goal, attachment_ids} add direction and files for THIS try on
+// top of the ticket's own. The engine reads the ticket now at the start and
+// names the base branch by this workshop's format unless the record has one.
+// A ticket has one active run at a time, across workshops: 409 with run_id
+// naming it (runStartErr).
 func (s *Server) startWorkshopTicketRun(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.workshop(w, r)
 	if !ok {
 		return
 	}
-	// Body is optional (empty ⇒ workshop default flow, no direction).
-	var body StartRunRequest
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
-
+	// The ticket first: one this workshop does not have is not found,
+	// whatever the body says. The body is optional (empty ⇒ the default
+	// configuration, no direction).
 	ctx := r.Context()
 	t, err := s.runRecord(ctx, ws, r.PathValue("key"))
 	if err != nil {
 		ws.fail(w, err)
+		return
+	}
+	var body StartRunRequest
+	if !readStartBody(w, r, &body) {
+		return
+	}
+	start, ok := s.personStart(w, r, ws.project.ID, body.Configuration, body.Flow)
+	if !ok {
 		return
 	}
 	in := runinput.Ticket{
@@ -753,13 +763,75 @@ func (s *Server) startWorkshopTicketRun(w http.ResponseWriter, r *http.Request) 
 		// Where the issue lives, for the flow's tracker actions.
 		in.SourceID, in.SourceKind, in.SourceKey, in.SourceURL = t.SourceID, t.SourceKind, t.SourceKey, t.SourceURL
 	}
-	runID, err := s.Runs.CreateRunWith(ctx, in, body.Flow, ws.project.ID,
-		runinput.Input{Params: body.Params, MR: body.MR, Skillsets: body.Skillsets, Starter: auth.UserID(ctx)})
+	start.Params, start.MR, start.Skillsets = body.Params, body.MR, body.Skillsets
+	runID, err := s.Runs.CreateRunWith(ctx, in, body.Flow, ws.project.ID, start)
 	if err != nil {
 		runStartErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, RunRef{RunID: runID})
+}
+
+// readStartBody decodes a start's optional body strictly: a field it does
+// not know, or anything after the one JSON value, is 400 rather than a run
+// started without what the caller meant (an old client's flow-and-params
+// start of a configuration). ok=false means the response is written.
+func readStartBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	if err == nil {
+		if err = dec.Decode(&struct{}{}); errors.Is(err, io.EOF) {
+			return true
+		}
+		if err == nil {
+			err = errors.New("one JSON value expected")
+		}
+	}
+	writeErr(w, http.StatusBadRequest, "body: "+err.Error())
+	return false
+}
+
+// personStart is what a person's start carries beyond its body: the
+// starter, and whether they may run a flow reading the workshop's secrets
+// (project:secrets). A custom start (a flow named, no configuration) by a
+// caller who does not write the workshop's configurations (project:author)
+// is refused unless a configuration of the workshop names the flow or the
+// name is a built-in the owner has not saved over: what the workshop runs
+// is its authors' to say. ok=false means the response is written.
+func (s *Server) personStart(w http.ResponseWriter, r *http.Request, projectID, configuration, flowName string) (runinput.Input, bool) {
+	ctx := r.Context()
+	in := runinput.Input{Configuration: configuration, Starter: auth.UserID(ctx), MaySecrets: s.mayIn(ctx, authz.ProjectSecrets, projectID)}
+	if flowName == "" || configuration != "" || s.mayIn(ctx, authz.ProjectAuthor, projectID) {
+		return in, true
+	}
+	configured, err := s.Conf.FlowConfigured(ctx, projectID, flowName)
+	if err != nil {
+		confErr(w, err)
+		return in, false
+	}
+	if configured {
+		return in, true
+	}
+	if builtin.Flow(flowName) != nil {
+		owner, err := s.projectOwner(ctx, projectID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "project "+projectID+" not found")
+			return in, false
+		}
+		switch _, err := s.Conf.GetFlow(ctx, owner, flowName); {
+		case errors.Is(err, confstore.ErrNotFound):
+			return in, true
+		case err != nil:
+			confErr(w, err)
+			return in, false
+		}
+	}
+	writeErr(w, http.StatusForbidden, fmt.Sprintf("flow %q is no configuration of this workshop: starting a flow of your choosing needs %s; start one of its configurations", flowName, authz.ProjectAuthor))
+	return in, false
 }
 
 // getWorkshopTicketAttachments lists the record's files (none for a remote
@@ -840,8 +912,10 @@ type runBusy interface {
 
 // runStartErr answers a refused run start: 409 for a ticket or a merge
 // request that already has an active run — the body's run_id names it, so the client can open or
-// abort it — and for the environment cap, 400 for every other refusal
-// (preflight, a bad branch, a missing flow).
+// abort it — and for the environment cap, 404 for a configuration the
+// workshop does not have, 403 for a flow reading a secret the starter may
+// not hand it, 400 for every other refusal (preflight, a bad branch, a
+// missing flow, no default configuration, a configuration and a flow both).
 func runStartErr(w http.ResponseWriter, err error) {
 	var busy runBusy
 	switch {
@@ -849,6 +923,10 @@ func runStartErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, ErrorResponse{Error: err.Error(), RunID: busy.ActiveRunID()})
 	case errors.Is(err, engine.ErrEnvCapacity):
 		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, engine.ErrNoConfiguration):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, engine.ErrSecretsNotAllowed):
+		writeErr(w, http.StatusForbidden, err.Error())
 	default:
 		writeErr(w, http.StatusBadRequest, err.Error())
 	}
@@ -929,10 +1007,12 @@ func (s *Server) ticketRoutes() []Route {
 		{Method: "POST", Path: one + "/runs", ID: "startWorkshopTicketRun", Tag: tagTickets,
 			Summary: "Start one attempt on a ticket, in this workshop",
 			Doc: "The issue's record is made first when it has none; an issue that has one starts from it even while its tracker cannot be read. " +
+				"The body names a configuration of the workshop (another workshop's is 404), or a flow for a custom start (not both: 400), or neither: the workshop's default configuration for the ticket's type (none is 400). " +
+				"A custom start by a caller without project:author is 403 unless a configuration of the workshop names the flow or it is a built-in; a flow reading the workshop's secrets is 403 to a caller without project:secrets unless a configuration names it. Unknown body fields are 400. " +
 				"A ticket has at most one active (non-terminal) run across workshops: while one is going the start is refused with 409, the error's run_id naming it.",
 			Handler: s.startWorkshopTicketRun, Body: StartRunRequest{}, Returns: RunRef{},
 			Status: http.StatusCreated, Enabled: haveConf, Scope: ScopeProject, Action: authz.RunOperate,
-			Tool: &Tool{Name: "start_run", Doc: "Start a run on a ticket: the workshop's default flow unless flow names another of its flows. Answers the run's id; follow it with wait_run. A ticket with a run still going is refused (409, naming that run).", Args: map[string]string{"id": argWorkshop, "key": argTicket}}},
+			Tool: &Tool{Name: "start_run", Doc: "Start a run on a ticket: of configuration (an id, from list_configurations), or — none named — the workshop's default configuration for the ticket's type. params and skillsets adjust it for this run (skillsets [] = none). flow instead of configuration is a custom start of that flow (from list_flows): not both. Answers the run's id; follow it with wait_run. A ticket with a run still going is refused (409, naming that run).", Args: map[string]string{"id": argWorkshop, "key": argTicket}}},
 		{Method: "POST", Path: one + "/status", ID: "setWorkshopTicketStatus", Tag: tagTickets,
 			Summary: "Move a ticket to a status of its tracker, by name",
 			Doc:     "A status the issue cannot reach is 400, naming those it can; the remote tracker failing 502.",

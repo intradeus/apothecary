@@ -1473,7 +1473,7 @@ func (p *parser) buildParameters(f *Flow, raw *DocParams) error {
 		}
 		pr := Param{Name: e.Name, Type: e.Param.Type, List: e.Param.List,
 			Description: e.Param.Description, Enum: e.Param.Enum, Line: e.Line}
-		// No default: the parameter has no value until a project binds it or
+		// No default: the parameter has no value until a configuration sets it or
 		// a run sets it — allowed only where a model, a harness or a ticket
 		// status is read, which the site checks (lookup). A default of $name
 		// reads another parameter's value instead (checked below, once every
@@ -1653,7 +1653,7 @@ func (p *parser) buildParameters(f *Flow, raw *DocParams) error {
 		v, via := val(pr)
 		switch pr.Name {
 		case "harness":
-			// No value yet is fine: the project binds it, or the run sets
+			// No value yet is fine: a configuration sets it, or the run sets
 			// it; Flow.Unbound says so until then.
 			if v != "" && !slugRe.MatchString(v) {
 				return errf(pr.Line, "harness: %q%s is not a slug (lowercase [a-z0-9_-], starting with a letter)", v, via)
@@ -2211,7 +2211,7 @@ func (p *parser) buildStage(raw *DocStage, idx int, d Defaults) (*Stage, error) 
 		if raw.With != nil {
 			for _, pr := range raw.With.Pairs {
 				if act.Slug == actionspec.TicketTransition && pr.Name == "status" {
-					return fail(`with "status" is retired: to names the tracker's status itself (to: %s), or a string parameter the workshop binds (to: $done_status)`, pr.Value)
+					return fail(`with "status" is retired: to names the tracker's status itself (to: %s), or a string parameter a configuration sets (to: $done_status)`, pr.Value)
 				}
 				sig := act.Setting(pr.Name)
 				if sig == nil {
@@ -2245,7 +2245,7 @@ func (p *parser) buildStage(raw *DocStage, idx int, d Defaults) (*Stage, error) 
 				}
 				// A text setting is the tracker's vocabulary, not ours: only
 				// blankness is checkable here — and not while the parameter it
-				// reads waits for a binding (Flow.Unbound reports that).
+				// reads waits for a value (Flow.Unbound reports that).
 				waiting := false
 				if via != "" {
 					_, bound := resolveParamValue(p.plist, p.bindings, pr.Value[1:])

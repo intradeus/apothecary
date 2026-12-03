@@ -5,16 +5,17 @@ import (
 	"strings"
 	"testing"
 
+	"apothecary/internal/project/confstore"
 	"apothecary/internal/run"
 	"apothecary/internal/workspace/wsname"
 )
 
 const sandboxFlowYAML = "name: sandbox\nversion: 5\noperates_on: nothing\nparameters: {}\nmain:\n  - { id: work, type: manual, question: \"yours\" }\n"
 
-// saveSandboxFlow gives the project a flow whose runs are started on nothing.
-func (x *confEnv) saveSandboxFlow(t *testing.T, pid string) {
+// saveSandboxFlow saves the owner a flow whose runs are started on nothing.
+func (x *confEnv) saveSandboxFlow(t *testing.T) {
 	t.Helper()
-	if resp, data := x.do(t, "POST", "/api/projects/"+pid+"/flows", map[string]any{"name": "sandbox", "yaml": sandboxFlowYAML}, nil); resp.StatusCode != http.StatusCreated {
+	if resp, data := x.do(t, "POST", "/api/flows", map[string]any{"name": "sandbox", "yaml": sandboxFlowYAML}, nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("save flow = %d: %s", resp.StatusCode, data)
 	}
 }
@@ -25,7 +26,7 @@ func (x *confEnv) saveSandboxFlow(t *testing.T, pid string) {
 func TestStartARunOnNothing(t *testing.T) {
 	x := newConfEnv(t)
 	pid := x.wizard(t)
-	x.saveSandboxFlow(t, pid)
+	x.saveSandboxFlow(t)
 	start := "/api/projects/" + pid + "/runs"
 	view := func(runID string) (title, branch, base, source, ticket string) {
 		t.Helper()
@@ -103,10 +104,11 @@ func TestStartARunOnNothing(t *testing.T) {
 		}
 	}
 
-	// A flow started on a ticket or a merge request is its page's to start —
-	// the project's default flow included.
+	// A flow started on a ticket or a merge request is its page's to start,
+	// named or by a configuration; with no default for runs on nothing, a
+	// start naming none is refused saying so.
 	for flowName, want := range map[string]string{
-		"":         `starts its runs on a ticket (operates_on: ticket): start it from the ticket's page`,
+		"":         `no default configuration`,
 		"reviewer": `starts its runs on a merge request (operates_on: merge_request): start it from the merge request's page`,
 	} {
 		resp, data := x.do(t, "POST", start, map[string]any{"flow": flowName}, nil)
@@ -114,11 +116,28 @@ func TestStartARunOnNothing(t *testing.T) {
 			t.Errorf("flow %q = %d: %s", flowName, resp.StatusCode, data)
 		}
 	}
+	v1 := decode[[]confstore.ConfigurationView](t, x.expect(t, "configurations", nil, "GET", "/api/projects/"+pid+"/configurations", nil, 200))[0].ID
+	if resp, data := x.do(t, "POST", start, NothingRunRequest{Configuration: v1}, nil); resp.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(string(data), `starts its runs on a ticket (operates_on: ticket)`) {
+		t.Errorf("a ticket configuration = %d: %s", resp.StatusCode, data)
+	}
+	x.expect(t, "unknown field", nil, "POST", start, map[string]any{"flow": "sandbox", "default_flow": "x"}, http.StatusBadRequest)
 	if resp, data := x.do(t, "POST", start, map[string]any{"flow": "nope"}, nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown flow = %d: %s", resp.StatusCode, data)
 	}
 	if resp, data := x.do(t, "POST", start, map[string]any{"flow": "sandbox", "branch": "bad..name"}, nil); resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "source branch") {
 		t.Errorf("bad branch = %d: %s", resp.StatusCode, data)
+	}
+	// The default for runs on nothing is what a bare start runs.
+	sandbox := x.configure(t, pid, "sandbox", "sandbox", nil)
+	x.expect(t, "default", nil, "PUT", "/api/projects/"+pid+"/configuration-defaults", ConfigurationDefaultRequest{Kind: "nothing", ConfigurationID: sandbox}, 200)
+	bare := decode[RunRef](t, x.expect(t, "bare start", nil, "POST", start, nil, http.StatusCreated)).RunID
+	evs, err := x.store.Events(t.Context(), bare, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := run.Reduce(evs); v.FlowName != "sandbox" || v.Configuration == nil || v.Configuration.ID != sandbox {
+		t.Errorf("bare start ran %q, configuration %+v", v.FlowName, v.Configuration)
 	}
 	if resp, data := x.do(t, "POST", start, "not an object", nil); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("bad body = %d: %s", resp.StatusCode, data)
@@ -134,7 +153,7 @@ func TestStartARunOnNothing(t *testing.T) {
 func TestAFlowOnNothingIsNotStartedOnATicket(t *testing.T) {
 	x := newConfEnv(t)
 	pid := x.wizard(t)
-	x.saveSandboxFlow(t, pid)
+	x.saveSandboxFlow(t)
 	resp, data := x.do(t, "POST", "/api/projects/"+pid+"/tickets", map[string]any{"title": "Add caching"}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("ticket = %d: %s", resp.StatusCode, data)

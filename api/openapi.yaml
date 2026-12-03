@@ -782,13 +782,13 @@ components:
       type: object
     Automation:
       properties:
+        configuration_id:
+          type: string
         created_at:
           format: date-time
           type: string
         enabled:
           type: boolean
-        flow:
-          type: string
         id:
           type: string
         kind:
@@ -803,10 +803,6 @@ components:
           type: string
         name:
           type: string
-        params:
-          additionalProperties:
-            type: string
-          type: object
         project_id:
           type: string
         query:
@@ -823,7 +819,6 @@ components:
       required:
         - created_at
         - enabled
-        - flow
         - id
         - kind
         - name
@@ -832,19 +827,15 @@ components:
       type: object
     AutomationRequest:
       properties:
+        configuration_id:
+          type: string
         enabled:
           nullable: true
           type: boolean
-        flow:
-          type: string
         kind:
           type: string
         name:
           type: string
-        params:
-          additionalProperties:
-            type: string
-          type: object
         query:
           type: string
         repo:
@@ -856,7 +847,7 @@ components:
         ticket_key:
           type: string
       required:
-        - flow
+        - configuration_id
         - kind
         - name
       type: object
@@ -1095,14 +1086,130 @@ components:
       required:
         - id
       type: object
+    ConfigurationDefaultRequest:
+      properties:
+        configuration_id:
+          type: string
+        kind:
+          type: string
+        type:
+          type: string
+      required:
+        - configuration_id
+        - kind
+      type: object
+    ConfigurationDefaultView:
+      properties:
+        configuration_id:
+          type: string
+        configuration_name:
+          type: string
+        kind:
+          type: string
+        problem:
+          type: string
+        project_id:
+          type: string
+        type:
+          type: string
+      required:
+        - configuration_name
+      type: object
+    ConfigurationProblem:
+      properties:
+        configuration_id:
+          type: string
+        name:
+          type: string
+        problem:
+          type: string
+        project_id:
+          type: string
+        project_name:
+          type: string
+      required:
+        - configuration_id
+        - name
+        - problem
+        - project_id
+        - project_name
+      type: object
+    ConfigurationRequest:
+      properties:
+        description:
+          type: string
+        flow_name:
+          type: string
+        name:
+          type: string
+        params:
+          additionalProperties:
+            type: string
+          type: object
+        skillsets:
+          items:
+            type: string
+          type: array
+      required:
+        - flow_name
+        - name
+      type: object
+    ConfigurationView:
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        description:
+          type: string
+        flow_builtin:
+          type: boolean
+        flow_name:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        operates_on:
+          type: string
+        params:
+          additionalProperties:
+            type: string
+          nullable: true
+          type: object
+        problem:
+          type: string
+        project_id:
+          type: string
+        secrets:
+          items:
+            type: string
+          nullable: true
+          type: array
+        skillset_names:
+          items:
+            type: string
+          nullable: true
+          type: array
+        skillsets:
+          items:
+            type: string
+          nullable: true
+          type: array
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - flow_builtin
+        - operates_on
+        - secrets
+        - skillset_names
+      type: object
     CopyFlowRequest:
       properties:
         name:
           type: string
-        to_project_id:
-          type: string
       required:
-        - to_project_id
+        - name
       type: object
     CreateFlowRequest:
       properties:
@@ -1895,6 +2002,8 @@ components:
       type: object
     EnvCheck:
       properties:
+        configuration:
+          type: string
         finished_at:
           format: date-time
           type: string
@@ -1933,6 +2042,8 @@ components:
       type: object
     EnvCheckRequest:
       properties:
+        configuration:
+          type: string
         keep:
           type: boolean
       required:
@@ -2152,64 +2263,31 @@ components:
         - sha256
         - size
       type: object
-    Flow:
+    FlowConfiguredIn:
       properties:
-        builtin:
-          type: boolean
-        hash:
-          type: string
-        layout: {}
-        name:
-          type: string
-        operates_on:
-          type: string
-        parameters:
+        configurations:
           items:
-            $ref: '#/components/schemas/Param'
-          type: array
-        phases:
-          items:
-            $ref: '#/components/schemas/PhaseSummary'
-          type: array
-        project_id:
-          type: string
-        shadows_builtin:
-          type: boolean
-        updated_at:
-          format: date-time
-          type: string
-        yaml:
-          type: string
-      type: object
-    FlowBinding:
-      properties:
-        flow_name:
-          type: string
-        params:
-          additionalProperties:
             type: string
           nullable: true
-          type: object
+          type: array
         project_id:
           type: string
-        updated_at:
-          format: date-time
+        project_name:
           type: string
       required:
-        - flow_name
-        - params
+        - configurations
         - project_id
-        - updated_at
+        - project_name
       type: object
-    FlowBindingRequest:
+    FlowDeleted:
       properties:
-        params:
-          additionalProperties:
-            type: string
+        problems:
+          items:
+            $ref: '#/components/schemas/ConfigurationProblem'
           nullable: true
-          type: object
+          type: array
       required:
-        - params
+        - problems
       type: object
     FlowDoc:
       properties:
@@ -2259,6 +2337,19 @@ components:
         - name
         - version
       type: object
+    FlowSaved:
+      properties:
+        flow:
+          $ref: '#/components/schemas/LibraryFlow'
+        problems:
+          items:
+            $ref: '#/components/schemas/ConfigurationProblem'
+          nullable: true
+          type: array
+      required:
+        - flow
+        - problems
+      type: object
     FlowValidation:
       properties:
         agents:
@@ -2307,7 +2398,7 @@ components:
           type: string
         name:
           type: string
-        project_id:
+        user_id:
           type: string
         yaml:
           type: string
@@ -2315,7 +2406,7 @@ components:
         - created_at
         - hash
         - name
-        - project_id
+        - user_id
         - yaml
       type: object
     FolderCacheInfo:
@@ -2607,6 +2698,45 @@ components:
         - label
         - port
       type: object
+    LibraryFlow:
+      properties:
+        builtin:
+          type: boolean
+        configured_in:
+          items:
+            $ref: '#/components/schemas/FlowConfiguredIn'
+          nullable: true
+          type: array
+        hash:
+          type: string
+        layout: {}
+        name:
+          type: string
+        operates_on:
+          type: string
+        parameters:
+          items:
+            $ref: '#/components/schemas/Param'
+          type: array
+        phases:
+          items:
+            $ref: '#/components/schemas/PhaseSummary'
+          type: array
+        shadows_builtin:
+          type: boolean
+        updated_at:
+          format: date-time
+          type: string
+        yaml:
+          type: string
+      required:
+        - builtin
+        - configured_in
+        - hash
+        - name
+        - shadows_builtin
+        - yaml
+      type: object
     LimitsInfo:
       properties:
         max_concurrent_runs:
@@ -2767,6 +2897,8 @@ components:
       type: object
     MRRunRequest:
       properties:
+        configuration:
+          type: string
         flow:
           type: string
         params:
@@ -2896,6 +3028,8 @@ components:
     NothingRunRequest:
       properties:
         branch:
+          type: string
+        configuration:
           type: string
         flow:
           type: string
@@ -3467,11 +3601,15 @@ components:
       type: object
     PreflightStep:
       properties:
+        configuration:
+          type: string
         error:
           type: string
         id:
           type: string
         ok:
+          type: boolean
+        skipped:
           type: boolean
       required:
         - id
@@ -3499,6 +3637,19 @@ components:
         - actions
         - role
       type: object
+    ProjectHarness:
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - kind
+        - name
+      type: object
     ProjectRequest:
       properties:
         commands:
@@ -3506,8 +3657,6 @@ components:
             type: string
           nullable: true
           type: object
-        default_flow:
-          type: string
         harness_ids:
           items:
             type: string
@@ -3531,7 +3680,6 @@ components:
           $ref: '#/components/schemas/WorkspaceConfig'
       required:
         - commands
-        - default_flow
         - harness_ids
         - name
         - provisioner_id
@@ -3558,6 +3706,19 @@ components:
       required:
         - value
       type: object
+    ProjectSkillset:
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - description
+        - id
+        - name
+      type: object
     ProjectView:
       properties:
         access:
@@ -3569,8 +3730,6 @@ components:
           type: object
         created_at:
           format: date-time
-          type: string
-        default_flow:
           type: string
         harness_ids:
           items:
@@ -3760,6 +3919,8 @@ components:
           items:
             type: string
           type: array
+        configuration:
+          type: string
         flow:
           type: string
         goal:
@@ -3958,6 +4119,20 @@ components:
         - source
         - url
       type: object
+    RunConfiguration:
+      properties:
+        customized:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
+        rerun:
+          type: boolean
+      required:
+        - id
+        - name
+      type: object
     RunDetail:
       properties:
         events:
@@ -4154,6 +4329,8 @@ components:
           items:
             $ref: '#/components/schemas/RunCheckout'
           type: array
+        configuration:
+          $ref: '#/components/schemas/RunConfiguration'
         created_at:
           format: date-time
           type: string
@@ -5067,6 +5244,8 @@ components:
           items:
             type: string
           type: array
+        configuration:
+          type: string
         flow:
           type: string
         goal:
@@ -6321,7 +6500,7 @@ components:
 info:
   description: The engine's whole surface. The control-plane UI talks only to this API, and its client is generated from this document.
   title: Apothecary engine API
-  version: 2.0.0
+  version: 3.0.0
 openapi: 3.0.3
 paths:
   /api/actions:
@@ -7386,7 +7565,7 @@ paths:
       x-apothecary-action: assistant:write
   /api/assistant/sessions:
     post:
-      description: kind is flow, ticket, skill, run, dashboard (a page's session, which fills it) or general (the assistant button's, which acts by requests); subject the flow's name, the ticket's key, the skill's id, the run's id, the dashboard's id, or a draft id before the first save. A flow's, a ticket's or a run's session names its workshop. fresh opens a new session even when one exists.
+      description: kind is flow, ticket, skill, run, dashboard (a page's session, which fills it) or general (the assistant button's, which acts by requests); subject the flow's name, the ticket's key, the skill's id, the run's id, the dashboard's id, or a draft id before the first save. A ticket's or a run's session names its workshop; a flow's is about one's library and names none. fresh opens a new session even when one exists.
       operationId: openAssistantSession
       requestBody:
         content:
@@ -9325,7 +9504,7 @@ paths:
             application/json:
               schema:
                 items:
-                  $ref: '#/components/schemas/Flow'
+                  $ref: '#/components/schemas/LibraryFlow'
                 nullable: true
                 type: array
           description: OK
@@ -9348,14 +9527,281 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: The compiled-in flow templates a project can adopt or copy
+      summary: The compiled-in flows, whatever anyone saved over them
       tags:
         - flows
       x-apothecary-action: project:read
-  /api/flow-templates/{name}/copy:
+  /api/flow-versions/{hash}:
+    get:
+      operationId: getFlowVersion
+      parameters:
+        - in: path
+          name: hash
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowVersion'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: One version of a flow of one's library by content hash (or a built-in's)
+      tags:
+        - flows
+      x-apothecary-action: flow:read
+  /api/flows:
+    get:
+      description: Each with where the configurations of one's own workshops name it (configured_in). Every workshop of one's runs a flow of the name from here, else the built-in.
+      operationId: listAllFlows
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/LibraryFlow'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: 'One''s flow library: one''s saved flows and the built-ins none of them shadows'
+      tags:
+        - flows
+      x-apothecary-action: flow:read
     post:
-      description: 'A template belongs to no project, so it is copied from here rather than from under one. Copying it under its own name adopts it: the project gets its own editable document, which shadows the template from then on.'
-      operationId: copyFlowTemplate
+      description: 409 when the library has a flow of the name; a built-in's name saves a flow over the built-in, in every workshop of one's. Answers the flow and the configurations of one's workshops naming it that have a problem now. A flow that reads a workshop's secrets needs, from a token, project:secrets and no workshop limit.
+      operationId: createFlow
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFlowRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowSaved'
+          description: Created
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Save a new flow in one's library
+      tags:
+        - flows
+      x-apothecary-action: flow:write
+  /api/flows/{name}:
+    delete:
+      description: Over a built-in, the delete puts the built-in back, and the configurations naming it run that. Otherwise refused (409) while a configuration of one's workshops names it, and always while a live run is on it. 409 too for a built-in nothing is saved over. Answers the configurations naming it that have a problem now.
+      operationId: deleteFlow
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowDeleted'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Delete a flow of one's library
+      tags:
+        - flows
+      x-apothecary-action: flow:write
+    get:
+      description: Falls back to the built-in of the name, marked builtin, when one's library has none.
+      operationId: getFlow
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LibraryFlow'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: One flow of one's library
+      tags:
+        - flows
+      x-apothecary-action: flow:read
+    put:
+      description: Saving a built-in's name the first time saves one's own flow over it, in every workshop of one's. Answers the flow and the configurations of one's workshops naming it that have a problem now. A flow that reads a workshop's secrets needs, from a token, project:secrets and no workshop limit.
+      operationId: updateFlow
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFlowRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowSaved'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Replace a flow of one's library
+      tags:
+        - flows
+      x-apothecary-action: flow:write
+  /api/flows/{name}/copy:
+    post:
+      description: The copy is a new document with its own history. 409 when the library has a flow of the new name.
+      operationId: copyFlow
       parameters:
         - in: path
           name: name
@@ -9373,7 +9819,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Flow'
+                $ref: '#/components/schemas/LibraryFlow'
           description: Created
         "400":
           content:
@@ -9402,20 +9848,26 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: Copy a compiled-in template into a project
+      summary: Copy a flow of one's library, or a built-in, to a new name in it
       tags:
         - flows
-      x-apothecary-action: project:author
-  /api/flows:
+      x-apothecary-action: flow:write
+  /api/flows/{name}/versions:
     get:
-      operationId: listAllFlows
+      operationId: listFlowVersions
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           content:
             application/json:
               schema:
                 items:
-                  $ref: '#/components/schemas/Flow'
+                  $ref: '#/components/schemas/FlowVersion'
                 nullable: true
                 type: array
           description: OK
@@ -9431,6 +9883,10 @@ paths:
           content:
             application/json: {}
           description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
         "503":
           content:
             application/json: {}
@@ -9438,10 +9894,10 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: Every flow of one's projects, for the cross-project overview
+      summary: A flow's saved versions in one's library, newest first
       tags:
         - flows
-      x-apothecary-action: project:read
+      x-apothecary-action: flow:read
   /api/flows/schema:
     get:
       description: 'The YAML with its shorthand, for an editor to validate, complete and document as a person types; its lists (stage types, signals, actions and their inputs) come from the registries. The parser stays the authority: validate a document for the rules a schema cannot say.'
@@ -9480,7 +9936,7 @@ paths:
       x-apothecary-action: project:read
   /api/flows/validate:
     post:
-      description: 'Project-independent: the parser checks the document itself, and a flow carries its own agents.'
+      description: 'Workshop-independent: the parser checks the document itself, and a flow carries its own agents. params checks a configuration''s values with it.'
       operationId: validateFlow
       requestBody:
         content:
@@ -11317,7 +11773,7 @@ paths:
         - automations
       x-apothecary-action: project:read
     post:
-      description: 'Validated the way a firing would be: the integration is a ticket source, the schedule parses, the flow resolves and its operates_on fits the kind (merge_request for a merge_request automation, ticket otherwise — or nothing for a cron automation, which then takes no ticket_id: each slot starts a run of its own, skipped while the previous one is still going), the params are ones it accepts.'
+      description: 'Validated the way a firing would be: the integration is a ticket source, the schedule parses, the configuration is the workshop''s and its flow''s operates_on fits the kind (merge_request for a merge_request automation, ticket otherwise — or nothing for a cron automation, which then takes no ticket_id: each slot starts a run of its own, skipped while the previous one is still going). Enabled needs a configuration_id (400 without one); a configuration of another workshop is 404.'
       operationId: createAutomation
       parameters:
         - in: path
@@ -11834,6 +12290,416 @@ paths:
       tags:
         - projects
       x-apothecary-action: project:write
+  /api/projects/{id}/configuration-defaults:
+    delete:
+      operationId: deleteConfigurationDefault
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: ticket, merge_request or nothing
+          in: query
+          name: kind
+          schema:
+            enum:
+              - ticket
+              - merge_request
+              - nothing
+            type: string
+        - description: the type ("" or absent = any)
+          in: query
+          name: type
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Remove the default for a kind and type
+      tags:
+        - configurations
+      x-apothecary-action: project:author
+    get:
+      description: kind is ticket, merge_request or nothing; type "" is any type of that kind. A ticket start takes its type's default, else the kind's.
+      operationId: listConfigurationDefaults
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ConfigurationDefaultView'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Which configuration a start naming none runs, per kind and type
+      tags:
+        - configurations
+      x-apothecary-action: project:read
+    put:
+      description: Refused (400) unless its flow starts on that kind. A configuration of another workshop is 404.
+      operationId: setConfigurationDefault
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigurationDefaultRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationDefaultView'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Make a configuration the default for a kind and type
+      tags:
+        - configurations
+      x-apothecary-action: project:author
+  /api/projects/{id}/configurations:
+    get:
+      description: Each names a flow (the owner's, or a built-in), its parameter values and the skillsets its runs install, with what the flow starts on, the secrets it reads and its problem now (a flow gone or changed under it), if any.
+      operationId: listConfigurations
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ConfigurationView'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: 'A workshop''s configurations: what its runs run'
+      tags:
+        - configurations
+      x-apothecary-action: project:read
+    post:
+      description: Refused (400) unless the flow resolves in the owner's library or the built-ins, every value is one its parameter accepts, nothing it needs is left unbound and every skillset is the owner's. A flow reading the workshop's secrets needs project:secrets too (403). A name in use is 409.
+      operationId: createConfiguration
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigurationRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationView'
+          description: Created
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Create a configuration
+      tags:
+        - configurations
+      x-apothecary-action: project:author
+  /api/projects/{id}/configurations/{cid}:
+    delete:
+      description: 409 naming the automations that run it while any does.
+      operationId: deleteConfiguration
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: cid
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Delete a configuration (and the defaults naming it)
+      tags:
+        - configurations
+      x-apothecary-action: project:author
+    get:
+      operationId: getConfiguration
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: cid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationView'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: One configuration, with its problem now
+      tags:
+        - configurations
+      x-apothecary-action: project:read
+    put:
+      description: Checked as a create, and refused while it would leave an automation or a default naming it on a flow that no longer fits.
+      operationId: updateConfiguration
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: cid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigurationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationView'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Replace a configuration
+      tags:
+        - configurations
+      x-apothecary-action: project:author
   /api/projects/{id}/egress-audit:
     get:
       operationId: getProjectEgressAudit
@@ -11995,55 +12861,10 @@ paths:
       tags:
         - projects
       x-apothecary-action: project:write
-  /api/projects/{id}/flow-bindings:
-    get:
-      operationId: listFlowBindings
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/FlowBinding'
-                nullable: true
-                type: array
-          description: OK
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: The project's parameter bindings, one per configured flow
-      tags:
-        - flows
-      x-apothecary-action: project:read
   /api/projects/{id}/flow-versions/{hash}:
     get:
-      operationId: getFlowVersion
+      description: One a run of the workshop is pinned to, or a built-in's; with project:author, any version of its owner's library. 404 otherwise.
+      operationId: getWorkshopFlowVersion
       parameters:
         - in: path
           name: id
@@ -12085,13 +12906,14 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: One flow version by content hash
+      summary: One flow version a workshop ran, by content hash
       tags:
         - flows
       x-apothecary-action: project:read
   /api/projects/{id}/flows:
     get:
-      operationId: listFlows
+      description: The flows its configurations name and the built-ins it runs (those its owner saved nothing over); with project:author, its owner's whole library. configured_in is this workshop's configurations.
+      operationId: listWorkshopFlows
       parameters:
         - in: path
           name: id
@@ -12104,7 +12926,7 @@ paths:
             application/json:
               schema:
                 items:
-                  $ref: '#/components/schemas/Flow'
+                  $ref: '#/components/schemas/LibraryFlow'
                 nullable: true
                 type: array
           description: OK
@@ -12131,113 +12953,14 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: A project's flows, with the templates it has not adopted
+      summary: A workshop's flows, as its member may read them
       tags:
         - flows
       x-apothecary-action: project:read
-    post:
-      operationId: createFlow
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateFlowRequest'
-        required: true
-      responses:
-        "201":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Flow'
-          description: Created
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "409":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: Create a flow in a project
-      tags:
-        - flows
-      x-apothecary-action: project:author
   /api/projects/{id}/flows/{name}:
-    delete:
-      operationId: deleteFlow
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: name
-          required: true
-          schema:
-            type: string
-      responses:
-        "204":
-          description: No Content
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "409":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: Delete a project's flow (resets to the template, when there is one)
-      tags:
-        - flows
-      x-apothecary-action: project:author
     get:
-      description: Falls back to the built-in template of that name, marked builtin, when the project has not saved its own.
-      operationId: getFlow
+      description: Its owner's flow of the name, else the built-in. 404 for a flow of the owner's that no configuration of the workshop names, unless the caller holds project:author.
+      operationId: getWorkshopFlow
       parameters:
         - in: path
           name: id
@@ -12254,7 +12977,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Flow'
+                $ref: '#/components/schemas/LibraryFlow'
           description: OK
         "400":
           content:
@@ -12279,283 +13002,13 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: One of a project's flows
+      summary: One flow as a workshop runs it, as its member may read it
       tags:
         - flows
       x-apothecary-action: project:read
-    put:
-      description: Saving a built-in template's name for the first time creates this project's own copy of it.
-      operationId: updateFlow
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: name
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateFlowRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Flow'
-          description: OK
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "409":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: Replace one of a project's flows
-      tags:
-        - flows
-      x-apothecary-action: project:author
-  /api/projects/{id}/flows/{name}/binding:
-    delete:
-      operationId: deleteFlowBinding
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: name
-          required: true
-          schema:
-            type: string
-      responses:
-        "204":
-          description: No Content
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "409":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: Put the project back to the flow's declared defaults
-      tags:
-        - flows
-      x-apothecary-action: project:author
-    get:
-      description: '404 when the project bound nothing: the flow runs on its declared defaults. A template is configurable without being copied.'
-      operationId: getFlowBinding
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: name
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FlowBinding'
-          description: OK
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: The project's values for a flow's parameters
-      tags:
-        - flows
-      x-apothecary-action: project:read
-    put:
-      description: Replaces the binding. Every key must be a parameter the flow declares (the engine-known names included) and every value one it accepts — checked the way a run checks them; an empty value unbinds. A binding left with no values is removed. The document itself is untouched.
-      operationId: putFlowBinding
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: name
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FlowBindingRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FlowBinding'
-          description: OK
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "409":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: Bind values to a flow's parameters for this project
-      tags:
-        - flows
-      x-apothecary-action: project:author
-  /api/projects/{id}/flows/{name}/copy:
-    post:
-      operationId: copyFlow
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: name
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CopyFlowRequest'
-        required: true
-      responses:
-        "201":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Flow'
-          description: Created
-        "400":
-          content:
-            application/json: {}
-          description: error
-        "401":
-          content:
-            application/json: {}
-          description: error
-        "403":
-          content:
-            application/json: {}
-          description: error
-        "404":
-          content:
-            application/json: {}
-          description: error
-        "409":
-          content:
-            application/json: {}
-          description: error
-        "503":
-          content:
-            application/json: {}
-          description: error
-      security:
-        - session: []
-        - personalToken: []
-      summary: Copy a flow into another project
-      tags:
-        - flows
-      x-apothecary-action: project:author
   /api/projects/{id}/flows/{name}/versions:
     get:
-      operationId: listFlowVersions
+      operationId: listWorkshopFlowVersions
       parameters:
         - in: path
           name: id
@@ -12600,9 +13053,108 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: A flow's version history within its project
+      summary: A flow's saved versions in the workshop owner's library
       tags:
         - flows
+      x-apothecary-action: project:author
+  /api/projects/{id}/harnesses:
+    get:
+      description: What a configuration's model parameters pick from; the integrations are the owner's, named only.
+      operationId: listProjectHarnesses
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ProjectHarness'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: The workshop's harnesses, by kind and name
+      tags:
+        - configurations
+      x-apothecary-action: project:read
+  /api/projects/{id}/harnesses/{hid}/models:
+    get:
+      description: A harness that is not the workshop's is 404.
+      operationId: listProjectHarnessModels
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: hid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ModelInfo'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: The models one of the workshop's harnesses offers
+      tags:
+        - configurations
       x-apothecary-action: project:read
   /api/projects/{id}/members:
     get:
@@ -12961,7 +13513,7 @@ paths:
       x-apothecary-action: project:read
   /api/projects/{id}/mrs/{iid}/runs:
     post:
-      description: 'Starts a run on the merge request of a flow whose runs are started on one (operates_on: merge_request; the project''s default flow unless the body names another), given its title and description as its work. No ticket is made. 409 while another run is still working on it.'
+      description: 'Starts a run on the merge request — of the configuration the body names, a custom start of a flow, or the workshop''s default configuration for merge requests — whose flow is started on one (operates_on: merge_request), given its title and description as its work. No ticket is made. Unknown body fields are 400. 409 while another run is still working on it.'
       operationId: startMRRun
       parameters:
         - in: path
@@ -13014,17 +13566,23 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: Start a run of a flow on a merge request
+      summary: Start a run on a merge request
       tags:
         - projects
       x-apothecary-action: run:operate
   /api/projects/{id}/preflight:
     post:
+      description: The workshop's steps once, then the flow, values, models and harnesses of each configuration a default names — or of the one configuration names. Each such step carries its configuration's name; with no default and none named, the flow step is skipped and the check does not pass.
       operationId: preflightProject
       parameters:
         - in: path
           name: id
           required: true
+          schema:
+            type: string
+        - description: 'a configuration''s id: check that one only'
+          in: query
+          name: configuration
           schema:
             type: string
       responses:
@@ -13067,7 +13625,7 @@ paths:
       x-apothecary-action: project:write
   /api/projects/{id}/runs:
     post:
-      description: 'Starts a run of a flow whose runs are started on nothing (operates_on: nothing; the project''s default flow unless the body names another): 400 for a flow started on a ticket or a merge request. Everything in the body is optional: a title ("manual run - " and the time when left out), the branch to start from (the repository''s default), new_branch to name the fresh branch forked from it (named after the run when left out), or on_branch to work on the branch itself, with nothing forked. Any number may run at once, up to the environment cap (409).'
+      description: 'Starts a run — of the configuration the body names, a custom start of a flow, or the workshop''s default configuration for runs on nothing — whose flow is started on nothing (operates_on: nothing): 400 for a flow started on a ticket or a merge request. Everything in the body is optional: a title ("manual run - " and the time when left out), the branch to start from (the repository''s default), new_branch to name the fresh branch forked from it (named after the run when left out), or on_branch to work on the branch itself, with nothing forked. Any number may run at once, up to the environment cap (409).'
       operationId: startNothingRun
       parameters:
         - in: path
@@ -13316,6 +13874,53 @@ paths:
       tags:
         - projects
       x-apothecary-action: project:secrets
+  /api/projects/{id}/skillsets:
+    get:
+      description: 'Names and descriptions only: never their contents or versions.'
+      operationId: listProjectSkillsets
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ProjectSkillset'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: The workshop owner's skillsets a configuration may install
+      tags:
+        - configurations
+      x-apothecary-action: project:author
   /api/projects/{id}/ticket-statuses:
     get:
       description: 'Its ticket source''s list, as listTrackerStatuses gives it, read by anyone who reads the workshop''s tickets: the source is its owner''s. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.'
@@ -13936,7 +14541,7 @@ paths:
       x-apothecary-action: ticket:write
   /api/projects/{id}/tickets/{key}/runs:
     post:
-      description: 'The issue''s record is made first when it has none; an issue that has one starts from it even while its tracker cannot be read. A ticket has at most one active (non-terminal) run across workshops: while one is going the start is refused with 409, the error''s run_id naming it.'
+      description: 'The issue''s record is made first when it has none; an issue that has one starts from it even while its tracker cannot be read. The body names a configuration of the workshop (another workshop''s is 404), or a flow for a custom start (not both: 400), or neither: the workshop''s default configuration for the ticket''s type (none is 400). A custom start by a caller without project:author is 403 unless a configuration of the workshop names the flow or it is a built-in; a flow reading the workshop''s secrets is 403 to a caller without project:secrets unless a configuration names it. Unknown body fields are 400. A ticket has at most one active (non-terminal) run across workshops: while one is going the start is refused with 409, the error''s run_id naming it.'
       operationId: startWorkshopTicketRun
       parameters:
         - in: path
@@ -15382,6 +15987,50 @@ paths:
       tags:
         - files
       x-apothecary-action: run:read
+  /api/runs/{id}/flow-version:
+    get:
+      description: Read by the run's owner and its recorded hash, so a run keeps its stage view after its workshop is deleted. 404 for a run pinned to no version, or one no longer stored.
+      operationId: getRunFlowVersion
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowVersion'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: The flow version a run is pinned to
+      tags:
+        - flows
+      x-apothecary-action: run:read
   /api/runs/{id}/history:
     get:
       description: 'What journal_read gives the run''s own agents, for whoever may read the run: with no ref every decision, note and attempt''s record with its verdict; with ref (<stage>#<n> (review#5), <stage>#<n>/decision#<k>, <stage>#<n>/note#<k>, run, or run/decision#<k>) one entry whole, an attempt with its outputs and its log.'
@@ -16230,6 +16879,7 @@ paths:
       x-apothecary-action: run:operate
   /api/runs/{id}/rerun:
     post:
+      description: An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Without either, the original's flow is held to the custom-start rule as if named (403 for a caller without project:author when no configuration names it and it is no built-in). Unknown body fields are 400.
       operationId: rerunRun
       parameters:
         - in: path
@@ -16326,6 +16976,7 @@ paths:
       x-apothecary-action: run:read
   /api/runs/{id}/retry:
     post:
+      description: 'The run moves to its flow''s current document when that still takes its values — unless the document now reads a workshop secret the pinned one did not and the caller holds no project:secrets (and no configuration of the workshop names the flow): then it keeps its pinned one.'
       operationId: retryRun
       parameters:
         - in: path
@@ -18678,6 +19329,7 @@ tags:
   - name: auth
   - name: automations
   - name: channels
+  - name: configurations
   - name: egress
   - name: files
   - name: flows

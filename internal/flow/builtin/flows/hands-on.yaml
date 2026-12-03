@@ -29,8 +29,8 @@ description: "you build the change by hand in the run's workspace; an AI commits
 # Giving up at a manual stage is a dead end: in the main chain it abandons
 # the run, in a watcher it ends that round. A stage the agents cannot get
 # past goes to the debug leaf, as in builder.
-# model has no default on purpose: the project binds it (Workshop → Flows →
-# Configure), and every agent stage reads it as $model.
+# model has no default on purpose: a configuration sets it (Workshop →
+# Configurations), and every agent stage reads it as $model.
 parameters:
   harness: opencode
   timeout: 60m
@@ -38,7 +38,7 @@ parameters:
   max_cost_usd: 5.0
   max_total_turns: 300
   verify:          { type: string, default: verify, description: "the project command that runs the tests (project.commands)" }
-  review_model:    { type: string, default: $model, description: "the reviewer's model — bind a second vendor's for a real cross-check; unbound, the review runs on $model" }
+  review_model:    { type: string, default: $model, description: "the reviewer's model — set a second vendor's for a real cross-check; unset, the review runs on $model" }
   conflicts_start: { type: string, default: confirm, enum: [auto, confirm, manual], description: "how a conflict fix begins: by itself, after asking, or by hand from the run page" }
   review_start:    { type: string, default: auto, enum: [auto, confirm, manual], description: "how a review-fix round begins" }
   reply_gate:      { type: bool, default: true, description: "a person reads each round's replies before they are posted: picks the ones to send, rewords them" }
@@ -51,7 +51,7 @@ parameters:
   done_status:        { type: string, description: "the tracker status the ticket moves to once the merge request merges" }
   enable_cache:    { type: bool, default: true, description: "restore the workshop's cached folders and the devcontainer build cache into each run, and save them from a run on a fresh checkout of the default branch; false starts every run cold" }
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
-cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
+cache: $enable_cache  # the project's caches: on unless a configuration sets enable_cache false, or a run overrides it
 agents:
   - name: committer
     description: writes a one-line commit message for the build's uncommitted work

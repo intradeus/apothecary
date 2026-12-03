@@ -26,9 +26,9 @@ describe('ParamFields', () => {
 			expect(screen.getByLabelText(/^region/)).toHaveAttribute('placeholder', 'eu');
 		});
 
-		it('is the workshop’s value when there is one', () => {
+		it('is the configuration’s value when there is one', () => {
 			setup(aParam('region', { default: 'eu' }), { under: { region: 'us' } });
-			expect(screen.getByText('workshop: us')).toBeInTheDocument();
+			expect(screen.getByText('configuration: us')).toBeInTheDocument();
 			expect(screen.getByLabelText(/^region/)).toHaveAttribute('placeholder', 'us');
 		});
 

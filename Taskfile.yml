@@ -711,7 +711,7 @@ tasks:
       - go run ./cmd/flowcheck verify build/flows
 
   # --- repo -------------------------------------------------------------------
-  # Models are bound per project (Workshop → Flows → Configure), never named
+  # Models are set per configuration (Workshop → Configurations), never named
   # in the tree: an id there rots when the vendor renames it. Tests use fake/…
   # or acme/… ids.
   repo:lint:
@@ -720,7 +720,7 @@ tasks:
     cmds:
       - |
         hits="$(grep -rnE --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.svelte-kit --exclude-dir=build --exclude-dir=generated --exclude-dir=UX --exclude-dir=notes --exclude=TODO.md 'glm-[0-9]|gpt-[0-9]|claude-(sonnet|opus|haiku|[0-9])|qwen[0-9]|kimi-k[0-9]|gemini-[0-9]' cmd internal cpui/src docs examples workspace api README.md AGENTS.md 2>/dev/null || true)"
-        if [ -n "$hits" ]; then echo "$hits"; echo "a model id in the tree rots when the vendor renames it — bind models per project (Workshop → Flows → Configure); tests use fake/… or acme/… ids"; exit 1; fi
+        if [ -n "$hits" ]; then echo "$hits"; echo "a model id in the tree rots when the vendor renames it — set models per configuration (Workshop → Configurations); tests use fake/… or acme/… ids"; exit 1; fi
       # The workflows: expressions, job graph, shell (shellcheck when installed).
       - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - task: chart:lint

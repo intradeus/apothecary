@@ -113,10 +113,7 @@ func mrOf(iid int, author string) repoport.MRInfo {
 
 func (h *harness) mrAutomation(t *testing.T) confstore.Automation {
 	t.Helper()
-	if _, err := h.conf.SaveFlow(context.Background(), h.project.ID, "rev", reviewerYAML, nil); err != nil {
-		t.Fatal(err)
-	}
-	return h.automation(t, confstore.Automation{Name: "review", Kind: confstore.AutomationMergeRequest, Flow: "rev", Enabled: true})
+	return h.automation(t, confstore.Automation{Name: "review", Kind: confstore.AutomationMergeRequest, Enabled: true})
 }
 
 func TestRunOnceStopsOnACancelledContext(t *testing.T) {
@@ -486,8 +483,17 @@ func TestBlockerReachesTheOwner(t *testing.T) {
 	if err := h.conf.DB().UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
 	}
+	// Its configurations went with the old row; the new owner's library
+	// holds the flow.
+	if _, err := h.conf.SaveFlow(ctx, "owner-1", "tk", ticketFlow, nil); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.conf.CreateConfiguration(ctx, confstore.Configuration{ProjectID: p.ID, Name: "c", FlowName: "tk"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.src.Err = errors.New("tracker down")
-	a := h.automation(t, confstore.Automation{Name: "inbox", Kind: confstore.AutomationTrackerQuery, Enabled: true})
+	a := h.automation(t, confstore.Automation{Name: "inbox", Kind: confstore.AutomationTrackerQuery, ConfigurationID: c.ID, Enabled: true})
 	h.pass(t)
 	if len(h.ch.sent) != 1 || h.ch.sent[0].UserID != "owner-1" || !strings.Contains(h.ch.sent[0].Body, "tracker down") {
 		t.Fatalf("notifications = %+v", h.ch.sent)

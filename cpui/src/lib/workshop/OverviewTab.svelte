@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { t, th } from '$lib/i18n/index.svelte';
 	// Workshop overview tab (DESIGN 7.7): live runs as on the desk, then a
-	// read-only summary of the setup — repositories, commands, default flow,
+	// read-only summary of the setup — repositories, commands, the
+	// configuration defaults,
 	// egress — each pane linking to its section of the setup form.
-	import type { Flow, Integration, Project, Run } from '$lib/domain';
+	import type { Configuration, ConfigurationDefault, Integration, Project, Run } from '$lib/domain';
 	import { to } from '$lib/core/urls';
 	import { stateTab } from '$lib/core/format';
 	import { I } from '$lib/design/icons';
@@ -13,12 +14,15 @@
 	let {
 		project,
 		integrations,
-		flows,
+		configurations,
+		defaults,
 		runs
 	}: {
 		project: Project;
 		integrations: Integration[] | null;
-		flows: Flow[] | null;
+		configurations: Configuration[] | null;
+		/** What each kind of start opens on; null while loading. */
+		defaults: ConfigurationDefault[] | null;
 		runs: Run[];
 	} = $props();
 
@@ -37,8 +41,10 @@
 	const commands = $derived(
 		Object.entries(project.commands).sort(([a], [b]) => a.localeCompare(b))
 	);
-	const defaultFlow = $derived(flows?.find((f) => f.name === project.defaultFlow));
-	const ownCount = $derived((flows ?? []).filter((f) => !f.builtin).length);
+	const defaultLabel = (d: ConfigurationDefault) => {
+		const kind = t(`workshop.overview.kind.${d.kind}`);
+		return d.type ? `${kind} · ${d.type}` : kind;
+	};
 
 	const deny = $derived(project.workspace.egressMode === 'deny');
 	const domains = $derived(
@@ -160,27 +166,44 @@
 
 		<section class="glass pane">
 			<div class="pane-head">
-				<h2>{t('workshop.overview.formula')}</h2>
+				<h2>{t('workshop.overview.defaults')}</h2>
 				<span class="spacer"></span>
-				<a class="small muted" href={to.workshop(project.id, 'flows')}
-					>{t('workshop.overview.flowsCount', { count: ownCount })} {I.forward}</a
+				<a class="small muted" href={to.workshop(project.id, 'configurations')}
+					>{t('workshop.overview.configurationsCount', { count: configurations?.length ?? 0 })}
+					{I.forward}</a
 				>
 			</div>
-			<div class="pane-body row fl">
-				<span class="muted">{t('workshop.overview.runsStartOn')}</span>
-				<a class="tag" href={to.flow(project.id, project.defaultFlow)}
-					>{project.defaultFlow || '—'}</a
-				>
-				{#if defaultFlow?.builtin}<span class="pill sm tint-muted"
-						>{t('workshop.overview.builtin')}</span
-					>{/if}
-				{#if defaultFlow?.shadowsBuiltin}<span class="pill sm tint-muted"
-						>{t('workshop.overview.fromTemplate')}</span
-					>{/if}
-				{#if defaultFlow}<span class="mono faint">@{defaultFlow.hash.slice(0, 6)}</span>{/if}
-				<span class="spacer"></span>
-				<span class="faint small">{t('workshop.overview.unlessPicked')}</span>
-			</div>
+			{#if defaults === null}
+				<div class="pane-body faint small">…</div>
+			{:else if defaults.length}
+				<div class="pane-body">
+					<dl class="kv">
+						{#each defaults as d (`${d.kind}/${d.type}`)}
+							<dt>{defaultLabel(d)}</dt>
+							<dd class="row fl">
+								<span class="tag">{d.configurationName}</span>
+								{#if d.problem}<span class="pill sm tint-warning" title={d.problem}
+										>{t('workshop.overview.defaultProblem')}</span
+									>{/if}
+							</dd>
+						{/each}
+					</dl>
+				</div>
+				<div class="pane-foot">
+					<span>{t('workshop.overview.unlessPicked')}</span>
+				</div>
+			{:else}
+				<div class="pane-body col">
+					<p class="lede">
+						{configurations?.length
+							? t('workshop.overview.noDefaults')
+							: t('workshop.overview.noConfigurations')}
+					</p>
+					<a class="btn btn-sm" href={to.workshop(project.id, 'configurations')}
+						>{t('workshop.overview.toConfigurations')} {I.forward}</a
+					>
+				</div>
+			{/if}
 		</section>
 
 		<section class="glass pane">

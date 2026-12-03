@@ -36,7 +36,7 @@ func TestMergeRequestsListAndStartARun(t *testing.T) {
 	t.Cleanup(repoHost.Reset)
 	repoHost.AddOpenMR("alice", "Add caching", "feature/cache", "main", "a1")
 	repoHost.AddOpenMR("apothecary", "The factory's own", "apothecary/x", "main", "b1")
-	if resp, data := x.do(t, "POST", "/api/projects/"+pid+"/flows", map[string]any{"name": "on-mr", "yaml": mrFlowYAML}, nil); resp.StatusCode != http.StatusCreated {
+	if resp, data := x.do(t, "POST", "/api/flows", map[string]any{"name": "on-mr", "yaml": mrFlowYAML}, nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("save flow = %d: %s", resp.StatusCode, data)
 	}
 	type row struct {
@@ -101,7 +101,7 @@ func TestMergeRequestsListAndStartARun(t *testing.T) {
 	// The factory's own merge request takes a run like any other; a flow
 	// whose runs are started on tickets is refused.
 	plain := "name: plain\nversion: 5\nparameters: { harness: fake, model: a/b }\nmain:\n  - { id: s, type: command, run: \"true\" }\n"
-	if resp, data := x.do(t, "POST", "/api/projects/"+pid+"/flows", map[string]any{"name": "plain", "yaml": plain}, nil); resp.StatusCode != http.StatusCreated {
+	if resp, data := x.do(t, "POST", "/api/flows", map[string]any{"name": "plain", "yaml": plain}, nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("save plain = %d: %s", resp.StatusCode, data)
 	}
 	resp, data = x.do(t, "POST", "/api/projects/"+pid+"/mrs/2/runs", map[string]any{"flow": "plain"}, nil)

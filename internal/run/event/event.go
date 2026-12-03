@@ -271,6 +271,21 @@ type RunCreated struct {
 	// the version number and its content hash so a rebuild lays down the
 	// same files whatever the library did since. Absent = none.
 	Skillsets []SkillsetPin `json:"skillsets,omitempty"`
+	// Configuration is the workshop configuration the run was started with,
+	// as it was then; nil for a flow named by hand. The resolved Params and
+	// the Skillsets pins are what the run uses: it never reads its
+	// configuration again.
+	Configuration *RunConfiguration `json:"configuration,omitempty"`
+}
+
+// RunConfiguration is the configuration a run was started with: its id and
+// its name then; Customized when the start laid parameters or skillsets of
+// its own over it, Rerun when the run reruns one that was started with it.
+type RunConfiguration struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Customized bool   `json:"customized,omitempty"`
+	Rerun      bool   `json:"rerun,omitempty"`
 }
 
 // SkillsetPin is one skillset version a run installs: v{Seq} of the

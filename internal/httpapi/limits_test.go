@@ -103,7 +103,7 @@ func TestSandboxSizesAreALimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	body2 := projectBody{Name: p.Name, RepoAccountID: p.RepoAccountID, ProvisionerID: p.ProvisionerID, HarnessIDs: p.HarnessIDs,
-		Repo: p.Repo, DefaultFlow: p.DefaultFlow, Workspace: p.Workspace}
+		Repo: p.Repo, Workspace: p.Workspace}
 	body2.Workspace.Size = envport.SandboxSize{MemoryMiB: 16384}
 	res, data := x.do(t, "PUT", "/api/projects/"+id, body2, nil)
 	if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "8192 MiB") {

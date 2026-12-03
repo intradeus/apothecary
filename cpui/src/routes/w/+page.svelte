@@ -105,11 +105,9 @@
 						>
 					{/if}
 					<div class="foot">
-						<span class="faint">{t('page.workshops.formula')}</span>
-						<span class="tag">{p.defaultFlow || '—'}</span>
 						<span class="spacer"></span>
 						<a href={to.workshop(p.id, 'tickets')}>{t('page.workshops.tickets')}</a>
-						<a href={to.workshop(p.id, 'flows')}>{t('page.workshops.flows')}</a>
+						<a href={to.workshop(p.id, 'configurations')}>{t('page.workshops.configurations')}</a>
 						<a href={to.workshop(p.id)}>{t('page.workshops.open')} {I.forward}</a>
 					</div>
 				</article>

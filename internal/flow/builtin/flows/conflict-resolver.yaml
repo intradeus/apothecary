@@ -3,7 +3,7 @@ version: 5
 description: "bring a merge request up to date with its target: take the target in, resolve what conflicts, test, push — again each time it conflicts, until it merges or closes"
 operates_on: merge_request
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
-cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
+cache: $enable_cache  # the project's caches: on unless a configuration sets enable_cache false, or a run overrides it
 # A run of this flow is started on a merge request — from the workshop's
 # Repositories tab, or by a merge-request automation watching the
 # repository. It checks out the merge request's branch, takes its target
@@ -19,8 +19,8 @@ cache: $enable_cache  # the project's caches: on unless a workshop binds enable_
 #
 # A merge request from a fork cannot be pushed to: the push fails and a
 # person gets the workspace, resolution and all, to decide what to do.
-# model has no default on purpose: the project binds it (Workshop → Flows →
-# Configure), a run may override it, and the agent stage reads it as $model.
+# model has no default on purpose: a configuration sets it (Workshop →
+# Configurations), a run may override it, and the agent stage reads it as $model.
 parameters:
   harness: opencode
   timeout: 30m

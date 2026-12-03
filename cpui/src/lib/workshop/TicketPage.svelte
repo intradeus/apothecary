@@ -58,10 +58,13 @@
 	/** Bumped on each read from the tracker: the thread follows. */
 	let refreshed = $state(0);
 
-	let flow = $state(''); // per-run flow; empty = project default
+	let configuration = $state(''); // the configuration picked; '' = a flow by hand
+	let flow = $state(''); // the flow picked by hand, with no configuration
 	let runParams = $state<Record<string, string>>({}); // parameter overrides for THIS run
 	let runMR = $state(0); // the merge request to start the run on, for a flow started on one
-	let runSkillsets = $state<SkillsetRef[]>([]); // skillsets installed into THIS run's workspace
+	// The skillsets installed into THIS run's workspace: undefined until
+	// touched (the configuration's then apply).
+	let runSkillsets = $state<SkillsetRef[] | undefined>(undefined);
 	let sourceBranch = $state(''); // branch to fork this run off from; '' until branches load
 	let branches = $state<Branch[]>([]);
 	const branchOptions = $derived<SelectOption[]>(
@@ -136,13 +139,13 @@
 		try {
 			const ids = runFiles.length ? await attachmentIds(runFiles) : undefined;
 			const runId = await api.tickets.startRun(projectId, key, {
-				flow: flow.trim() || undefined,
+				...(configuration ? { configuration } : { flow: flow.trim() || undefined }),
 				goal: runGoal.trim() || undefined,
 				sourceBranch: sourceBranch.trim() || undefined,
 				attachmentIds: ids,
 				params: Object.keys(runParams).length ? runParams : undefined,
 				mr: runMR ? { iid: runMR } : undefined,
-				skillsets: runSkillsets.length ? runSkillsets : undefined
+				skillsets: runSkillsets
 			});
 			void fleet.refresh();
 			toast(t('page.ticket.runStarted', { id: shortId(runId) }), {
@@ -317,6 +320,9 @@
 
 				<StartRunPanel
 					{projectId}
+					kind="ticket"
+					changeType={ticket.changeType || 'feat'}
+					bind:configuration
 					bind:flow
 					bind:params={runParams}
 					bind:mr={runMR}
@@ -327,6 +333,7 @@
 					onstart={startRun}
 					onerror={(m) => (error = m)}
 					idPrefix="tk"
+					thisRunCount={runFiles.length}
 				>
 					{#snippet before()}
 						<div class="field">
@@ -341,14 +348,8 @@
 								placeholder={t('page.ticket.directionPlaceholder')}></textarea>
 							<span class="help">{t('page.ticket.directionHelp')}</span>
 						</div>
-						<AttachFiles
-							bind:files={runFiles}
-							label={t('page.ticket.runFiles')}
-							compact
-							workshop={projectId}
-						/>
 					{/snippet}
-					{#snippet after()}
+					{#snippet thisRun()}
 						<div class="field">
 							<label for="source-branch">{t('page.ticket.sourceBranch')}</label>
 							{#if branches.length}
@@ -370,6 +371,12 @@
 									: t('page.ticket.branchHelp', { star: I.star })}</span
 							>
 						</div>
+						<AttachFiles
+							bind:files={runFiles}
+							label={t('page.ticket.runFiles')}
+							compact
+							workshop={projectId}
+						/>
 					{/snippet}
 				</StartRunPanel>
 			</div>

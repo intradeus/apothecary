@@ -25,7 +25,7 @@ The list's open/done filter adds state:open or state:closed. GitHub's search ser
 Reads: GET /user (Test), GET /search/issues (the list, a page at a time, and tracker_query automations), GET /repos/{owner}/{repo}/issues/{n} (one issue), GET /repos/{owner}/{repo}/issues/{n}/comments.
 
 Writes happen ONLY when a flow runs a tracker action on a ticket from here (or you change its status, labels or comments in apothecary):
-• ticket_transition — PATCH the issue's state: "to" takes open (reopens) or closed (closes as completed) verbatim, or a string parameter the workshop binds; an issue already there is left alone (Projects v2 columns are not reachable through the issue itself).
+• ticket_transition — PATCH the issue's state: "to" takes open (reopens) or closed (closes as completed) verbatim, or a string parameter a configuration sets; an issue already there is left alone (Projects v2 columns are not reachable through the issue itself).
 • ticket_comment / ticket_link — POST /repos/{owner}/{repo}/issues/{n}/comments (a link is a comment GitHub autolinks). A comment with attachments first uploads each file to POST https://uploads.github.com/user-attachments/assets (after GET /repos/{owner}/{repo} for its id) — github.com only, and only with a classic token.
 • ticket_set_field — PATCH the issue: the writable fields are labels, assignees and milestone (by title); GitHub issues have no custom fields.
 

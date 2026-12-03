@@ -42,7 +42,7 @@ func RunDBContract(t *testing.T, open func(t *testing.T) confstore.DB) {
 	t.Run("trackers", func(t *testing.T) { trackers(t, open) })
 	t.Run("flows", func(t *testing.T) { flows(t, open) })
 	t.Run("flow versions", func(t *testing.T) { flowVersions(t, open) })
-	t.Run("flow bindings", func(t *testing.T) { bindings(t, open) })
+	t.Run("configurations", func(t *testing.T) { configurations(t, open) })
 	t.Run("project secrets", func(t *testing.T) { secrets(t, open) })
 	t.Run("automations", func(t *testing.T) { automations(t, open) })
 	t.Run("settings", func(t *testing.T) { settings(t, open) })
@@ -53,8 +53,7 @@ func RunDBContract(t *testing.T, open func(t *testing.T) confstore.DB) {
 
 // SeedProject lands p for a test that only needs a project to exist, with what
 // no project exists without: a repository account and a provisioner of its
-// owner's, its owner's internal tracker as its ticket source, and a template
-// to default to.
+// owner's, and its owner's internal tracker as its ticket source.
 func SeedProject(t *testing.T, svc *confstore.Service, p confstore.Project) {
 	t.Helper()
 	for _, ref := range []struct {
@@ -73,9 +72,6 @@ func SeedProject(t *testing.T, svc *confstore.Service, p confstore.Project) {
 		ok(t, err)
 		p.TicketSourceID = in.ID
 	}
-	if p.DefaultFlow == "" {
-		p.DefaultFlow = template()
-	}
 	ok(t, svc.DB().UpsertProject(ctx, p))
 }
 
@@ -88,8 +84,8 @@ var epoch = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 // at is n minutes after epoch: fixtures name their order, never the clock.
 func at(n int) time.Time { return epoch.Add(time.Duration(n) * time.Minute) }
 
-// template is a built-in flow: a project's default_flow may name one with no
-// flows row behind it.
+// template is a built-in flow: a person's flow of its name may be deleted
+// while a configuration names it, the configuration then runs the built-in.
 func template() string { return builtin.FlowNames()[0] }
 
 // store reads rows the test needs to exist.
@@ -119,11 +115,18 @@ func (s store) ticket(id string) confstore.Ticket {
 	return r
 }
 
-func (s store) flow(projectID, name string) confstore.FlowRow {
+func (s store) flow(userID, name string) confstore.FlowRow {
 	s.t.Helper()
-	r, err := s.GetFlow(ctx, projectID, name)
+	r, err := s.GetFlow(ctx, userID, name)
 	ok(s.t, err)
 	return r
+}
+
+func (s store) configuration(id string) confstore.Configuration {
+	s.t.Helper()
+	c, err := s.GetConfiguration(ctx, id)
+	ok(s.t, err)
+	return c
 }
 
 func (s store) automation(id string) confstore.Automation {
@@ -166,7 +169,7 @@ func fullIntegration() confstore.StoredIntegration {
 func plainProject(id, user, name string, n int) confstore.Project {
 	return confstore.Project{ID: id, UserID: user, Name: name, RepoAccountID: "i1", ProvisionerID: "i1", TicketSourceID: "i1",
 		HarnessIDs: []string{}, Repos: []confstore.ExtraRepo{}, Commands: map[string]string{},
-		DefaultFlow: template(), CreatedAt: at(n), UpdatedAt: at(n)}
+		CreatedAt: at(n), UpdatedAt: at(n)}
 }
 
 func fullProject() confstore.Project {
@@ -193,7 +196,7 @@ func fullProject() confstore.Project {
 			Custom:      "version: 1\n# kept as written\non_sandbox_start:\n  as_root: apt-get install -y jq\n",
 			Caches:      []confstore.CacheConfig{{Name: "pnpm-store", Path: "~/.local/share/pnpm/store", MaxSize: "4GiB"}},
 		},
-		DefaultFlow: template(), CreatedAt: at(1), UpdatedAt: at(2)}
+		CreatedAt: at(1), UpdatedAt: at(2)}
 }
 
 // ticket is an internal ticket of tracker sourceID: its remote id is its own.
@@ -229,22 +232,39 @@ func trackerLists(t *testing.T, s store) {
 	}, nil))
 }
 
-func flowRow(projectID, name, hash string, n int) confstore.FlowRow {
-	return confstore.FlowRow{ProjectID: projectID, Name: name, YAML: "yaml of " + hash, Hash: hash, UpdatedAt: at(n)}
+func flowRow(userID, name, hash string, n int) confstore.FlowRow {
+	return confstore.FlowRow{UserID: userID, Name: name, YAML: "yaml of " + hash, Hash: hash, UpdatedAt: at(n)}
 }
 
 // canonicalLayout is already in jsonb's form, so it reads back byte for byte.
 const canonicalLayout = `{"a": 1, "b": [1, 2]}`
 
+func configuration(id, projectID, name string, n int) confstore.Configuration {
+	return confstore.Configuration{ID: id, ProjectID: projectID, Name: name, FlowName: "main",
+		Params: map[string]string{}, CreatedAt: at(n), UpdatedAt: at(n)}
+}
+
+func fullConfiguration() confstore.Configuration {
+	return confstore.Configuration{ID: "c1", ProjectID: "p1", Name: "fast", Description: "the quick one", FlowName: "main",
+		Params: map[string]string{"model": "small"}, Skillsets: []string{"s2", "s1"}, CreatedAt: at(1), UpdatedAt: at(2)}
+}
+
+// withConfiguration lands configuration c1 of p1: what fullAutomation names.
+func withConfiguration(t *testing.T, s store) {
+	t.Helper()
+	ok(t, s.UpsertConfiguration(ctx, configuration("c1", "p1", "fast", 0)))
+}
+
+// automation is off and names no configuration.
 func automation(id, projectID string, n int) confstore.Automation {
-	return confstore.Automation{ID: id, ProjectID: projectID, Name: "n", Kind: confstore.AutomationCron, Flow: "f", CreatedAt: at(n), UpdatedAt: at(n)}
+	return confstore.Automation{ID: id, ProjectID: projectID, Name: "n", Kind: confstore.AutomationCron, CreatedAt: at(n), UpdatedAt: at(n)}
 }
 
 func fullAutomation() confstore.Automation {
 	polled, fired := at(3), at(4)
 	return confstore.Automation{ID: "a1", ProjectID: "p1", Name: "nightly", Kind: confstore.AutomationMergeRequest,
-		Query: "q", Schedule: "0 3 * * *", TicketID: "k9", Repo: "api", Flow: "f",
-		Params: map[string]string{"gate": "false"}, Enabled: true, LastPolledAt: &polled, LastFiredAt: &fired, LastError: "boom",
+		Query: "q", Schedule: "0 3 * * *", TicketID: "k9", Repo: "api", ConfigurationID: "c1",
+		Enabled: true, LastPolledAt: &polled, LastFiredAt: &fired, LastError: "boom",
 		CreatedAt: at(1), UpdatedAt: at(2)}
 }
 
@@ -387,25 +407,32 @@ func projectIDs(s store, user string) []string {
 	return ids(rows, func(r confstore.Project) string { return r.ID })
 }
 
-func flowNames(s store, projectID string) []string {
+func flowNames(s store, userID string) []string {
 	s.t.Helper()
-	rows, err := s.ListFlows(ctx, projectID)
+	rows, err := s.ListFlows(ctx, userID)
 	ok(s.t, err)
-	return ids(rows, func(r confstore.FlowRow) string { return r.ProjectID + "/" + r.Name })
+	return ids(rows, func(r confstore.FlowRow) string { return r.UserID + "/" + r.Name })
 }
 
-func versionHashes(s store, projectID, name string) []string {
+func versionHashes(s store, userID, name string) []string {
 	s.t.Helper()
-	rows, err := s.ListFlowVersions(ctx, projectID, name)
+	rows, err := s.ListFlowVersions(ctx, userID, name)
 	ok(s.t, err)
 	return ids(rows, func(r confstore.FlowVersion) string { return r.Hash })
 }
 
-func bindingNames(s store, projectID string) []string {
+func configurationNames(s store, projectID string) []string {
 	s.t.Helper()
-	rows, err := s.ListFlowBindings(ctx, projectID)
+	rows, err := s.ListConfigurations(ctx, projectID)
 	ok(s.t, err)
-	return ids(rows, func(r confstore.FlowBinding) string { return r.FlowName })
+	return ids(rows, func(r confstore.Configuration) string { return r.ProjectID + "/" + r.Name })
+}
+
+func defaultKeys(s store, projectID string) []string {
+	s.t.Helper()
+	rows, err := s.ListConfigurationDefaults(ctx, projectID)
+	ok(s.t, err)
+	return ids(rows, func(d confstore.ConfigurationDefault) string { return d.Kind + "/" + d.Type })
 }
 
 func secretNames(s store, projectID string) []string {
@@ -664,32 +691,6 @@ func projects(t *testing.T, open opener) {
 		is(t, "delete", s.DeleteProject(ctx, "nope"), confstore.ErrNotFound)
 	})
 
-	t.Run("default_flow is the project's own flow or a template", func(t *testing.T) {
-		s := seeded(t, open)
-		p := plainProject("p2", "u1", "api", 1)
-		p.DefaultFlow = "nope"
-		is(t, "unknown", s.UpsertProject(ctx, p), confstore.ErrInvalid)
-		p.DefaultFlow = ""
-		is(t, "empty", s.UpsertProject(ctx, p), confstore.ErrInvalid)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "mine", "h1", 0)))
-		p.DefaultFlow = "mine"
-		is(t, "another project's flow", s.UpsertProject(ctx, p), confstore.ErrInvalid)
-		if _, err := s.GetProject(ctx, "p2"); !errors.Is(err, confstore.ErrNotFound) {
-			t.Errorf("a refused insert landed: %v", err)
-		}
-
-		p.DefaultFlow = template()
-		ok(t, s.UpsertProject(ctx, p))
-		ok(t, s.UpsertFlow(ctx, flowRow("p2", "own", "h2", 0)))
-		p.DefaultFlow = "own"
-		ok(t, s.UpsertProject(ctx, p))
-
-		upd := p
-		upd.Name, upd.DefaultFlow = "renamed", "nope"
-		is(t, "on update", s.UpsertProject(ctx, upd), confstore.ErrInvalid)
-		same(t, "after the refused update", s.project("p2"), p)
-	})
-
 	t.Run("repo account, provisioner and ticket source must exist, the harness set need not", func(t *testing.T) {
 		s := seeded(t, open)
 		p := plainProject("p2", "u1", "api", 1)
@@ -715,14 +716,11 @@ func projects(t *testing.T, open opener) {
 		same(t, "harness set", s.project("p2").HarnessIDs, []string{"ghost"})
 	})
 
-	// Which refusal wins: the flow gate says whether a row is written at all,
-	// the unique index fires on the write, the FK after it.
-	t.Run("the flow gate outranks a conflict, a conflict outranks an FK", func(t *testing.T) {
+	// Parity with pg, in its order: the unique index fires on the write, the
+	// FK after it.
+	t.Run("a conflict outranks an FK", func(t *testing.T) {
 		s := seeded(t, open)
 		dup := plainProject("p2", "u1", "web", 1)
-		dup.DefaultFlow = "nope"
-		is(t, "taken name, missing flow", s.UpsertProject(ctx, dup), confstore.ErrInvalid)
-		dup.DefaultFlow = template()
 		dup.RepoAccountID = "ghost"
 		is(t, "taken name, missing integration", s.UpsertProject(ctx, dup), confstore.ErrConflict)
 	})
@@ -804,33 +802,32 @@ func projectDeletion(t *testing.T, open opener) {
 		s := seeded(t, open)
 		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
 		for _, id := range []string{"p1", "p2"} {
-			ok(t, s.UpsertFlow(ctx, flowRow(id, "main", "h"+id, 0)))
-			ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: id, FlowName: "main", Params: map[string]string{"a": "b"}, UpdatedAt: at(0)}))
+			c := configuration("c"+id, id, "fast", 0)
+			ok(t, s.UpsertConfiguration(ctx, c))
+			ok(t, s.PutConfigurationDefault(ctx, confstore.ConfigurationDefault{ProjectID: id, Kind: "ticket", ConfigurationID: c.ID}))
 			ok(t, s.PutProjectSecret(ctx, id, confstore.StoredProjectSecret{Name: "token", Sealed: []byte{1}, UpdatedAt: at(0)}))
-			ok(t, s.UpsertAutomation(ctx, automation("a"+id, id, 0)))
+			// An automation naming the configuration holds neither back:
+			// both go with the project.
+			a := automation("a"+id, id, 0)
+			a.ConfigurationID, a.Enabled = c.ID, true
+			ok(t, s.UpsertAutomation(ctx, a))
 		}
-		// A default_flow pointing at its own row doesn't hold the delete back.
-		p := s.project("p1")
-		p.DefaultFlow = "main"
-		ok(t, s.UpsertProject(ctx, p))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 0)))
 
 		ok(t, s.DeleteProject(ctx, "p1"))
 		_, err := s.GetProject(ctx, "p1")
 		is(t, "project", err, confstore.ErrNotFound)
-		_, err = s.GetFlow(ctx, "p1", "main")
-		is(t, "flow", err, confstore.ErrNotFound)
-		_, err = s.GetFlowVersion(ctx, "p1", "hp1")
-		is(t, "flow version", err, confstore.ErrNotFound)
-		same(t, "flow versions", versionHashes(s, "p1", "main"), []string{})
-		_, err = s.GetFlowBinding(ctx, "p1", "main")
-		is(t, "binding", err, confstore.ErrNotFound)
+		_, err = s.GetConfiguration(ctx, "cp1")
+		is(t, "configuration", err, confstore.ErrNotFound)
+		same(t, "defaults", defaultKeys(s, "p1"), []string{})
 		same(t, "secrets", secretNames(s, "p1"), []string{})
 		_, err = s.GetAutomation(ctx, "ap1")
 		is(t, "automation", err, confstore.ErrNotFound)
 
-		same(t, "other project's flows", flowNames(s, ""), []string{"p2/main"})
-		same(t, "other project's versions", versionHashes(s, "p2", "main"), []string{"hp2"})
-		same(t, "other project's bindings", bindingNames(s, "p2"), []string{"main"})
+		same(t, "the owner's library", s.flow("u1", "main").Hash, "h1")
+		same(t, "its versions", versionHashes(s, "u1", "main"), []string{"h1"})
+		same(t, "other project's configurations", configurationNames(s, ""), []string{"p2/fast"})
+		same(t, "other project's defaults", defaultKeys(s, "p2"), []string{"ticket/"})
 		same(t, "other project's secrets", secretNames(s, "p2"), []string{"token"})
 		same(t, "other project's automations", automationIDs(s, ""), []string{"ap2"})
 	})
@@ -1246,295 +1243,338 @@ func tickets(t *testing.T, open opener) {
 func flows(t *testing.T, open opener) {
 	t.Run("roundtrip keeps every field", func(t *testing.T) {
 		s := seeded(t, open)
-		r := flowRow("p1", "main", "h1", 1)
+		r := flowRow("u1", "main", "h1", 1)
 		r.Layout = json.RawMessage(canonicalLayout)
 		allSet(t, r)
 		ok(t, s.UpsertFlow(ctx, r))
-		same(t, "get", s.flow("p1", "main"), r)
-		list, err := s.ListFlows(ctx, "p1")
+		same(t, "get", s.flow("u1", "main"), r)
+		list, err := s.ListFlows(ctx, "u1")
 		ok(t, err)
 		same(t, "list", list, []confstore.FlowRow{r})
 	})
 
 	t.Run("missing", func(t *testing.T) {
 		s := seeded(t, open)
-		_, err := s.GetFlow(ctx, "p1", "nope")
+		_, err := s.GetFlow(ctx, "u1", "nope")
 		is(t, "get", err, confstore.ErrNotFound)
-		is(t, "delete", s.DeleteFlow(ctx, "p1", "nope"), confstore.ErrNotFound)
-	})
-
-	t.Run("its project must exist", func(t *testing.T) {
-		s := seeded(t, open)
-		refused(t, "upsert", s.UpsertFlow(ctx, flowRow("ghost", "main", "h1", 0)))
-		_, err := s.GetFlow(ctx, "ghost", "main")
-		is(t, "row", err, confstore.ErrNotFound)
-		_, err = s.GetFlowVersion(ctx, "ghost", "h1")
-		is(t, "version", err, confstore.ErrNotFound)
+		is(t, "delete", s.DeleteFlow(ctx, "u1", "nope"), confstore.ErrNotFound)
 	})
 
 	t.Run("no layout stays nil", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 0)))
-		same(t, "nil", s.flow("p1", "main").Layout, nil)
-		empty := flowRow("p1", "other", "h2", 0)
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 0)))
+		same(t, "nil", s.flow("u1", "main").Layout, nil)
+		empty := flowRow("u1", "other", "h2", 0)
 		empty.Layout = json.RawMessage{}
 		ok(t, s.UpsertFlow(ctx, empty))
-		same(t, "empty", s.flow("p1", "other").Layout, nil)
+		same(t, "empty", s.flow("u1", "other").Layout, nil)
 	})
 
 	// A YAML-only save must not wipe node positions.
 	t.Run("a save without a layout keeps the stored one", func(t *testing.T) {
 		s := seeded(t, open)
-		r := flowRow("p1", "main", "h1", 0)
+		r := flowRow("u1", "main", "h1", 0)
 		r.Layout = json.RawMessage(canonicalLayout)
 		ok(t, s.UpsertFlow(ctx, r))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h2", 1)))
-		same(t, "nil", string(s.flow("p1", "main").Layout), canonicalLayout)
-		empty := flowRow("p1", "main", "h3", 2)
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h2", 1)))
+		same(t, "nil", string(s.flow("u1", "main").Layout), canonicalLayout)
+		empty := flowRow("u1", "main", "h3", 2)
 		empty.Layout = json.RawMessage{}
 		ok(t, s.UpsertFlow(ctx, empty))
-		got := s.flow("p1", "main")
+		got := s.flow("u1", "main")
 		same(t, "empty", string(got.Layout), canonicalLayout)
 		same(t, "the rest moved on", got.Hash, "h3")
 	})
 
 	t.Run("a save with a layout replaces it", func(t *testing.T) {
 		s := seeded(t, open)
-		r := flowRow("p1", "main", "h1", 0)
+		r := flowRow("u1", "main", "h1", 0)
 		r.Layout = json.RawMessage(canonicalLayout)
 		ok(t, s.UpsertFlow(ctx, r))
 		r.Layout = json.RawMessage(`{"z": 1}`)
 		ok(t, s.UpsertFlow(ctx, r))
-		same(t, "replaced", string(s.flow("p1", "main").Layout), `{"z": 1}`)
+		same(t, "replaced", string(s.flow("u1", "main").Layout), `{"z": 1}`)
 		r.Layout = json.RawMessage(`null`) // a JSON null is a value, not "none"
 		ok(t, s.UpsertFlow(ctx, r))
-		same(t, "json null", string(s.flow("p1", "main").Layout), `null`)
+		same(t, "json null", string(s.flow("u1", "main").Layout), `null`)
 	})
 
 	t.Run("a layout is JSON", func(t *testing.T) {
 		s := seeded(t, open)
-		r := flowRow("p1", "main", "h1", 0)
+		r := flowRow("u1", "main", "h1", 0)
 		r.Layout = json.RawMessage(`{"b":2,  "a":[1,2], "b":3}`)
 		ok(t, s.UpsertFlow(ctx, r))
-		sameJSON(t, "stored", string(s.flow("p1", "main").Layout), `{"a":[1,2],"b":3}`)
+		sameJSON(t, "stored", string(s.flow("u1", "main").Layout), `{"a":[1,2],"b":3}`)
 
-		bad := flowRow("p1", "bad", "h2", 0)
+		bad := flowRow("u1", "bad", "h2", 0)
 		bad.Layout = json.RawMessage(`nope`)
 		refused(t, "not JSON", s.UpsertFlow(ctx, bad))
-		_, err := s.GetFlow(ctx, "p1", "bad")
+		_, err := s.GetFlow(ctx, "u1", "bad")
 		is(t, "row", err, confstore.ErrNotFound)
-		_, err = s.GetFlowVersion(ctx, "p1", "h2")
+		_, err = s.GetFlowVersion(ctx, "u1", "h2")
 		is(t, "version", err, confstore.ErrNotFound)
 	})
 
-	t.Run("a name means one document per project", func(t *testing.T) {
+	t.Run("a name means one document per person", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 0)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p2", "main", "h2", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h3", 2)))
-		same(t, "p1", s.flow("p1", "main"), flowRow("p1", "main", "h3", 2))
-		same(t, "p2", s.flow("p2", "main"), flowRow("p2", "main", "h2", 1))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 0)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u2", "main", "h2", 1)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h3", 2)))
+		same(t, "u1", s.flow("u1", "main"), flowRow("u1", "main", "h3", 2))
+		same(t, "u2", s.flow("u2", "main"), flowRow("u2", "main", "h2", 1))
 	})
 
-	t.Run("lists by name; everyone's by project, then name", func(t *testing.T) {
+	t.Run("lists by name; everyone's by person, then name", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p2", "beta", "h1", 0)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "gamma", "h2", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "alpha", "h3", 2)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p2", "alpha", "h4", 3)))
-		same(t, "p1", flowNames(s, "p1"), []string{"p1/alpha", "p1/gamma"})
-		same(t, "everyone", flowNames(s, ""), []string{"p1/alpha", "p1/gamma", "p2/alpha", "p2/beta"})
+		ok(t, s.UpsertFlow(ctx, flowRow("u2", "beta", "h1", 0)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "gamma", "h2", 1)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "alpha", "h3", 2)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u2", "alpha", "h4", 3)))
+		same(t, "u1", flowNames(s, "u1"), []string{"u1/alpha", "u1/gamma"})
+		same(t, "everyone", flowNames(s, ""), []string{"u1/alpha", "u1/gamma", "u2/alpha", "u2/beta"})
 		none, err := s.ListFlows(ctx, "nobody")
 		ok(t, err)
 		same(t, "nobody", none, nil)
 	})
 
-	t.Run("delete is refused while its project defaults to it", func(t *testing.T) {
+	t.Run("delete is refused while a configuration of the owner's workshops names it", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 0)))
-		p := s.project("p1")
-		p.DefaultFlow = "main"
-		ok(t, s.UpsertProject(ctx, p))
-		err := s.DeleteFlow(ctx, "p1", "main")
-		is(t, "delete", err, confstore.ErrReferenced)
-		names(t, "delete", err, "web")
-		s.flow("p1", "main")
-	})
-
-	t.Run("a default a template answers to does not hold back the reset", func(t *testing.T) {
-		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", template(), "h1", 0)))
-		p := s.project("p1")
-		p.DefaultFlow = template()
-		ok(t, s.UpsertProject(ctx, p))
-		ok(t, s.DeleteFlow(ctx, "p1", template()))
-		is(t, "the copy is gone", s.DeleteFlow(ctx, "p1", template()), confstore.ErrNotFound)
-		if got := s.project("p1").DefaultFlow; got != template() {
-			t.Errorf("default = %q", got)
-		}
-	})
-
-	t.Run("another project's default of that name is another document", func(t *testing.T) {
-		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 0)))
-		p := s.project("p1")
-		p.DefaultFlow = "main"
-		ok(t, s.UpsertProject(ctx, p))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 0)))
 		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p2", "main", "h2", 2)))
-		ok(t, s.DeleteFlow(ctx, "p2", "main"))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c1", "p2", "fast", 0)))
+		err := s.DeleteFlow(ctx, "u1", "main")
+		is(t, "delete", err, confstore.ErrReferenced)
+		names(t, "delete", err, "configuration fast of workshop api")
+		s.flow("u1", "main")
 	})
 
-	t.Run("delete goes once and leaves its bindings", func(t *testing.T) {
+	// The configuration then runs the built-in.
+	t.Run("a built-in of the name underneath does not hold back the reset", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 0)))
-		ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "main", UpdatedAt: at(0)}))
-		ok(t, s.DeleteFlow(ctx, "p1", "main"))
-		is(t, "second delete", s.DeleteFlow(ctx, "p1", "main"), confstore.ErrNotFound)
-		same(t, "bindings", bindingNames(s, "p1"), []string{"main"})
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", template(), "h1", 0)))
+		c := configuration("c1", "p1", "fast", 0)
+		c.FlowName = template()
+		ok(t, s.UpsertConfiguration(ctx, c))
+		ok(t, s.DeleteFlow(ctx, "u1", template()))
+		is(t, "the copy is gone", s.DeleteFlow(ctx, "u1", template()), confstore.ErrNotFound)
+		same(t, "the configuration", s.configuration("c1").FlowName, template())
+	})
+
+	t.Run("another person's configuration of that name names another document", func(t *testing.T) {
+		s := seeded(t, open)
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u2", "theirs", 1)))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c1", "p2", "fast", 0)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 0)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u2", "main", "h2", 0)))
+		ok(t, s.DeleteFlow(ctx, "u1", "main"))
+		s.flow("u2", "main")
+	})
+
+	t.Run("delete goes once", func(t *testing.T) {
+		s := seeded(t, open)
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 0)))
+		ok(t, s.DeleteFlow(ctx, "u1", "main"))
+		is(t, "second delete", s.DeleteFlow(ctx, "u1", "main"), confstore.ErrNotFound)
 	})
 }
 
 func flowVersions(t *testing.T, open opener) {
 	t.Run("a save records the version", func(t *testing.T) {
 		s := seeded(t, open)
-		r := flowRow("p1", "main", "h1", 3)
+		r := flowRow("u1", "main", "h1", 3)
 		ok(t, s.UpsertFlow(ctx, r))
-		want := confstore.FlowVersion{ProjectID: "p1", Hash: "h1", Name: "main", YAML: r.YAML, CreatedAt: r.UpdatedAt}
+		want := confstore.FlowVersion{UserID: "u1", Hash: "h1", Name: "main", YAML: r.YAML, CreatedAt: r.UpdatedAt}
 		allSet(t, want)
-		got, err := s.GetFlowVersion(ctx, "p1", "h1")
+		got, err := s.GetFlowVersion(ctx, "u1", "h1")
 		ok(t, err)
 		same(t, "get", got, want)
-		list, err := s.ListFlowVersions(ctx, "p1", "main")
+		list, err := s.ListFlowVersions(ctx, "u1", "main")
 		ok(t, err)
 		same(t, "list", list, []confstore.FlowVersion{want})
 	})
 
 	t.Run("missing", func(t *testing.T) {
 		s := seeded(t, open)
-		_, err := s.GetFlowVersion(ctx, "p1", "nope")
+		_, err := s.GetFlowVersion(ctx, "u1", "nope")
 		is(t, "get", err, confstore.ErrNotFound)
-		none, err := s.ListFlowVersions(ctx, "p1", "nope")
+		none, err := s.ListFlowVersions(ctx, "u1", "nope")
 		ok(t, err)
 		same(t, "list", none, nil)
 	})
 
 	t.Run("a hash is saved once, as it first was", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h2", 3)))
-		again := flowRow("p1", "main", "h1", 5)
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 1)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h2", 3)))
+		again := flowRow("u1", "main", "h1", 5)
 		again.YAML = "edited"
 		ok(t, s.UpsertFlow(ctx, again))
-		same(t, "current", s.flow("p1", "main"), again)
-		v, err := s.GetFlowVersion(ctx, "p1", "h1")
+		same(t, "current", s.flow("u1", "main"), again)
+		v, err := s.GetFlowVersion(ctx, "u1", "h1")
 		ok(t, err)
-		same(t, "yaml", v.YAML, flowRow("p1", "main", "h1", 1).YAML)
+		same(t, "yaml", v.YAML, flowRow("u1", "main", "h1", 1).YAML)
 		same(t, "created_at", v.CreatedAt, at(1))
 	})
 
 	t.Run("lists newest first", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 2)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h2", 9)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h3", 1)))
-		same(t, "versions", versionHashes(s, "p1", "main"), []string{"h2", "h1", "h3"})
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 2)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h2", 9)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h3", 1)))
+		same(t, "versions", versionHashes(s, "u1", "main"), []string{"h2", "h1", "h3"})
 	})
 
 	t.Run("a version belongs to the name that first saved it", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "first", "h1", 0)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "second", "h1", 1)))
-		same(t, "first", versionHashes(s, "p1", "first"), []string{"h1"})
-		same(t, "second", versionHashes(s, "p1", "second"), []string{})
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "first", "h1", 0)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "second", "h1", 1)))
+		same(t, "first", versionHashes(s, "u1", "first"), []string{"h1"})
+		same(t, "second", versionHashes(s, "u1", "second"), []string{})
 	})
 
-	t.Run("the same hash in two projects is two histories", func(t *testing.T) {
+	t.Run("the same hash in two libraries is two histories", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 1)))
-		ok(t, s.UpsertFlow(ctx, flowRow("p2", "main", "h1", 2)))
-		v, err := s.GetFlowVersion(ctx, "p2", "h1")
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 1)))
+		ok(t, s.UpsertFlow(ctx, flowRow("u2", "main", "h1", 2)))
+		v, err := s.GetFlowVersion(ctx, "u2", "h1")
 		ok(t, err)
 		same(t, "own created_at", v.CreatedAt, at(2))
 	})
 
 	t.Run("deleting the flow keeps them", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.UpsertFlow(ctx, flowRow("p1", "main", "h1", 1)))
-		ok(t, s.DeleteFlow(ctx, "p1", "main"))
-		same(t, "versions", versionHashes(s, "p1", "main"), []string{"h1"})
+		ok(t, s.UpsertFlow(ctx, flowRow("u1", "main", "h1", 1)))
+		ok(t, s.DeleteFlow(ctx, "u1", "main"))
+		same(t, "versions", versionHashes(s, "u1", "main"), []string{"h1"})
 	})
 }
 
-func bindings(t *testing.T, open opener) {
-	t.Run("roundtrip keeps every field", func(t *testing.T) {
+// configurations: the contract's skillset ids are s1, s2 and s3, which an
+// implementation with skillset keys seeds in open.
+func configurations(t *testing.T, open opener) {
+	t.Run("roundtrip keeps every field, skillsets in order", func(t *testing.T) {
 		s := seeded(t, open)
-		b := confstore.FlowBinding{ProjectID: "p1", FlowName: "main", Params: map[string]string{"a": "b"}, UpdatedAt: at(1)}
-		allSet(t, b)
-		ok(t, s.PutFlowBinding(ctx, b))
-		got, err := s.GetFlowBinding(ctx, "p1", "main")
+		c := fullConfiguration()
+		allSet(t, c)
+		ok(t, s.UpsertConfiguration(ctx, c))
+		same(t, "get", s.configuration("c1"), c)
+		list, err := s.ListConfigurations(ctx, "p1")
 		ok(t, err)
-		same(t, "get", got, b)
-		list, err := s.ListFlowBindings(ctx, "p1")
-		ok(t, err)
-		same(t, "list", list, []confstore.FlowBinding{b})
+		same(t, "list", list, []confstore.Configuration{c})
 	})
 
-	t.Run("nil and empty params", func(t *testing.T) {
+	t.Run("nil and empty", func(t *testing.T) {
 		s := seeded(t, open)
-		ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "none", UpdatedAt: at(0)}))
-		got, err := s.GetFlowBinding(ctx, "p1", "none")
-		ok(t, err)
-		same(t, "nil", got.Params, nil)
-		ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "empty", Params: map[string]string{}, UpdatedAt: at(0)}))
-		got, err = s.GetFlowBinding(ctx, "p1", "empty")
-		ok(t, err)
-		same(t, "empty", got.Params, map[string]string{})
-	})
-
-	t.Run("a put replaces", func(t *testing.T) {
-		s := seeded(t, open)
-		ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "main", Params: map[string]string{"a": "b"}, UpdatedAt: at(0)}))
-		b := confstore.FlowBinding{ProjectID: "p1", FlowName: "main", Params: map[string]string{"c": "d"}, UpdatedAt: at(1)}
-		ok(t, s.PutFlowBinding(ctx, b))
-		got, err := s.GetFlowBinding(ctx, "p1", "main")
-		ok(t, err)
-		same(t, "get", got, b)
-		same(t, "one row", bindingNames(s, "p1"), []string{"main"})
-	})
-
-	t.Run("its project must exist, its flow need not", func(t *testing.T) {
-		s := seeded(t, open)
-		refused(t, "ghost project", s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "ghost", FlowName: "main", UpdatedAt: at(0)}))
-		_, err := s.GetFlowBinding(ctx, "ghost", "main")
-		is(t, "row", err, confstore.ErrNotFound)
-		ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "unsaved", UpdatedAt: at(0)}))
+		c := configuration("c1", "p1", "fast", 0)
+		c.Params, c.Skillsets = nil, []string{}
+		ok(t, s.UpsertConfiguration(ctx, c))
+		got := s.configuration("c1")
+		same(t, "params", got.Params, map[string]string{})
+		same(t, "skillsets", got.Skillsets, nil)
 	})
 
 	t.Run("missing", func(t *testing.T) {
 		s := seeded(t, open)
-		_, err := s.GetFlowBinding(ctx, "p1", "nope")
+		_, err := s.GetConfiguration(ctx, "nope")
 		is(t, "get", err, confstore.ErrNotFound)
-		is(t, "delete", s.DeleteFlowBinding(ctx, "p1", "nope"), confstore.ErrNotFound)
-		none, err := s.ListFlowBindings(ctx, "p1")
+		is(t, "delete", s.DeleteConfiguration(ctx, "nope"), confstore.ErrNotFound)
+		none, err := s.ListConfigurations(ctx, "nobody")
 		ok(t, err)
 		same(t, "list", none, nil)
 	})
 
-	t.Run("lists by flow name, per project", func(t *testing.T) {
+	t.Run("its project must exist", func(t *testing.T) {
+		s := seeded(t, open)
+		is(t, "insert", s.UpsertConfiguration(ctx, configuration("c1", "ghost", "fast", 0)), confstore.ErrInvalid)
+		_, err := s.GetConfiguration(ctx, "c1")
+		is(t, "row", err, confstore.ErrNotFound)
+	})
+
+	t.Run("names are unique per workshop", func(t *testing.T) {
 		s := seeded(t, open)
 		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
-		for _, b := range [][2]string{{"p1", "gamma"}, {"p2", "beta"}, {"p1", "alpha"}} {
-			ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: b[0], FlowName: b[1], UpdatedAt: at(0)}))
-		}
-		same(t, "p1", bindingNames(s, "p1"), []string{"alpha", "gamma"})
-		same(t, "p2", bindingNames(s, "p2"), []string{"beta"})
-		ok(t, s.DeleteFlowBinding(ctx, "p1", "alpha"))
-		is(t, "second delete", s.DeleteFlowBinding(ctx, "p1", "alpha"), confstore.ErrNotFound)
-		same(t, "after delete", bindingNames(s, "p1"), []string{"gamma"})
+		ok(t, s.UpsertConfiguration(ctx, configuration("c1", "p1", "fast", 0)))
+		is(t, "duplicate", s.UpsertConfiguration(ctx, configuration("c2", "p1", "fast", 1)), confstore.ErrConflict)
+		ok(t, s.UpsertConfiguration(ctx, configuration("c3", "p2", "fast", 2)))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c2", "p1", "slow", 3)))
+		is(t, "rename onto a taken name", s.UpsertConfiguration(ctx, configuration("c2", "p1", "fast", 4)), confstore.ErrConflict)
+		same(t, "after the refused rename", s.configuration("c2").Name, "slow")
+	})
+
+	t.Run("an update replaces all but the project and created_at", func(t *testing.T) {
+		s := seeded(t, open)
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
+		in := fullConfiguration()
+		ok(t, s.UpsertConfiguration(ctx, in))
+		upd := configuration("c1", "p2", "slow", 70)
+		upd.Skillsets = []string{"s3", "s1"}
+		ok(t, s.UpsertConfiguration(ctx, upd))
+		want := upd
+		want.ProjectID, want.CreatedAt = in.ProjectID, in.CreatedAt
+		same(t, "after update", s.configuration("c1"), want)
+		same(t, "payload project's list", configurationNames(s, "p2"), []string{})
+	})
+
+	t.Run("lists by name; everyone's by project, then name", func(t *testing.T) {
+		s := seeded(t, open)
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c1", "p2", "beta", 0)))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c2", "p1", "gamma", 1)))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c3", "p1", "alpha", 2)))
+		same(t, "p1", configurationNames(s, "p1"), []string{"p1/alpha", "p1/gamma"})
+		same(t, "everyone", configurationNames(s, ""), []string{"p1/alpha", "p1/gamma", "p2/beta"})
+	})
+
+	t.Run("delete is refused while an automation names it; its defaults go with it", func(t *testing.T) {
+		s := seeded(t, open)
+		withConfiguration(t, s)
+		ok(t, s.PutConfigurationDefault(ctx, confstore.ConfigurationDefault{ProjectID: "p1", Kind: "ticket", ConfigurationID: "c1"}))
+		ok(t, s.UpsertAutomation(ctx, fullAutomation()))
+		err := s.DeleteConfiguration(ctx, "c1")
+		is(t, "delete", err, confstore.ErrReferenced)
+		names(t, "delete", err, "automation nightly")
+		s.configuration("c1")
+		ok(t, s.DeleteAutomation(ctx, "a1"))
+		ok(t, s.DeleteConfiguration(ctx, "c1"))
+		is(t, "second delete", s.DeleteConfiguration(ctx, "c1"), confstore.ErrNotFound)
+		same(t, "defaults", defaultKeys(s, "p1"), []string{})
+	})
+
+	t.Run("defaults: put replaces per kind and type, listed by kind then type", func(t *testing.T) {
+		s := seeded(t, open)
+		withConfiguration(t, s)
+		ok(t, s.UpsertConfiguration(ctx, configuration("c2", "p1", "slow", 1)))
+		d := confstore.ConfigurationDefault{ProjectID: "p1", Kind: "ticket", Type: "fix", ConfigurationID: "c1"}
+		allSet(t, d)
+		ok(t, s.PutConfigurationDefault(ctx, d))
+		ok(t, s.PutConfigurationDefault(ctx, confstore.ConfigurationDefault{ProjectID: "p1", Kind: "ticket", ConfigurationID: "c1"}))
+		ok(t, s.PutConfigurationDefault(ctx, confstore.ConfigurationDefault{ProjectID: "p1", Kind: "merge_request", ConfigurationID: "c2"}))
+		d.ConfigurationID = "c2"
+		ok(t, s.PutConfigurationDefault(ctx, d))
+		list, err := s.ListConfigurationDefaults(ctx, "p1")
+		ok(t, err)
+		same(t, "list", list, []confstore.ConfigurationDefault{
+			{ProjectID: "p1", Kind: "merge_request", ConfigurationID: "c2"},
+			{ProjectID: "p1", Kind: "ticket", ConfigurationID: "c1"},
+			d,
+		})
+		ok(t, s.DeleteConfigurationDefault(ctx, "p1", "ticket", ""))
+		is(t, "second delete", s.DeleteConfigurationDefault(ctx, "p1", "ticket", ""), confstore.ErrNotFound)
+		same(t, "after delete", defaultKeys(s, "p1"), []string{"merge_request/", "ticket/fix"})
+		none, err := s.ListConfigurationDefaults(ctx, "nobody")
+		ok(t, err)
+		same(t, "nobody", none, nil)
+	})
+
+	t.Run("a default names a configuration of its own workshop", func(t *testing.T) {
+		s := seeded(t, open)
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
+		ok(t, s.UpsertConfiguration(ctx, configuration("c2", "p2", "theirs", 0)))
+		is(t, "another workshop's", s.PutConfigurationDefault(ctx,
+			confstore.ConfigurationDefault{ProjectID: "p1", Kind: "ticket", ConfigurationID: "c2"}), confstore.ErrInvalid)
+		is(t, "a missing one", s.PutConfigurationDefault(ctx,
+			confstore.ConfigurationDefault{ProjectID: "p1", Kind: "ticket", ConfigurationID: "ghost"}), confstore.ErrInvalid)
+		same(t, "nothing landed", defaultKeys(s, "p1"), []string{})
 	})
 }
 
@@ -1604,6 +1644,7 @@ func secrets(t *testing.T, open opener) {
 func automations(t *testing.T, open opener) {
 	t.Run("roundtrip keeps every field", func(t *testing.T) {
 		s := seeded(t, open)
+		withConfiguration(t, s)
 		a := fullAutomation()
 		allSet(t, a)
 		ok(t, s.UpsertAutomation(ctx, a))
@@ -1613,15 +1654,11 @@ func automations(t *testing.T, open opener) {
 		same(t, "list", list, []confstore.Automation{a})
 	})
 
-	t.Run("no marks and no params read back nil", func(t *testing.T) {
+	t.Run("no marks and no configuration read back empty", func(t *testing.T) {
 		s := seeded(t, open)
 		a := automation("a1", "p1", 0)
 		ok(t, s.UpsertAutomation(ctx, a))
-		same(t, "nil params", s.automation("a1"), a)
-		e := automation("a2", "p1", 0)
-		e.Params = map[string]string{}
-		ok(t, s.UpsertAutomation(ctx, e))
-		same(t, "empty params", s.automation("a2").Params, nil)
+		same(t, "get", s.automation("a1"), a)
 	})
 
 	t.Run("missing", func(t *testing.T) {
@@ -1636,6 +1673,25 @@ func automations(t *testing.T, open opener) {
 		is(t, "insert", s.UpsertAutomation(ctx, automation("a1", "ghost", 0)), confstore.ErrInvalid)
 		_, err := s.GetAutomation(ctx, "a1")
 		is(t, "row", err, confstore.ErrNotFound)
+	})
+
+	// One that names none is off, and cannot be switched on.
+	t.Run("enabled needs a configuration that exists", func(t *testing.T) {
+		s := seeded(t, open)
+		a := automation("a1", "p1", 0)
+		a.Enabled = true
+		is(t, "enabled with none", s.UpsertAutomation(ctx, a), confstore.ErrInvalid)
+		a.ConfigurationID = "ghost"
+		is(t, "a missing configuration", s.UpsertAutomation(ctx, a), confstore.ErrInvalid)
+		_, err := s.GetAutomation(ctx, "a1")
+		is(t, "row", err, confstore.ErrNotFound)
+		withConfiguration(t, s)
+		a.ConfigurationID = "c1"
+		ok(t, s.UpsertAutomation(ctx, a))
+		off := a
+		off.ConfigurationID, off.Enabled = "", true
+		is(t, "switched on without one", s.UpsertAutomation(ctx, off), confstore.ErrInvalid)
+		same(t, "after the refused update", s.automation("a1"), a)
 	})
 
 	t.Run("the kind is one the table knows", func(t *testing.T) {
@@ -1659,11 +1715,12 @@ func automations(t *testing.T, open opener) {
 		same(t, "after the refused update", s.automation("a0").Kind, confstore.AutomationKinds[0])
 	})
 
-	t.Run("what it names need not exist", func(t *testing.T) {
+	t.Run("the ticket it names need not exist", func(t *testing.T) {
 		s := seeded(t, open)
+		withConfiguration(t, s)
 		ok(t, s.UpsertTicket(ctx, ticket("k1", "i1", "u1", 0), confstore.Change{Kind: confstore.AuthorUser}))
 		a := fullAutomation()
-		a.TicketID, a.Flow = "k1", "ghost"
+		a.TicketID = "k1"
 		ok(t, s.UpsertAutomation(ctx, a))
 		ok(t, s.DeleteTicket(ctx, "k1"))
 		same(t, "ticket id", s.automation("a1").TicketID, "k1")
@@ -1671,6 +1728,7 @@ func automations(t *testing.T, open opener) {
 
 	t.Run("an update replaces all but the project and created_at", func(t *testing.T) {
 		s := seeded(t, open)
+		withConfiguration(t, s)
 		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
 		in := fullAutomation()
 		ok(t, s.UpsertAutomation(ctx, in))
@@ -1868,18 +1926,20 @@ func timestamps(t *testing.T, open opener) {
 		check("ticket created_at", gk.CreatedAt)
 		check("ticket updated_at", gk.UpdatedAt)
 
-		f := flowRow("p1", "main", "h1", 0)
+		f := flowRow("u1", "main", "h1", 0)
 		f.UpdatedAt = finer
 		ok(t, s.UpsertFlow(ctx, f))
-		check("flow updated_at", s.flow("p1", "main").UpdatedAt)
-		v, err := s.GetFlowVersion(ctx, "p1", "h1")
+		check("flow updated_at", s.flow("u1", "main").UpdatedAt)
+		v, err := s.GetFlowVersion(ctx, "u1", "h1")
 		ok(t, err)
 		check("flow version created_at", v.CreatedAt)
 
-		ok(t, s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "main", UpdatedAt: finer}))
-		b, err := s.GetFlowBinding(ctx, "p1", "main")
-		ok(t, err)
-		check("binding updated_at", b.UpdatedAt)
+		c := configuration("c1", "p1", "fast", 0)
+		c.CreatedAt, c.UpdatedAt = finer, finer
+		ok(t, s.UpsertConfiguration(ctx, c))
+		gcf := s.configuration("c1")
+		check("configuration created_at", gcf.CreatedAt)
+		check("configuration updated_at", gcf.UpdatedAt)
 
 		ok(t, s.PutProjectSecret(ctx, "p1", confstore.StoredProjectSecret{Name: "token", Sealed: []byte{1}, UpdatedAt: finer}))
 		list, err := s.ListProjectSecrets(ctx, "p1")
@@ -1896,9 +1956,9 @@ func timestamps(t *testing.T, open opener) {
 		check("automation last_polled_at", *ga.LastPolledAt)
 		check("automation last_fired_at", *ga.LastFiredAt)
 
-		c := credential("c1", "u1", 0)
-		c.CreatedAt, c.UpdatedAt = finer, finer
-		ok(t, s.UpsertCredential(ctx, c))
+		cr := credential("c1", "u1", 0)
+		cr.CreatedAt, cr.UpdatedAt = finer, finer
+		ok(t, s.UpsertCredential(ctx, cr))
 		gc := s.credential("c1")
 		check("credential created_at", gc.CreatedAt)
 		check("credential updated_at", gc.UpdatedAt)
@@ -1973,33 +2033,33 @@ func sharedMemory(t *testing.T, open opener) {
 
 	t.Run("flow", func(t *testing.T) {
 		s := seeded(t, open)
-		r := flowRow("p1", "main", "h1", 0)
+		r := flowRow("u1", "main", "h1", 0)
 		r.Layout = json.RawMessage(canonicalLayout)
 		ok(t, s.UpsertFlow(ctx, r))
 		r.Layout[0] = 'x'
-		same(t, "after writing to the input", string(s.flow("p1", "main").Layout), canonicalLayout)
-		got := s.flow("p1", "main")
+		same(t, "after writing to the input", string(s.flow("u1", "main").Layout), canonicalLayout)
+		got := s.flow("u1", "main")
 		got.Layout[0] = 'x'
-		same(t, "after writing to a read", string(s.flow("p1", "main").Layout), canonicalLayout)
-		list, err := s.ListFlows(ctx, "p1")
+		same(t, "after writing to a read", string(s.flow("u1", "main").Layout), canonicalLayout)
+		list, err := s.ListFlows(ctx, "u1")
 		ok(t, err)
 		list[0].Layout[0] = 'x'
-		same(t, "after writing to a list", string(s.flow("p1", "main").Layout), canonicalLayout)
+		same(t, "after writing to a list", string(s.flow("u1", "main").Layout), canonicalLayout)
 	})
 
-	t.Run("binding", func(t *testing.T) {
+	t.Run("configuration", func(t *testing.T) {
 		s := seeded(t, open)
-		want := map[string]string{"a": "b"}
-		in := confstore.FlowBinding{ProjectID: "p1", FlowName: "main", Params: map[string]string{"a": "b"}, UpdatedAt: at(0)}
-		ok(t, s.PutFlowBinding(ctx, in))
-		in.Params["a"] = "x"
-		got, err := s.GetFlowBinding(ctx, "p1", "main")
+		in := fullConfiguration()
+		ok(t, s.UpsertConfiguration(ctx, in))
+		in.Params["model"], in.Skillsets[0] = "x", "x"
+		same(t, "after writing to the input", s.configuration("c1"), fullConfiguration())
+		got := s.configuration("c1")
+		got.Params["model"], got.Skillsets[0] = "x", "x"
+		same(t, "after writing to a read", s.configuration("c1"), fullConfiguration())
+		list, err := s.ListConfigurations(ctx, "p1")
 		ok(t, err)
-		same(t, "after writing to the input", got.Params, want)
-		got.Params["a"] = "x"
-		got, err = s.GetFlowBinding(ctx, "p1", "main")
-		ok(t, err)
-		same(t, "after writing to a read", got.Params, want)
+		list[0].Params["model"], list[0].Skillsets[0] = "x", "x"
+		same(t, "after writing to a list", s.configuration("c1"), fullConfiguration())
 	})
 
 	t.Run("secret", func(t *testing.T) {
@@ -2018,8 +2078,8 @@ func sharedMemory(t *testing.T, open opener) {
 
 	t.Run("automation", func(t *testing.T) {
 		s := seeded(t, open)
+		withConfiguration(t, s)
 		spoil := func(a confstore.Automation) {
-			a.Params["gate"] = "x"
 			*a.LastFiredAt = at(99)
 		}
 		in := fullAutomation()

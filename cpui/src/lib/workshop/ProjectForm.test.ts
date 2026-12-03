@@ -5,7 +5,7 @@ import { replaceState } from '$app/navigation';
 import { api } from '$lib/api';
 import type { Project, ProjectDraft } from '$lib/domain';
 import { toasts } from '$lib/ui/toast.svelte';
-import { aFlow, anIntegration, aWorkshop, choose } from '$test/fixtures/app.svelte';
+import { anIntegration, aWorkshop, choose } from '$test/fixtures/app.svelte';
 import { deferred } from '$test/helpers';
 import { aViewerProject } from '$test/fixtures';
 import ProjectForm from './ProjectForm.svelte';
@@ -38,7 +38,6 @@ const integrations = [
 	anIntegration({ id: 'src-jira', name: 'Jira', port: 'ticketsource', kind: 'jira' }),
 	anIntegration({ id: 'src-own', name: 'Apothecary', port: 'ticketsource', kind: 'internal' })
 ];
-const flows = [aFlow({ name: 'mine' }), aFlow({ name: 'tpl', builtin: true })];
 
 const stored = (over: Partial<Project> = {}) =>
 	aWorkshop({
@@ -57,14 +56,13 @@ const stored = (over: Partial<Project> = {}) =>
 		},
 		repos: [],
 		commands: { test: 'make test' },
-		defaultFlow: 'mine',
 		...over
 	});
 
 function setup(over: Record<string, unknown> = {}) {
 	const onsaved = vi.fn();
 	const oncancel = vi.fn();
-	const view = render(ProjectForm, { integrations, flows, onsaved, oncancel, ...over });
+	const view = render(ProjectForm, { integrations, onsaved, oncancel, ...over });
 	return { onsaved, oncancel, ...view };
 }
 const edit = (over: Partial<Project> = {}) => setup({ existing: stored(over) });
@@ -194,8 +192,7 @@ describe('ProjectForm, draft()', () => {
 				idleMinutes: 45,
 				env: { JEST_MAX_WORKERS: '2', NX_PARALLEL: '${APO_CPUS}' },
 				caches: [{ name: 'pnpm-store', path: '~/.local/share/pnpm/store', maxSize: '4GiB' }]
-			},
-			defaultFlow: 'mine'
+			}
 		});
 	});
 
@@ -448,17 +445,14 @@ describe('ProjectForm, every section reaches the draft', () => {
 		expect((await save()).repos.map((r) => r.name)).toEqual(['web']);
 	});
 
-	it('workshop: name, default flow, commands', async () => {
+	it('workshop: name and commands, no default flow', async () => {
 		edit();
 		await retype('Workshop name', 'acme');
-		await choose('Default flow', 'tpl');
 		await userEvent.type(screen.getByRole('textbox', { name: 'Value for test' }), ' -v');
 
-		expect(await save()).toMatchObject({
-			name: 'acme',
-			defaultFlow: 'tpl',
-			commands: { test: 'make test -v' }
-		});
+		const sent = await save();
+		expect(sent).toMatchObject({ name: 'acme', commands: { test: 'make test -v' } });
+		expect(sent).not.toHaveProperty('defaultFlow');
 	});
 
 	it('execution: the harnesses, keeping the provisioner it has', async () => {
@@ -704,7 +698,6 @@ describe('ProjectForm, creating', () => {
 			provisionerId: '',
 			ticketSourceId: 'src-own',
 			harnessIds: ['h-a'],
-			defaultFlow: 'mine',
 			repo: {
 				defaultBranch: 'main',
 				agentsMdPath: '',
@@ -739,8 +732,7 @@ describe('ProjectForm, creating', () => {
 	});
 
 	it('copes with nothing to pick from', async () => {
-		setup({ integrations: [], flows: [] });
-		expect(screen.getByText(/No flows exist yet/)).toBeInTheDocument();
+		setup({ integrations: [] });
 		expect(screen.getAllByRole('link').length).toBeGreaterThanOrEqual(3);
 		await fill();
 		await userEvent.click(createBtn());

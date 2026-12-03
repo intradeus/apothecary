@@ -17,7 +17,6 @@
 		type CacheFolderConfig,
 		type EnvVarRow,
 		type ExtraRepo,
-		type Flow,
 		type Integration,
 		type Project,
 		type ProjectDraft,
@@ -50,14 +49,12 @@
 
 	let {
 		integrations,
-		flows,
 		existing = null,
 		onsaved,
 		oncancel,
 		after
 	}: {
 		integrations: Integration[];
-		flows: Flow[];
 		existing?: Project | null;
 		/** envcheck: a check was started after saving (the caller shows it). */
 		onsaved: (p: Project, envcheck: boolean) => void;
@@ -69,7 +66,6 @@
 	// Snapshot the props once: this form deliberately captures initial values
 	// (it is remounted per workshop).
 	const init = untrack(() => $state.snapshot(existing) as Project | null);
-	const initFlows = untrack(() => flows);
 	const byPort = (port: string) => untrack(() => integrations).filter((i) => i.port === port);
 	// A workshop shared with the caller runs on its owner's integrations: its
 	// repository account, ticket source and harnesses. The caller's list holds
@@ -79,9 +75,6 @@
 	const repoAccounts = shared ? [] : byPort('repository');
 	const harnesses = shared ? [] : byPort('harness');
 	const ticketSources = shared ? [] : byPort('ticketsource');
-	const flowNames = initFlows.map((f) => f.name);
-	const ownFlows = initFlows.filter((f) => !f.builtin);
-	const templateFlows = initFlows.filter((f) => f.builtin);
 
 	let name = $state(init?.name ?? '');
 	let repoAccountId = $state(init?.repoAccountId ?? repoAccounts[0]?.id ?? '');
@@ -184,8 +177,6 @@
 	let cacheFolders = $state<CacheFolderConfig[]>(
 		(init?.workspace.caches ?? []).map((c) => ({ ...c }))
 	);
-	// Flows are user-defined — no built-in fallback exists.
-	let defaultFlow = $state(init?.defaultFlow ?? flowNames[0] ?? '');
 
 	// Additional repositories (multi-repo tasks): cloned beside the primary,
 	// each published as its own merge request when a run changes it.
@@ -296,8 +287,7 @@
 				idleMinutes,
 				env: envFromRows(envVars),
 				caches: cacheFoldersToSave(cacheFolders)
-			},
-			defaultFlow
+			}
 		};
 	}
 	// Editing: Save waits for a change (or an envcheck to run after it).
@@ -334,7 +324,7 @@
 			id: 'workshop',
 			n: 2,
 			label: t('form.project.step.workshop'),
-			done: !!name.trim() && !!defaultFlow,
+			done: !!name.trim(),
 			sub: name.trim() || t('form.project.step.workshopSub')
 		},
 		{
@@ -431,15 +421,7 @@
 			bind:name
 			bind:extraRepos
 		/>
-		<WorkshopSection
-			{ownFlows}
-			{templateFlows}
-			noFlows={flows.length === 0}
-			{dupKeys}
-			bind:name
-			bind:defaultFlow
-			bind:commandRows
-		>
+		<WorkshopSection {dupKeys} bind:name bind:commandRows>
 			<TicketSourceSection sources={ticketSources} {shared} bind:ticketSourceId />
 		</WorkshopSection>
 		<ExecutionSection {harnesses} {shared} bind:harnessIds />

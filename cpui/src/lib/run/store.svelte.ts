@@ -385,19 +385,19 @@ export class RunStore {
 		return () => this.#resourceUsers--;
 	}
 
-	/** The recipe as this run pinned it (its flow version), so pending stages
-	 *  show too. Parsed here — validating is the engine's job, reading the
-	 *  stage list is not. */
+	/** The recipe as this run pinned it (its flow version, read through the
+	 *  run: it outlives its workshop), so pending stages show too. Parsed
+	 *  here — validating is the engine's job, reading the stage list is not. */
 	async loadRecipe(r: Run) {
 		if (!r.projectId) return;
 		try {
 			let yaml = '';
 			try {
-				yaml = r.flowHash ? (await api.flows.version(r.projectId, r.flowHash)).yaml : '';
+				yaml = r.flowHash ? (await api.flows.runVersion(r.id)).yaml : '';
 			} catch {
 				/* not versioned: fall back to the current document */
 			}
-			if (!yaml) yaml = (await api.flows.get(r.projectId, r.flowName)).yaml;
+			if (!yaml) yaml = (await api.flows.getInWorkshop(r.projectId, r.flowName)).yaml;
 			// The run's events name a block's stages by their expanded ids.
 			const doc = expandDoc(normalizeDoc(parseYaml(yaml)));
 			// Which phases the strip shows is the view's call (shownStages).

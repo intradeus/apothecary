@@ -23,6 +23,7 @@ const (
 	KindCredential  Kind = "credential"
 	KindChannel     Kind = "channel"
 	KindSkill       Kind = "skill"
+	KindFlow        Kind = "flow"
 	KindAnalytics   Kind = "analytics"
 	KindNotice      Kind = "notice"
 	KindSettings    Kind = "settings"
@@ -61,6 +62,8 @@ const (
 	ChannelWrite     Action = "channel:write"
 	SkillRead        Action = "skill:read"
 	SkillWrite       Action = "skill:write"
+	FlowRead         Action = "flow:read"
+	FlowWrite        Action = "flow:write"
 	AnalyticsRead    Action = "analytics:read"
 	AnalyticsWrite   Action = "analytics:write"
 	NoticeRead       Action = "notice:read"
@@ -109,9 +112,9 @@ var vocabulary = []Spec{
 	{AccountManage, KindAccount, false, "Change one's own profile, password, tokens and SSH keys", []string{b, groupManageSelf}},
 
 	{ProjectCreate, KindProject, true, "Create workshops", []string{p}},
-	{ProjectRead, KindProject, true, "See workshops: settings, flows, automations, members", []string{b, own, groupViewer}},
+	{ProjectRead, KindProject, true, "See workshops: settings, configurations, automations, members", []string{b, own, groupViewer}},
 	{ProjectWrite, KindProject, true, "Change a workshop's settings: its repositories, workspace and checks", []string{b, own, groupMaintainer}},
-	{ProjectAuthor, KindProject, true, "Write a workshop's flows, their parameter bindings and its automations", []string{b, own, groupMaintainer}},
+	{ProjectAuthor, KindProject, true, "Write a workshop's configurations, its defaults and its automations", []string{b, own, groupMaintainer}},
 	{ProjectSecrets, KindProject, true, "See the names of a workshop's secrets; set and remove them", []string{b, own, groupMaintainer}},
 	{ProjectMembers, KindProject, true, "Share a workshop: add, change and remove members", []string{b, own, groupMaintainer}},
 	{ProjectLeave, KindProject, false, "Leave a workshop shared with one", []string{groupViewer, groupManageSelf}},
@@ -134,6 +137,8 @@ var vocabulary = []Spec{
 	{ChannelWrite, KindChannel, true, "Add and remove one's notification channels", []string{p, own}},
 	{SkillRead, KindSkill, true, "See one's skills and skillsets", []string{b, mine}},
 	{SkillWrite, KindSkill, true, "Create and change one's skills and skillsets", []string{p, own}},
+	{FlowRead, KindFlow, true, "See one's flows and their versions", []string{b, mine}},
+	{FlowWrite, KindFlow, true, "Create, change and delete one's flows (never a token limited to some workshops)", []string{p, own}},
 	{AnalyticsRead, KindAnalytics, true, "Query run analytics; see one's dashboards", []string{b, mine}},
 	{AnalyticsWrite, KindAnalytics, true, "Change one's dashboards and scorecards", []string{b, mine}},
 	{NoticeRead, KindNotice, true, "See one's notices", []string{b, mine}},
@@ -177,8 +182,10 @@ func (k Kind) InWorkshops() bool { return k == KindProject || k == KindRun || k 
 func (k Kind) Read() Action { return Action(string(k) + ":read") }
 
 // ValidateGrant checks a scoped token's action list: known, grantable,
-// no repeats, not empty.
-func ValidateGrant(actions []string) error {
+// no repeats, not empty. A token limited to some workshops (limited) never
+// writes flows: every workshop of the owner runs a flow, so writing one
+// reaches past the limit.
+func ValidateGrant(actions []string, limited bool) error {
 	if len(actions) == 0 {
 		return fmt.Errorf("a limited token needs at least one action")
 	}
@@ -190,6 +197,8 @@ func ValidateGrant(actions []string) error {
 			return fmt.Errorf("unknown action %q", a)
 		case !s.Grantable:
 			return fmt.Errorf("a limited token cannot hold %s", a)
+		case limited && s.Action == FlowWrite:
+			return fmt.Errorf("a token limited to some workshops cannot hold %s", a)
 		case seen[a]:
 			return fmt.Errorf("action %s is listed twice", a)
 		}

@@ -30,16 +30,17 @@ Four rules shape everything below:
 3. **Each fact is stated once, where it belongs.** An edge says where the run
    goes; the stage it lands on says what to do with what arrived. An agent
    declares what it needs; the stage that runs it says where to find it.
-4. **A flow is valid on its own; a project binds its parameters.** The
+4. **A flow is valid on its own; a configuration sets its parameters.** The
    document declares every knob — with a default, or, for a model or a
-   harness, without one — and parses as written; it runs once the project
-   has bound what it left open. What varies between projects — the harness,
-   the model, the test command, how a review round begins, where the tracker
-   issue goes — is a parameter the workshop binds *outside* the document,
-   and a run may override. Nothing project-specific is written into the
-   YAML, so one flow fits a GitHub project with no tracker and a GitLab +
-   Jira one alike — and nothing that changes under the document, a model id
-   above all, is written into it either.
+   harness, without one — and parses as written; it runs once a
+   configuration (or the start) has given what it left open. What varies
+   between projects — the harness, the model, the test command, how a review
+   round begins, where the tracker issue goes — is a parameter a workshop's
+   **configuration** sets *outside* the document, and a run may override.
+   Nothing project-specific is written into the YAML, so one flow fits a
+   GitHub project with no tracker and a GitLab + Jira one alike — and nothing
+   that changes under the document, a model id above all, is written into it
+   either.
 
 ---
 
@@ -72,8 +73,8 @@ ask: { harness: opencode } # optional: the Ask pane, read-only sessions beside t
 cache: $enable_cache       # optional: whether runs use the project's caches (below); absent is true
 parameters:                # the flow's ONE settings block (below): every entry is a knob
   harness: opencode        #   the harness kind stages read as $harness
-                           #   model: left out on purpose — no default; the project binds
-                           #   it, a run may override, and stages read it as $model
+                           #   model: left out on purpose — no default; a configuration
+                           #   sets it, a run may override, and stages read it as $model
   timeout: 30m             #   wall clock per agent/command stage (suspended while a ping waits)
   max_turns: 50            #   per agent stage
   max_cost_usd: 10.0       #   run-wide ceilings; exceeding either pauses the run
@@ -107,7 +108,7 @@ share nothing with the project's other runs.
 
 The switch never adds trust: on, a run saves only where the engine grants it.
 The built-in flows declare `enable_cache: { type: bool, default: true }` and
-write `cache: $enable_cache`, so a workshop binds it and a run overrides it
+write `cache: $enable_cache`, so a configuration sets it and a run overrides it
 like any parameter. The value is the run's from creation (`run_created`); a
 wake keeps what its workspace has.
 
@@ -191,18 +192,21 @@ The cost, accepted deliberately: two flows wanting the same agent copy it, and
 a project can no longer override an agent for a flow it runs. What stays
 per-project is the genuinely per-project: `commands` (`run_ref`), integrations,
 the repo's own agent guide (an optional project setting, e.g. `AGENTS.md`) —
-and the values it binds to the flow's parameters.
+and the values its configurations give the flow's parameters.
 
 **Determinism and pinning.** A flow's identity is the SHA-256 of its raw bytes.
 A run records that hash *and the parameter values it was created with* at
 creation, and **executes that exact version, with those values, for its whole
-life** — recovery after a restart re-reads the same pinned document and
-resolves it with the same values, so a flow edited mid-run (including a prompt
-inside it) or a binding changed in the workshop cannot change a run already
-going. The one deliberate exception is **"try again"** (`run_retried`): resume
-is the human-initiated repair moment, so it re-pins the run to the flow's
-current version — when that version still resolves with the run's values; fix
-a prompt or a binding, then resume. Pause/play and crash recovery never re-pin.
+life** — every saved version is kept, read by the run's owner (the
+workshop's owner, whose library holds the flow) and the hash, and recovery
+after a restart re-reads the same pinned document and resolves it with the
+same values, so a flow edited mid-run (including a prompt inside it) or a
+configuration changed in the workshop cannot change a run already going. The
+one deliberate exception is **"try again"** (`run_retried`): resume is the
+human-initiated repair moment, so it re-pins the run to the flow's current
+version — when that version still resolves with the run's values; fix a
+prompt or a configuration, then resume. Pause/play and crash recovery never
+re-pin.
 
 Project-side dependencies are resolved live and audited per attempt instead:
 `run_ref`s and integrations are looked up when used, and every attempt records
@@ -227,13 +231,27 @@ fits a field, that a route stays in its chain — so the parser stays the
 authority, and the YAML tab shows its errors too, on their lines. A test
 keeps the schema and the grammar's keys the same.
 
-**Where flows live.** A flow belongs to one project — its stages name that
-project's commands and its agents know that repository — or it is a
-compiled-in **template** that any project runs as it is until it saves its own
-copy. Harness kinds, `run_ref`s and action integrations are *free text* at
-parse time and validated against the project when a run is created (§6); what
-differs between projects beyond that is a parameter, bound per project without
-touching the document.
+**Where flows live.** A flow belongs to a **person's library**, like their
+skills: the *Flows* page (`/flows`, `/api/flows/{name}`) lists, edits,
+copies and deletes them, and every saved version is kept. Underneath sit the
+compiled-in **built-ins** (`builder`, `reviewer`, …), which anyone runs as
+they are; saving a flow under a built-in's name shadows it for every
+workshop of that person, and deleting the saved one brings the built-in
+back. `schema` and `validate` are reserved names (they are routes,
+below). A workshop does not hold flows: it holds **configurations**
+(Workshop → Configurations) — a name, a flow from its owner's library or the
+built-ins, values for that flow's parameters and the owner's skillsets — and
+its **defaults**, one configuration per kind of work item (ticket, merge
+request, nothing) and, for tickets, per ticket type. A start names a
+configuration, or nothing (the default for what it works on), or a flow by
+hand (the custom start: the flow's own defaults, the starter's skillsets and
+values); an automation names a configuration. A maintainer manages
+configurations without editing flows; a member reads, through the workshop,
+the flows its configurations name and the versions its runs pinned. Harness
+kinds, `run_ref`s and action integrations are *free text* at parse time and
+validated against the project when a configuration is saved and when a run is
+created (§6); what differs between projects beyond that is a parameter,
+set per configuration without touching the document.
 
 ### MCP servers: tools beyond the harness
 
@@ -292,9 +310,9 @@ with its default, and the document parses and runs on those defaults alone.
 The *values* a run uses come from outside the document, in layers:
 
 1. the flow's default;
-2. the **project's binding** — Workshop → Flows → Configure. Stored beside the
-   flow, never in it: the document and its hash are untouched, and a template
-   is configurable without being copied;
+2. the **configuration's value** — Workshop → Configurations, when the run
+   starts on one. Stored beside the flow, never in it: the document and its
+   hash are untouched, and a built-in is configurable without being copied;
 3. the **run's override** — the start-run form's *Advanced* section, or the
    automation that created the run.
 
@@ -306,8 +324,8 @@ without being referenced anywhere:
 
 | name | type | default | read by |
 |---|---|---|---|
-| `harness` | string, a harness kind | *none*: unbound until the project binds it, or a run sets it | every agent stage, and the Ask pane, written `harness: $harness` |
-| `model` | string, `provider/model` | *none*: unbound until the project binds it, or a run sets it | every agent stage written `model: $model` |
+| `harness` | string, a harness kind | *none*: no value until a configuration or a run sets it | every agent stage, and the Ask pane, written `harness: $harness` |
+| `model` | string, `provider/model` | *none*: no value until a configuration or a run sets it | every agent stage written `model: $model` |
 | `timeout` | duration | `30m` | every agent and command stage that declares none |
 | `max_turns` | int | `50` | every agent stage that declares none |
 | `max_cost_usd` | float | `10` | the run: exceeding it pauses the run (play grants another budget's worth) |
@@ -322,7 +340,7 @@ holds**: a `type` — `bool | int | float | string | duration` — and, with
 parameters:
   harness: opencode
   verify:          { type: string, default: verify, description: "the project command that runs the tests" }
-  review_model:    { type: string, default: $model, description: "the reviewer's model — bind a second vendor's" }
+  review_model:    { type: string, default: $model, description: "the reviewer's model — set a second vendor's" }
   plan_gate:       { type: bool, default: true }
   conflicts_start: { type: string, default: confirm, enum: [auto, confirm, manual] }
   rereview_quiet:  { type: duration, default: 10m }
@@ -333,39 +351,40 @@ The type is declared, never read off the default: the default reads *as* it
 (`default: "true"` is a bool's true when the type says bool), and must parse
 as it — a `duration` as a positive Go duration (`30m`, `2h`). A list's default
 is a list. An `enum` is a string's (or each item of a list of strings) and
-holds the default. A bound value is the type's text — a list's a JSON array,
+holds the default. A given value is the type's text — a list's a JSON array,
 `["apothecary", "bot"]` — and, with an enum, one of its values. A declaration
 without a type is refused with the one it would have had (*"verify: type is
 required — type: string"*). The engine-known names cannot be declared as
 another type, nor as lists, and the editor pins them at the top of the
 block.
 
-**No default: the project's to bind.** A parameter may be declared without a
+**No default: the configuration's to set.** A parameter may be declared without a
 default — `model: { description: "..." }`, or simply left out of the block
 for `harness` and `model`, which exist regardless. It then has **no value**
-until the project binds it or a run sets it, and the document is still valid:
+until a configuration or a run sets it, and the document is still valid:
 it parses, it is saved and edited, the editor shows the parameter as *no
 value yet*. Only a parameter read as a **model**, a **harness**, or a
 **ticket status** — a string `ticket_transition` reads as `to: $done_status` —
 may wait like this (anywhere else — a `run_ref`, a timeout — the parser
-demands a value now); run creation refuses while one is unbound, naming it,
-the stages reading it, and where a value comes from (*"model" has no value
-(read by build, review): bind it in Workshop → Flows → Configure, or set it
-when starting the run*; *"done_status" has no value (read by ticket_done)*
-likewise), and the project's preflight reports the same under its
-`parameters` step. This is why no template carries a model: model ids change
-under a document that must not, and a run that pinned yesterday's model
-would fail before its first stage. Nor does one carry a tracker's status
-names: `builder` and `hands-on` declare `todo_status`, `in_progress_status`,
-`in_review_status` and `done_status` without defaults, and each workshop binds
-its tracker's words.
+demands a value now); saving a configuration that leaves one without a value
+is refused, and run creation refuses while one has none, naming it, the
+stages reading it, and where a value comes from (*"model" has no value (read
+by build, review): set it in the workshop's configuration (Workshop →
+Configurations), or when starting the run*; *"done_status" has no value
+(read by ticket_done)* likewise), and the project's preflight reports the
+same under its `parameters` step. This is why no built-in carries a model:
+model ids change under a document that must not, and a run that pinned
+yesterday's model would fail before its first stage. Nor does one carry a
+tracker's status names: `builder` and `hands-on` declare `todo_status`,
+`in_progress_status`, `in_review_status` and `done_status` without defaults,
+and each configuration sets its tracker's words.
 
 **A default that reads another parameter.** `default: $name` makes a
 parameter's value follow another's — `review_model: { type: string, default:
-$model }` runs the review on the build's model until the project binds a
+$model }` runs the review on the build's model until a configuration sets a
 second vendor's. The other must be declared, of the same type and shape, and
-the chain may not loop back; a bound value still wins over the followed one,
-and an unbound end of the chain is reported as that parameter, not as the one
+the chain may not loop back; a given value still wins over the followed one,
+and an end of the chain with no value is reported as that parameter, not as the one
 following it.
 
 **Stages sharing a model parameter share a harness.** Two harnesses rarely
@@ -373,10 +392,10 @@ list the same model ids, so one value cannot be right for both. Two agent
 stages reading the same model parameter must therefore run on the same
 harness *as written* — the same kind at both, or the same harness parameter:
 `harness: $harness` at both is one harness, `harness: codex` at one and
-`$harness` at the other is not, even on a day the binding happens to say
+`$harness` at the other is not, even on a day a configuration happens to say
 `codex`. The parser refuses the document otherwise and says which stage to
 give its own parameter. What follows for free is what the forms show: a
-model parameter belongs to exactly one harness, so Configure and the
+model parameter belongs to exactly one harness, so the configuration sheet and the
 start-run form list that harness's models beside it — the one named at its
 stages, or the current value of the harness parameter they read.
 
@@ -402,7 +421,7 @@ Nowhere else. A field that reads no parameter refuses one written as its
 whole value — a description (the flow's, a stage's, a watcher's, an
 outcome's, a sequence's, a parameter's), a gate's `question`, a `run:`
 script, an agent's prompt and descriptions, a path: there `$name` would stay
-the text "$name", never the bound value. Names — stage ids, signals,
+the text "$name", never the given value. Names — stage ids, signals,
 sequences, agents — refuse it as the names they are not. A declared
 parameter named *inside* a `run:` script or a prompt is warned about: neither
 is templated, so the shell reads `$name` as its own variable and the agent
@@ -410,14 +429,15 @@ reads the text. The parser checks a reference the way it checks a literal —
 the resolved value goes through the same validators, with the parameter named
 in the error — and warns about a parameter nothing reads.
 
-**Resolution.** Binding is a re-parse of the pinned bytes with the values, so
-parse-time and resolve-time validation are one code path. A binding that
+**Resolution.** Resolving is a re-parse of the pinned bytes with the values,
+so parse-time and resolve-time validation are one code path. A value that
 breaks a rule — a `run_ref` that is no command slug, a model without a
-provider, a duration that does not parse — is refused where it is bound:
-in the workshop's sheet, or at run creation as `preflight: parameters: …`.
-Never discovered mid-run. A project binding naming a parameter the flow no
-longer declares is dropped with a warning; a run override naming one refuses
-the run.
+provider, a duration that does not parse — is refused where it is given: on
+saving the configuration, or at run creation as `preflight: parameters: …`.
+Never discovered mid-run. A configuration or a run override naming a
+parameter the flow does not declare is refused; a configuration whose flow
+changed under it so that its values no longer resolve shows that problem in
+the Configurations tab and refuses its runs until it is fixed.
 
 ### Main, watchers, outcomes
 
@@ -765,7 +785,7 @@ contract checks, the stage limit (counted after expansion).
 ### Run context
 
 A run supplies these without any declaration; they are the ambient facts every
-flow is written against, and no binding names them:
+flow is written against, and no parameter names them:
 
 | context | what it is |
 |---|---|
@@ -899,7 +919,7 @@ command, `question` on an agent, and so on).
 An agent stage **states its harness and its model**; neither falls back to a
 flow-wide default. The usual spelling is the parameters, `harness: $harness`
 and `model: $model`, so that what every stage runs on is read off the stage
-and bound by the project in one place.
+and set by a configuration in one place.
 
 `harness_options:` gives the stage settings only one harness understands,
 keyed by harness kind. Only the block of the kind the stage runs on applies,
@@ -1093,7 +1113,7 @@ the project must have — a repository (GitLab, GitHub) or a tracker:
 | `reply_review_comments` | repository | `replies` (`review_replies`, required) | — | — | a subject action. Posts one reply per entry of a `review_replies` file — every thread the round loaded has one, minus those a person held back at a gate — resolving where it says so; each reply carries an invisible marker with what it did, so a crash between two posts is reconciled from the repository and nothing is posted twice |
 | `post_review` | repository | `review` (`review_threads`, required) | — | — | a subject action. Posts a `review_threads` file: its notes as a review — one on each line it names, its kind as a leading tag, the summary on top — and its replies in the threads they name, resolving where it says so. A note on a line outside the change joins the summary, quoted with its place, rather than failing the review. Never approves nor requests changes — that stays a person's decision. Every part carries a marker (a note's kind in it), so a retry posts only what is missing, a later poll knows the factory's threads, and a review's notes never count as a reviewer's comments (`mr_review_settled`). An empty review posts nothing. GitHub gets one review; GitLab a discussion per note and a note for the summary |
 | `mr_merge` | repository | — | `method` (`merge` \| `squash` \| `rebase`, default `merge`), `branch` (`keep` \| `delete`, default `keep`) | — | a subject action, needing no workspace. Merges the subject merge request at the newest head the chain knows: the tip it pushed, else the head it began on — a head someone else pushed is not merged. The repository's rules apply: a merge it declines (a draft, checks or approvals missing, the head moved) fails the stage with its reason, for `on_fail`. `rebase` is GitHub's; GitLab merges by the project's merge method (fast-forward for a linear history), so it refuses it. The merge is what the `merged` outcome then sees |
-| `ticket_transition` | `tracker` | — | `to` (text, required) | — | moves the ticket on its tracker to the status `to` names: the tracker's own status or transition name ("In Progress", "Ready for prod", GitHub and GitLab Issues' `closed`, a status of the internal tracker's list), matched case-insensitively — written in the flow, or a string parameter the workshop binds (`to: $done_status`), so one flow fits trackers whose words differ. No status name is built in. Already there: nothing happens. Not reachable from the current status: the stage fails with `input_invalid` naming the statuses that are. A parameter left empty fails with `input_missing`, never a move to nowhere |
+| `ticket_transition` | `tracker` | — | `to` (text, required) | — | moves the ticket on its tracker to the status `to` names: the tracker's own status or transition name ("In Progress", "Ready for prod", GitHub and GitLab Issues' `closed`, a status of the internal tracker's list), matched case-insensitively — written in the flow, or a string parameter a configuration sets (`to: $done_status`), so one flow fits trackers whose words differ. No status name is built in. Already there: nothing happens. Not reachable from the current status: the stage fails with `input_invalid` naming the statuses that are. A parameter left empty fails with `input_missing`, never a move to nowhere |
 | `ticket_comment` | `tracker` | `body` (`file`, required), `attachments` (`files`) | — | — | attaches each file to the issue and links it where the body names its path (the rest listed after it), then posts the markdown artifact as a comment. On a remote issue the comment ends with a short trailer naming the run, the chain run and the stage — also how a crash between posting and recording is reconciled, so nothing is posted twice; on the internal tracker the comment is keyed by the run and the stage occurrence instead, and shows as apothecary's |
 | `ticket_set_field` | `tracker` | `value` (`file`) — exactly one of `value` / `text` | `field` (text, required); `text` (text); `mode` (`replace` \| `append`, default `replace`) | — | writes one field by its display name (`"Feature flags"`, `labels`). `append` merges comma-separated items into the current value (a union: re-applying changes nothing). A field the tracker has no name for, or cannot write from text, fails the stage with `input_invalid`. The internal tracker has only `labels`; any other field skips the stage with a note |
 | `ticket_link` | `tracker` | — | — | — | attaches every merge request the run opened (the subject's on a subject) to the issue — a remote link on Jira, a comment on GitHub, a link on the ticket on the internal tracker — titled with the branch; an upsert, so a re-entry attaches nothing twice. Needs a merge request: `input_missing` without one, and the validator warns when no `create_mr` precedes it |
@@ -1177,7 +1197,7 @@ comma-separated — and the field name is the author's, written in the flow
 where the graph shows it. "Done once the merge request is accepted" is not a
 hook but an outcome (§1): it fires once the merge request merges, and the move
 is its stage. `to: "Ready for prod"` is the one Jira spelling written into
-this flow; the other moves read string parameters the workshop binds
+this flow; the other moves read string parameters a configuration sets
 (`in_progress_status: { type: string }`, no default), which keeps the flow
 portable across trackers whose words differ.
 
@@ -1332,7 +1352,7 @@ service; one that exits 0 started it in the background (`docker compose up
 -d`, `make dev-up`) and its `stop` brings it down. A flow names a service,
 usually through a parameter, so one flow serves projects that call their app
 anything — the convention is `default`, and a project whose app is `aio`
-binds `app: aio`.
+sets `app: aio` in its configuration.
 
 `start` succeeds once the service is healthy — immediately when it already is
 — and fails when its start script exits non-zero (`on_fail`) or it is not
@@ -2149,12 +2169,11 @@ declare; a file with a schema or a structured type whose path is not `.json`,
 setting left out. A flow cannot be saved with any of these.
 
 **Resolve-time errors** (the document with values) — the same rules, re-run
-over the pinned bytes with a project's binding or a run's overrides laid in:
-a `run_ref` bound to something that is no command slug, a model without a
+over the pinned bytes with a configuration's values or a run's overrides laid in:
+a `run_ref` given as something that is no command slug, a model without a
 provider, a value outside its enum or of the wrong type, a name
-the flow does not declare (dropped with a warning in a project binding;
-refused in a run override). Refused where the value is bound — the workshop's
-Configure sheet, run creation — with the parameter named.
+the flow does not declare. Refused where the value is given — saving the
+workshop's configuration, run creation — with the parameter named.
 
 **Warnings** — advisory, returned alongside a successful parse by
 `POST /api/flows/validate` and never blocking anything. These are legal
@@ -2171,8 +2190,8 @@ nothing has checked; and a schema no input or output names.
 
 **Preflight errors** (this project, this ticket) — refuse to *create a run*.
 Checked with the project's real configuration on the **resolved** flow, so a
-bound value is held to the same rules as a literal: `run_ref`s exist in its
-commands, the harness — the flow's, the binding's or a stage's — is in the
+given value is held to the same rules as a literal: `run_ref`s exist in its
+commands, the harness — the flow's, the configuration's or a stage's — is in the
 project's set, every agent stage's model is one its harness lists (when the
 list can be fetched), an action's required integration is configured, every
 watcher and outcome on an observed signal has whoever raises it — and a flow
@@ -2181,7 +2200,7 @@ devcontainer and, when the project sets one, its agent guide — and, when the f
 that the ticket's tracker can write (a remote ticket's source integration; the
 internal tracker always can). The same checks answer
 `POST /api/projects/{id}/preflight` step by step, with a `parameters` step for
-the binding.
+the parameters' values.
 
 A flow whose stored text no longer parses, or no longer resolves with a run's
 recorded values, fails that run terminally with the error — retrying cannot
@@ -2246,7 +2265,7 @@ Converting one by hand:
 | `wait_merge` + `ticket_done` closing the delivery phase (the first v4 cut) | the main chain ends with `end` once the merge request is open; the `merged` outcome moves the ticket and says `done` |
 | `on_success: done` closing a reaction (v3: the phase ended) | `on_success: end`, or nothing — `done` ends the run |
 | a reaction's `max` (v3: 10 by default) | no default cap: a watcher runs as often as the signal brings something new |
-| `ticket_transition` `to: in_progress` (`todo` \| `in_progress` \| `in_review` \| `done` \| `blocked`, a flow step a tracker's status list put on one of its statuses) | `to:` the tracker's own status name, written literally (`to: "In Progress"`), or a string parameter the workshop binds (`to: $in_progress_status`). The step names are no longer special: `to: in_progress` still parses, and moves only to a status of that literal name |
+| `ticket_transition` `to: in_progress` (`todo` \| `in_progress` \| `in_review` \| `done` \| `blocked`, a flow step a tracker's status list put on one of its statuses) | `to:` the tracker's own status name, written literally (`to: "In Progress"`), or a string parameter a configuration sets (`to: $in_progress_status`). The step names are no longer special: `to: in_progress` still parses, and moves only to a status of that literal name |
 | `ticket_transition` `status: "In Progress"` | `to: "In Progress"` — the parser refuses `status`, naming the `to:` to write |
 | `POST …/phases/{phase}/start?repo=` | a `subject` in the request body |
 | `blocks:` and a stage's `include:` (v4, early v5) | `sequences:` and a stage's `sequence:` — the same chains under one word |
@@ -2275,28 +2294,28 @@ Older spellings the parser still answers by name rather than with a bare
 
 The built-in `builder` flow, abridged — plan-gated build with cross-vendor
 adversarial review, the debug leaf as every stage's rescue, the ticket's
-tracker following the work through statuses the workshop binds, and the merge
+tracker following the work through statuses a configuration sets, and the merge
 request's life after it opens. Full text: `internal/flow/builtin/flows/builder.yaml`.
 
 ```yaml
 name: builder
 version: 5
 operates_on: ticket                # the default: a run works on a ticket
-# One settings block. A project binds any of these in the workshop without
+# One settings block. A workshop's configuration sets any of these without
 # touching this document; a run may override.
 parameters:
-  harness: opencode                # model: none here — the project binds it, stages read $model
+  harness: opencode                # model: none here — a configuration sets it, stages read $model
   timeout: 30m
   max_turns: 50
   max_cost_usd: 20.0
   max_total_turns: 600
   verify:          { default: verify, description: "the project command that runs the tests" }
-  review_model:    { type: string, default: $model, description: "the reviewer's model — bind a second vendor's" }
+  review_model:    { type: string, default: $model, description: "the reviewer's model — set a second vendor's" }
   plan_gate:       { default: true, description: "stop for a human to approve the plan before building" }
   conflicts_start: { default: confirm, enum: [auto, confirm, manual] }
   review_start:    { default: auto,    enum: [auto, confirm, manual] }
-  # No default: each workshop names its tracker's status for each move, and
-  # a run waits until all four are bound.
+  # No default: each configuration names its tracker's status for each move,
+  # and a run waits until all four have a value.
   todo_status:        { type: string }
   in_progress_status: { type: string }
   in_review_status:   { type: string }
@@ -2360,7 +2379,7 @@ main:
     on_fail: { to: plan, max: 2, then: debug }
 
   # A wait point: the chain parks while the human reads; a conflict fix
-  # may run meanwhile. A project that trusts its planner binds
+  # may run meanwhile. A configuration that trusts its planner sets
   # plan_gate=false and the stage completes as skipped.
   - { id: plan_gate, type: human_gate, run_if: $plan_gate,
       input: { plan: { from: artifacts/plan.md, type: file } },
@@ -2389,7 +2408,7 @@ main:
       input: { message: { from: artifacts/commit.json, type: commit_message } },
       on_success: test, on_fail: debug }
 
-  # The project's test command, by the name the project binds.
+  # The project's test command, by the name the configuration gives.
   - { id: test, type: command, run_ref: $verify,
       on_success: review,
       on_fail: { to: build, max: 5, then: debug },

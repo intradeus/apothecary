@@ -538,7 +538,7 @@ var (
 		"wall_ms", "queued_ms", "provisioning_ms", "active_ms", "waiting_human_ms", "held_ms", "paused_ms", "human_response_ms",
 		"cost_usd", "rework_cost_usd", "input_tokens", "output_tokens", "turns", "stages", "attempts", "failed_attempts",
 		"retries", "try_agains", "pings", "pings_unwanted", "pings_answered", "gates_rejected", "holds", "mrs_created",
-		"success", "first_pass", "archived"}
+		"success", "first_pass", "archived", "configuration"}
 	attemptCols = []string{"run_id", "seq", "user_id", "project_id", "flow_name", "flow_hash", "ticket_change_type",
 		"stage_id", "attempt", "harness", "model", "agent", "agent_hash", "outcome", "failure_reason",
 		"started_at", "ended_at", "active_ms", "waiting_ms", "cost_usd", "input_tokens", "output_tokens", "turns", "pings"}
@@ -567,13 +567,19 @@ func queueFacts(b *pgx.Batch, v *run.View, ended []run.AttemptFacts) {
 	f := &v.Facts
 	success := v.State == run.Completed
 	firstPass := success && f.FailedAttempts == 0 && f.Retries == 0 && f.PingsUnwanted == 0
+	// The configuration by its name at the start, as flow_name is: the
+	// analytics dimension groups by what the run was told it ran.
+	var configuration string
+	if v.Configuration != nil {
+		configuration = v.Configuration.Name
+	}
 	b.Queue(runFactsUpsert, textArgs(
 		v.RunID, v.UserID, v.ProjectID, v.TicketID, v.TicketChangeType, f.TrackerKind,
 		v.FlowName, v.FlowHash, v.StartedBy, string(v.State), f.EndReason, f.StalledAt, v.CreatedAt, f.EndedAt,
 		f.WallMS(), f.QueuedMS, f.ProvisioningMS, f.ActiveMS, f.WaitingHumanMS, f.HeldMS, f.PausedMS, f.HumanResponseMS,
 		f.CostUSD, f.ReworkCostUSD, f.InputTokens, f.OutputTokens, f.Turns, len(f.Stages), f.Attempts, f.FailedAttempts,
 		f.Retries, f.TryAgains, f.Pings, f.PingsUnwanted, f.PingsAnswered, f.GatesRejected, f.Holds, f.MRsCreated,
-		success, firstPass, v.ArchivedAt != nil)...)
+		success, firstPass, v.ArchivedAt != nil, configuration)...)
 	attempt := func(a *run.AttemptFacts) {
 		b.Queue(attemptUpsert, textArgs(
 			v.RunID, a.Seq, v.UserID, v.ProjectID, v.FlowName, v.FlowHash, v.TicketChangeType,

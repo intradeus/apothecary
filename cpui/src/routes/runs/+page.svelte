@@ -63,7 +63,7 @@
 		const s = q.trim().toLowerCase();
 		if (!s) return scoped;
 		return scoped.filter((r) =>
-			[r.title, r.id, r.flowName, r.currentStage, r.branch]
+			[r.title, r.id, r.flowName, r.configuration?.name, r.currentStage, r.branch]
 				.filter(Boolean)
 				.some((v) => v!.toLowerCase().includes(s))
 		);

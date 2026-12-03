@@ -300,9 +300,6 @@ func TestSkillsetsAreTheStarters(t *testing.T) {
 	if pins := rerun(owners, runinput.Input{Starter: "collab"}); !pinned(pins, "set1", 1) {
 		t.Errorf("collaborator's rerun of the owner's run = %+v, want set1 still at v1", pins)
 	}
-	if _, err := h.e.Rerun(ctx, owners, runinput.Input{Starter: "collab", Skillsets: []skills.Ref{{ID: "set1"}}}); err == nil || !strings.Contains(err.Error(), "skillset set1") {
-		t.Errorf("a collaborator's rerun naming the owner's set: err = %v", err)
-	}
 	if pins := rerun(collabs, runinput.Input{Starter: "collab"}); !pinned(pins, "collabs", 2) {
 		t.Errorf("collaborator's rerun of their run = %+v, want their set at v2", pins)
 	}
@@ -311,6 +308,109 @@ func TestSkillsetsAreTheStarters(t *testing.T) {
 	}
 	if pins := rerun(owners, runinput.Input{}); !pinned(pins, "set1", 3) {
 		t.Errorf("owner's rerun = %+v, want set1 at v3", pins)
+	}
+}
+
+// A collaborator's rerun that edits the original's list keeps the owner's
+// sets it still names at the version the original installed, beside their
+// own; a version of them, or another set of the owner's, the original did
+// not hold stays "not found".
+func TestRerunEditingTheOwnersSkillsets(t *testing.T) {
+	lib := newSkillLib()
+	lib.sets["collabs"] = &fakeSet{name: "Collab's", head: 2, skills: []string{"beta"}, owner: "collab"}
+	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Skills = lib }, mustFlow(t, loopFlowDoc))
+	ctx := context.Background()
+	rerun := func(id string, refs ...skills.Ref) []event.SkillsetPin {
+		t.Helper()
+		again, err := h.e.Rerun(ctx, id, runinput.Input{Starter: "collab", Skillsets: refs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.e.Wait(again)
+		return h.view(t, again).Skillsets
+	}
+	owners, err := h.e.CreateRunWith(ctx, runinput.Ticket{Title: "t"}, "loop", testProject,
+		runinput.Input{Skillsets: []skills.Ref{{ID: "set1", Seq: 1}, {ID: "set2"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(owners)
+	lib.sets["set1"].head, lib.sets["set2"].head = 3, 4
+
+	// Unticks set2, adds their own.
+	if pins := rerun(owners, skills.Ref{ID: "set1"}, skills.Ref{ID: "collabs"}); len(pins) != 2 ||
+		pins[0].ID != "set1" || pins[0].Seq != 1 || pins[1].ID != "collabs" || pins[1].Seq != 2 {
+		t.Errorf("edited rerun = %+v, want set1 still at v1, then collabs at v2", pins)
+	}
+	// Unticks set1 only.
+	if pins := rerun(owners, skills.Ref{ID: "set2"}); len(pins) != 1 || pins[0].ID != "set2" || pins[0].Seq != 1 {
+		t.Errorf("rerun unticking set1 = %+v, want set2 still at v1", pins)
+	}
+	lib.sets["other"] = &fakeSet{name: "Other", head: 1, skills: []string{"alpha"}}
+	for _, ref := range []skills.Ref{{ID: "set1", Seq: 3}, {ID: "other"}} {
+		if _, err := h.e.Rerun(ctx, owners, runinput.Input{Starter: "collab", Skillsets: []skills.Ref{ref}}); err == nil || !strings.Contains(err.Error(), "skillset "+ref.ID) {
+			t.Errorf("a rerun naming the owner's %+v: err = %v", ref, err)
+		}
+	}
+}
+
+// On a configuration start the skillsets are the configuration's — the
+// workshop owner's, at their latest — unless the start names its own list:
+// then each is the starter's own (at any version) or one the configuration
+// lists (at its latest only), in the order named. An empty list is none.
+func TestConfigurationSkillsetsAreTheOwnersAtLatest(t *testing.T) {
+	lib := newSkillLib()
+	lib.sets["collabs"] = &fakeSet{name: "Collab's", head: 2, skills: []string{"beta"}, owner: "collab"}
+	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Skills = lib }, mustFlow(t, loopFlowDoc))
+	h.confs.set(Configuration{ID: "cfg-sk", Name: "skilled", FlowName: "loop", Skillsets: []string{"set1"}})
+	ctx := context.Background()
+	start := func(refs []skills.Ref) (run.View, error) {
+		id, err := h.e.CreateRunWith(ctx, runinput.Ticket{Title: "t"}, "", testProject,
+			runinput.Input{Starter: "collab", Configuration: "cfg-sk", Skillsets: refs})
+		if err != nil {
+			return run.View{}, err
+		}
+		h.e.Wait(id)
+		return h.view(t, id), nil
+	}
+	pins := func(v run.View) string {
+		var out []string
+		for _, p := range v.Skillsets {
+			out = append(out, fmt.Sprintf("%s@%d", p.ID, p.Seq))
+		}
+		return strings.Join(out, ",")
+	}
+	for _, c := range []struct {
+		name       string
+		refs       []skills.Ref
+		want       string
+		customized bool
+	}{
+		{"absent: the configuration's, the owner's latest", nil, "set1@2", false},
+		{"empty: none", []skills.Ref{}, "", true},
+		{"one it lists, at its latest", []skills.Ref{{ID: "set1"}}, "set1@2", true},
+		{"the starter's own at a version, in the order named", []skills.Ref{{ID: "collabs", Seq: 1}, {ID: "set1"}}, "collabs@1,set1@2", true},
+	} {
+		v, err := start(c.refs)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if got := pins(v); got != c.want || v.Configuration == nil || v.Configuration.Customized != c.customized {
+			t.Errorf("%s: pins %q (want %q), configuration %+v", c.name, got, c.want, v.Configuration)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		refs []skills.Ref
+		want string
+	}{
+		{"a version of one it lists", []skills.Ref{{ID: "set1", Seq: 1}}, "skillset set1"},
+		{"the owner's, not listed", []skills.Ref{{ID: "set2"}}, "skillset set2"},
+	} {
+		if _, err := start(c.refs); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "not found") {
+			t.Errorf("%s: err = %v", c.name, err)
+		}
 	}
 }
 

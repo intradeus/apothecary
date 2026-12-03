@@ -15,6 +15,7 @@ describe('NAV', () => {
 			'Tickets',
 			'Merge requests',
 			'Skills',
+			'Flows',
 			'Analytics',
 			'System'
 		]);
@@ -31,18 +32,20 @@ describe('NAV', () => {
 			'/tickets',
 			'/merge-requests',
 			'/skills',
+			'/flows',
 			'/analytics',
 			'/system/integrations'
 		]);
 	});
 
-	it('leaves Notices, Artifacts, the war room, Merge requests, Analytics and System off the mobile tab bar', () => {
+	it('leaves Notices, Artifacts, the war room, Merge requests, Skills, Flows, Analytics and System off the mobile tab bar', () => {
 		expect(NAV.filter((n) => !n.mobile).map((n) => n.id)).toEqual([
 			'notices',
 			'artifacts',
 			'warRoom',
 			'mrs',
 			'skills',
+			'flows',
 			'analytics',
 			'system'
 		]);
@@ -62,6 +65,7 @@ describe('NAV', () => {
 		['mrs', '/merge-requests/01PROJ/12'],
 		['analytics', '/analytics/scorecards'],
 		['skills', '/skills/sets/abc'],
+		['flows', '/flows/builder'],
 		['system', '/system/integrations/harness']
 	])('keeps %s lit on the pages inside it', (id, path) => {
 		expect(item(id).match(path)).toBe(true);
@@ -78,6 +82,7 @@ describe('NAV', () => {
 			'/merge-requests',
 			'/analytics/d1',
 			'/skills/abc',
+			'/flows',
 			'/system/provisioner'
 		])
 			expect(NAV.filter((n) => n.match(path))).toHaveLength(1);

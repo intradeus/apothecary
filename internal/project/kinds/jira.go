@@ -22,7 +22,7 @@ const jiraHelp = `Live reads: a workshop whose ticket source is this integration
 Statuses and types are read from your site; an issue is done when its status is in Jira's Done category. For each type you pick its change type.
 
 Write-back happens ONLY when a flow runs a tracker action on a ticket from here — each one a stage the flow's author placed:
-• ticket_transition — moves the issue to the status or transition "to" names, as your workflow spells it (or a string parameter the workshop binds). An issue already there is left alone; a move the workflow does not allow fails the stage naming the ones it does.
+• ticket_transition — moves the issue to the status or transition "to" names, as your workflow spells it (or a string parameter a configuration sets). An issue already there is left alone; a move the workflow does not allow fails the stage naming the ones it does.
 • ticket_comment — posts a markdown artifact as a comment, ending with a short apothecary trailer (run + stage).
 • ticket_set_field — writes one field by its DISPLAY NAME ("Feature flags"): text, paragraph, number, select, labels, components, versions, priority. Replace or append (comma-separated items merged).
 • ticket_link — attaches the run's merge request(s) as remote issue links.

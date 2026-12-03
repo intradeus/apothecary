@@ -39,6 +39,11 @@ func (Kind) Requested(string, runinput.Ticket, runinput.Input) (workitem.Ref, bo
 	return workitem.Ref{}, false
 }
 
+// Types: a run on nothing has no type.
+func (Kind) Types() []string { return nil }
+
+func (Kind) Type(runinput.Ticket, runinput.Input) string { return "" }
+
 func (Kind) Held(run.View) []workitem.Ref { return nil }
 
 // Prepare has nothing to point the run at: the start's own branch stands.

@@ -4,10 +4,12 @@ import { goto } from '$app/navigation';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
+import { session } from '$lib/app/session.svelte';
 import { DeskState } from '$lib/desk/deskState.svelte';
-import type { Run } from '$lib/domain';
+import type { Me, Run } from '$lib/domain';
 import { toasts } from '$lib/ui/toast.svelte';
-import { aProject, aRun } from '$test/fixtures';
+import { takeFlowFill } from '$lib/assistant/handoff';
+import { aProject, aRun, aViewerProject } from '$test/fixtures';
 import { aFlow, settled } from '$test/fixtures/run-components';
 import { aLiveRun, aViewStore } from '$test/fixtures/run-views';
 import { deferred } from '$test/helpers';
@@ -36,9 +38,9 @@ vi.mock('$lib/api', () => ({
 			rerun: vi.fn()
 		},
 		files: { upload: vi.fn(), limits: vi.fn() },
-		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
-		projects: { get: vi.fn(), mergeRequests: vi.fn() },
-		integrations: { list: vi.fn(), models: vi.fn() },
+		configurations: { list: vi.fn() },
+		flows: { inWorkshop: vi.fn(), getInWorkshop: vi.fn() },
+		projects: { harnesses: vi.fn(), mergeRequests: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
@@ -67,10 +69,10 @@ describe('RunHeader', () => {
 		vi.mocked(api.runs.services).mockResolvedValue({ workspace: true, services: [] });
 		vi.mocked(api.runs.mrStatus).mockResolvedValue([]);
 		vi.mocked(api.files.limits).mockResolvedValue(null as never);
-		vi.mocked(api.flows.list).mockResolvedValue([aFlow({ name: 'builder' })]);
-		vi.mocked(api.flows.get).mockResolvedValue(aFlow());
-		vi.mocked(api.projects.get).mockResolvedValue(aProject());
-		vi.mocked(api.integrations.list).mockResolvedValue([]);
+		vi.mocked(api.configurations.list).mockResolvedValue([]);
+		vi.mocked(api.flows.inWorkshop).mockResolvedValue([aFlow({ name: 'builder' })]);
+		vi.mocked(api.flows.getInWorkshop).mockResolvedValue(aFlow());
+		vi.mocked(api.projects.harnesses).mockResolvedValue([]);
 		vi.mocked(api.skillsets.list).mockResolvedValue([]);
 		vi.mocked(api.runs.rebuild).mockResolvedValue(undefined as never);
 	});
@@ -227,7 +229,11 @@ describe('RunHeader', () => {
 			return run;
 		};
 
-		beforeEach(() => sessionStorage.clear());
+		beforeEach(() => {
+			sessionStorage.clear();
+			// The run's workshop is the caller's own: its flows are in their library.
+			fleet.projects = [aProject({ id: 'p1' })];
+		});
 
 		it('opens on this run, reading it as it stands', async () => {
 			const mrs = [{ repo: 'repo', iid: 20, url: 'https://git.test/20', branch: 'b' }];
@@ -246,16 +252,44 @@ describe('RunHeader', () => {
 			});
 		});
 
-		it('takes a proposed flow change to the flow editor', async () => {
+		it('takes a proposed flow change to the library’s flow editor', async () => {
 			await open();
 			await offer({ flow: 'builder', yaml: 'name: builder\n' });
 			expect(
 				screen.getByText('The assistant proposes a change to the flow builder.')
 			).toBeInTheDocument();
 			await userEvent.click(btn('Open in the flow editor'));
-			expect(sessionStorage.getItem('apothecary.flowFill.p1.builder')).toBe('name: builder\n');
-			expect(goto).toHaveBeenCalledWith('/w/p1/flows/builder');
+			expect(goto).toHaveBeenCalledWith('/flows/builder');
+			expect(takeFlowFill('', 'builder')).toBe('name: builder\n');
 			expect(screen.queryByText(/proposes a change/)).not.toBeInTheDocument();
+		});
+
+		it('offers the editor to the workshop’s owner only; anyone else copies the YAML', async () => {
+			fleet.projects = [aViewerProject({ id: 'p1' })];
+			const user = userEvent.setup();
+			const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+			try {
+				await open();
+				await offer({ flow: 'builder', yaml: 'name: builder\n' });
+				expect(screen.queryByRole('button', { name: 'Open in the flow editor' })).toBeNull();
+				expect(screen.getByText(/only they can open it in the flow editor/)).toBeInTheDocument();
+				await user.click(btn('Copy the YAML'));
+				expect(write).toHaveBeenCalledWith('name: builder\n');
+			} finally {
+				write.mockRestore();
+			}
+		});
+
+		it('knows the owner by the session when the workshop says no role', async () => {
+			fleet.projects = [aViewerProject({ id: 'p1', ownerId: 'u7' })];
+			session.me = { user: { id: 'u7', handle: 'me', name: 'Me', role: 'member' } } as Me;
+			try {
+				await open();
+				await offer({ flow: 'builder', yaml: 'name: builder\n' });
+				expect(btn('Open in the flow editor')).toBeInTheDocument();
+			} finally {
+				session.me = null;
+			}
 		});
 
 		it('keeps a change this tab cannot hold, saying so, with its YAML to copy', async () => {
@@ -287,7 +321,7 @@ describe('RunHeader', () => {
 
 				set.mockRestore();
 				await user.click(btn('Open in the flow editor'));
-				expect(goto).toHaveBeenCalledWith('/w/p1/flows/builder');
+				expect(goto).toHaveBeenCalledWith('/flows/builder');
 				expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 			} finally {
 				set.mockRestore();

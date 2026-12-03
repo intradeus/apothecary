@@ -13,6 +13,7 @@
 		type BuildCache,
 		type EnvCheck,
 		type Preflight,
+		type PreflightStep,
 		type Project
 	} from '$lib/domain';
 	import { ago, fmtAbs, fmtBytes, fmtDuration } from '$lib/core/format';
@@ -194,17 +195,32 @@
 			bad: s.status === 'fail'
 		}))
 	);
-	const preflightSteps = $derived<Step[]>(
-		preflight && preflight !== 'running'
-			? preflight.steps.map((s) => ({
-					key: s.id,
-					tone: s.ok ? 'ok' : 'bad',
-					label: s.id,
-					detail: s.ok ? '' : (s.error ?? t('workshop.health.failed')),
-					bad: !s.ok
-				}))
-			: []
-	);
+	const asStep = (s: PreflightStep): Step => ({
+		key: `${s.configuration ?? ''}:${s.id}`,
+		tone: s.skipped ? 'muted' : s.ok ? 'ok' : 'bad',
+		label: s.id,
+		detail: s.skipped
+			? s.error
+				? t('workshop.health.skippedDetail', { detail: s.error })
+				: t('workshop.health.skipped')
+			: s.ok
+				? ''
+				: (s.error ?? t('workshop.health.failed')),
+		bad: !s.ok && !s.skipped
+	});
+	/** The workshop's own steps, then each configuration's flow steps under its
+	 *  name, in the order the engine reported them. */
+	const preflightGroups = $derived.by(() => {
+		if (!preflight || preflight === 'running') return [];
+		const groups: { name: string; steps: Step[] }[] = [{ name: '', steps: [] }];
+		for (const s of preflight.steps) {
+			const name = s.configuration ?? '';
+			let g = groups.find((x) => x.name === name);
+			if (!g) groups.push((g = { name, steps: [] }));
+			g.steps.push(asStep(s));
+		}
+		return groups.filter((g) => g.steps.length);
+	});
 	const validDate = (s?: string) => !!s && !Number.isNaN(new Date(s).getTime());
 	const elapsed = $derived(
 		check && validDate(check.startedAt)
@@ -275,6 +291,11 @@
 							>{t('workshop.health.started', { ago: ago(check.startedAt) })}</span
 						>{/if}
 					<span class="mono">{elapsed}</span>
+					<span
+						>{check.configuration
+							? t('workshop.health.withConfiguration', { name: check.configuration })
+							: t('workshop.health.noConfiguration')}</span
+					>
 					{#if check.keep}<span>{t('workshop.health.kept')}</span>{/if}
 					<span class="mono faint">{check.id.slice(-8).toLowerCase()}</span>
 				</div>
@@ -328,12 +349,17 @@
 					<span>{t('workshop.health.checked', { ago: ago(preflightAt ?? now) })}</span>
 					<span
 						>{t('workshop.health.okCount', {
-							ok: preflight.steps.filter((s) => s.ok).length,
+							ok: preflight.steps.filter((s) => s.ok && !s.skipped).length,
 							total: preflight.steps.length
 						})}</span
 					>
 				</div>
-				<StepList steps={preflightSteps} />
+				{#each preflightGroups as g (g.name)}
+					{#if g.name}
+						<div class="caption">{t('workshop.health.configurationGroup', { name: g.name })}</div>
+					{/if}
+					<StepList steps={g.steps} />
+				{/each}
 			{:else}
 				<EmptyState
 					inline

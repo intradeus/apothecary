@@ -2,10 +2,13 @@ package flow
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"apothecary/internal/flow/agentspec"
 )
@@ -197,6 +200,39 @@ func SecretRefs(v string) []string {
 	var out []string
 	for _, m := range secretRefRe.FindAllStringSubmatch(v, -1) {
 		out = append(out, m[1])
+	}
+	return out
+}
+
+// DocSecrets are the project secrets a flow document asks to read, in order,
+// once each: every ${secrets.<name>} in the env and headers of each MCP
+// server it declares — used or not, for a parameter can turn a stage on —
+// as YAML decodes them, which is how a run reads them. The bytes alone would
+// miss a reference a quoted escape ("${\x73ecrets.key}") or a !!binary
+// scalar spells, so what is authorized is the decoded document; a reference
+// anywhere else in the bytes counts as well, which also holds a document
+// that does not decode to what it says.
+func DocSecrets(data []byte) []string {
+	var out []string
+	add := func(refs []string) {
+		for _, name := range refs {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	add(SecretRefs(string(data)))
+	var doc struct {
+		MCPServers []DocMCPServer `yaml:"mcp_servers"`
+	}
+	// A document that does not fully decode still yields what did.
+	_ = yaml.Unmarshal(data, &doc)
+	for _, m := range doc.MCPServers {
+		for _, kv := range []map[string]string{m.Env, m.Headers} {
+			for _, k := range slices.Sorted(maps.Keys(kv)) {
+				add(SecretRefs(kv[k]))
+			}
+		}
 	}
 	return out
 }

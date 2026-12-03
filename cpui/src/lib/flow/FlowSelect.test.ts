@@ -7,7 +7,7 @@ import { deferred } from '$test/helpers';
 import type { Flow } from '$lib/domain';
 import FlowSelect from './FlowSelect.svelte';
 
-vi.mock('$lib/api', () => ({ api: { flows: { list: vi.fn() } } }));
+vi.mock('$lib/api', () => ({ api: { flows: { inWorkshop: vi.fn() } } }));
 
 const LABEL = 'Default · builder';
 const flows = [
@@ -24,11 +24,11 @@ const field = () => screen.getByRole('combobox');
 describe('FlowSelect', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.mocked(api.flows.list).mockResolvedValue(flows);
+		vi.mocked(api.flows.inWorkshop).mockResolvedValue(flows);
 	});
 
 	it('waits for the list, disabled', () => {
-		vi.mocked(api.flows.list).mockReturnValue(deferred<Flow[]>().promise);
+		vi.mocked(api.flows.inWorkshop).mockReturnValue(deferred<Flow[]>().promise);
 		setup();
 		expect(field()).toBeDisabled();
 		expect(field()).toHaveTextContent('Loading flows…');
@@ -36,7 +36,7 @@ describe('FlowSelect', () => {
 
 	it('asks for nothing without a project', () => {
 		setup({ projectId: '' });
-		expect(api.flows.list).not.toHaveBeenCalled();
+		expect(api.flows.inWorkshop).not.toHaveBeenCalled();
 	});
 
 	it('lists the default, the workshop’s flows, then the templates, each by name', async () => {
@@ -49,7 +49,7 @@ describe('FlowSelect', () => {
 			'alpha',
 			'reviewer'
 		]);
-		expect(api.flows.list).toHaveBeenCalledExactlyOnceWith('p1');
+		expect(api.flows.inWorkshop).toHaveBeenCalledExactlyOnceWith('p1');
 	});
 
 	it('heads each group', async () => {
@@ -68,7 +68,7 @@ describe('FlowSelect', () => {
 	});
 
 	it('degrades to free text when the list cannot be loaded', async () => {
-		vi.mocked(api.flows.list).mockRejectedValue(new Error('down'));
+		vi.mocked(api.flows.inWorkshop).mockRejectedValue(new Error('down'));
 		setup();
 		const input = await screen.findByPlaceholderText(LABEL);
 		expect(input).toHaveAttribute('id', 'fs');
@@ -76,16 +76,16 @@ describe('FlowSelect', () => {
 	});
 
 	it('loads again for another project, and recovers from a failure', async () => {
-		vi.mocked(api.flows.list).mockRejectedValueOnce(new Error('down'));
+		vi.mocked(api.flows.inWorkshop).mockRejectedValueOnce(new Error('down'));
 		const { rerender } = setup();
 		await screen.findByPlaceholderText(LABEL);
 		await rerender({ projectId: 'p2' });
 		await vi.waitFor(() => expect(field()).toBeEnabled());
-		expect(api.flows.list).toHaveBeenLastCalledWith('p2');
+		expect(api.flows.inWorkshop).toHaveBeenLastCalledWith('p2');
 	});
 
 	it('leaves out the flows started on what it is told to exclude', async () => {
-		vi.mocked(api.flows.list).mockResolvedValue([
+		vi.mocked(api.flows.inWorkshop).mockResolvedValue([
 			...flows,
 			aFlow({ name: 'workspace-only', builtin: true, operatesOn: 'nothing' })
 		]);
@@ -105,32 +105,51 @@ describe('FlowSelect', () => {
 			expect(await optionsOf(/.*/)).toEqual([LABEL, 'reviewer']);
 		});
 
-		it('leaves the default out when its flow does not fit', async () => {
-			setup({ ...narrowed, fallbackFlow: 'builder' });
-			await vi.waitFor(() => expect(field()).toBeEnabled());
-			expect(await optionsOf(/.*/)).toEqual(['reviewer']);
-		});
-
-		it('keeps the default when its flow fits', async () => {
-			setup({ ...narrowed, fallbackFlow: 'reviewer' });
-			await vi.waitFor(() => expect(field()).toBeEnabled());
-			expect(await optionsOf(/.*/)).toContain(LABEL);
-		});
-
-		it('moves a choice that no longer fits to the default', async () => {
+		it('moves a choice that no longer fits to the fallback', async () => {
 			setup({ ...narrowed, value: 'zeta' });
 			await vi.waitFor(() => expect(field()).toHaveTextContent(LABEL));
 		});
+	});
 
-		it('moves it to the first that fits when the default does not', async () => {
-			setup({ ...narrowed, value: 'zeta', fallbackFlow: 'builder' });
+	describe('without a fallback', () => {
+		const bare = { fallbackLabel: undefined };
+
+		it('offers only flows', async () => {
+			setup(bare);
+			await vi.waitFor(() => expect(field()).toBeEnabled());
+			expect(await optionsOf(/.*/)).toEqual([
+				'builder (customised template)',
+				'zeta',
+				'alpha',
+				'reviewer'
+			]);
+		});
+
+		it('picks the first flow when none is chosen', async () => {
+			setup(bare);
+			await vi.waitFor(() => expect(field()).toHaveTextContent('builder'));
+		});
+
+		it('moves a choice that does not fit to the first that does', async () => {
+			setup({ ...bare, operatesOn: 'merge_request', value: 'zeta' });
 			await vi.waitFor(() => expect(field()).toHaveTextContent('reviewer'));
 		});
 
-		it('moves an empty default that does not fit', async () => {
-			setup({ ...narrowed, fallbackFlow: 'builder' });
-			await vi.waitFor(() => expect(field()).toHaveTextContent('reviewer'));
+		it('picks the first built-in when the owner has none of their own', async () => {
+			vi.mocked(api.flows.inWorkshop).mockResolvedValue([aFlow({ name: 'alpha', builtin: true })]);
+			setup(bare);
+			await vi.waitFor(() => expect(field()).toHaveTextContent('alpha'));
 		});
+
+		it('leaves the pick empty when nothing fits', async () => {
+			setup({ ...bare, operatesOn: 'nothing', value: 'zeta' });
+			await vi.waitFor(() => expect(field()).toBeEnabled());
+			expect(field()).not.toHaveTextContent('zeta');
+		});
+	});
+
+	describe('narrowed, keeping a choice', () => {
+		const narrowed = { operatesOn: 'merge_request' as const };
 
 		it('leaves a choice that fits', async () => {
 			setup({ ...narrowed, value: 'reviewer' });
@@ -142,7 +161,7 @@ describe('FlowSelect', () => {
 	it('keeps to the project in hand when an older answer arrives late', async () => {
 		const first = deferred<Flow[]>();
 		const second = deferred<Flow[]>();
-		vi.mocked(api.flows.list)
+		vi.mocked(api.flows.inWorkshop)
 			.mockReturnValueOnce(first.promise)
 			.mockReturnValueOnce(second.promise);
 		const { rerender } = setup();
@@ -162,7 +181,7 @@ describe('FlowSelect', () => {
 	it('takes no failure for the project in hand from an older answer', async () => {
 		const first = deferred<Flow[]>();
 		const second = deferred<Flow[]>();
-		vi.mocked(api.flows.list)
+		vi.mocked(api.flows.inWorkshop)
 			.mockReturnValueOnce(first.promise)
 			.mockReturnValueOnce(second.promise);
 		const { rerender } = setup();

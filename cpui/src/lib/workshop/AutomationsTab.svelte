@@ -10,15 +10,16 @@
 		Automation,
 		AutomationDraft,
 		AutomationKind,
+		Configuration,
 		Integration,
 		Project,
 		TicketRecord,
 		TicketRow
 	} from '$lib/domain';
 	import { projectCan } from '$lib/domain';
+	import type { OperatesOn } from '$lib/domain/flowdoc';
 	import { ago, fmtAbs } from '$lib/core/format';
-	import FlowSelect from '$lib/flow/FlowSelect.svelte';
-	import StartRunOptions from '$lib/run/StartRunOptions.svelte';
+	import { to } from '$lib/core/urls';
 	import Modal from '$lib/ui/Modal.svelte';
 	import Segmented from '$lib/ui/Segmented.svelte';
 	import Select, { type SelectOption } from '$lib/ui/Select.svelte';
@@ -53,6 +54,26 @@
 		void project.id;
 		void load();
 	});
+
+	// The configurations an automation may start on (its only start setting).
+	// Until they are read (or when reading them failed) the form keeps the
+	// saved pick and does not save: an empty list must not clear it.
+	let configurations = $state<Configuration[] | null>(null);
+	let configurationsError = $state('');
+	function loadConfigurations() {
+		configurationsError = '';
+		api.configurations.list(project.id).then(
+			(list) => (configurations = list),
+			(e) => (configurationsError = errorMessage(e))
+		);
+	}
+	$effect(() => {
+		void project.id;
+		loadConfigurations();
+	});
+	const configurationName = (id: string) =>
+		configurations?.find((c) => c.id === id)?.name ??
+		t('workshop.automations.unknownConfiguration');
 
 	// A cron fires one ticket, picked by its key from the workshop's open
 	// live list: saving makes a remote issue's record when it has none
@@ -113,7 +134,6 @@
 	let open = $state(false);
 	let editing = $state<Automation | null>(null);
 	let draft = $state<AutomationDraft>(blank());
-	let flowPick = $state(''); // '' = the workshop's default flow
 	// What a schedule's runs are started on: a ticket picked here, or
 	// nothing — a flow whose runs need none (operates_on: nothing).
 	let cronOn = $state<'ticket' | 'nothing'>('ticket');
@@ -122,10 +142,30 @@
 		{ value: 'nothing', label: t('workshop.automations.cronOnNothing') }
 	]);
 	const onNothing = $derived(draft.kind === 'cron' && cronOn === 'nothing');
-	let params = $state<Record<string, string>>({});
 	let busy = $state(false);
 	let formError = $state('');
-	const flowName = $derived(flowPick || project.defaultFlow);
+	// A configuration fits when its flow starts on what the kind's runs work on.
+	const fitsOn = $derived<OperatesOn>(
+		draft.kind === 'merge_request' ? 'merge_request' : onNothing ? 'nothing' : 'ticket'
+	);
+	const fitting = $derived((configurations ?? []).filter((c) => c.operatesOn === fitsOn));
+	const configurationOptions = $derived<SelectOption[]>([
+		{ value: '', label: t('workshop.automations.choose') },
+		...fitting.map((c) => ({ value: c.id, label: c.name }))
+	]);
+	/** The pick, while it still fits the kind; the saved one until the list is read. */
+	const configurationId = $derived(
+		!configurations || fitting.some((c) => c.id === draft.configurationId)
+			? draft.configurationId
+			: ''
+	);
+	const fitsHelp = $derived(
+		fitsOn === 'merge_request'
+			? t('workshop.automations.fitsMR')
+			: fitsOn === 'nothing'
+				? t('workshop.automations.fitsNothing')
+				: t('workshop.automations.fitsTicket')
+	);
 
 	// The ticket the edited rule fires now: picking it again keeps its record.
 	const saved = $derived(editing?.ticketId ? records[editing.ticketId] : undefined);
@@ -151,14 +191,12 @@
 	}
 
 	function blank(): AutomationDraft {
-		return { name: '', kind: 'tracker_query', flow: '', enabled: true };
+		return { name: '', kind: 'tracker_query', configurationId: '', enabled: true };
 	}
 	function startNew() {
 		editing = null;
 		draft = blank();
-		flowPick = '';
 		cronOn = 'ticket';
-		params = {};
 		formError = '';
 		open = true;
 	}
@@ -171,12 +209,10 @@
 			schedule: a.schedule,
 			ticketId: a.ticketId,
 			repo: a.repo,
-			flow: a.flow,
+			configurationId: a.configurationId,
 			enabled: a.enabled
 		};
-		flowPick = a.flow === project.defaultFlow ? '' : a.flow;
 		cronOn = a.kind === 'cron' && !a.ticketId ? 'nothing' : 'ticket';
-		params = { ...a.params };
 		formError = '';
 		open = true;
 	}
@@ -188,17 +224,22 @@
 			schedule: a.schedule,
 			ticketId: a.ticketId,
 			repo: a.repo,
-			flow: a.flow,
-			params: a.params,
+			configurationId: a.configurationId,
 			enabled
 		};
 	}
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
+		if (!configurations) return;
 		busy = true;
 		formError = '';
-		const d: AutomationDraft = { ...draft, flow: flowName, params };
+		// Without a configuration it cannot be switched on.
+		const d: AutomationDraft = {
+			...draft,
+			configurationId,
+			enabled: draft.enabled && !!configurationId
+		};
 		// Only what the kind takes travels.
 		if (d.kind !== 'tracker_query') d.query = undefined;
 		if (d.kind !== 'cron') d.schedule = undefined;
@@ -284,11 +325,13 @@
 					<span class="nm">
 						<Toggle
 							checked={a.enabled}
-							disabled={!canWrite}
+							disabled={!canWrite || !a.configurationId}
 							title={deny ??
-								(a.enabled
-									? t('workshop.automations.enabled')
-									: t('workshop.automations.disabled'))}
+								(!a.configurationId
+									? t('workshop.automations.needsConfiguration')
+									: a.enabled
+										? t('workshop.automations.enabled')
+										: t('workshop.automations.disabled'))}
 							onchange={(v) => toggle(a, v)}
 						/>
 						<span class="name">{a.name}</span>
@@ -306,9 +349,10 @@
 						{/if}
 					</span>
 					<span class="small">
-						{a.flow}
-						{#if Object.keys(a.params).length}
-							· {t('workshop.automations.overrides', { count: Object.keys(a.params).length })}
+						{#if a.configurationId}
+							{configurationName(a.configurationId)}
+						{:else}
+							<span class="hue-warning">{t('workshop.automations.noConfiguration')}</span>
 						{/if}
 					</span>
 					<span class="num small last">
@@ -429,30 +473,42 @@
 				{/if}
 			{/if}
 			<div class="field">
-				<label for="au-flow">{t('workshop.automations.flow')}</label>
-				<FlowSelect
-					id="au-flow"
-					projectId={project.id}
-					bind:value={flowPick}
-					fallbackLabel={t('workshop.automations.defaultFlow', { flow: project.defaultFlow })}
-					operatesOn={draft.kind === 'merge_request'
-						? 'merge_request'
-						: onNothing
-							? 'nothing'
-							: 'ticket'}
-					fallbackFlow={project.defaultFlow}
-				/>
+				<label for="au-configuration">{t('workshop.automations.configuration')}</label>
+				{#if configurationsError}
+					<div class="help hue-warning" role="alert">
+						{t('workshop.automations.configurationsError', { error: configurationsError })}
+						<button type="button" class="btn-ghost btn-sm" onclick={loadConfigurations}
+							>{t('ui.error.retry')}</button
+						>
+					</div>
+				{:else if configurations && !fitting.length}
+					<div class="help hue-warning">
+						{t('workshop.automations.noneFits')}
+						<a href={to.workshop(project.id, 'configurations')}
+							>{t('page.workshops.configurations')}</a
+						>
+					</div>
+				{:else}
+					<Select
+						id="au-configuration"
+						options={configurationOptions}
+						value={configurationId}
+						disabled={!configurations}
+						placeholder={configurations
+							? undefined
+							: t('workshop.automations.configurationsLoading')}
+						onchange={(v) => (draft.configurationId = v)}
+					/>
+				{/if}
+				<span class="help">{fitsHelp}</span>
+				{#if editing && !editing.configurationId && !configurationId}
+					<div class="help hue-warning">{t('workshop.automations.noConfiguration')}</div>
+				{/if}
 			</div>
-			<StartRunOptions
-				projectId={project.id}
-				{flowName}
-				bind:params
-				askMR={false}
-				askSkillsets={false}
-				idPrefix="au"
-			/>
 			<Toggle
-				checked={draft.enabled}
+				checked={draft.enabled && !!configurationId}
+				disabled={!configurationId}
+				title={configurationId ? undefined : t('workshop.automations.needsConfiguration')}
 				label={t('workshop.automations.startEnabled')}
 				onchange={(v) => (draft.enabled = v)}
 			/>
@@ -466,7 +522,7 @@
 				class="btn-primary"
 				type="submit"
 				form="automation-form"
-				disabled={busy || !draft.name.trim()}
+				disabled={busy || !draft.name.trim() || !configurations}
 				aria-busy={busy}
 				>{busy
 					? t('workshop.automations.saving')

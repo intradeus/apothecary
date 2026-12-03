@@ -34,7 +34,6 @@ import (
 	"apothecary/internal/adapters/kube"
 	"apothecary/internal/adapters/pgstore"
 	"apothecary/internal/flow"
-	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/config"
 	"apothecary/internal/platform/logs"
 	"apothecary/internal/platform/secrets"
@@ -100,7 +99,7 @@ commands:
   keygen                           print a fresh APOTHECARY_MASTER_KEY
   validate <flow.yaml>             parse and validate a flow file
   rebuild-projections
-  envcheck -project <name|id> [-keep]
+  envcheck -project <name|id> [-configuration <name|id>] [-keep]
   user list | user reset-password <handle> | user set-role <handle> admin|member|guest
   shim-hash                        print the shim source hash (for publishing shim images)
   tools-hash                       print the tools bundle hash (for publishing tools images)
@@ -302,8 +301,10 @@ main:
       input: { mr: { from: run.mr.url, type: link } } }
 `
 
-// seedDevProject creates a dev flow, fake integrations and a "dev" project
-// on first -dev boot, so tickets can be filed immediately (compose smoke).
+// seedDevProject saves the dev flow in the owner's library and creates fake
+// integrations and a "dev" project with a configuration of the flow as its
+// tickets' default, on first -dev boot, so tickets can be filed and run
+// immediately (compose smoke).
 func seedDevProject(ctx context.Context, conf *confstore.Service) error {
 	if _, err := conf.GetProjectByName(ctx, "", "dev"); err == nil {
 		return nil
@@ -339,6 +340,13 @@ func seedDevProject(ctx context.Context, conf *confstore.Service) error {
 	if _, err := mk(confstore.PortTicketSource, "dev-tracker", nil); err != nil {
 		return err
 	}
+	// The dev flow is the owner's (the dev instance's ownerless rows: user
+	// ""), in their library before any workshop names it. It carries its own
+	// agents (FLOWLANG §1, v3), so there is nothing to seed beyond the
+	// document.
+	if _, err := conf.SaveFlow(ctx, "", "dev", devFlowYAML, nil); err != nil {
+		return fmt.Errorf("dev flow: %w", err)
+	}
 	p, err := conf.CreateProject(ctx, confstore.Project{
 		Name:          "dev",
 		RepoAccountID: repoAccountID,
@@ -348,22 +356,21 @@ func seedDevProject(ctx context.Context, conf *confstore.Service) error {
 			DefaultBranch: "main", AgentsMDPath: "AGENTS.md",
 		},
 		Commands: map[string]string{"verify": "true"},
-		// A project needs a default flow that resolves, and its own flows
-		// cannot exist before it does: it starts on whichever template is
-		// listed first and moves to its dev flow just below.
-		DefaultFlow: builtin.FlowNames()[0],
 	})
 	if err != nil {
 		return err
 	}
-	// Now the project exists, its dev flow can. It carries its own agents
-	// (FLOWLANG §1, v3), so there is nothing to seed beyond the document.
-	if _, err := conf.SaveFlow(ctx, p.ID, "dev", devFlowYAML, nil); err != nil {
-		return fmt.Errorf("dev flow: %w", err)
+	// What its tickets run: a configuration of the dev flow, the default
+	// for tickets of any type. The dev flow starts on tickets only, so
+	// merge requests and runs on nothing get no default.
+	c, err := conf.CreateConfiguration(ctx, confstore.Configuration{
+		ProjectID: p.ID, Name: "dev", Description: "The dev flow, as it is", FlowName: "dev",
+	})
+	if err != nil {
+		return fmt.Errorf("dev configuration: %w", err)
 	}
-	p.DefaultFlow = "dev"
-	if _, err := conf.UpdateProject(ctx, p.ID, p); err != nil {
-		return fmt.Errorf("dev project default flow: %w", err)
+	if _, err := conf.SetConfigurationDefault(ctx, confstore.ConfigurationDefault{ProjectID: p.ID, Kind: "ticket", ConfigurationID: c.ID}); err != nil {
+		return fmt.Errorf("dev configuration default: %w", err)
 	}
 	return nil
 }

@@ -10,205 +10,198 @@ import (
 	"apothecary/internal/flow/builtin"
 )
 
-// Two projects, one name, two documents. This is the whole point of the move:
-// a stage that runs `make verify` is true in one repository and false in the
-// next, so "the flow named X" cannot be one thing.
-func TestFlowsAreOwnedPerProject(t *testing.T) {
+// Two people, one name, two documents: a flow is in its owner's library, and
+// each of the owner's workshops runs the owner's document of the name.
+func TestFlowsAreOwnedPerPerson(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
-	a := seedProject(t, svc)
-	b := seedNamedProject(t, svc, "p2")
+	a := seedOwnedProject(t, svc, "o1", "a")
+	a2 := seedOwnedProject(t, svc, "o1", "a2")
+	b := seedOwnedProject(t, svc, "o2", "b")
 
 	const shape = `name: verify
 version: 5
-parameters: { harness: fake, model: fake/model }
+parameters: { harness: opencode, model: fake/model }
 main:
   - { id: check, type: command, run: %q }
 `
-	if _, err := svc.SaveFlow(ctx, a.ID, "verify", fmt.Sprintf(shape, "make verify"), nil); err != nil {
+	if _, err := svc.SaveFlow(ctx, "o1", "verify", fmt.Sprintf(shape, "make verify"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveFlow(ctx, b.ID, "verify", fmt.Sprintf(shape, "npm test"), nil); err != nil {
+	if _, err := svc.SaveFlow(ctx, "o2", "verify", fmt.Sprintf(shape, "npm test"), nil); err != nil {
 		t.Fatal(err)
 	}
 
-	rowA, err := svc.GetFlow(ctx, a.ID, "verify")
-	if err != nil || !strings.Contains(rowA.YAML, "make verify") {
-		t.Fatalf("project A's verify = %q, %v", rowA.YAML, err)
+	rowA, err := svc.GetFlow(ctx, "o1", "verify")
+	if err != nil || !strings.Contains(rowA.YAML, "make verify") || rowA.UserID != "o1" {
+		t.Fatalf("o1's verify = %+v, %v", rowA, err)
 	}
-	rowB, err := svc.GetFlow(ctx, b.ID, "verify")
+	rowB, err := svc.GetFlow(ctx, "o2", "verify")
 	if err != nil || !strings.Contains(rowB.YAML, "npm test") {
-		t.Fatalf("project B's verify = %q, %v", rowB.YAML, err)
+		t.Fatalf("o2's verify = %q, %v", rowB.YAML, err)
 	}
 	if rowA.Hash == rowB.Hash {
 		t.Error("two different documents must not share a hash")
 	}
-
-	// Each project's listing is its own.
-	listA, err := svc.ListFlows(ctx, a.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range listA {
-		if r.ProjectID != a.ID {
-			t.Errorf("project A's listing contains %s/%s", r.ProjectID, r.Name)
+	// Every workshop of a person runs that person's document.
+	for _, p := range []Project{a, a2} {
+		if src, err := svc.ProjectFlowText(ctx, p.ID, "verify"); err != nil || !strings.Contains(src, "make verify") {
+			t.Errorf("workshop %s runs %q, %v", p.Name, src, err)
 		}
 	}
-	// ...and the overview is everyone's.
-	all, err := svc.ListFlows(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) < len(listA)+1 {
-		t.Errorf("overview has %d flows, want at least %d", len(all), len(listA)+1)
+	if f, err := svc.ParsedFlow(ctx, b.ID, "verify"); err != nil || f.Hash != rowB.Hash {
+		t.Errorf("o2's workshop parses %v, %v", f, err)
 	}
 
-	// Deleting one project's flow leaves the other's alone.
-	if err := svc.DeleteFlow(ctx, a.ID, "verify"); err != nil {
+	// Each person's listing is their own...
+	listA, err := svc.ListFlows(ctx, "o1")
+	if err != nil || len(listA) != 1 || listA[0].Name != "verify" {
+		t.Fatalf("o1's library = %+v, %v", listA, err)
+	}
+	// ...and the overview is everyone's.
+	if all, err := svc.ListFlows(ctx, ""); err != nil || len(all) != 2 {
+		t.Errorf("overview = %+v, %v", all, err)
+	}
+
+	// Deleting one person's flow leaves the other's alone.
+	if err := svc.DeleteFlow(ctx, "o1", "verify"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.GetFlow(ctx, b.ID, "verify"); err != nil {
-		t.Errorf("deleting A's flow took B's: %v", err)
+	if _, err := svc.GetFlow(ctx, "o2", "verify"); err != nil {
+		t.Errorf("deleting o1's flow took o2's: %v", err)
+	}
+	if _, err := svc.ProjectFlowText(ctx, a.ID, "verify"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("o1's workshop after the delete = %v, want not found", err)
 	}
 }
 
-// Copying is how a good flow spreads now that it cannot be shared by
-// reference — and the copy is genuinely a copy: editing it never reaches back.
-func TestCopyFlowBetweenProjects(t *testing.T) {
+// A copy is a new document of the library with its own history: editing it
+// never reaches back. A built-in copies the same way, which is how one is
+// adopted for editing.
+func TestCopyFlowWithinALibrary(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
-	a := seedProject(t, svc)
-	b := seedNamedProject(t, svc, "p2")
+	p := seedProject(t, svc)
+	me := p.UserID
 
-	if _, err := svc.CopyFlow(ctx, a.ID, "v1", b.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	src, _ := svc.GetFlow(ctx, a.ID, "v1")
-	dst, err := svc.GetFlow(ctx, b.ID, "v1")
+	copied, err := svc.CopyFlow(ctx, me, "v1", "v2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dst.ProjectID != b.ID || dst.YAML != src.YAML || dst.Hash != src.Hash {
-		t.Fatalf("copy = %+v, want the same document under project B", dst)
+	src, _ := svc.GetFlow(ctx, me, "v1")
+	if copied.Name != "v2" || !strings.HasPrefix(copied.YAML, "name: v2") || copied.UserID != me {
+		t.Fatalf("copy = %+v, want the document renamed to v2 in the same library", copied)
 	}
-
-	// Copying onto an existing name refuses rather than silently replacing
-	// someone else's flow.
-	if _, err := svc.CopyFlow(ctx, a.ID, "v1", b.ID, ""); !errors.Is(err, ErrConflict) {
+	// Copying onto a name the library has is refused rather than replacing
+	// that flow, its own name included.
+	if _, err := svc.CopyFlow(ctx, me, "v1", "v2"); !errors.Is(err, ErrConflict) {
 		t.Errorf("copy onto an existing name = %v, want ErrConflict", err)
 	}
-
+	if _, err := svc.CopyFlow(ctx, me, "v1", ""); !errors.Is(err, ErrConflict) {
+		t.Errorf("copy onto itself = %v, want ErrConflict", err)
+	}
 	// Editing the copy leaves the original alone.
-	edited := strings.Replace(dst.YAML, "build the thing", "build it differently", 1)
-	if _, err := svc.SaveFlow(ctx, b.ID, "v1", edited, nil); err != nil {
+	edited := strings.Replace(copied.YAML, "build the thing", "build it differently", 1)
+	if _, err := svc.SaveFlow(ctx, me, "v2", edited, nil); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := svc.GetFlow(ctx, a.ID, "v1")
-	if again.Hash != src.Hash {
+	if again, _ := svc.GetFlow(ctx, me, "v1"); again.Hash != src.Hash {
 		t.Error("editing the copy changed the original")
 	}
 
-	// A rename rewrites the document's own name, because the name IS the id.
-	renamed, err := svc.CopyFlow(ctx, a.ID, "v1", b.ID, "v1-fork")
-	if err != nil {
-		t.Fatal(err)
+	// A built-in nobody saved is not in the library; copying it under its
+	// own name adopts it, and the copy is the built-in's document.
+	if _, err := svc.GetFlow(ctx, me, "builder"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unadopted built-in = %v, want ErrNotFound (the engine layers it in)", err)
 	}
-	if renamed.Name != "v1-fork" || !strings.Contains(renamed.YAML, "name: v1-fork") {
-		t.Fatalf("renamed copy = %q", renamed.YAML)
-	}
-	// ...and it round-trips: the parser accepts what the rename produced.
-	if _, err := svc.GetFlow(ctx, b.ID, "v1-fork"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A built-in is a template, not a shared flow: any project resolves it, and
-// adopting it (or copying it) gives that project its own editable document.
-func TestBuiltinTemplateAdoptedPerProject(t *testing.T) {
-	svc, _ := newSvc(t)
-	ctx := context.Background()
-	a := seedProject(t, svc)
-	b := seedNamedProject(t, svc, "p2")
-
-	// Nobody owns it yet.
-	if _, err := svc.GetFlow(ctx, a.ID, "builder"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("unadopted template = %v, want ErrNotFound (the engine layers it in)", err)
-	}
-
-	// Copying the template into a project adopts it.
-	row, err := svc.CopyFlow(ctx, a.ID, "builder", a.ID, "ours")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.ProjectID != a.ID || !strings.Contains(row.YAML, "name: ours") {
-		t.Fatalf("adopted template = %+v", row)
-	}
-	// The other project is untouched by that adoption.
-	if _, err := svc.GetFlow(ctx, b.ID, "ours"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("project B got A's adoption: %v", err)
-	}
-}
-
-// A template has no source project, so it copies through CopyTemplate: under
-// its own name (adoption) or a new one, into any project, and never "onto
-// itself" — there is no self to copy onto.
-func TestCopyTemplateIntoProject(t *testing.T) {
-	svc, _ := newSvc(t)
-	ctx := context.Background()
-	a := seedProject(t, svc)
-	b := seedNamedProject(t, svc, "p2")
-
-	// Adopting under the template's own name is the common case, and the one
-	// CopyFlow would refuse as a copy onto itself.
-	row, err := svc.CopyTemplate(ctx, "builder", a.ID, "")
+	adopted, err := svc.CopyFlow(ctx, me, "builder", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl, _ := builtin.FlowYAML("builder")
-	if row.ProjectID != a.ID || row.Name != "builder" || row.YAML != tmpl {
-		t.Fatalf("adopted template = %+v, want the template's document under project A", row)
+	if adopted.Name != "builder" || adopted.YAML != tmpl {
+		t.Errorf("adopted = %+v, want the built-in's document", adopted)
 	}
-	// Adopting twice refuses like any copy onto an existing name.
-	if _, err := svc.CopyTemplate(ctx, "builder", a.ID, ""); !errors.Is(err, ErrConflict) {
-		t.Errorf("second adoption = %v, want ErrConflict", err)
+	if renamed, err := svc.CopyFlow(ctx, me, "workspace-only", "ws"); err != nil || !strings.Contains(renamed.YAML, "name: ws") {
+		t.Errorf("a built-in under a new name = %+v, %v", renamed, err)
 	}
-	// A rename rewrites the document's own name, into another project.
-	renamed, err := svc.CopyTemplate(ctx, "builder", b.ID, "builder-fork")
-	if err != nil {
-		t.Fatal(err)
+	// Someone else's library is untouched by any of it.
+	if got, err := svc.ListFlows(ctx, "someone-else"); err != nil || len(got) != 0 {
+		t.Errorf("another library = %+v, %v", got, err)
 	}
-	if renamed.ProjectID != b.ID || renamed.Name != "builder-fork" || !strings.Contains(renamed.YAML, "name: builder-fork") {
-		t.Fatalf("renamed template copy = %+v", renamed)
-	}
-	// Project A's adoption is untouched by B's copy.
-	if _, err := svc.GetFlow(ctx, b.ID, "builder"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("project B got A's adoption: %v", err)
-	}
-	// Not a template: a clear not-found, not a silent empty document.
-	if _, err := svc.CopyTemplate(ctx, "nope", a.ID, ""); !errors.Is(err, ErrNotFound) {
-		t.Errorf("unknown template = %v, want ErrNotFound", err)
+	if _, err := svc.CopyFlow(ctx, me, "no-such-flow", "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown source = %v, want ErrNotFound", err)
 	}
 }
 
-// seedNamedProject is seedProject for a second project: the same integrations
-// would collide on (port, name), so it makes its own.
-func seedNamedProject(t *testing.T, svc *Service, name string) Project {
+// The library's routes sit beside /api/flows/{name}: those names are not a
+// flow's.
+func TestReservedFlowNames(t *testing.T) {
+	svc, _ := newSvc(t)
+	ctx := context.Background()
+	for _, name := range ReservedFlowNames {
+		doc := strings.Replace(testFlowDoc, "name: v1", "name: "+name, 1)
+		if _, err := svc.SaveFlow(ctx, "o1", name, doc, nil); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("save %s = %v, want refused as reserved", name, err)
+		}
+	}
+	if _, err := svc.CopyFlow(ctx, "o1", "builder", "schema"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("copy onto a reserved name = %v", err)
+	}
+}
+
+// Saving under a built-in's name shadows the built-in in every workshop of
+// that person, and deleting it is the reset: the configurations naming it
+// run on the built-in again.
+func TestASavedFlowShadowsTheBuiltin(t *testing.T) {
+	svc, _ := newSvc(t)
+	ctx := context.Background()
+	p := seedOwnedProject(t, svc, "o1", "a")
+	c, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: p.ID, Name: "ws", FlowName: "workspace-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.FlowBuiltin {
+		t.Errorf("configuration on a built-in = %+v", c)
+	}
+	src, _ := builtin.FlowYAML("workspace-only")
+	mine := strings.Replace(src, "the workspace is yours until you press Done", "mine", 1)
+	if _, err := svc.SaveFlow(ctx, "o1", "workspace-only", mine, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.GetConfiguration(ctx, p.ID, c.ID)
+	if err != nil || got.FlowBuiltin {
+		t.Errorf("configuration over the saved flow = %+v, %v", got, err)
+	}
+	if text, _ := svc.ProjectFlowText(ctx, p.ID, "workspace-only"); text != mine {
+		t.Error("the workshop runs the built-in under its owner's flow of the name")
+	}
+	// The configuration does not hold the delete: a built-in is underneath.
+	if err := svc.DeleteFlow(ctx, "o1", "workspace-only"); err != nil {
+		t.Fatalf("reset = %v", err)
+	}
+	if got, err := svc.GetConfiguration(ctx, p.ID, c.ID); err != nil || !got.FlowBuiltin || got.Problem != "" {
+		t.Errorf("configuration after the reset = %+v, %v", got, err)
+	}
+}
+
+// seedOwnedProject is a workshop of owner on integrations of its own (the
+// names would collide on (port, name) otherwise), with the opencode harness
+// the test flows pin.
+func seedOwnedProject(t *testing.T, svc *Service, owner, name string) Project {
 	t.Helper()
 	ctx := context.Background()
-	mk := func(port, kind, iname string, sec map[string]string) Integration {
-		in, err := svc.CreateIntegration(ctx, Integration{Port: port, Kind: kind, Name: name + "-" + iname, Secrets: sec})
+	mk := func(port, kind string) string {
+		in, err := svc.CreateIntegration(ctx, Integration{UserID: owner, Port: port, Kind: kind, Name: name + "-" + port})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return in
+		return in.ID
 	}
-	repoHost := mk(PortRepository, "gitlab", "gl", map[string]string{"token": "glpat-supersecret99"})
-	prov := mk(PortProvisioner, "devcontainer", "dc", map[string]string{"token": "prov-tok"})
-	harness := mk(PortHarness, "opencode", "oc", nil)
 	p, err := svc.CreateProject(ctx, Project{
-		Name: name, RepoAccountID: repoHost.ID, ProvisionerID: prov.ID, HarnessIDs: []string{harness.ID},
-		Repo:        RepoConfig{URL: "https://gitlab.com/g/" + name + ".git", Locator: "43"},
-		DefaultFlow: "builder",
+		UserID: owner, Name: name, RepoAccountID: mk(PortRepository, "gitlab"), ProvisionerID: mk(PortProvisioner, "devcontainer"),
+		HarnessIDs: []string{mk(PortHarness, "opencode")},
+		Repo:       RepoConfig{URL: "https://gitlab.com/g/" + name + ".git"},
 	})
 	if err != nil {
 		t.Fatal(err)

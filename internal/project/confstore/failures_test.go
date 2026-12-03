@@ -13,7 +13,6 @@ import (
 
 	"apothecary/internal/account/providers"
 	"apothecary/internal/flow"
-	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/secrets"
 	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/project/branchname"
@@ -112,25 +111,46 @@ func (d *brokenDB) GetFlowVersion(ctx Ctx, p, h string) (FlowVersion, error) {
 	return d.Mem.GetFlowVersion(ctx, p, h)
 }
 
-func (d *brokenDB) DeleteFlowBinding(ctx Ctx, p, n string) error {
-	if err := d.err("DeleteFlowBinding"); err != nil {
-		return err
+func (d *brokenDB) ListProjects(ctx Ctx, u string) ([]Project, error) {
+	if err := d.err("ListProjects"); err != nil {
+		return nil, err
 	}
-	return d.Mem.DeleteFlowBinding(ctx, p, n)
+	return d.Mem.ListProjects(ctx, u)
 }
 
-func (d *brokenDB) PutFlowBinding(ctx Ctx, b FlowBinding) error {
-	if err := d.err("PutFlowBinding"); err != nil {
+func (d *brokenDB) UpsertConfiguration(ctx Ctx, c Configuration) error {
+	if err := d.err("UpsertConfiguration"); err != nil {
 		return err
 	}
-	return d.Mem.PutFlowBinding(ctx, b)
+	return d.Mem.UpsertConfiguration(ctx, c)
 }
 
-func (d *brokenDB) GetFlowBinding(ctx Ctx, p, n string) (FlowBinding, error) {
-	if err := d.err("GetFlowBinding"); err != nil {
-		return FlowBinding{}, err
+func (d *brokenDB) GetConfiguration(ctx Ctx, id string) (Configuration, error) {
+	if err := d.err("GetConfiguration"); err != nil {
+		return Configuration{}, err
 	}
-	return d.Mem.GetFlowBinding(ctx, p, n)
+	return d.Mem.GetConfiguration(ctx, id)
+}
+
+func (d *brokenDB) ListConfigurations(ctx Ctx, p string) ([]Configuration, error) {
+	if err := d.err("ListConfigurations"); err != nil {
+		return nil, err
+	}
+	return d.Mem.ListConfigurations(ctx, p)
+}
+
+func (d *brokenDB) PutConfigurationDefault(ctx Ctx, c ConfigurationDefault) error {
+	if err := d.err("PutConfigurationDefault"); err != nil {
+		return err
+	}
+	return d.Mem.PutConfigurationDefault(ctx, c)
+}
+
+func (d *brokenDB) ListConfigurationDefaults(ctx Ctx, p string) ([]ConfigurationDefault, error) {
+	if err := d.err("ListConfigurationDefaults"); err != nil {
+		return nil, err
+	}
+	return d.Mem.ListConfigurationDefaults(ctx, p)
 }
 
 func (d *brokenDB) PutProjectSecret(ctx Ctx, p string, s StoredProjectSecret) error {
@@ -448,7 +468,7 @@ func goodProject(t *testing.T, svc *Service, owner string) Project {
 		return in.ID
 	}
 	return Project{UserID: owner, Name: "p-" + owner, RepoAccountID: mk(PortRepository), ProvisionerID: mk(PortProvisioner), HarnessIDs: []string{mk(PortHarness)},
-		Repo: RepoConfig{URL: "https://git.example/g/p.git"}, DefaultFlow: "builder"}
+		Repo: RepoConfig{URL: "https://git.example/g/p.git"}}
 }
 
 func TestValidateProject(t *testing.T) {
@@ -482,8 +502,6 @@ func TestValidateProject(t *testing.T) {
 		{"someone else's harness", func(p *Project) { p.HarnessIDs = foreign.HarnessIDs }, "harness_ids"},
 		{"harness on the wrong port", func(p *Project) { p.HarnessIDs = []string{p.ProvisionerID} }, "need port harness"},
 		{"two of a kind", func(p *Project) { p.HarnessIDs = []string{p.HarnessIDs[0], in2.ID} }, `two "k" harnesses`},
-		{"no default flow", func(p *Project) { p.DefaultFlow = "" }, "default_flow is required"},
-		{"unknown default flow", func(p *Project) { p.DefaultFlow = "no-such-flow" }, `default_flow "no-such-flow"`},
 		{"bad service", func(p *Project) { p.Workspace.Services = []ServiceConfig{{Name: "Web"}} }, "must be a slug"},
 		{"unknown placeholder in the branch format", func(p *Project) { p.Repo.BranchFormat = "{type}/{ticket_title}" }, "repo.branch_format: unknown placeholder {type}"},
 		{"branch format git refuses", func(p *Project) { p.Repo.BranchFormat = "{ticket_type}..{ticket_title}" }, "repo.branch_format: "},
@@ -593,11 +611,6 @@ func TestProjectStoreFailures(t *testing.T) {
 	_, err = byHarness.CreateProject(ctx, good)
 	wantErr(t, "harness read", err, errDB)
 
-	db.fail["GetFlow"] = true
-	_, err = svc.CreateProject(ctx, good)
-	wantErr(t, "flow read", err, errDB)
-	db.fail["GetFlow"] = false
-
 	db.fail["UpsertProject"] = true
 	_, err = svc.CreateProject(ctx, good)
 	wantErr(t, "create", err, errDB)
@@ -681,14 +694,20 @@ func TestDeleteProject(t *testing.T) {
 	if _, err := svc.SetProjectSecret(ctx, p.ID, "tok", "v"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.PutFlowBinding(ctx, p.ID, "v1", map[string]string{"model": "fake/other"}); err != nil {
+	c, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: p.ID, Name: "c", FlowName: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetConfigurationDefault(ctx, ConfigurationDefault{ProjectID: p.ID, Kind: "ticket", ConfigurationID: c.ID}); err != nil {
 		t.Fatal(err)
 	}
 	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cron, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "c", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, Flow: "v1"})
+	// The automation names the configuration: the workshop's delete takes
+	// both.
+	cron, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "c", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, ConfigurationID: c.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,8 +728,11 @@ func TestDeleteProject(t *testing.T) {
 	if got, _ := mem.ListProjectSecrets(ctx, p.ID); len(got) != 0 {
 		t.Errorf("secrets = %+v", got)
 	}
-	if got, _ := svc.ListFlowBindings(ctx, p.ID); len(got) != 0 {
-		t.Errorf("bindings = %+v", got)
+	if got, _ := mem.ListConfigurations(ctx, p.ID); len(got) != 0 {
+		t.Errorf("configurations = %+v", got)
+	}
+	if got, _ := mem.ListConfigurationDefaults(ctx, p.ID); len(got) != 0 {
+		t.Errorf("defaults = %+v", got)
 	}
 	wantErr(t, "missing", svc.DeleteProject(ctx, p.ID), ErrNotFound)
 }
@@ -776,21 +798,18 @@ func TestServiceHealthDurations(t *testing.T) {
 func TestSaveFlowRefusals(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
-	p := seedProject(t, svc)
 	for _, tc := range []struct {
-		name, project, flowName, doc string
-		layout                       json.RawMessage
-		target                       error
-		want                         string
+		name, owner, flowName, doc string
+		layout                     json.RawMessage
+		target                     error
+		want                       string
 	}{
-		{"no project", "", "v1", testFlowDoc, nil, ErrInvalid, "a project is required"},
-		{"unknown project", "gone", "v1", testFlowDoc, nil, ErrNotFound, "project gone"},
-		{"unparsable", p.ID, "v1", "name: [", nil, ErrInvalid, ""},
-		{"misnamed", p.ID, "v2", testFlowDoc, nil, ErrInvalid, "names are immutable ids"},
-		{"bad layout", p.ID, "v1", testFlowDoc, json.RawMessage(`{`), ErrInvalid, "layout is not valid JSON"},
+		{"unparsable", "o1", "v1", "name: [", nil, ErrInvalid, ""},
+		{"misnamed", "o1", "v2", testFlowDoc, nil, ErrInvalid, "names are immutable ids"},
+		{"bad layout", "o1", "v1", testFlowDoc, json.RawMessage(`{`), ErrInvalid, "layout is not valid JSON"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := svc.SaveFlow(ctx, tc.project, tc.flowName, tc.doc, tc.layout)
+			_, err := svc.SaveFlow(ctx, tc.owner, tc.flowName, tc.doc, tc.layout)
 			wantErr(t, tc.name, err, tc.target)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v", err)
@@ -804,7 +823,7 @@ func TestSaveFlowKeepsItsLayoutAndVersions(t *testing.T) {
 	svc, _ := newSvc(t)
 	p := seedProject(t, svc)
 	layout := json.RawMessage(`{"nodes":[]}`)
-	saved, err := svc.SaveFlow(ctx, p.ID, "v1", testFlowDoc, layout)
+	saved, err := svc.SaveFlow(ctx, p.UserID, "v1", testFlowDoc, layout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,7 +831,7 @@ func TestSaveFlowKeepsItsLayoutAndVersions(t *testing.T) {
 		t.Errorf("layout = %s", saved.Layout)
 	}
 	edited := strings.Replace(testFlowDoc, "build the thing", "build it well", 1)
-	again, err := svc.SaveFlow(ctx, p.ID, "v1", edited, nil)
+	again, err := svc.SaveFlow(ctx, p.UserID, "v1", edited, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -822,15 +841,15 @@ func TestSaveFlowKeepsItsLayoutAndVersions(t *testing.T) {
 	if again.Hash == saved.Hash {
 		t.Error("an edit is a new hash")
 	}
-	versions, err := svc.FlowVersions(ctx, p.ID, "v1")
+	versions, err := svc.FlowVersions(ctx, p.UserID, "v1")
 	if err != nil || len(versions) != 2 {
 		t.Fatalf("versions = %+v, %v", versions, err)
 	}
-	v, err := svc.FlowVersion(ctx, p.ID, saved.Hash)
+	v, err := svc.FlowVersion(ctx, p.UserID, saved.Hash)
 	if err != nil || v.YAML != testFlowDoc {
 		t.Errorf("version = %+v, %v", v, err)
 	}
-	if _, err := svc.FlowVersion(ctx, p.ID, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.FlowVersion(ctx, p.UserID, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing = %v", err)
 	}
 }
@@ -840,171 +859,75 @@ func TestSaveFlowStoreFailure(t *testing.T) {
 	svc, db := newBroken(t)
 	p := seedProject(t, svc)
 	db.fail["UpsertFlow"] = true
-	_, err := svc.SaveFlow(ctx, p.ID, "v1", testFlowDoc, nil)
+	_, err := svc.SaveFlow(ctx, p.UserID, "v1", testFlowDoc, nil)
 	wantErr(t, "save", err, errDB)
 }
 
-func TestCopyFlow(t *testing.T) {
-	ctx := context.Background()
-	svc, _ := newSvc(t)
-	p := seedProject(t, svc)
-
-	_, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "")
-	wantErr(t, "onto itself", err, ErrInvalid)
-
-	copied, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "v2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(copied.YAML, "name: v2") {
-		t.Errorf("the copy names itself: %q", copied.YAML[:20])
-	}
-	_, err = svc.CopyFlow(ctx, p.ID, "v1", p.ID, "v2")
-	wantErr(t, "name taken", err, ErrConflict)
-	_, err = svc.CopyFlow(ctx, p.ID, "no-such-flow", p.ID, "v3")
-	wantErr(t, "no source", err, ErrNotFound)
-	// A template underneath is a source too.
-	if _, err := svc.CopyFlow(ctx, "", "builder", p.ID, "mine"); err != nil {
-		t.Errorf("from a template: %v", err)
-	}
-}
-
-func TestCopyFlowStoreFailure(t *testing.T) {
+func TestCopyFlowFailures(t *testing.T) {
 	ctx := context.Background()
 	svc, db := newBroken(t)
 	p := seedProject(t, svc)
-	db.fail["GetFlow"] = true
-	_, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "v2")
-	wantErr(t, "flow text", err, errDB)
-	_, err = svc.saveCopy(ctx, testFlowDoc, "v1", p.ID, "v1")
-	wantErr(t, "target read", err, errDB)
-}
-
-func TestSaveCopyRefusesAnUnrenamableDocument(t *testing.T) {
-	svc, _ := newSvc(t)
-	p := seedProject(t, svc)
-	_, err := svc.saveCopy(context.Background(), "not: a flow\n", "a", p.ID, "b")
+	// A stored document that no longer parses cannot be renamed into a copy.
+	if err := db.UpsertFlow(ctx, FlowRow{UserID: p.UserID, Name: "bad", YAML: "not: a flow\n", Hash: "h-bad"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.CopyFlow(ctx, p.UserID, "bad", "good")
 	wantErr(t, "rename", err, ErrInvalid)
+	db.fail["GetFlow"] = true
+	_, err = svc.CopyFlow(ctx, p.UserID, "v1", "v2")
+	wantErr(t, "flow text", err, errDB)
+	_, err = svc.ProjectFlowText(ctx, p.ID, "v1")
+	wantErr(t, "project flow text", err, errDB)
+	db.fail["GetFlow"] = false
+	_, err = svc.ProjectFlowText(ctx, "gone", "v1")
+	wantErr(t, "no project", err, ErrNotFound)
+	_, err = svc.ParsedFlow(ctx, p.ID, "bad")
+	wantErr(t, "unparsable", err, ErrInvalid)
 }
 
-func TestCopyTemplate(t *testing.T) {
-	ctx := context.Background()
-	svc, _ := newSvc(t)
-	p := seedProject(t, svc)
-	got, err := svc.CopyTemplate(ctx, "builder", p.ID, "")
-	if err != nil || got.Name != "builder" {
-		t.Errorf("own name = %+v, %v", got, err)
-	}
-	got, err = svc.CopyTemplate(ctx, "builder", p.ID, "mine")
-	if err != nil || got.Name != "mine" {
-		t.Errorf("new name = %+v, %v", got, err)
-	}
-	_, err = svc.CopyTemplate(ctx, "builder", p.ID, "mine")
-	wantErr(t, "taken", err, ErrConflict)
-	_, err = svc.CopyTemplate(ctx, "no-such-template", p.ID, "")
-	wantErr(t, "unknown", err, ErrNotFound)
-}
-
-// Deleting a project's flow takes its binding with it, unless a template is
-// underneath: then the delete is a reset, and the configuration stands.
-// Deleting a project's copy of a built-in is the reset to it, which the UI
-// offers on exactly the flows a project tends to default to: the default
-// resolves to the template again, and the configuration stays with the name.
-func TestResetToTheBuiltin(t *testing.T) {
+// Deleting a flow of the library: refused while a configuration of one of
+// the owner's workshops names it (unless a built-in is underneath: then it
+// is the reset) and while a live run of the owner's is on it.
+func TestDeleteFlowRefusals(t *testing.T) {
 	ctx := context.Background()
 	svc, mem := newSvc(t)
 	p := seedProject(t, svc)
-	name := builtin.FlowNames()[0]
-	if err := mem.UpsertFlow(ctx, FlowRow{ProjectID: p.ID, Name: name, YAML: "name: copy\n", Hash: "h"}); err != nil {
+	wantErr(t, "missing", svc.DeleteFlow(ctx, p.UserID, "nope"), ErrNotFound)
+	if _, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: p.ID, Name: "c", FlowName: "v1"}); err != nil {
 		t.Fatal(err)
 	}
-	p.DefaultFlow = name
-	if err := mem.UpsertProject(ctx, p); err != nil {
+	err := svc.DeleteFlow(ctx, p.UserID, "v1")
+	wantErr(t, "configured", err, ErrReferenced)
+	// Someone else's configurations do not hold this person's flow.
+	other := seedOwnedProject(t, svc, "o2", "theirs")
+	if _, err := svc.SaveFlow(ctx, "o2", "spare", strings.Replace(testFlowDoc, "name: v1", "name: spare", 1), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := mem.PutFlowBinding(ctx, FlowBinding{ProjectID: p.ID, FlowName: name, Params: map[string]string{"model": "fake/m"}}); err != nil {
+	if _, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: other.ID, Name: "c", FlowName: "spare"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteFlow(ctx, p.ID, name); err != nil {
-		t.Fatalf("reset = %v", err)
-	}
-	if got, err := svc.GetProject(ctx, p.ID); err != nil || got.DefaultFlow != name {
-		t.Errorf("project = %+v, %v", got, err)
-	}
-	if _, err := svc.GetFlowBinding(ctx, p.ID, name); err != nil {
-		t.Errorf("the configuration went with the copy: %v", err)
-	}
-	// A live run on it still holds it: its flow can't change underneath it.
-	if err := mem.UpsertFlow(ctx, FlowRow{ProjectID: p.ID, Name: name, YAML: "name: copy\n", Hash: "h"}); err != nil {
+	if _, err := svc.CopyFlow(ctx, p.UserID, "v1", "spare"); err != nil {
 		t.Fatal(err)
 	}
-	mem.FlowPinnedBy = func(string, string) []string { return []string{"r1"} }
-	if err := svc.DeleteFlow(ctx, p.ID, name); !errors.Is(err, ErrReferenced) {
-		t.Errorf("reset under a live run = %v", err)
+	if err := svc.DeleteFlow(ctx, p.UserID, "spare"); err != nil {
+		t.Errorf("a flow only another person configures = %v", err)
 	}
-}
-
-func TestDeleteFlowAndItsBinding(t *testing.T) {
-	ctx := context.Background()
-	svc, mem := newSvc(t)
-	p := seedProject(t, svc)
-	if _, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "extra"); err != nil {
+	// A live run on it holds it, a built-in underneath or not: its flow
+	// cannot change underneath it.
+	if _, err := svc.CopyFlow(ctx, p.UserID, "builder", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.PutFlowBinding(ctx, p.ID, "extra", map[string]string{"model": "fake/other"}); err != nil {
-		t.Fatal(err)
+	mem.FlowPinnedBy = func(userID, name string) []string {
+		if userID == p.UserID {
+			return []string{"r1"}
+		}
+		return nil
 	}
-	if err := svc.DeleteFlow(ctx, p.ID, "extra"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.GetFlowBinding(ctx, p.ID, "extra"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("binding = %v", err)
-	}
-	// With no binding to go, nothing fails.
-	if _, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "bare"); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.DeleteFlow(ctx, p.ID, "bare"); err != nil {
-		t.Errorf("no binding = %v", err)
-	}
-
-	if _, err := svc.CopyTemplate(ctx, "builder", p.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.PutFlowBinding(ctx, p.ID, "builder", map[string]string{"model": "fake/other"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.DeleteFlow(ctx, p.ID, "builder"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.GetFlowBinding(ctx, p.ID, "builder"); err != nil {
-		t.Errorf("a reset to the template keeps the binding: %v", err)
-	}
-
-	// The refusals, in the order the store checks them.
-	wantErr(t, "missing", svc.DeleteFlow(ctx, p.ID, "nope"), ErrNotFound)
-	err := svc.DeleteFlow(ctx, p.ID, "v1") // the project's default
-	wantErr(t, "default", err, ErrReferenced)
-	mem.FlowPinnedBy = func(string, string) []string { return []string{"r1"} }
-	if _, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "pinned"); err != nil {
-		t.Fatal(err)
-	}
-	err = svc.DeleteFlow(ctx, p.ID, "pinned")
+	err = svc.DeleteFlow(ctx, p.UserID, "builder")
 	wantErr(t, "pinned", err, ErrReferenced)
-	if err != nil && !strings.Contains(err.Error(), "run r1") {
+	if err == nil || !strings.Contains(err.Error(), "run r1") {
 		t.Errorf("err = %v", err)
 	}
-}
-
-func TestDeleteFlowBindingStoreFailure(t *testing.T) {
-	ctx := context.Background()
-	svc, db := newBroken(t)
-	p := seedProject(t, svc)
-	if _, err := svc.CopyFlow(ctx, p.ID, "v1", p.ID, "extra"); err != nil {
-		t.Fatal(err)
-	}
-	db.fail["DeleteFlowBinding"] = true
-	wantErr(t, "binding delete", svc.DeleteFlow(ctx, p.ID, "extra"), errDB)
 }
 
 func TestFlowSource(t *testing.T) {
@@ -1025,10 +948,10 @@ func TestFlowSource(t *testing.T) {
 		t.Fatal("the source pins versions")
 	}
 	old := f.Hash
-	if _, err := svc.SaveFlow(ctx, p.ID, "v1", strings.Replace(testFlowDoc, "build the thing", "changed", 1), nil); err != nil {
+	if _, err := svc.SaveFlow(ctx, p.UserID, "v1", strings.Replace(testFlowDoc, "build the thing", "changed", 1), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := pinned.GetVersion(ctx, p.ID, "v1", old); err != nil || got != f {
+	if got, err := pinned.GetVersion(ctx, p.UserID, "v1", old); err != nil || got != f {
 		t.Errorf("a run keeps its document: %v", err)
 	}
 	if got, err := src.Get(ctx, p.ID, "v1"); err != nil || got.Hash == old {
@@ -1037,21 +960,40 @@ func TestFlowSource(t *testing.T) {
 	if _, err := src.Get(ctx, p.ID, "nope"); !errors.Is(err, flow.ErrNotFound) {
 		t.Errorf("missing = %v", err)
 	}
-	if _, err := pinned.GetVersion(ctx, p.ID, "v1", "nope"); !errors.Is(err, flow.ErrNotFound) {
+	if _, err := pinned.GetVersion(ctx, p.UserID, "v1", "nope"); !errors.Is(err, flow.ErrNotFound) {
 		t.Errorf("missing version = %v", err)
+	}
+	// Versions are the owner's: another person's hash of it is not theirs.
+	if _, err := pinned.GetVersion(ctx, "someone-else", "v1", old); !errors.Is(err, flow.ErrNotFound) {
+		t.Errorf("another owner's version = %v", err)
 	}
 
 	db.fail["GetFlow"], db.fail["GetFlowVersion"] = true, true
 	if _, err := src.Get(ctx, p.ID, "v1"); !errors.Is(err, errDB) {
 		t.Errorf("store failure = %v", err)
 	}
-	if _, err := pinned.GetVersion(ctx, p.ID, "v1", old); !errors.Is(err, errDB) {
+	if _, err := pinned.GetVersion(ctx, p.UserID, "v1", old); !errors.Is(err, errDB) {
 		t.Errorf("store failure = %v", err)
 	}
 	db.fail["GetFlow"], db.fail["GetFlowVersion"] = false, false
 
+	// A workshop gone runs nothing new; one that cannot be read is the
+	// store's failure. A pinned version never reads the workshop: a run
+	// outlives it.
+	if _, err := src.Get(ctx, "gone", "v1"); !errors.Is(err, flow.ErrNotFound) {
+		t.Errorf("no workshop = %v", err)
+	}
+	db.fail["GetProject"] = true
+	if _, err := src.Get(ctx, p.ID, "v1"); !errors.Is(err, errDB) {
+		t.Errorf("workshop read = %v", err)
+	}
+	if got, err := pinned.GetVersion(ctx, p.UserID, "v1", old); err != nil || got != f {
+		t.Errorf("a pinned read went through the workshop: %v", err)
+	}
+	db.fail["GetProject"] = false
+
 	// A row that does not parse is the parser's error, never a cached nil.
-	if err := db.UpsertFlow(ctx, FlowRow{ProjectID: p.ID, Name: "bad", YAML: "name: [", Hash: "h-bad"}); err != nil {
+	if err := db.UpsertFlow(ctx, FlowRow{UserID: p.UserID, Name: "bad", YAML: "name: [", Hash: "h-bad"}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -1059,78 +1001,6 @@ func TestFlowSource(t *testing.T) {
 			t.Errorf("bad = %v, %v", f, err)
 		}
 	}
-}
-
-// --- bindings -----------------------------------------------------------------
-
-func TestPutFlowBinding(t *testing.T) {
-	ctx := context.Background()
-	svc, db := newBroken(t)
-	p := seedProject(t, svc)
-
-	_, err := svc.PutFlowBinding(ctx, "gone", "v1", nil)
-	wantErr(t, "no project", err, ErrNotFound)
-	_, err = svc.PutFlowBinding(ctx, p.ID, "nope", nil)
-	wantErr(t, "no flow", err, ErrNotFound)
-	_, err = svc.PutFlowBinding(ctx, p.ID, "v1", map[string]string{"no_such_param": "x"})
-	wantErr(t, "unknown parameter", err, ErrInvalid)
-
-	if err := db.UpsertFlow(ctx, FlowRow{ProjectID: p.ID, Name: "bad", YAML: "name: ["}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = svc.PutFlowBinding(ctx, p.ID, "bad", nil)
-	wantErr(t, "unparsable", err, ErrInvalid)
-	if err == nil || !strings.Contains(err.Error(), "cannot be configured") {
-		t.Errorf("err = %v", err)
-	}
-
-	got, err := svc.PutFlowBinding(ctx, p.ID, "v1", map[string]string{" model ": " fake/other ", "harness": "  "})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got.Params, map[string]string{"model": "fake/other"}) {
-		t.Errorf("trimmed, blanks dropped: %v", got.Params)
-	}
-	values, err := svc.Binding(ctx, p.ID, "v1")
-	if err != nil || values["model"] != "fake/other" {
-		t.Errorf("binding = %v, %v", values, err)
-	}
-	values["model"] = "changed"
-	if again, _ := svc.Binding(ctx, p.ID, "v1"); again["model"] != "fake/other" {
-		t.Error("a read must not alias the store")
-	}
-	if list, err := svc.ListFlowBindings(ctx, p.ID); err != nil || len(list) != 1 {
-		t.Errorf("list = %+v, %v", list, err)
-	}
-
-	// Binding nothing removes the row, and again is no failure.
-	for range 2 {
-		got, err = svc.PutFlowBinding(ctx, p.ID, "v1", map[string]string{"model": " "})
-		if err != nil || len(got.Params) != 0 {
-			t.Fatalf("unbind = %+v, %v", got, err)
-		}
-	}
-	if values, err := svc.Binding(ctx, p.ID, "v1"); err != nil || values != nil {
-		t.Errorf("no binding = %v, %v", values, err)
-	}
-	if err := svc.DeleteFlowBinding(ctx, p.ID, "v1"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("delete = %v", err)
-	}
-
-	db.fail["DeleteFlowBinding"] = true
-	_, err = svc.PutFlowBinding(ctx, p.ID, "v1", nil)
-	wantErr(t, "unbind store", err, errDB)
-	db.fail["PutFlowBinding"] = true
-	_, err = svc.PutFlowBinding(ctx, p.ID, "v1", map[string]string{"model": "fake/other"})
-	wantErr(t, "bind store", err, errDB)
-	db.fail["GetFlowBinding"] = true
-	_, err = svc.Binding(ctx, p.ID, "v1")
-	wantErr(t, "binding read", err, errDB)
-}
-
-func TestBindingNeedsAProject(t *testing.T) {
-	err := NewMem().PutFlowBinding(context.Background(), FlowBinding{ProjectID: "gone", FlowName: "f"})
-	wantErr(t, "binding", err, ErrInvalid)
 }
 
 // --- tickets ------------------------------------------------------------------
@@ -1733,7 +1603,7 @@ func TestProjectSecretsValidationAndFailures(t *testing.T) {
 const onMRFlow = `name: rev
 version: 5
 operates_on: merge_request
-parameters: { harness: fake, model: fake/model }
+parameters: { harness: opencode, model: fake/model }
 agents:
   - name: pr_reviewer
     prompt: review it
@@ -1748,14 +1618,46 @@ outcomes:
   - { id: merged, on: mr_merged, then: done }
 `
 
-func TestValidateAutomation(t *testing.T) {
+// kindConfigs are a configuration for each thing a run is started on: a
+// ticket (v1), a merge request (rev), nothing (the built-in workspace-only).
+type kindConfigs struct{ ticket, mr, nothing Configuration }
+
+func seedKindConfigs(t *testing.T, svc *Service, p Project) kindConfigs {
+	t.Helper()
 	ctx := context.Background()
-	svc, _ := newSvc(t)
-	p := seedProject(t, svc)
-	if _, err := svc.SaveFlow(ctx, p.ID, "rev", onMRFlow, nil); err != nil {
+	if _, err := svc.SaveFlow(ctx, p.UserID, "rev", onMRFlow, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DB().UpsertFlow(ctx, FlowRow{ProjectID: p.ID, Name: "bad", YAML: "name: ["}); err != nil {
+	mk := func(name, flowName string) Configuration {
+		v, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: p.ID, Name: name, FlowName: flowName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Configuration
+	}
+	return kindConfigs{ticket: mk("on-ticket", "v1"), mr: mk("on-mr", "rev"), nothing: mk("on-nothing", "workspace-only")}
+}
+
+func TestValidateAutomation(t *testing.T) {
+	ctx := context.Background()
+	svc, mem := newSvc(t)
+	p := seedProject(t, svc)
+	cs := seedKindConfigs(t, svc, p)
+	// Configurations that broke after their save: a flow that no longer
+	// parses, a flow gone.
+	if err := mem.UpsertFlow(ctx, FlowRow{UserID: p.UserID, Name: "bad", YAML: "name: [", Hash: "h-bad"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, flowName := range map[string]string{"c-bad": "bad", "c-gone": "no-such"} {
+		if err := mem.UpsertConfiguration(ctx, Configuration{ID: id, ProjectID: p.ID, Name: id, FlowName: flowName}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other, err := svc.CreateProject(ctx, goodProject(t, svc, "o2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.UpsertConfiguration(ctx, Configuration{ID: "c-theirs", ProjectID: other.ID, Name: "theirs", FlowName: "workspace-only"}); err != nil {
 		t.Fatal(err)
 	}
 	source, err := svc.CreateIntegration(ctx, Integration{Port: PortTicketSource, Kind: "k", Name: "tracker"})
@@ -1772,17 +1674,18 @@ func TestValidateAutomation(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := func(a Automation) Automation {
-		a.ProjectID, a.Name, a.Kind, a.Flow = p.ID, "a", AutomationTrackerQuery, "v1"
+		a.ProjectID, a.Name, a.Kind, a.ConfigurationID = p.ID, "a", AutomationTrackerQuery, cs.ticket.ID
 		return a
 	}
 	cron := func(a Automation) Automation {
-		a.ProjectID, a.Name, a.Kind, a.Schedule, a.TicketID, a.Flow = p.ID, "a", AutomationCron, "0 9 * * *", tk.ID, "v1"
+		a.ProjectID, a.Name, a.Kind, a.Schedule, a.TicketID, a.ConfigurationID = p.ID, "a", AutomationCron, "0 9 * * *", tk.ID, cs.ticket.ID
 		return a
 	}
 	mr := func(a Automation) Automation {
-		a.ProjectID, a.Name, a.Kind, a.Flow = p.ID, "a", AutomationMergeRequest, "rev"
+		a.ProjectID, a.Name, a.Kind, a.ConfigurationID = p.ID, "a", AutomationMergeRequest, cs.mr.ID
 		return a
 	}
+	on := func(a Automation, config string) Automation { a.ConfigurationID = config; return a }
 	for _, tc := range []struct {
 		name   string
 		in     Automation
@@ -1794,19 +1697,18 @@ func TestValidateAutomation(t *testing.T) {
 		{"a repo on another kind", func() Automation { a := query(Automation{}); a.Repo = "x"; return a }(), ErrInvalid, "watches a repository"},
 		{"query with a ticket", query(Automation{TicketID: tk.ID}), ErrInvalid, "takes no schedule or ticket_id"},
 		{"query with a schedule", query(Automation{Schedule: "0 9 * * *"}), ErrInvalid, "takes no schedule"},
-		{"bad schedule", cron(Automation{}), nil, ""},
+		{"cron", cron(Automation{}), nil, ""},
 		{"cron with a bad schedule", func() Automation { a := cron(Automation{}); a.Schedule = "whenever"; return a }(), ErrInvalid, ""},
-		{"cron without a ticket", func() Automation { a := cron(Automation{}); a.TicketID = ""; return a }(), ErrInvalid, "needs ticket_id"},
 		{"cron with a missing ticket", func() Automation { a := cron(Automation{}); a.TicketID = "gone"; return a }(), ErrNotFound, "gone"},
 		{"cron with another source's ticket", func() Automation { a := cron(Automation{}); a.TicketID = foreignTicket.ID; return a }(), ErrInvalid, "not one of this workshop's"},
 		{"cron with a query", cron(Automation{Query: "x"}), ErrInvalid, "takes no query"},
 		{"merge request with a query", mr(Automation{Query: "x"}), ErrInvalid, "takes only a repo"},
 		{"merge request on an unknown repo", mr(Automation{Repo: "ghost"}), ErrInvalid, `no repository "ghost"`},
 		{"unknown kind", Automation{ProjectID: p.ID, Name: "a", Kind: "telepathy"}, ErrInvalid, `kind "telepathy"`},
-		{"no flow", func() Automation { a := query(Automation{}); a.Flow = " "; return a }(), ErrInvalid, "needs a flow"},
-		{"unknown flow", func() Automation { a := query(Automation{}); a.Flow = "no-such"; return a }(), ErrNotFound, "no-such"},
-		{"flow that does not parse", func() Automation { a := query(Automation{}); a.Flow = "bad"; return a }(), ErrInvalid, "does not parse"},
-		{"unknown parameter", query(Automation{Params: map[string]string{"no_such": "x"}}), ErrInvalid, ""},
+		{"unknown configuration", on(query(Automation{}), "no-such"), ErrInvalid, "configuration no-such is not one of this workshop's"},
+		{"another workshop's configuration", on(query(Automation{}), "c-theirs"), ErrInvalid, "configuration c-theirs is not one of this workshop's"},
+		{"a configuration whose flow does not parse", on(query(Automation{}), "c-bad"), ErrInvalid, "does not parse"},
+		{"a configuration whose flow is gone", on(query(Automation{}), "c-gone"), ErrInvalid, `flow "no-such"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := svc.CreateAutomation(ctx, tc.in)
@@ -1831,22 +1733,14 @@ func TestAutomationNormalisation(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
 	p := seedProject(t, svc)
-	if _, err := svc.SaveFlow(ctx, p.ID, "rev", onMRFlow, nil); err != nil {
-		t.Fatal(err)
-	}
+	cs := seedKindConfigs(t, svc, p)
 	// "repo" is the primary's own name; the store keeps it as "".
-	got, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: " a ", Kind: AutomationMergeRequest, Flow: " rev ", Repo: " repo ",
-		Params: map[string]string{" model ": " fake/other ", "harness": "  "}})
+	got, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: " a ", Kind: AutomationMergeRequest, ConfigurationID: " " + cs.mr.ID + " ", Repo: " repo "})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Name != "a" || got.Flow != "rev" || got.Repo != "" || !reflect.DeepEqual(got.Params, map[string]string{"model": "fake/other"}) {
+	if got.Name != "a" || got.ConfigurationID != cs.mr.ID || got.Repo != "" {
 		t.Errorf("normalised = %+v", got)
-	}
-	// No params left is none at all.
-	bare, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "b", Kind: AutomationMergeRequest, Flow: "rev", Params: map[string]string{"model": " "}})
-	if err != nil || bare.Params != nil {
-		t.Errorf("no params = %+v, %v", bare, err)
 	}
 
 	// An extra repository of the project is watchable by name.
@@ -1854,7 +1748,7 @@ func TestAutomationNormalisation(t *testing.T) {
 	if _, err := svc.UpdateProject(ctx, p.ID, p); err != nil {
 		t.Fatal(err)
 	}
-	extra, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "c", Kind: AutomationMergeRequest, Flow: "rev", Repo: "docs"})
+	extra, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "c", Kind: AutomationMergeRequest, ConfigurationID: cs.mr.ID, Repo: "docs"})
 	if err != nil || extra.Repo != "docs" {
 		t.Errorf("extra = %+v, %v", extra, err)
 	}
@@ -1864,11 +1758,12 @@ func TestUpdateAutomationKeepsWhatTheWatcherMarked(t *testing.T) {
 	ctx := context.Background()
 	svc, db := newBroken(t)
 	p := seedProject(t, svc)
+	cs := seedKindConfigs(t, svc, p)
 	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "a", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, Flow: "v1", Enabled: true})
+	a, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "a", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, ConfigurationID: cs.ticket.ID, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1916,12 +1811,13 @@ func TestAutomationLists(t *testing.T) {
 	ctx := context.Background()
 	svc, db := newBroken(t)
 	p := seedProject(t, svc)
-	other, err := svc.CreateProject(ctx, goodProject(t, svc, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	other := seedOwnedProject(t, svc, "o2", "other")
 	mk := func(project, name string, enabled bool) Automation {
-		a, err := svc.CreateAutomation(ctx, Automation{ProjectID: project, Name: name, Kind: AutomationTrackerQuery, Flow: "builder", Enabled: enabled})
+		c, err := svc.CreateConfiguration(ctx, Configuration{ProjectID: project, Name: name, FlowName: "workspace-only"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := svc.CreateAutomation(ctx, Automation{ProjectID: project, Name: name, Kind: AutomationCron, Schedule: "0 9 * * *", ConfigurationID: c.ID, Enabled: enabled})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1956,15 +1852,16 @@ func TestValidateAutomationStoreFailures(t *testing.T) {
 	ctx := context.Background()
 	svc, db := newBroken(t)
 	p := seedProject(t, svc)
-	db.fail["GetFlow"] = true
-	_, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "a", Kind: AutomationMergeRequest, Flow: "rev"})
-	wantErr(t, "flow", err, errDB)
-	db.fail["GetFlow"] = false
+	cs := seedKindConfigs(t, svc, p)
+	db.fail["GetConfiguration"] = true
+	_, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "a", Kind: AutomationMergeRequest, ConfigurationID: cs.mr.ID})
+	wantErr(t, "configuration", err, errDB)
+	db.fail["GetConfiguration"] = false
 
 	// The project read every automation starts from.
 	counting := &projectReadFails{brokenDB: db, after: 0}
 	byCount := New(counting, svc.key)
-	_, err = byCount.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "a", Kind: AutomationMergeRequest, Flow: "rev", Repo: "docs"})
+	_, err = byCount.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "a", Kind: AutomationMergeRequest, ConfigurationID: cs.mr.ID, Repo: "docs"})
 	wantErr(t, "project", err, errDB)
 }
 

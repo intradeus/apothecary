@@ -10,8 +10,8 @@ version: 5
 # once the merge request merges) — moves that skip on a ticket without a
 # tracker.
 description: expanded-form reference flow (editor output shape)
-# model and the ticket statuses have no default on purpose: the workshop binds
-# them (Workshop → Flows → Configure), a run may override them, and the stages
+# model and the ticket statuses have no default on purpose: a configuration
+# sets them (Workshop → Configurations), a run may override them, and the stages
 # read them as $model and $<step>_status.
 parameters:
   timeout: 30m

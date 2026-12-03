@@ -19,6 +19,7 @@
 	import { activeDesk } from '$lib/desk/active.svelte';
 	import { NEUTRAL_MIX, noise } from '$lib/ui/noiseState.svelte';
 	import type { ViewId } from '$lib/desk/tree';
+	import { configurationLabel } from './configurationLabel';
 	import RunHeader from './RunHeader.svelte';
 	import NoWorkspace from './NoWorkspace.svelte';
 	import FlowView from './views/FlowView.svelte';
@@ -89,7 +90,12 @@
 			case 'flow':
 				return {
 					hint: rs.run
-						? `${rs.run.flowName}${rs.run.flowHash ? ` @${rs.run.flowHash.slice(0, 6)}` : ''}`
+						? [
+								configurationLabel(rs.run.configuration),
+								`${rs.run.flowName}${rs.run.flowHash ? ` @${rs.run.flowHash.slice(0, 6)}` : ''}`
+							]
+								.filter(Boolean)
+								.join(' · ')
 						: ''
 				};
 			case 'session':

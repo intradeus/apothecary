@@ -112,7 +112,13 @@ import type {
 	EnvCheckStep,
 	FileDiff,
 	Flow,
-	FlowBinding,
+	FlowSaved,
+	Configuration,
+	ConfigurationDefault,
+	ConfigurationProblem,
+	ProjectHarness,
+	ProjectSkillset,
+	RunConfiguration,
 	FlowValidation,
 	FlowVersion,
 	Integration,
@@ -320,6 +326,7 @@ export function toRun(w: Wire.RunView): Run {
 		params: w.params ?? undefined,
 		startedBy: w.started_by || undefined,
 		skillsets: w.skillsets?.length ? w.skillsets.map(toSkillsetPin) : undefined,
+		configuration: w.configuration ? toRunConfiguration(w.configuration) : undefined,
 		idle: w.idle ?? false,
 		hold: w.hold
 			? {
@@ -988,7 +995,6 @@ export function toProject(w: Wire.ProjectView): Project {
 		})),
 		commands: w.commands ?? {},
 		workspace: toWorkspacePolicy(w.workspace),
-		defaultFlow: w.default_flow ?? '',
 		ticketSourceId: w.ticket_source_id ?? '',
 		ticketSource: w.ticket_source && {
 			kind: w.ticket_source.kind,
@@ -1031,7 +1037,13 @@ export function toModel(w: Wire.ModelInfo): Model {
 }
 
 export function toPreflightStep(w: Wire.PreflightStep): PreflightStep {
-	return { id: w.id, ok: w.ok, error: w.error };
+	return {
+		id: w.id,
+		ok: w.ok,
+		error: w.error,
+		...(w.configuration ? { configuration: w.configuration } : {}),
+		...(w.skipped ? { skipped: true } : {})
+	};
 }
 
 export function toPreflight(w: Wire.PreflightResult): Preflight {
@@ -1084,6 +1096,7 @@ export function toEnvCheck(w: Wire.EnvCheck): EnvCheck {
 	return {
 		id: w.id ?? '',
 		projectId: w.project_id ?? '',
+		...(w.configuration ? { configuration: w.configuration } : {}),
 		status: (w.status as EnvCheck['status']) ?? 'running',
 		keep: w.keep ?? false,
 		tearingDown: w.tearing_down ?? false,
@@ -1181,20 +1194,83 @@ export function toUploadLimits(w: Wire.UploadLimits): UploadLimits {
 
 // --- flows -------------------------------------------------------------------
 
-export function toFlow(w: Wire.Flow): Flow {
+export function toFlow(w: Wire.LibraryFlow): Flow {
 	return {
-		projectId: w.project_id ?? '',
 		name: w.name ?? '',
 		yaml: w.yaml ?? '',
 		hash: w.hash ?? '',
 		layout: (w.layout as Flow['layout']) ?? undefined,
-		updatedAt: w.updated_at ?? '',
+		// Absent on a built-in: it was never saved.
+		updatedAt: w.updated_at || undefined,
 		builtin: w.builtin ?? false,
 		shadowsBuiltin: w.shadows_builtin ?? false,
 		operatesOn: toOperatesOn(w.operates_on),
 		parameters: list(w.parameters).map(toParamDecl),
-		phases: list(w.phases).map(toPhaseSummary)
+		phases: list(w.phases).map(toPhaseSummary),
+		configuredIn: list(w.configured_in).map((c) => ({
+			projectId: c.project_id,
+			projectName: c.project_name,
+			configurations: list(c.configurations)
+		}))
 	};
+}
+
+export function toFlowSaved(w: Wire.FlowSaved): FlowSaved {
+	return { flow: toFlow(w.flow), problems: list(w.problems).map(toConfigurationProblem) };
+}
+
+export function toConfigurationProblem(w: Wire.ConfigurationProblem): ConfigurationProblem {
+	return {
+		projectId: w.project_id,
+		projectName: w.project_name,
+		configurationId: w.configuration_id,
+		name: w.name,
+		problem: w.problem
+	};
+}
+
+// --- configurations ----------------------------------------------------------
+
+export function toConfiguration(w: Wire.ConfigurationView): Configuration {
+	return {
+		id: w.id ?? '',
+		projectId: w.project_id ?? '',
+		name: w.name ?? '',
+		description: w.description ?? '',
+		flowName: w.flow_name ?? '',
+		params: { ...(w.params ?? {}) },
+		skillsets: list(w.skillsets),
+		skillsetNames: list(w.skillset_names),
+		// '' when its flow is gone or no longer parses: nothing to start on.
+		operatesOn: toOperatesOn(w.operates_on) ?? '',
+		flowBuiltin: w.flow_builtin ?? false,
+		secrets: list(w.secrets),
+		problem: w.problem ?? '',
+		createdAt: w.created_at ?? '',
+		updatedAt: w.updated_at ?? ''
+	};
+}
+
+export function toConfigurationDefault(w: Wire.ConfigurationDefaultView): ConfigurationDefault {
+	return {
+		kind: oneOf(['ticket', 'merge_request', 'nothing'] as const, w.kind, 'ticket'),
+		type: w.type ?? '',
+		configurationId: w.configuration_id ?? '',
+		configurationName: w.configuration_name ?? '',
+		problem: w.problem ?? ''
+	};
+}
+
+export function toRunConfiguration(w: Wire.RunConfiguration): RunConfiguration {
+	return { id: w.id, name: w.name, customized: w.customized ?? false, rerun: w.rerun ?? false };
+}
+
+export function toProjectHarness(w: Wire.ProjectHarness): ProjectHarness {
+	return { id: w.id, kind: w.kind, name: w.name };
+}
+
+export function toProjectSkillset(w: Wire.ProjectSkillset): ProjectSkillset {
+	return { id: w.id, name: w.name, description: w.description ?? '' };
 }
 
 export function toAutomation(w: Wire.Automation): Automation {
@@ -1207,22 +1283,12 @@ export function toAutomation(w: Wire.Automation): Automation {
 		schedule: w.schedule || undefined,
 		ticketId: w.ticket_id || undefined,
 		repo: w.repo || undefined,
-		flow: w.flow ?? '',
-		params: { ...(w.params ?? {}) },
+		configurationId: w.configuration_id ?? '',
 		enabled: w.enabled ?? false,
 		lastPolledAt: w.last_polled_at || undefined,
 		lastFiredAt: w.last_fired_at || undefined,
 		lastError: w.last_error || undefined,
 		createdAt: w.created_at ?? '',
-		updatedAt: w.updated_at ?? ''
-	};
-}
-
-export function toFlowBinding(w: Wire.FlowBinding): FlowBinding {
-	return {
-		projectId: w.project_id ?? '',
-		flowName: w.flow_name ?? '',
-		params: { ...(w.params ?? {}) },
 		updatedAt: w.updated_at ?? ''
 	};
 }

@@ -54,17 +54,19 @@ change type (feat, fix, hotfix, perf, docs, chore), which names the branch
 (`{ticket_type}`), feeds `run_if: run.ticket.change_type` and analytics;
 remote types are read from the tracker, their change types stay yours.
 
-**Status parameters to bind.** `ticket_transition` moves the ticket to a
-status named in the flow or by a string parameter the workshop binds
-(`docs/flow-language.md` §2). The built-in `builder` and `hands-on` flows read
-four, with no default: `todo_status`, `in_progress_status`,
-`in_review_status` and `done_status`. Bind each to your source's own status
-name (Workshop → Flows → Configure): `In Progress` / `In Review` / `Done` on
+**Status parameters to set.** `ticket_transition` moves the ticket to a
+status named in the flow or by a string parameter a workshop's
+configuration sets (`docs/flow-language.md` §2). The built-in `builder` and
+`hands-on` flows read four, with no default: `todo_status`,
+`in_progress_status`, `in_review_status` and `done_status`. Set each to your
+source's own status name in every configuration of those flows (Workshop →
+Configurations): `In Progress` / `In Review` / `Done` on
 Jira, or `Ready for prod` for a team whose Done is a deploy away; `open` and
 `closed` on GitHub Issues, `opened` and `closed` on GitLab Issues; the
 internal tracker's `To do`, `In progress`, `In review`, `Done`. Until all four
-are bound, runs of those flows (and their automations' firings) are refused,
-naming the parameters. A status the tracker cannot reach from where the issue
+have a value, the configuration cannot be saved and runs without them (a
+start by hand) are refused, naming the parameters. A status the tracker
+cannot reach from where the issue
 is fails the stage naming the ones it can; one it is already in does nothing.
 
 What is written back to a remote tracker: what the tracker actions

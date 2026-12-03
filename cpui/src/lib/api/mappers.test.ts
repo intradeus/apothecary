@@ -1214,7 +1214,6 @@ describe('projects', () => {
 				caches: [],
 				editor: undefined
 			},
-			defaultFlow: '',
 			ticketSourceId: '',
 			ownerId: '',
 			ownerHandle: undefined,
@@ -1609,19 +1608,70 @@ describe('files', () => {
 
 describe('flows', () => {
 	it('reads a flow with nothing known about it', () => {
-		expect(map.toFlow(wire<Wire.Flow>({}))).toEqual({
-			projectId: '',
+		expect(map.toFlow(wire<Wire.LibraryFlow>({}))).toEqual({
 			name: '',
 			yaml: '',
 			hash: '',
 			layout: undefined,
-			updatedAt: '',
+			updatedAt: undefined,
 			builtin: false,
 			shadowsBuiltin: false,
 			operatesOn: undefined,
 			parameters: [],
-			phases: []
+			phases: [],
+			configuredIn: []
 		});
+	});
+
+	it('reads where a library flow is configured', () => {
+		const f = map.toFlow(
+			wire<Wire.LibraryFlow>({
+				name: 'builder',
+				updated_at: 'u',
+				configured_in: [
+					{ project_id: 'p', project_name: 'dev', configurations: ['Build', 'Fast'] },
+					{ project_id: 'q', project_name: 'ops', configurations: null }
+				]
+			})
+		);
+		expect(f.updatedAt).toBe('u');
+		expect(f.configuredIn).toEqual([
+			{ projectId: 'p', projectName: 'dev', configurations: ['Build', 'Fast'] },
+			{ projectId: 'q', projectName: 'ops', configurations: [] }
+		]);
+	});
+
+	it('reads a save with the configurations it broke', () => {
+		expect(
+			map.toFlowSaved(
+				wire<Wire.FlowSaved>({
+					flow: { name: 'f' },
+					problems: [
+						{
+							project_id: 'p',
+							project_name: 'dev',
+							configuration_id: 'c',
+							name: 'Build',
+							problem: 'gone'
+						}
+					]
+				})
+			)
+		).toMatchObject({
+			flow: { name: 'f', configuredIn: [] },
+			problems: [
+				{
+					projectId: 'p',
+					projectName: 'dev',
+					configurationId: 'c',
+					name: 'Build',
+					problem: 'gone'
+				}
+			]
+		});
+		expect(map.toFlowSaved(wire<Wire.FlowSaved>({ flow: {}, problems: null })).problems).toEqual(
+			[]
+		);
 	});
 
 	it.each<[string | undefined, string | undefined]>([
@@ -1632,7 +1682,7 @@ describe('flows', () => {
 		['nothing', 'nothing'],
 		['mystery', 'ticket']
 	])('reads operates_on %j as %j', (operates_on, out) => {
-		expect(map.toFlow(wire<Wire.Flow>({ operates_on })).operatesOn).toBe(out);
+		expect(map.toFlow(wire<Wire.LibraryFlow>({ operates_on })).operatesOn).toBe(out);
 		expect(
 			map.toFlowValidation(wire<Wire.FlowValidation>({ ok: true, operates_on })).operatesOn
 		).toBe(out);
@@ -1640,7 +1690,7 @@ describe('flows', () => {
 
 	it('reads a declared parameter', () => {
 		const [p] = map.toFlow(
-			wire<Wire.Flow>({
+			wire<Wire.LibraryFlow>({
 				parameters: [
 					{
 						name: 'm',
@@ -1678,13 +1728,13 @@ describe('flows', () => {
 		['other', undefined],
 		[undefined, undefined]
 	])('reads the parameter role %j', (role, out) => {
-		const flow = map.toFlow(wire<Wire.Flow>({ parameters: [{ name: 'p', role }] }));
+		const flow = map.toFlow(wire<Wire.LibraryFlow>({ parameters: [{ name: 'p', role }] }));
 		expect(flow.parameters[0].role).toBe(out);
 	});
 
 	it('reads a phase summary, narrowing what it does not know', () => {
 		const [a, b] = map.toFlow(
-			wire<Wire.Flow>({
+			wire<Wire.LibraryFlow>({
 				phases: [
 					{ id: 'a', kind: 'mystery', signal: 's', start: 'never', then: 'later', stages: 2 },
 					{
@@ -1752,39 +1802,167 @@ describe('flows', () => {
 		]);
 	});
 
-	it('reads a version and a binding', () => {
+	it('reads a version', () => {
 		expect(map.toFlowVersion(wire<Wire.FlowVersion>({ hash: 'h' }))).toEqual({
 			hash: 'h',
 			name: '',
 			yaml: '',
 			createdAt: ''
 		});
-		const params = { a: '1' };
-		const b = map.toFlowBinding(wire<Wire.FlowBinding>({ flow_name: 'f', params }));
-		expect(b).toMatchObject({ flowName: 'f', params });
-		expect(b.params).not.toBe(params);
-		expect(map.toFlowBinding(wire<Wire.FlowBinding>({})).params).toEqual({});
 	});
 
-	it('reads an automation', () => {
+	it('reads an automation and the configuration it starts', () => {
 		expect(
 			map.toAutomation(
 				wire<Wire.Automation>({
 					kind: 'cron',
 					schedule: '@daily',
 					enabled: true,
-					params: { a: '1' }
+					configuration_id: 'c'
 				})
 			)
-		).toMatchObject({ kind: 'cron', schedule: '@daily', enabled: true, params: { a: '1' } });
+		).toMatchObject({ kind: 'cron', schedule: '@daily', enabled: true, configurationId: 'c' });
 		expect(map.toAutomation(wire<Wire.Automation>({ kind: 'mystery' }))).toMatchObject({
 			kind: 'tracker_query',
 			query: undefined,
 			enabled: false,
-			params: {}
+			configurationId: ''
+		});
+	});
+});
+
+describe('configurations', () => {
+	it('reads a configuration', () => {
+		const params = { model: 'x' };
+		const c = map.toConfiguration(
+			wire<Wire.ConfigurationView>({
+				id: 'c',
+				project_id: 'p',
+				name: 'Build',
+				description: 'd',
+				flow_name: 'builder',
+				params,
+				skillsets: ['s1'],
+				skillset_names: ['Go'],
+				operates_on: 'merge_request',
+				flow_builtin: true,
+				secrets: ['TOKEN'],
+				problem: 'p!',
+				created_at: 'a',
+				updated_at: 'b'
+			})
+		);
+		expect(c).toEqual({
+			id: 'c',
+			projectId: 'p',
+			name: 'Build',
+			description: 'd',
+			flowName: 'builder',
+			params,
+			skillsets: ['s1'],
+			skillsetNames: ['Go'],
+			operatesOn: 'merge_request',
+			flowBuiltin: true,
+			secrets: ['TOKEN'],
+			problem: 'p!',
+			createdAt: 'a',
+			updatedAt: 'b'
+		});
+		expect(c.params).not.toBe(params);
+	});
+
+	it('reads one whose flow no longer parses as starting on nothing known', () => {
+		expect(
+			map.toConfiguration(
+				wire<Wire.ConfigurationView>({
+					operates_on: '',
+					skillsets: null,
+					skillset_names: null,
+					secrets: null
+				})
+			)
+		).toMatchObject({
+			operatesOn: '',
+			params: {},
+			skillsets: [],
+			skillsetNames: [],
+			secrets: [],
+			problem: ''
 		});
 	});
 
+	it.each<[string | undefined, string]>([
+		['merge_request', 'merge_request'],
+		['nothing', 'nothing'],
+		['mystery', 'ticket'],
+		[undefined, 'ticket']
+	])('reads a default of kind %j as %j', (kind, out) => {
+		expect(
+			map.toConfigurationDefault(
+				wire<Wire.ConfigurationDefaultView>({
+					kind,
+					type: 'fix',
+					configuration_id: 'c',
+					configuration_name: 'Fast',
+					problem: 'skipped'
+				})
+			)
+		).toEqual({
+			kind: out,
+			type: 'fix',
+			configurationId: 'c',
+			configurationName: 'Fast',
+			problem: 'skipped'
+		});
+	});
+
+	it('reads the configuration a run started on', () => {
+		expect(
+			map.toRun(aRunView({ configuration: { id: 'c', name: 'Build', customized: true } }))
+				.configuration
+		).toEqual({ id: 'c', name: 'Build', customized: true, rerun: false });
+		expect(map.toRun(aRunView()).configuration).toBeUndefined();
+	});
+
+	it('reads a preflight step that checked or skipped a configuration', () => {
+		expect(
+			map.toPreflight(
+				wire<Wire.PreflightResult>({
+					ok: true,
+					steps: [
+						{ id: 'configuration', ok: true, configuration: 'Build' },
+						{ id: 'skillsets', ok: true, skipped: true },
+						{ id: 'repo', ok: false, error: 'e' }
+					]
+				})
+			).steps
+		).toEqual([
+			{ id: 'configuration', ok: true, error: undefined, configuration: 'Build' },
+			{ id: 'skillsets', ok: true, error: undefined, skipped: true },
+			{ id: 'repo', ok: false, error: 'e' }
+		]);
+	});
+
+	it('reads the configuration a check ran with', () => {
+		expect(map.toEnvCheck(wire<Wire.EnvCheck>({ id: 'x', configuration: 'c' })).configuration).toBe(
+			'c'
+		);
+		expect('configuration' in map.toEnvCheck(wire<Wire.EnvCheck>({ id: 'x' }))).toBe(false);
+	});
+
+	it('reads the harnesses and skillsets a workshop offers', () => {
+		expect(
+			map.toProjectHarness(wire<Wire.ProjectHarness>({ id: 'h', kind: 'claude', name: 'C' }))
+		).toEqual({ id: 'h', kind: 'claude', name: 'C' });
+		expect(map.toProjectSkillset(wire<Wire.ProjectSkillset>({ id: 's', name: 'S' }))).toEqual({
+			id: 's',
+			name: 'S',
+			description: ''
+		});
+	});
+});
+
+describe('flow registries', () => {
 	it('reads an action, its ports and settings', () => {
 		const a = map.toActionSpec(
 			wire<Wire.Action>({

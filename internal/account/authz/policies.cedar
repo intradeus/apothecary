@@ -78,3 +78,10 @@ when {
   resource.workshopKind &&
   !(resource has project && context.token.projects.contains(resource.project))
 };
+
+// Every workshop of its owner runs a flow: a token limited to some
+// workshops writing one would change what the others run. The mint refuses
+// the grant (ValidateGrant); this holds past it.
+@id("token-flows")
+forbid (principal, action == Action::"flow:write", resource)
+when { context.token.limited };

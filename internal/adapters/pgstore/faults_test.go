@@ -86,30 +86,33 @@ func TestDeadDatabaseIsAnErrorEverywhere(t *testing.T) {
 			_, err := s.SetTicketLabels(ctx, "t", nil, false, now, confstore.Change{Kind: confstore.AuthorUser})
 			return err
 		},
-		"UpsertFlow":        func() error { return s.UpsertFlow(ctx, confstore.FlowRow{}) },
-		"GetFlow":           func() error { _, err := s.GetFlow(ctx, "p", "f"); return err },
-		"ListFlows":         func() error { _, err := s.ListFlows(ctx, "p"); return err },
-		"DeleteFlow":        func() error { return s.DeleteFlow(ctx, "p", "f") },
-		"PutFlowBinding":    func() error { return s.PutFlowBinding(ctx, confstore.FlowBinding{}) },
-		"GetFlowBinding":    func() error { _, err := s.GetFlowBinding(ctx, "p", "f"); return err },
-		"ListFlowBindings":  func() error { _, err := s.ListFlowBindings(ctx, "p"); return err },
-		"DeleteFlowBinding": func() error { return s.DeleteFlowBinding(ctx, "p", "f") },
-		"UpsertAutomation":  func() error { return s.UpsertAutomation(ctx, confstore.Automation{ID: "a"}) },
-		"GetAutomation":     func() error { _, err := s.GetAutomation(ctx, "a"); return err },
-		"ListAutomations":   func() error { _, err := s.ListAutomations(ctx, "p"); return err },
-		"DeleteAutomation":  func() error { return s.DeleteAutomation(ctx, "a") },
-		"GetFlowVersion":    func() error { _, err := s.GetFlowVersion(ctx, "p", "h"); return err },
-		"ListFlowVersions":  func() error { _, err := s.ListFlowVersions(ctx, "p", "f"); return err },
-		"GetSettings":       func() error { _, err := s.GetSettings(ctx, "u"); return err },
-		"PutSetting":        func() error { return s.PutSetting(ctx, "u", "k", "1") },
-		"SettingsOwners":    func() error { _, err := s.SettingsOwners(ctx); return err },
-		"UpsertCredential":  func() error { return s.UpsertCredential(ctx, confstore.ProviderCredential{ID: "c"}) },
-		"GetCredential":     func() error { _, err := s.GetCredential(ctx, "c"); return err },
-		"ListCredentials":   func() error { _, err := s.ListCredentials(ctx, "u"); return err },
-		"DeleteCredential":  func() error { return s.DeleteCredential(ctx, "c") },
-		"InsertAttachment":  func() error { return s.InsertAttachment(ctx, filestore.Attachment{ID: "a"}) },
-		"GetAttachment":     func() error { _, err := s.GetAttachment(ctx, "a"); return err },
-		"ClaimAttachments":  func() error { return s.ClaimAttachments(ctx, "", []string{"a"}, "", "r", "") },
+		"UpsertFlow":                 func() error { return s.UpsertFlow(ctx, confstore.FlowRow{}) },
+		"GetFlow":                    func() error { _, err := s.GetFlow(ctx, "u", "f"); return err },
+		"ListFlows":                  func() error { _, err := s.ListFlows(ctx, "u"); return err },
+		"DeleteFlow":                 func() error { return s.DeleteFlow(ctx, "u", "f") },
+		"UpsertConfiguration":        func() error { return s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c"}) },
+		"GetConfiguration":           func() error { _, err := s.GetConfiguration(ctx, "c"); return err },
+		"ListConfigurations":         func() error { _, err := s.ListConfigurations(ctx, "p"); return err },
+		"DeleteConfiguration":        func() error { return s.DeleteConfiguration(ctx, "c") },
+		"PutConfigurationDefault":    func() error { return s.PutConfigurationDefault(ctx, confstore.ConfigurationDefault{}) },
+		"DeleteConfigurationDefault": func() error { return s.DeleteConfigurationDefault(ctx, "p", "k", "") },
+		"ListConfigurationDefaults":  func() error { _, err := s.ListConfigurationDefaults(ctx, "p"); return err },
+		"UpsertAutomation":           func() error { return s.UpsertAutomation(ctx, confstore.Automation{ID: "a"}) },
+		"GetAutomation":              func() error { _, err := s.GetAutomation(ctx, "a"); return err },
+		"ListAutomations":            func() error { _, err := s.ListAutomations(ctx, "p"); return err },
+		"DeleteAutomation":           func() error { return s.DeleteAutomation(ctx, "a") },
+		"GetFlowVersion":             func() error { _, err := s.GetFlowVersion(ctx, "u", "h"); return err },
+		"ListFlowVersions":           func() error { _, err := s.ListFlowVersions(ctx, "u", "f"); return err },
+		"GetSettings":                func() error { _, err := s.GetSettings(ctx, "u"); return err },
+		"PutSetting":                 func() error { return s.PutSetting(ctx, "u", "k", "1") },
+		"SettingsOwners":             func() error { _, err := s.SettingsOwners(ctx); return err },
+		"UpsertCredential":           func() error { return s.UpsertCredential(ctx, confstore.ProviderCredential{ID: "c"}) },
+		"GetCredential":              func() error { _, err := s.GetCredential(ctx, "c"); return err },
+		"ListCredentials":            func() error { _, err := s.ListCredentials(ctx, "u"); return err },
+		"DeleteCredential":           func() error { return s.DeleteCredential(ctx, "c") },
+		"InsertAttachment":           func() error { return s.InsertAttachment(ctx, filestore.Attachment{ID: "a"}) },
+		"GetAttachment":              func() error { _, err := s.GetAttachment(ctx, "a"); return err },
+		"ClaimAttachments":           func() error { return s.ClaimAttachments(ctx, "", []string{"a"}, "", "r", "") },
 		"ClaimAttachmentsForChat": func() error {
 			return s.ClaimAttachmentsForChat(ctx, "", []string{"a"}, "r", filestore.ChatTakeOver)
 		},
@@ -231,7 +234,8 @@ func TestMalformedRowsAreErrors(t *testing.T) {
 	if err := s.SaveChannel(ctx, "c1", "u1", "k", map[string]any{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutFlowBinding(ctx, confstore.FlowBinding{ProjectID: "p1", FlowName: "f", Params: map[string]string{}, UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: "p1", Name: "n", FlowName: "f",
+		CreatedAt: testNow, UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpsertAutomation(ctx, confstore.Automation{ID: "a1", ProjectID: "p1", Name: "n", Kind: confstore.AutomationCron, CreatedAt: testNow, UpdatedAt: testNow}); err != nil {
@@ -281,13 +285,9 @@ func TestMalformedRowsAreErrors(t *testing.T) {
 		{"project harnesses", `UPDATE projects SET harnesses='{}'`, `UPDATE projects SET harnesses='[]'`, "", []func() error{
 			func() error { _, err := s.GetProject(ctx, "p1"); return err },
 		}},
-		{"flow binding params", `UPDATE flow_bindings SET params='[]'`, `UPDATE flow_bindings SET params='{}'`, "", []func() error{
-			func() error { _, err := s.GetFlowBinding(ctx, "p1", "f"); return err },
-			func() error { _, err := s.ListFlowBindings(ctx, "p1"); return err },
-		}},
-		{"automation params", `UPDATE automations SET params='[]'`, `UPDATE automations SET params='{}'`, "", []func() error{
-			func() error { _, err := s.GetAutomation(ctx, "a1"); return err },
-			func() error { _, err := s.ListAutomations(ctx, "p1"); return err },
+		{"configuration params", `UPDATE flow_configurations SET params='[]'`, `UPDATE flow_configurations SET params='{}'`, "", []func() error{
+			func() error { _, err := s.GetConfiguration(ctx, "c1"); return err },
+			func() error { _, err := s.ListConfigurations(ctx, "p1"); return err },
 		}},
 		{"credential meta", `UPDATE provider_credentials SET meta='[]'`, `UPDATE provider_credentials SET meta='{}'`, "meta", []func() error{
 			func() error { _, err := s.GetCredential(ctx, "c1"); return err },
@@ -418,19 +418,31 @@ func TestLaterStatementFailuresRollBack(t *testing.T) {
 	ctx := context.Background()
 	seedIntegration(t, s, "i1", "u1")
 	seedProject(t, s, mkProject("p1", "a", "u1", "i1"))
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "f", YAML: "one", Hash: "h1", UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "f", YAML: "one", Hash: "h1", UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 
 	// A flow saved without its history row would run a version nothing records.
 	err := sabotage(t, s, "flow_versions", func() error {
-		return s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "f", YAML: "two", Hash: "h2", UpdatedAt: testNow})
+		return s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "f", YAML: "two", Hash: "h2", UpdatedAt: testNow})
 	})
 	if err == nil {
 		t.Fatal("UpsertFlow without its history table succeeded")
 	}
-	if got, _ := s.GetFlow(ctx, "p1", "f"); got.YAML != "one" {
+	if got, _ := s.GetFlow(ctx, "u1", "f"); got.YAML != "one" {
 		t.Errorf("flow row survived the failed history write: %+v", got)
+	}
+
+	// A configuration saved without its skillset list would run without them.
+	err = sabotage(t, s, "flow_configuration_skillsets", func() error {
+		return s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: "p1", Name: "n", FlowName: "f",
+			CreatedAt: testNow, UpdatedAt: testNow})
+	})
+	if err == nil {
+		t.Fatal("UpsertConfiguration without its skillsets table succeeded")
+	}
+	if _, err := s.GetConfiguration(ctx, "c1"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("configuration row survived the failed skillsets write: %v", err)
 	}
 
 	// A skillset's membership swap is all or nothing.
@@ -497,7 +509,11 @@ func TestDeleteGuardsFailClosed(t *testing.T) {
 	ctx := context.Background()
 	seedIntegration(t, s, "i1", "u1")
 	seedProject(t, s, mkProject("p1", "a", "u1", "i1"))
-	if err := s.UpsertFlow(ctx, confstore.FlowRow{ProjectID: "p1", Name: "f", YAML: "y", Hash: "h", UpdatedAt: testNow}); err != nil {
+	if err := s.UpsertFlow(ctx, confstore.FlowRow{UserID: "u1", Name: "f", YAML: "y", Hash: "h", UpdatedAt: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertConfiguration(ctx, confstore.Configuration{ID: "c1", ProjectID: "p1", Name: "n", FlowName: "g",
+		CreatedAt: testNow, UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpsertSkill(ctx, skillstore.Skill{ID: "s1", UserID: "u1", Name: "n", Hash: "h", CreatedAt: testNow, UpdatedAt: testNow}); err != nil {
@@ -512,8 +528,8 @@ func TestDeleteGuardsFailClosed(t *testing.T) {
 		check       func() error
 	}{
 		{"flow with runs gone", "runs",
-			func() error { return s.DeleteFlow(ctx, "p1", "f") },
-			func() error { _, err := s.GetFlow(ctx, "p1", "f"); return err }},
+			func() error { return s.DeleteFlow(ctx, "u1", "f") },
+			func() error { _, err := s.GetFlow(ctx, "u1", "f"); return err }},
 		{"project with runs gone", "runs",
 			func() error { return s.DeleteProject(ctx, "p1") },
 			func() error { _, err := s.GetProject(ctx, "p1"); return err }},
@@ -526,6 +542,15 @@ func TestDeleteGuardsFailClosed(t *testing.T) {
 		{"skill with memberships gone", "skillset_skills",
 			func() error { return s.DeleteSkill(ctx, "s1") },
 			func() error { _, err := s.GetSkill(ctx, "s1"); return err }},
+		{"flow with configurations gone", "flow_configurations",
+			func() error { return s.DeleteFlow(ctx, "u1", "f") },
+			func() error { _, err := s.GetFlow(ctx, "u1", "f"); return err }},
+		{"skillset with configurations gone", "flow_configuration_skillsets",
+			func() error { return s.DeleteSkillset(ctx, "set1") },
+			func() error { _, err := s.GetSkillset(ctx, "set1"); return err }},
+		{"configuration with automations gone", "automations",
+			func() error { return s.DeleteConfiguration(ctx, "c1") },
+			func() error { _, err := s.GetConfiguration(ctx, "c1"); return err }},
 	}
 	for _, c := range cases {
 		if err := sabotage(t, s, c.table, c.call); err == nil {

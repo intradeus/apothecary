@@ -132,9 +132,8 @@ export default {
 	'page.workshops.moreRepos_one': '+{count} repo',
 	'page.workshops.moreRepos_other': '+{count} repos',
 	'page.workshops.moreLive': '+{count} more live',
-	'page.workshops.formula': 'formula',
 	'page.workshops.tickets': 'Tickets',
-	'page.workshops.flows': 'Flows',
+	'page.workshops.configurations': 'Configurations',
 	'page.workshops.open': 'Open',
 	'page.system.crumb': 'System',
 	'page.system.sections': 'System sections',
@@ -148,6 +147,10 @@ export default {
 	'page.system.integrations.accent': 'you trust',
 	'page.system.integrations.sub':
 		'Credentialed connections: repositories, ticket sources and harnesses. Secrets are write-only — stored encrypted, shown only as a mask.',
+	'page.flows.title': 'Flows',
+	'page.flows.accent': 'the formulas',
+	'page.flows.sub':
+		'Your flows and the built-ins. A workshop runs one through a configuration (Workshop → Configurations).',
 	'page.skills.title': 'Skills',
 	'page.skills.accent': 'the hands remember',
 	'page.skills.sub':
@@ -433,7 +436,7 @@ export default {
 	'page.account.purposeHelp.runs':
 		'Reads, files tickets, and starts, pauses, resumes, retries and aborts runs, waiting on them.',
 	'page.account.purposeHelp.authoring':
-		'Reads, and writes flows (not one reading the workshop’s secrets), skills, skillsets, dashboards and scorecards. Skills and dashboards are yours, used in every workshop, whatever workshops the token is limited to.',
+		'Reads, and writes flows (not one reading a workshop’s secrets), skills, skillsets, dashboards and scorecards. Flows, skills and dashboards are yours, used in every workshop, whatever workshops the token is limited to.',
 	'page.account.calls': 'Calls',
 	'page.account.callsTitle': 'What this token did: its writes and its MCP tool calls, newest first',
 	'page.account.noCalls': 'No calls yet',
@@ -448,6 +451,8 @@ export default {
 	'page.account.permissionsFailed': 'Couldn’t load the actions a token can hold',
 	'page.account.workshops': 'Workshops',
 	'page.account.workshopsHelp': 'None ticked: every workshop you can reach.',
+	'page.account.noFlowWrite':
+		'Limited to some workshops, the token cannot write flows: flows are your library, used by every workshop. Tick none to let it hold flow:write.',
 	'page.account.scopeActions_one': '{count} action',
 	'page.account.scopeActions_other': '{count} actions',
 	'page.account.scopeAllWorkshops': 'all workshops',
@@ -460,6 +465,7 @@ export default {
 	'page.account.kind.credential': 'Credentials',
 	'page.account.kind.channel': 'Channels',
 	'page.account.kind.skill': 'Skills',
+	'page.account.kind.flow': 'Flows',
 	'page.account.kind.analytics': 'Analytics',
 	'page.account.kind.notice': 'Notices',
 	'page.account.kind.settings': 'Settings',
@@ -565,8 +571,6 @@ export default {
 	'page.ticket.directionHelp': "Added to the ticket's goal for this run only; never replaces it.",
 	'page.ticket.runFiles': 'Files for this run only',
 	'page.ticket.flow': 'Flow',
-	'page.ticket.defaultFlow': 'Default · {flow}',
-	'page.ticket.projectDefault': 'project default',
 	'page.ticket.sourceBranch': 'Source branch',
 	'page.ticket.branchesUnavailable': 'branches unavailable',
 	'page.ticket.loadingBranches': 'loading branches…',
@@ -618,7 +622,8 @@ export default {
 	'page.flow.validToastWarn_one': 'Valid · {count} stage, {warnings} binding warnings',
 	'page.flow.validToastWarn_other': 'Valid · {count} stages, {warnings} binding warnings',
 	'page.flow.savedWarn': 'Saved, with binding warnings',
-	'page.flow.savedCopy': 'Saved as this workshop’s own copy · @{hash}',
+	'page.flow.savedCopy':
+		'Saved as your own copy · @{hash} — every workshop of yours that names it now runs it',
 	'page.flow.saved': 'Saved · @{hash} — new runs start on this version',
 	'page.flow.saveRefused': 'Save refused',
 	'page.flow.cloned': 'Cloned as {name}',
@@ -629,11 +634,11 @@ export default {
 	'page.flow.loaded': 'Loaded @{hash} into the editor — Save to make it current again.',
 	'page.flow.resetTitle': 'Reset {name} to built-in?',
 	'page.flow.resetBody':
-		'This workshop’s own copy of <b>{name}</b> is deleted and the built-in template of the same name takes its place. Its versions stay retrievable by hash; runs keep the version they pinned.',
+		'Your copy of <b>{name}</b> is deleted and the built-in template of the same name takes its place in every workshop of yours. Its versions stay retrievable by hash; runs keep the version they pinned.',
 	'page.flow.resetAction': 'Reset to built-in',
 	'page.flow.deleteTitle': 'Delete {name}?',
 	'page.flow.deleteBody':
-		'The flow <b>{name}</b> is deleted from this workshop. Its versions stay retrievable by hash; runs keep the version they pinned.',
+		'The flow <b>{name}</b> is deleted from your library. Its versions stay retrievable by hash; runs keep the version they pinned.',
 	'page.flow.deleteAction': 'Delete flow',
 	'page.flow.resetDone': '{name} reset to the built-in template',
 	'page.flow.deleted': '{name} deleted',
@@ -643,8 +648,13 @@ export default {
 	'page.flow.leaveAction': 'Discard and leave',
 	'page.flow.hashTitle': 'content hash of the saved version',
 	'page.flow.builtin': 'built-in',
-	'page.flow.fromTemplate': 'from template',
-	'page.flow.default': 'default',
+	'page.flow.shadows': 'shadows built-in',
+	'page.flow.configurations': 'Configurations',
+	'page.flow.ownersOnly': 'Read-only: this flow is in the workshop owner’s library',
+	'page.flow.readOnly':
+		'This flow is in the workshop owner’s library. You can read it here; only its owner edits it.',
+	'page.flow.problems_one': 'Saved. {count} configuration now has a problem:',
+	'page.flow.problems_other': 'Saved. {count} configurations now have a problem:',
 	'page.flow.stages_one': '{count} stage',
 	'page.flow.stages_other': '{count} stages',
 	'page.flow.savedAgo': 'saved {ago}',
@@ -655,7 +665,8 @@ export default {
 	'page.flow.validate': 'Validate',
 	'page.flow.versions': 'Versions',
 	'page.flow.clone': 'Clone',
-	'page.flow.saveCopyTitle': 'Saving creates this workshop’s editable copy',
+	'page.flow.saveCopyTitle':
+		'Saving creates your own copy under this name: it changes every workshop of yours that names it',
 	'page.flow.saving': 'Saving…',
 	'page.flow.saveAsCopy': 'Save as copy',
 	'page.flow.validation': 'Validation',
@@ -665,7 +676,7 @@ export default {
 	'page.flow.advisory': 'advisory; the flow still saves and runs',
 	'page.flow.checking': 'Checking…',
 	'page.flow.builtinCallout':
-		'<b>Built-in template.</b> It ships with the engine and stays available. Saving creates an editable copy in this workshop under the same name; deleting that copy later resets to this template.',
+		'<b>Built-in template.</b> It ships with the engine and stays available. Saving creates your own copy under the same name, and every workshop of yours that names it runs your copy; deleting that copy later resets to this template.',
 	'page.flow.wrong': 'Something went wrong',
 	'page.flow.sequencePane': 'Sequence {sequence}',
 	'page.flow.sequenceClose': 'Close the sequence (Esc)',
@@ -687,7 +698,7 @@ export default {
 	'page.flow.cloneTitle': 'Clone {name}',
 	'page.flow.cloneAction': 'Clone & open',
 	'page.flow.cloneHelp':
-		'A new flow in this workshop from what is in the editor now. The original is untouched.',
+		'A new flow in your library from what is in the editor now. The original is untouched.',
 	'page.flow.cloneHelpDirty':
-		'A new flow in this workshop from what is in the editor now, unsaved changes included. The original is untouched.'
+		'A new flow in your library from what is in the editor now, unsaved changes included. The original is untouched.'
 } as const;

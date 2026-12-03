@@ -86,12 +86,12 @@ import type {
 	CopyFlowData,
 	CopyFlowErrors,
 	CopyFlowResponses,
-	CopyFlowTemplateData,
-	CopyFlowTemplateErrors,
-	CopyFlowTemplateResponses,
 	CreateAutomationData,
 	CreateAutomationErrors,
 	CreateAutomationResponses,
+	CreateConfigurationData,
+	CreateConfigurationErrors,
+	CreateConfigurationResponses,
 	CreateCredentialData,
 	CreateCredentialErrors,
 	CreateCredentialResponses,
@@ -137,6 +137,12 @@ import type {
 	DeleteChannelData,
 	DeleteChannelErrors,
 	DeleteChannelResponses,
+	DeleteConfigurationData,
+	DeleteConfigurationDefaultData,
+	DeleteConfigurationDefaultErrors,
+	DeleteConfigurationDefaultResponses,
+	DeleteConfigurationErrors,
+	DeleteConfigurationResponses,
 	DeleteCredentialData,
 	DeleteCredentialErrors,
 	DeleteCredentialResponses,
@@ -146,9 +152,6 @@ import type {
 	DeleteDashboardData,
 	DeleteDashboardErrors,
 	DeleteDashboardResponses,
-	DeleteFlowBindingData,
-	DeleteFlowBindingErrors,
-	DeleteFlowBindingResponses,
 	DeleteFlowData,
 	DeleteFlowErrors,
 	DeleteFlowResponses,
@@ -233,6 +236,9 @@ import type {
 	GetCliLoginData,
 	GetCliLoginErrors,
 	GetCliLoginResponses,
+	GetConfigurationData,
+	GetConfigurationErrors,
+	GetConfigurationResponses,
 	GetCredentialData,
 	GetCredentialErrors,
 	GetCredentialResponses,
@@ -248,9 +254,6 @@ import type {
 	GetEnvCheckData,
 	GetEnvCheckErrors,
 	GetEnvCheckResponses,
-	GetFlowBindingData,
-	GetFlowBindingErrors,
-	GetFlowBindingResponses,
 	GetFlowData,
 	GetFlowErrors,
 	GetFlowResponses,
@@ -319,6 +322,9 @@ import type {
 	GetRunFilesData,
 	GetRunFilesErrors,
 	GetRunFilesResponses,
+	GetRunFlowVersionData,
+	GetRunFlowVersionErrors,
+	GetRunFlowVersionResponses,
 	GetRunMrStatusData,
 	GetRunMrStatusErrors,
 	GetRunMrStatusResponses,
@@ -374,6 +380,12 @@ import type {
 	GetTicketRecordData,
 	GetTicketRecordErrors,
 	GetTicketRecordResponses,
+	GetWorkshopFlowData,
+	GetWorkshopFlowErrors,
+	GetWorkshopFlowResponses,
+	GetWorkshopFlowVersionData,
+	GetWorkshopFlowVersionErrors,
+	GetWorkshopFlowVersionResponses,
 	GetWorkshopTicketAttachmentsData,
 	GetWorkshopTicketAttachmentsErrors,
 	GetWorkshopTicketAttachmentsResponses,
@@ -431,6 +443,12 @@ import type {
 	ListChannelsData,
 	ListChannelsErrors,
 	ListChannelsResponses,
+	ListConfigurationDefaultsData,
+	ListConfigurationDefaultsErrors,
+	ListConfigurationDefaultsResponses,
+	ListConfigurationsData,
+	ListConfigurationsErrors,
+	ListConfigurationsResponses,
 	ListCredentialsData,
 	ListCredentialsErrors,
 	ListCredentialsResponses,
@@ -446,12 +464,6 @@ import type {
 	ListEgressDenialsData,
 	ListEgressDenialsErrors,
 	ListEgressDenialsResponses,
-	ListFlowBindingsData,
-	ListFlowBindingsErrors,
-	ListFlowBindingsResponses,
-	ListFlowsData,
-	ListFlowsErrors,
-	ListFlowsResponses,
 	ListFlowTemplatesData,
 	ListFlowTemplatesErrors,
 	ListFlowTemplatesResponses,
@@ -497,6 +509,12 @@ import type {
 	ListProjectBranchesData,
 	ListProjectBranchesErrors,
 	ListProjectBranchesResponses,
+	ListProjectHarnessesData,
+	ListProjectHarnessesErrors,
+	ListProjectHarnessesResponses,
+	ListProjectHarnessModelsData,
+	ListProjectHarnessModelsErrors,
+	ListProjectHarnessModelsResponses,
 	ListProjectMrsData,
 	ListProjectMrsErrors,
 	ListProjectMrsResponses,
@@ -505,6 +523,9 @@ import type {
 	ListProjectSecretsErrors,
 	ListProjectSecretsResponses,
 	ListProjectsErrors,
+	ListProjectSkillsetsData,
+	ListProjectSkillsetsErrors,
+	ListProjectSkillsetsResponses,
 	ListProjectsResponses,
 	ListProvidersData,
 	ListProvidersErrors,
@@ -545,6 +566,12 @@ import type {
 	ListUsersData,
 	ListUsersErrors,
 	ListUsersResponses,
+	ListWorkshopFlowsData,
+	ListWorkshopFlowsErrors,
+	ListWorkshopFlowsResponses,
+	ListWorkshopFlowVersionsData,
+	ListWorkshopFlowVersionsErrors,
+	ListWorkshopFlowVersionsResponses,
 	ListWorkshopTicketCommentsData,
 	ListWorkshopTicketCommentsErrors,
 	ListWorkshopTicketCommentsResponses,
@@ -587,9 +614,6 @@ import type {
 	PreflightProjectData,
 	PreflightProjectErrors,
 	PreflightProjectResponses,
-	PutFlowBindingData,
-	PutFlowBindingErrors,
-	PutFlowBindingResponses,
 	PutTrackerStatusesData,
 	PutTrackerStatusesErrors,
 	PutTrackerStatusesResponses,
@@ -680,6 +704,9 @@ import type {
 	SetAssistantModelData,
 	SetAssistantModelErrors,
 	SetAssistantModelResponses,
+	SetConfigurationDefaultData,
+	SetConfigurationDefaultErrors,
+	SetConfigurationDefaultResponses,
 	SetEgressRuleData,
 	SetEgressRuleErrors,
 	SetEgressRuleResponses,
@@ -758,6 +785,9 @@ import type {
 	UpdateAutomationData,
 	UpdateAutomationErrors,
 	UpdateAutomationResponses,
+	UpdateConfigurationData,
+	UpdateConfigurationErrors,
+	UpdateConfigurationResponses,
 	UpdateCustomProviderData,
 	UpdateCustomProviderErrors,
 	UpdateCustomProviderResponses,
@@ -1477,7 +1507,7 @@ export const refreshAssistantRepos = <ThrowOnError extends boolean = false>(
 /**
  * Open the session about a subject: one's latest about it, or a new one
  *
- * kind is flow, ticket, skill, run, dashboard (a page's session, which fills it) or general (the assistant button's, which acts by requests); subject the flow's name, the ticket's key, the skill's id, the run's id, the dashboard's id, or a draft id before the first save. A flow's, a ticket's or a run's session names its workshop. fresh opens a new session even when one exists.
+ * kind is flow, ticket, skill, run, dashboard (a page's session, which fills it) or general (the assistant button's, which acts by requests); subject the flow's name, the ticket's key, the skill's id, the run's id, the dashboard's id, or a draft id before the first save. A ticket's or a run's session names its workshop; a flow's is about one's library and names none. fresh opens a new session even when one exists.
  */
 export const openAssistantSession = <ThrowOnError extends boolean = false>(
 	options: Options<OpenAssistantSessionData, ThrowOnError>
@@ -2657,7 +2687,7 @@ export const getEnvCheck = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * The compiled-in flow templates a project can adopt or copy
+ * The compiled-in flows, whatever anyone saved over them
  */
 export const listFlowTemplates = <ThrowOnError extends boolean = false>(
 	options?: Options<ListFlowTemplatesData, ThrowOnError>
@@ -2684,14 +2714,12 @@ export const listFlowTemplates = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * Copy a compiled-in template into a project
- *
- * A template belongs to no project, so it is copied from here rather than from under one. Copying it under its own name adopts it: the project gets its own editable document, which shadows the template from then on.
+ * One version of a flow of one's library by content hash (or a built-in's)
  */
-export const copyFlowTemplate = <ThrowOnError extends boolean = false>(
-	options: Options<CopyFlowTemplateData, ThrowOnError>
-): RequestResult<CopyFlowTemplateResponses, CopyFlowTemplateErrors, ThrowOnError> =>
-	(options.client ?? client).post<CopyFlowTemplateResponses, CopyFlowTemplateErrors, ThrowOnError>({
+export const getFlowVersion = <ThrowOnError extends boolean = false>(
+	options: Options<GetFlowVersionData, ThrowOnError>
+): RequestResult<GetFlowVersionResponses, GetFlowVersionErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetFlowVersionResponses, GetFlowVersionErrors, ThrowOnError>({
 		security: [
 			{
 				in: 'cookie',
@@ -2704,16 +2732,14 @@ export const copyFlowTemplate = <ThrowOnError extends boolean = false>(
 				type: 'http'
 			}
 		],
-		url: '/api/flow-templates/{name}/copy',
-		...options,
-		headers: {
-			'Content-Type': 'application/json',
-			...options.headers
-		}
+		url: '/api/flow-versions/{hash}',
+		...options
 	});
 
 /**
- * Every flow of one's projects, for the cross-project overview
+ * One's flow library: one's saved flows and the built-ins none of them shadows
+ *
+ * Each with where the configurations of one's own workshops name it (configured_in). Every workshop of one's runs a flow of the name from here, else the built-in.
  */
 export const listAllFlows = <ThrowOnError extends boolean = false>(
 	options?: Options<ListAllFlowsData, ThrowOnError>
@@ -2732,6 +2758,166 @@ export const listAllFlows = <ThrowOnError extends boolean = false>(
 			}
 		],
 		url: '/api/flows',
+		...options
+	});
+
+/**
+ * Save a new flow in one's library
+ *
+ * 409 when the library has a flow of the name; a built-in's name saves a flow over the built-in, in every workshop of one's. Answers the flow and the configurations of one's workshops naming it that have a problem now. A flow that reads a workshop's secrets needs, from a token, project:secrets and no workshop limit.
+ */
+export const createFlow = <ThrowOnError extends boolean = false>(
+	options: Options<CreateFlowData, ThrowOnError>
+): RequestResult<CreateFlowResponses, CreateFlowErrors, ThrowOnError> =>
+	(options.client ?? client).post<CreateFlowResponses, CreateFlowErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/flows',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Delete a flow of one's library
+ *
+ * Over a built-in, the delete puts the built-in back, and the configurations naming it run that. Otherwise refused (409) while a configuration of one's workshops names it, and always while a live run is on it. 409 too for a built-in nothing is saved over. Answers the configurations naming it that have a problem now.
+ */
+export const deleteFlow = <ThrowOnError extends boolean = false>(
+	options: Options<DeleteFlowData, ThrowOnError>
+): RequestResult<DeleteFlowResponses, DeleteFlowErrors, ThrowOnError> =>
+	(options.client ?? client).delete<DeleteFlowResponses, DeleteFlowErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/flows/{name}',
+		...options
+	});
+
+/**
+ * One flow of one's library
+ *
+ * Falls back to the built-in of the name, marked builtin, when one's library has none.
+ */
+export const getFlow = <ThrowOnError extends boolean = false>(
+	options: Options<GetFlowData, ThrowOnError>
+): RequestResult<GetFlowResponses, GetFlowErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetFlowResponses, GetFlowErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/flows/{name}',
+		...options
+	});
+
+/**
+ * Replace a flow of one's library
+ *
+ * Saving a built-in's name the first time saves one's own flow over it, in every workshop of one's. Answers the flow and the configurations of one's workshops naming it that have a problem now. A flow that reads a workshop's secrets needs, from a token, project:secrets and no workshop limit.
+ */
+export const updateFlow = <ThrowOnError extends boolean = false>(
+	options: Options<UpdateFlowData, ThrowOnError>
+): RequestResult<UpdateFlowResponses, UpdateFlowErrors, ThrowOnError> =>
+	(options.client ?? client).put<UpdateFlowResponses, UpdateFlowErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/flows/{name}',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Copy a flow of one's library, or a built-in, to a new name in it
+ *
+ * The copy is a new document with its own history. 409 when the library has a flow of the new name.
+ */
+export const copyFlow = <ThrowOnError extends boolean = false>(
+	options: Options<CopyFlowData, ThrowOnError>
+): RequestResult<CopyFlowResponses, CopyFlowErrors, ThrowOnError> =>
+	(options.client ?? client).post<CopyFlowResponses, CopyFlowErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/flows/{name}/copy',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * A flow's saved versions in one's library, newest first
+ */
+export const listFlowVersions = <ThrowOnError extends boolean = false>(
+	options: Options<ListFlowVersionsData, ThrowOnError>
+): RequestResult<ListFlowVersionsResponses, ListFlowVersionsErrors, ThrowOnError> =>
+	(options.client ?? client).get<ListFlowVersionsResponses, ListFlowVersionsErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/flows/{name}/versions',
 		...options
 	});
 
@@ -2763,7 +2949,7 @@ export const getFlowSchema = <ThrowOnError extends boolean = false>(
 /**
  * Validate a flow document without saving it
  *
- * Project-independent: the parser checks the document itself, and a flow carries its own agents.
+ * Workshop-independent: the parser checks the document itself, and a flow carries its own agents. params checks a configuration's values with it.
  */
 export const validateFlow = <ThrowOnError extends boolean = false>(
 	options: Options<ValidateFlowData, ThrowOnError>
@@ -3864,7 +4050,7 @@ export const listAutomations = <ThrowOnError extends boolean = false>(
 /**
  * Create an automation
  *
- * Validated the way a firing would be: the integration is a ticket source, the schedule parses, the flow resolves and its operates_on fits the kind (merge_request for a merge_request automation, ticket otherwise — or nothing for a cron automation, which then takes no ticket_id: each slot starts a run of its own, skipped while the previous one is still going), the params are ones it accepts.
+ * Validated the way a firing would be: the integration is a ticket source, the schedule parses, the configuration is the workshop's and its flow's operates_on fits the kind (merge_request for a merge_request automation, ticket otherwise — or nothing for a cron automation, which then takes no ticket_id: each slot starts a run of its own, skipped while the previous one is still going). Enabled needs a configuration_id (400 without one); a configuration of another workshop is 404.
  */
 export const createAutomation = <ThrowOnError extends boolean = false>(
 	options: Options<CreateAutomationData, ThrowOnError>
@@ -4155,6 +4341,250 @@ export const clearFolderCache = <ThrowOnError extends boolean = false>(
 	});
 
 /**
+ * Remove the default for a kind and type
+ */
+export const deleteConfigurationDefault = <ThrowOnError extends boolean = false>(
+	options: Options<DeleteConfigurationDefaultData, ThrowOnError>
+): RequestResult<
+	DeleteConfigurationDefaultResponses,
+	DeleteConfigurationDefaultErrors,
+	ThrowOnError
+> =>
+	(options.client ?? client).delete<
+		DeleteConfigurationDefaultResponses,
+		DeleteConfigurationDefaultErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configuration-defaults',
+		...options
+	});
+
+/**
+ * Which configuration a start naming none runs, per kind and type
+ *
+ * kind is ticket, merge_request or nothing; type "" is any type of that kind. A ticket start takes its type's default, else the kind's.
+ */
+export const listConfigurationDefaults = <ThrowOnError extends boolean = false>(
+	options: Options<ListConfigurationDefaultsData, ThrowOnError>
+): RequestResult<
+	ListConfigurationDefaultsResponses,
+	ListConfigurationDefaultsErrors,
+	ThrowOnError
+> =>
+	(options.client ?? client).get<
+		ListConfigurationDefaultsResponses,
+		ListConfigurationDefaultsErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configuration-defaults',
+		...options
+	});
+
+/**
+ * Make a configuration the default for a kind and type
+ *
+ * Refused (400) unless its flow starts on that kind. A configuration of another workshop is 404.
+ */
+export const setConfigurationDefault = <ThrowOnError extends boolean = false>(
+	options: Options<SetConfigurationDefaultData, ThrowOnError>
+): RequestResult<SetConfigurationDefaultResponses, SetConfigurationDefaultErrors, ThrowOnError> =>
+	(options.client ?? client).put<
+		SetConfigurationDefaultResponses,
+		SetConfigurationDefaultErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configuration-defaults',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * A workshop's configurations: what its runs run
+ *
+ * Each names a flow (the owner's, or a built-in), its parameter values and the skillsets its runs install, with what the flow starts on, the secrets it reads and its problem now (a flow gone or changed under it), if any.
+ */
+export const listConfigurations = <ThrowOnError extends boolean = false>(
+	options: Options<ListConfigurationsData, ThrowOnError>
+): RequestResult<ListConfigurationsResponses, ListConfigurationsErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListConfigurationsResponses,
+		ListConfigurationsErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configurations',
+		...options
+	});
+
+/**
+ * Create a configuration
+ *
+ * Refused (400) unless the flow resolves in the owner's library or the built-ins, every value is one its parameter accepts, nothing it needs is left unbound and every skillset is the owner's. A flow reading the workshop's secrets needs project:secrets too (403). A name in use is 409.
+ */
+export const createConfiguration = <ThrowOnError extends boolean = false>(
+	options: Options<CreateConfigurationData, ThrowOnError>
+): RequestResult<CreateConfigurationResponses, CreateConfigurationErrors, ThrowOnError> =>
+	(options.client ?? client).post<
+		CreateConfigurationResponses,
+		CreateConfigurationErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configurations',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Delete a configuration (and the defaults naming it)
+ *
+ * 409 naming the automations that run it while any does.
+ */
+export const deleteConfiguration = <ThrowOnError extends boolean = false>(
+	options: Options<DeleteConfigurationData, ThrowOnError>
+): RequestResult<DeleteConfigurationResponses, DeleteConfigurationErrors, ThrowOnError> =>
+	(options.client ?? client).delete<
+		DeleteConfigurationResponses,
+		DeleteConfigurationErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configurations/{cid}',
+		...options
+	});
+
+/**
+ * One configuration, with its problem now
+ */
+export const getConfiguration = <ThrowOnError extends boolean = false>(
+	options: Options<GetConfigurationData, ThrowOnError>
+): RequestResult<GetConfigurationResponses, GetConfigurationErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetConfigurationResponses, GetConfigurationErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configurations/{cid}',
+		...options
+	});
+
+/**
+ * Replace a configuration
+ *
+ * Checked as a create, and refused while it would leave an automation or a default naming it on a flow that no longer fits.
+ */
+export const updateConfiguration = <ThrowOnError extends boolean = false>(
+	options: Options<UpdateConfigurationData, ThrowOnError>
+): RequestResult<UpdateConfigurationResponses, UpdateConfigurationErrors, ThrowOnError> =>
+	(options.client ?? client).put<
+		UpdateConfigurationResponses,
+		UpdateConfigurationErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/configurations/{cid}',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
  * Everything this project's workspaces reached or were blocked from
  */
 export const getProjectEgressAudit = <ThrowOnError extends boolean = false>(
@@ -4238,35 +4668,18 @@ export const startEnvCheck = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * The project's parameter bindings, one per configured flow
+ * One flow version a workshop ran, by content hash
+ *
+ * One a run of the workshop is pinned to, or a built-in's; with project:author, any version of its owner's library. 404 otherwise.
  */
-export const listFlowBindings = <ThrowOnError extends boolean = false>(
-	options: Options<ListFlowBindingsData, ThrowOnError>
-): RequestResult<ListFlowBindingsResponses, ListFlowBindingsErrors, ThrowOnError> =>
-	(options.client ?? client).get<ListFlowBindingsResponses, ListFlowBindingsErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flow-bindings',
-		...options
-	});
-
-/**
- * One flow version by content hash
- */
-export const getFlowVersion = <ThrowOnError extends boolean = false>(
-	options: Options<GetFlowVersionData, ThrowOnError>
-): RequestResult<GetFlowVersionResponses, GetFlowVersionErrors, ThrowOnError> =>
-	(options.client ?? client).get<GetFlowVersionResponses, GetFlowVersionErrors, ThrowOnError>({
+export const getWorkshopFlowVersion = <ThrowOnError extends boolean = false>(
+	options: Options<GetWorkshopFlowVersionData, ThrowOnError>
+): RequestResult<GetWorkshopFlowVersionResponses, GetWorkshopFlowVersionErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		GetWorkshopFlowVersionResponses,
+		GetWorkshopFlowVersionErrors,
+		ThrowOnError
+	>({
 		security: [
 			{
 				in: 'cookie',
@@ -4284,87 +4697,41 @@ export const getFlowVersion = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * A project's flows, with the templates it has not adopted
- */
-export const listFlows = <ThrowOnError extends boolean = false>(
-	options: Options<ListFlowsData, ThrowOnError>
-): RequestResult<ListFlowsResponses, ListFlowsErrors, ThrowOnError> =>
-	(options.client ?? client).get<ListFlowsResponses, ListFlowsErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows',
-		...options
-	});
-
-/**
- * Create a flow in a project
- */
-export const createFlow = <ThrowOnError extends boolean = false>(
-	options: Options<CreateFlowData, ThrowOnError>
-): RequestResult<CreateFlowResponses, CreateFlowErrors, ThrowOnError> =>
-	(options.client ?? client).post<CreateFlowResponses, CreateFlowErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows',
-		...options,
-		headers: {
-			'Content-Type': 'application/json',
-			...options.headers
-		}
-	});
-
-/**
- * Delete a project's flow (resets to the template, when there is one)
- */
-export const deleteFlow = <ThrowOnError extends boolean = false>(
-	options: Options<DeleteFlowData, ThrowOnError>
-): RequestResult<DeleteFlowResponses, DeleteFlowErrors, ThrowOnError> =>
-	(options.client ?? client).delete<DeleteFlowResponses, DeleteFlowErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows/{name}',
-		...options
-	});
-
-/**
- * One of a project's flows
+ * A workshop's flows, as its member may read them
  *
- * Falls back to the built-in template of that name, marked builtin, when the project has not saved its own.
+ * The flows its configurations name and the built-ins it runs (those its owner saved nothing over); with project:author, its owner's whole library. configured_in is this workshop's configurations.
  */
-export const getFlow = <ThrowOnError extends boolean = false>(
-	options: Options<GetFlowData, ThrowOnError>
-): RequestResult<GetFlowResponses, GetFlowErrors, ThrowOnError> =>
-	(options.client ?? client).get<GetFlowResponses, GetFlowErrors, ThrowOnError>({
+export const listWorkshopFlows = <ThrowOnError extends boolean = false>(
+	options: Options<ListWorkshopFlowsData, ThrowOnError>
+): RequestResult<ListWorkshopFlowsResponses, ListWorkshopFlowsErrors, ThrowOnError> =>
+	(options.client ?? client).get<ListWorkshopFlowsResponses, ListWorkshopFlowsErrors, ThrowOnError>(
+		{
+			security: [
+				{
+					in: 'cookie',
+					name: 'apothecary_session',
+					type: 'apiKey'
+				},
+				{
+					key: 'personalToken',
+					scheme: 'bearer',
+					type: 'http'
+				}
+			],
+			url: '/api/projects/{id}/flows',
+			...options
+		}
+	);
+
+/**
+ * One flow as a workshop runs it, as its member may read it
+ *
+ * Its owner's flow of the name, else the built-in. 404 for a flow of the owner's that no configuration of the workshop names, unless the caller holds project:author.
+ */
+export const getWorkshopFlow = <ThrowOnError extends boolean = false>(
+	options: Options<GetWorkshopFlowData, ThrowOnError>
+): RequestResult<GetWorkshopFlowResponses, GetWorkshopFlowErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetWorkshopFlowResponses, GetWorkshopFlowErrors, ThrowOnError>({
 		security: [
 			{
 				in: 'cookie',
@@ -4382,43 +4749,14 @@ export const getFlow = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * Replace one of a project's flows
- *
- * Saving a built-in template's name for the first time creates this project's own copy of it.
+ * A flow's saved versions in the workshop owner's library
  */
-export const updateFlow = <ThrowOnError extends boolean = false>(
-	options: Options<UpdateFlowData, ThrowOnError>
-): RequestResult<UpdateFlowResponses, UpdateFlowErrors, ThrowOnError> =>
-	(options.client ?? client).put<UpdateFlowResponses, UpdateFlowErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows/{name}',
-		...options,
-		headers: {
-			'Content-Type': 'application/json',
-			...options.headers
-		}
-	});
-
-/**
- * Put the project back to the flow's declared defaults
- */
-export const deleteFlowBinding = <ThrowOnError extends boolean = false>(
-	options: Options<DeleteFlowBindingData, ThrowOnError>
-): RequestResult<DeleteFlowBindingResponses, DeleteFlowBindingErrors, ThrowOnError> =>
-	(options.client ?? client).delete<
-		DeleteFlowBindingResponses,
-		DeleteFlowBindingErrors,
+export const listWorkshopFlowVersions = <ThrowOnError extends boolean = false>(
+	options: Options<ListWorkshopFlowVersionsData, ThrowOnError>
+): RequestResult<ListWorkshopFlowVersionsResponses, ListWorkshopFlowVersionsErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListWorkshopFlowVersionsResponses,
+		ListWorkshopFlowVersionsErrors,
 		ThrowOnError
 	>({
 		security: [
@@ -4433,111 +4771,65 @@ export const deleteFlowBinding = <ThrowOnError extends boolean = false>(
 				type: 'http'
 			}
 		],
-		url: '/api/projects/{id}/flows/{name}/binding',
-		...options
-	});
-
-/**
- * The project's values for a flow's parameters
- *
- * 404 when the project bound nothing: the flow runs on its declared defaults. A template is configurable without being copied.
- */
-export const getFlowBinding = <ThrowOnError extends boolean = false>(
-	options: Options<GetFlowBindingData, ThrowOnError>
-): RequestResult<GetFlowBindingResponses, GetFlowBindingErrors, ThrowOnError> =>
-	(options.client ?? client).get<GetFlowBindingResponses, GetFlowBindingErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows/{name}/binding',
-		...options
-	});
-
-/**
- * Bind values to a flow's parameters for this project
- *
- * Replaces the binding. Every key must be a parameter the flow declares (the engine-known names included) and every value one it accepts — checked the way a run checks them; an empty value unbinds. A binding left with no values is removed. The document itself is untouched.
- */
-export const putFlowBinding = <ThrowOnError extends boolean = false>(
-	options: Options<PutFlowBindingData, ThrowOnError>
-): RequestResult<PutFlowBindingResponses, PutFlowBindingErrors, ThrowOnError> =>
-	(options.client ?? client).put<PutFlowBindingResponses, PutFlowBindingErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows/{name}/binding',
-		...options,
-		headers: {
-			'Content-Type': 'application/json',
-			...options.headers
-		}
-	});
-
-/**
- * Copy a flow into another project
- */
-export const copyFlow = <ThrowOnError extends boolean = false>(
-	options: Options<CopyFlowData, ThrowOnError>
-): RequestResult<CopyFlowResponses, CopyFlowErrors, ThrowOnError> =>
-	(options.client ?? client).post<CopyFlowResponses, CopyFlowErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
-		url: '/api/projects/{id}/flows/{name}/copy',
-		...options,
-		headers: {
-			'Content-Type': 'application/json',
-			...options.headers
-		}
-	});
-
-/**
- * A flow's version history within its project
- */
-export const listFlowVersions = <ThrowOnError extends boolean = false>(
-	options: Options<ListFlowVersionsData, ThrowOnError>
-): RequestResult<ListFlowVersionsResponses, ListFlowVersionsErrors, ThrowOnError> =>
-	(options.client ?? client).get<ListFlowVersionsResponses, ListFlowVersionsErrors, ThrowOnError>({
-		security: [
-			{
-				in: 'cookie',
-				name: 'apothecary_session',
-				type: 'apiKey'
-			},
-			{
-				key: 'personalToken',
-				scheme: 'bearer',
-				type: 'http'
-			}
-		],
 		url: '/api/projects/{id}/flows/{name}/versions',
+		...options
+	});
+
+/**
+ * The workshop's harnesses, by kind and name
+ *
+ * What a configuration's model parameters pick from; the integrations are the owner's, named only.
+ */
+export const listProjectHarnesses = <ThrowOnError extends boolean = false>(
+	options: Options<ListProjectHarnessesData, ThrowOnError>
+): RequestResult<ListProjectHarnessesResponses, ListProjectHarnessesErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListProjectHarnessesResponses,
+		ListProjectHarnessesErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/harnesses',
+		...options
+	});
+
+/**
+ * The models one of the workshop's harnesses offers
+ *
+ * A harness that is not the workshop's is 404.
+ */
+export const listProjectHarnessModels = <ThrowOnError extends boolean = false>(
+	options: Options<ListProjectHarnessModelsData, ThrowOnError>
+): RequestResult<ListProjectHarnessModelsResponses, ListProjectHarnessModelsErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListProjectHarnessModelsResponses,
+		ListProjectHarnessModelsErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/harnesses/{hid}/models',
 		...options
 	});
 
@@ -4721,9 +5013,9 @@ export const getProjectMr = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * Start a run of a flow on a merge request
+ * Start a run on a merge request
  *
- * Starts a run on the merge request of a flow whose runs are started on one (operates_on: merge_request; the project's default flow unless the body names another), given its title and description as its work. No ticket is made. 409 while another run is still working on it.
+ * Starts a run on the merge request — of the configuration the body names, a custom start of a flow, or the workshop's default configuration for merge requests — whose flow is started on one (operates_on: merge_request), given its title and description as its work. No ticket is made. Unknown body fields are 400. 409 while another run is still working on it.
  */
 export const startMrRun = <ThrowOnError extends boolean = false>(
 	options: Options<StartMrRunData, ThrowOnError>
@@ -4751,6 +5043,8 @@ export const startMrRun = <ThrowOnError extends boolean = false>(
 
 /**
  * Check a project is ready to run, step by step
+ *
+ * The workshop's steps once, then the flow, values, models and harnesses of each configuration a default names — or of the one configuration names. Each such step carries its configuration's name; with no default and none named, the flow step is skipped and the check does not pass.
  */
 export const preflightProject = <ThrowOnError extends boolean = false>(
 	options: Options<PreflightProjectData, ThrowOnError>
@@ -4775,7 +5069,7 @@ export const preflightProject = <ThrowOnError extends boolean = false>(
 /**
  * Start a run on nothing: a workspace on a branch, with no ticket or merge request
  *
- * Starts a run of a flow whose runs are started on nothing (operates_on: nothing; the project's default flow unless the body names another): 400 for a flow started on a ticket or a merge request. Everything in the body is optional: a title ("manual run - " and the time when left out), the branch to start from (the repository's default), new_branch to name the fresh branch forked from it (named after the run when left out), or on_branch to work on the branch itself, with nothing forked. Any number may run at once, up to the environment cap (409).
+ * Starts a run — of the configuration the body names, a custom start of a flow, or the workshop's default configuration for runs on nothing — whose flow is started on nothing (operates_on: nothing): 400 for a flow started on a ticket or a merge request. Everything in the body is optional: a title ("manual run - " and the time when left out), the branch to start from (the repository's default), new_branch to name the fresh branch forked from it (named after the run when left out), or on_branch to work on the branch itself, with nothing forked. Any number may run at once, up to the environment cap (409).
  */
 export const startNothingRun = <ThrowOnError extends boolean = false>(
 	options: Options<StartNothingRunData, ThrowOnError>
@@ -4909,6 +5203,35 @@ export const setProjectSecret = <ThrowOnError extends boolean = false>(
 			'Content-Type': 'application/json',
 			...options.headers
 		}
+	});
+
+/**
+ * The workshop owner's skillsets a configuration may install
+ *
+ * Names and descriptions only: never their contents or versions.
+ */
+export const listProjectSkillsets = <ThrowOnError extends boolean = false>(
+	options: Options<ListProjectSkillsetsData, ThrowOnError>
+): RequestResult<ListProjectSkillsetsResponses, ListProjectSkillsetsErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListProjectSkillsetsResponses,
+		ListProjectSkillsetsErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/skillsets',
+		...options
 	});
 
 /**
@@ -5255,7 +5578,7 @@ export const setWorkshopTicketLabels = <ThrowOnError extends boolean = false>(
 /**
  * Start one attempt on a ticket, in this workshop
  *
- * The issue's record is made first when it has none; an issue that has one starts from it even while its tracker cannot be read. A ticket has at most one active (non-terminal) run across workshops: while one is going the start is refused with 409, the error's run_id naming it.
+ * The issue's record is made first when it has none; an issue that has one starts from it even while its tracker cannot be read. The body names a configuration of the workshop (another workshop's is 404), or a flow for a custom start (not both: 400), or neither: the workshop's default configuration for the ticket's type (none is 400). A custom start by a caller without project:author is 403 unless a configuration of the workshop names the flow or it is a built-in; a flow reading the workshop's secrets is 403 to a caller without project:secrets unless a configuration names it. Unknown body fields are 400. A ticket has at most one active (non-terminal) run across workshops: while one is going the start is refused with 409, the error's run_id naming it.
  */
 export const startWorkshopTicketRun = <ThrowOnError extends boolean = false>(
 	options: Options<StartWorkshopTicketRunData, ThrowOnError>
@@ -6065,6 +6388,33 @@ export const downloadRunFiles = <ThrowOnError extends boolean = false>(
 	});
 
 /**
+ * The flow version a run is pinned to
+ *
+ * Read by the run's owner and its recorded hash, so a run keeps its stage view after its workshop is deleted. 404 for a run pinned to no version, or one no longer stored.
+ */
+export const getRunFlowVersion = <ThrowOnError extends boolean = false>(
+	options: Options<GetRunFlowVersionData, ThrowOnError>
+): RequestResult<GetRunFlowVersionResponses, GetRunFlowVersionErrors, ThrowOnError> =>
+	(options.client ?? client).get<GetRunFlowVersionResponses, GetRunFlowVersionErrors, ThrowOnError>(
+		{
+			security: [
+				{
+					in: 'cookie',
+					name: 'apothecary_session',
+					type: 'apiKey'
+				},
+				{
+					key: 'personalToken',
+					scheme: 'bearer',
+					type: 'http'
+				}
+			],
+			url: '/api/runs/{id}/flow-version',
+			...options
+		}
+	);
+
+/**
  * The run's journal as a person reads it: every record, or one entry by its reference
  *
  * What journal_read gives the run's own agents, for whoever may read the run: with no ref every decision, note and attempt's record with its verdict; with ref (<stage>#<n> (review#5), <stage>#<n>/decision#<k>, <stage>#<n>/note#<k>, run, or run/decision#<k>) one entry whole, an attempt with its outputs and its log.
@@ -6509,6 +6859,8 @@ export const rebuildWorkspace = <ThrowOnError extends boolean = false>(
 
 /**
  * Run the ticket again as a new run in a fresh workspace
+ *
+ * An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Without either, the original's flow is held to the custom-start rule as if named (403 for a caller without project:author when no configuration names it and it is no built-in). Unknown body fields are 400.
  */
 export const rerunRun = <ThrowOnError extends boolean = false>(
 	options: Options<RerunRunData, ThrowOnError>
@@ -6559,6 +6911,8 @@ export const getRunResources = <ThrowOnError extends boolean = false>(
 
 /**
  * Try again: re-enter the failed stage in the same workspace
+ *
+ * The run moves to its flow's current document when that still takes its values — unless the document now reads a workshop secret the pinned one did not and the caller holds no project:secrets (and no configuration of the workshop names the flow): then it keeps its pinned one.
  */
 export const retryRun = <ThrowOnError extends boolean = false>(
 	options: Options<RetryRunData, ThrowOnError>

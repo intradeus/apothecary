@@ -102,7 +102,7 @@ func TestProjectProvisioner(t *testing.T) {
 	harness := mk("u1", PortHarness, "oc")
 	draft := Project{
 		UserID: "u1", Name: "p1", RepoAccountID: repo.ID, HarnessIDs: []string{harness.ID},
-		Repo: RepoConfig{URL: "https://git.test/g/p.git"}, DefaultFlow: "builder",
+		Repo: RepoConfig{URL: "https://git.test/g/p.git"},
 	}
 	if _, err := svc.CreateProject(ctx, draft); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "System → Provisioner") {
 		t.Fatalf("no instance provisioner = %v", err)

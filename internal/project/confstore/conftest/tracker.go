@@ -48,7 +48,7 @@ func workshop(t *testing.T, svc *confstore.Service, user, name, sourceID string)
 	return svc.CreateProject(ctx, confstore.Project{UserID: user, Name: name,
 		RepoAccountID: refs[confstore.PortRepository], ProvisionerID: refs[confstore.PortProvisioner],
 		HarnessIDs: []string{refs[confstore.PortHarness]}, TicketSourceID: sourceID,
-		Repo: confstore.RepoConfig{URL: "https://example.test/g/" + name + ".git"}, DefaultFlow: template()})
+		Repo: confstore.RepoConfig{URL: "https://example.test/g/" + name + ".git"}})
 }
 
 func trackers(t *testing.T, open opener) {

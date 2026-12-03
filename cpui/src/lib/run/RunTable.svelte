@@ -17,6 +17,7 @@
 	import RefChip from '$lib/ui/RefChip.svelte';
 	import WorkshopName from '$lib/app/WorkshopName.svelte';
 	import MrLink from './MrLink.svelte';
+	import { configurationLabel } from './configurationLabel';
 	import { runFacts, stageStatus } from './runfacts.svelte';
 
 	let {
@@ -128,10 +129,17 @@
 				{:else if c === 'workshop'}
 					<span class="hide-sm truncate"><WorkshopName projectId={r.projectId} /></span>
 				{:else if c === 'flow'}
-					<span class="mono muted truncate hide-sm"
-						>{r.flowName}{#if detail && r.flowHash}<span class="faint">
-								@{r.flowHash.slice(0, 6)}</span
-							>{/if}</span
+					<span class="muted truncate hide-sm"
+						>{#if r.configuration}<span
+								title={t('run.config.title', { name: r.configuration.name })}
+								>{configurationLabel(r.configuration)}</span
+							>
+							·
+						{/if}<span class="mono"
+							>{r.flowName}{#if detail && r.flowHash}<span class="faint">
+									@{r.flowHash.slice(0, 6)}</span
+								>{/if}</span
+						></span
 					>
 				{:else if c === 'branch'}
 					<span class="mono muted truncate hide-sm" title={r.branch}>{r.branch ?? ''}</span>

@@ -100,10 +100,17 @@ import type {
 	ExposedPort,
 	FileDiff,
 	Flow,
-	FlowBinding,
 	FlowLayout,
+	FlowSaved,
 	FlowValidation,
 	FlowVersion,
+	Configuration,
+	ConfigurationDefault,
+	ConfigurationInput,
+	ConfigurationProblem,
+	DefaultKind,
+	ProjectHarness,
+	ProjectSkillset,
 	Integration,
 	IntegrationDraft,
 	KindDescriptor,
@@ -167,18 +174,25 @@ const many = <W, D>(rows: W[] | null | undefined, to: (row: W) => D): D[] => (ro
 //
 // Domain → wire, at the only place each shape is ever built.
 
+// What every start says about its configuration, the four paths alike. The
+// skillsets key travels exactly when the caller passed a list: absent means
+// the configuration's (or, on a rerun, the original's), [] means none — so
+// an untouched picker must not turn into an empty list.
+const startChoice = (o?: { configuration?: string; skillsets?: SkillsetRef[] }) => ({
+	...(o?.configuration ? { configuration: o.configuration } : {}),
+	...(o?.skillsets !== undefined
+		? { skillsets: o.skillsets.map((s) => ({ id: s.id, ...(s.seq ? { seq: s.seq } : {}) })) }
+		: {})
+});
+
 const runInputBody = (o?: RunInput) => ({
+	...startChoice(o),
 	...(o?.flow ? { flow: o.flow } : {}),
 	...(o?.goal ? { goal: o.goal } : {}),
 	...(o?.sourceBranch ? { source_branch: o.sourceBranch } : {}),
 	...(o?.attachmentIds?.length ? { attachment_ids: o.attachmentIds } : {}),
 	...(o?.params && Object.keys(o.params).length ? { params: o.params } : {}),
-	...(o?.mr ? { mr: { iid: o.mr.iid, ...(o.mr.repo ? { repo: o.mr.repo } : {}) } } : {}),
-	// Defined travels, empty included: on a rerun, [] clears the original's
-	// skillsets where an absent key would keep them.
-	...(o?.skillsets !== undefined
-		? { skillsets: o.skillsets.map((s) => ({ id: s.id, ...(s.seq ? { seq: s.seq } : {}) })) }
-		: {})
+	...(o?.mr ? { mr: { iid: o.mr.iid, ...(o.mr.repo ? { repo: o.mr.repo } : {}) } } : {})
 });
 
 // A skill's whole folder, bytes base64'd; the engine normalises modes.
@@ -300,7 +314,6 @@ const projectBody = (p: ProjectDraft): Wire.ProjectRequest => ({
 			trust_workspace: p.workspace.editor?.trustWorkspace
 		}
 	},
-	default_flow: p.defaultFlow,
 	ticket_source_id: p.ticketSourceId
 });
 
@@ -1231,9 +1244,11 @@ export const projects = {
 		id: string,
 		iid: number,
 		opts?: {
+			configuration?: string;
 			flow?: string;
 			repo?: string;
 			params?: Record<string, string>;
+			/** undefined = not sent (the configuration's); [] = none. */
 			skillsets?: SkillsetRef[];
 		}
 	): Promise<{ runId: string }> => {
@@ -1241,17 +1256,10 @@ export const projects = {
 			gen.startMrRun({
 				path: { id, iid: String(iid) },
 				body: {
+					...startChoice(opts),
 					...(opts?.flow ? { flow: opts.flow } : {}),
 					...(opts?.repo ? { repo: opts.repo } : {}),
-					...(opts?.params && Object.keys(opts.params).length ? { params: opts.params } : {}),
-					...(opts?.skillsets?.length
-						? {
-								skillsets: opts.skillsets.map((s) => ({
-									id: s.id,
-									...(s.seq ? { seq: s.seq } : {})
-								}))
-							}
-						: {})
+					...(opts?.params && Object.keys(opts.params).length ? { params: opts.params } : {})
 				}
 			})
 		);
@@ -1266,12 +1274,14 @@ export const projects = {
 	startRunOnNothing: async (
 		id: string,
 		opts?: {
+			configuration?: string;
 			flow?: string;
 			title?: string;
 			branch?: string;
 			onBranch?: boolean;
 			newBranch?: string;
 			params?: Record<string, string>;
+			/** undefined = not sent (the configuration's); [] = none. */
 			skillsets?: SkillsetRef[];
 		}
 	): Promise<{ runId: string }> => {
@@ -1279,37 +1289,59 @@ export const projects = {
 			gen.startNothingRun({
 				path: { id },
 				body: {
+					...startChoice(opts),
 					...(opts?.flow ? { flow: opts.flow } : {}),
 					...(opts?.title?.trim() ? { title: opts.title.trim() } : {}),
 					...(opts?.branch ? { branch: opts.branch } : {}),
 					...(opts?.onBranch ? { on_branch: true } : {}),
 					...(opts?.newBranch?.trim() ? { new_branch: opts.newBranch.trim() } : {}),
-					...(opts?.params && Object.keys(opts.params).length ? { params: opts.params } : {}),
-					...(opts?.skillsets?.length
-						? {
-								skillsets: opts.skillsets.map((s) => ({
-									id: s.id,
-									...(s.seq ? { seq: s.seq } : {})
-								}))
-							}
-						: {})
+					...(opts?.params && Object.keys(opts.params).length ? { params: opts.params } : {})
 				}
 			})
 		);
 		return { runId: r.run_id };
 	},
 
-	preflight: async (id: string): Promise<Preflight> =>
-		map.toPreflight(await unwrap(gen.preflightProject({ path: { id } }))),
+	/** Readiness of the workshop; with a configuration, checked as a start on
+	 *  it would be (its flow, skillsets, secrets). */
+	preflight: async (id: string, configurationId?: string): Promise<Preflight> =>
+		map.toPreflight(
+			await unwrap(
+				gen.preflightProject({
+					path: { id },
+					query: configurationId ? { configuration: configurationId } : undefined
+				})
+			)
+		),
+
+	/** The harness integrations the workshop's runs may use. */
+	harnesses: async (id: string): Promise<ProjectHarness[]> =>
+		many(await unwrap(gen.listProjectHarnesses({ path: { id } })), map.toProjectHarness),
+
+	/** One of those harnesses' models, for a configuration's model parameter. */
+	harnessModels: async (id: string, harnessId: string): Promise<Model[]> =>
+		many(await unwrap(gen.listProjectHarnessModels({ path: { id, hid: harnessId } })), map.toModel),
+
+	/** The skillsets a configuration of the workshop may install. */
+	skillsets: async (id: string): Promise<ProjectSkillset[]> =>
+		many(await unwrap(gen.listProjectSkillsets({ path: { id } })), map.toProjectSkillset),
 
 	/** What the workshop's recent runs' sandboxes reached, newest first
 	 *  (engine memory: empty since it started). */
 	sandboxUsage: async (id: string): Promise<SandboxRunUsage[]> =>
 		many((await unwrap(gen.getSandboxUsage({ path: { id } }))).runs, map.toSandboxRunUsage),
 
-	/** Prove the workspace really builds. keep leaves the container up. */
-	startEnvCheck: async (id: string, keep: boolean): Promise<string> =>
-		(await unwrap(gen.startEnvCheck({ path: { id }, body: { keep } }))).check_id,
+	/** Prove the workspace really builds. keep leaves the container up; a
+	 *  configuration checks with its skillsets (absent = the default's). */
+	startEnvCheck: async (id: string, keep: boolean, configuration?: string): Promise<string> =>
+		(
+			await unwrap(
+				gen.startEnvCheck({
+					path: { id },
+					body: { keep, ...(configuration ? { configuration } : {}) }
+				})
+			)
+		).check_id,
 
 	envCheck: async (checkId: string): Promise<EnvCheck> =>
 		map.toEnvCheck(await unwrap(gen.getEnvCheck({ path: { id: checkId } }))),
@@ -1553,125 +1585,157 @@ export const integrations = {
 
 // --- flows -------------------------------------------------------------------
 
-// A flow belongs to one project, so every call names it. The two exceptions
-// are honest ones: validate is pure parsing, and templates belong to nobody
-// until a project adopts one.
+// A flow belongs to a person's library, so the library calls name no project:
+// they always act on the caller's own. A workshop reads its owner's library
+// through the read-through calls (inWorkshop…), which is what a member who is
+// not the owner sees. validate is pure parsing; templates are compiled in.
 export const flows = {
-	/** Every project's flows — the cross-project overview. */
-	listAll: async (): Promise<Flow[]> => many(await unwrap(gen.listAllFlows()), map.toFlow),
+	/** The caller's library: their flows plus the built-ins they have not
+	 *  saved, each with the configurations that name it. */
+	list: async (): Promise<Flow[]> => many(await unwrap(gen.listAllFlows()), map.toFlow),
 
-	/** One project's flows, plus the templates it has not adopted. */
-	list: async (projectId: string): Promise<Flow[]> =>
-		many(await unwrap(gen.listFlows({ path: { id: projectId } })), map.toFlow),
-
-	/** The compiled-in templates, owned by nobody. */
+	/** The compiled-in templates. */
 	templates: async (): Promise<Flow[]> => many(await unwrap(gen.listFlowTemplates()), map.toFlow),
 
-	/** One of a project's flows. Falls back to the built-in template of that
-	 *  name (marked builtin) when the project has not saved its own. */
-	get: async (projectId: string, name: string): Promise<Flow> =>
-		map.toFlow(await unwrap(gen.getFlow({ path: { id: projectId, name } }))),
+	/** One of the caller's flows; the built-in of that name (marked builtin)
+	 *  when they have not saved their own. */
+	get: async (name: string): Promise<Flow> =>
+		map.toFlow(await unwrap(gen.getFlow({ path: { name } }))),
 
-	create: async (
-		projectId: string,
-		name: string,
-		yaml: string,
-		layout?: FlowLayout
-	): Promise<Flow> =>
-		map.toFlow(
+	/** The answer names the configurations the new document leaves unable to
+	 *  run (none on a fresh name; a shadowed built-in's may be). */
+	create: async (name: string, yaml: string, layout?: FlowLayout): Promise<FlowSaved> =>
+		map.toFlowSaved(
+			await unwrap(gen.createFlow({ body: { name, yaml, ...(layout ? { layout } : {}) } }))
+		),
+
+	/** Saving a built-in's name for the first time creates the caller's copy.
+	 *  Every configuration naming it runs the new document: the answer lists
+	 *  those the edit broke. */
+	save: async (name: string, yaml: string, layout?: FlowLayout): Promise<FlowSaved> =>
+		map.toFlowSaved(
 			await unwrap(
-				gen.createFlow({
-					path: { id: projectId },
-					body: { name, yaml, ...(layout ? { layout } : {}) }
-				})
+				gen.updateFlow({ path: { name }, body: { yaml, ...(layout ? { layout } : {}) } })
 			)
 		),
 
-	/** Saving a template's name for the first time creates this project's copy. */
-	save: async (projectId: string, name: string, yaml: string, layout?: FlowLayout): Promise<Flow> =>
-		map.toFlow(
-			await unwrap(
-				gen.updateFlow({
-					path: { id: projectId, name },
-					body: { yaml, ...(layout ? { layout } : {}) }
-				})
-			)
-		),
+	/** The configurations left naming a flow that is gone (a shadowing copy's
+	 *  delete falls back to the built-in and may leave none). */
+	remove: async (name: string): Promise<ConfigurationProblem[]> =>
+		many((await unwrap(gen.deleteFlow({ path: { name } }))).problems, map.toConfigurationProblem),
 
-	remove: (projectId: string, name: string) =>
-		unwrapVoid(gen.deleteFlow({ path: { id: projectId, name } })),
+	/** A new document with its own history. No newName = the same name: adopts
+	 *  a built-in into the library. */
+	copy: async (name: string, newName?: string): Promise<Flow> =>
+		map.toFlow(await unwrap(gen.copyFlow({ path: { name }, body: { name: newName ?? '' } }))),
 
-	/** The project's parameter bindings, one per configured flow. */
-	bindings: async (projectId: string): Promise<FlowBinding[]> =>
-		many(await unwrap(gen.listFlowBindings({ path: { id: projectId } })), map.toFlowBinding),
-
-	/** The project's values for a flow's parameters; null when it bound
-	 *  nothing (the flow runs on its declared defaults). */
-	binding: async (projectId: string, name: string): Promise<FlowBinding | null> => {
-		const w = await unwrapOptional(gen.getFlowBinding({ path: { id: projectId, name } }));
-		return w ? map.toFlowBinding(w) : null;
-	},
-
-	/** Replace the project's binding: every key a declared parameter, every
-	 *  value one it accepts; an empty value unbinds. A binding left with no
-	 *  values is removed. The document itself is untouched. */
-	bind: async (
-		projectId: string,
-		name: string,
-		params: Record<string, string>
-	): Promise<FlowBinding> =>
-		map.toFlowBinding(
-			await unwrap(gen.putFlowBinding({ path: { id: projectId, name }, body: { params } }))
-		),
-
-	/** Back to the flow's declared defaults. */
-	unbind: (projectId: string, name: string) =>
-		unwrapVoid(gen.deleteFlowBinding({ path: { id: projectId, name } })),
-
-	/** Clone a flow into another project. The copy is a new document with its
-	 *  own history: editing it never reaches back to the original. */
-	copy: async (
-		projectId: string,
-		name: string,
-		toProjectId: string,
-		newName?: string
-	): Promise<Flow> =>
-		map.toFlow(
-			await unwrap(
-				gen.copyFlow({
-					path: { id: projectId, name },
-					body: { to_project_id: toProjectId, ...(newName ? { name: newName } : {}) }
-				})
-			)
-		),
-
-	/** Copy a compiled-in template into a project. A template belongs to no
-	 *  project, so it has its own route rather than a project id it does not
-	 *  have; copying it under its own name adopts it (the project gets its own
-	 *  editable document). */
-	copyTemplate: async (name: string, toProjectId: string, newName?: string): Promise<Flow> =>
-		map.toFlow(
-			await unwrap(
-				gen.copyFlowTemplate({
-					path: { name },
-					body: { to_project_id: toProjectId, ...(newName ? { name: newName } : {}) }
-				})
-			)
-		),
-
-	/** Project-independent: the parser checks the document itself. */
 	/** The JSON Schema of a flow document as written, for the YAML editor. */
 	schema: async (): Promise<Record<string, unknown>> =>
 		(await unwrap(gen.getFlowSchema())) as Record<string, unknown>,
 
+	/** Library-independent: the parser checks the document itself. */
 	validate: async (yaml: string): Promise<FlowValidation> =>
 		map.toFlowValidation(await unwrap(gen.validateFlow({ body: { yaml } }))),
 
-	versions: async (projectId: string, name: string): Promise<FlowVersion[]> =>
-		many(await unwrap(gen.listFlowVersions({ path: { id: projectId, name } })), map.toFlowVersion),
+	versions: async (name: string): Promise<FlowVersion[]> =>
+		many(await unwrap(gen.listFlowVersions({ path: { name } })), map.toFlowVersion),
 
-	version: async (projectId: string, hash: string): Promise<FlowVersion> =>
-		map.toFlowVersion(await unwrap(gen.getFlowVersion({ path: { id: projectId, hash } })))
+	version: async (hash: string): Promise<FlowVersion> =>
+		map.toFlowVersion(await unwrap(gen.getFlowVersion({ path: { hash } }))),
+
+	/** The workshop owner's flows as the caller may see them: without
+	 *  authoring, only the configured ones and the built-ins not shadowed. */
+	inWorkshop: async (projectId: string): Promise<Flow[]> =>
+		many(await unwrap(gen.listWorkshopFlows({ path: { id: projectId } })), map.toFlow),
+
+	getInWorkshop: async (projectId: string, name: string): Promise<Flow> =>
+		map.toFlow(await unwrap(gen.getWorkshopFlow({ path: { id: projectId, name } }))),
+
+	workshopVersions: async (projectId: string, name: string): Promise<FlowVersion[]> =>
+		many(
+			await unwrap(gen.listWorkshopFlowVersions({ path: { id: projectId, name } })),
+			map.toFlowVersion
+		),
+
+	/** A version of the workshop owner's library (with authoring), one a run
+	 *  of the workshop pinned, or a built-in's. */
+	workshopVersion: async (projectId: string, hash: string): Promise<FlowVersion> =>
+		map.toFlowVersion(await unwrap(gen.getWorkshopFlowVersion({ path: { id: projectId, hash } }))),
+
+	/** The version a run is pinned to, read through the run: it outlives the
+	 *  workshop it ran in. */
+	runVersion: async (runId: string): Promise<FlowVersion> =>
+		map.toFlowVersion(await unwrap(gen.getRunFlowVersion({ path: { id: runId } })))
+};
+
+// --- configurations ----------------------------------------------------------
+
+// A workshop's named ways of running its owner's flows, and which one a start
+// gets when it names none (per kind of work item and type: '' = any).
+const configurationBody = (c: ConfigurationInput): Wire.ConfigurationRequest => ({
+	name: c.name,
+	description: c.description,
+	flow_name: c.flowName,
+	params: c.params,
+	skillsets: c.skillsets
+});
+
+export const configurations = {
+	list: async (projectId: string): Promise<Configuration[]> =>
+		many(await unwrap(gen.listConfigurations({ path: { id: projectId } })), map.toConfiguration),
+
+	get: async (projectId: string, id: string): Promise<Configuration> =>
+		map.toConfiguration(await unwrap(gen.getConfiguration({ path: { id: projectId, cid: id } }))),
+
+	create: async (projectId: string, input: ConfigurationInput): Promise<Configuration> =>
+		map.toConfiguration(
+			await unwrap(
+				gen.createConfiguration({ path: { id: projectId }, body: configurationBody(input) })
+			)
+		),
+
+	update: async (
+		projectId: string,
+		id: string,
+		input: ConfigurationInput
+	): Promise<Configuration> =>
+		map.toConfiguration(
+			await unwrap(
+				gen.updateConfiguration({
+					path: { id: projectId, cid: id },
+					body: configurationBody(input)
+				})
+			)
+		),
+
+	/** Also removes the defaults that named it. */
+	remove: (projectId: string, id: string) =>
+		unwrapVoid(gen.deleteConfiguration({ path: { id: projectId, cid: id } })),
+
+	defaults: async (projectId: string): Promise<ConfigurationDefault[]> =>
+		many(
+			await unwrap(gen.listConfigurationDefaults({ path: { id: projectId } })),
+			map.toConfigurationDefault
+		),
+
+	/** Refused unless the configuration's flow starts on that kind. */
+	setDefault: async (
+		projectId: string,
+		kind: DefaultKind,
+		type: string,
+		configurationId: string
+	): Promise<ConfigurationDefault> =>
+		map.toConfigurationDefault(
+			await unwrap(
+				gen.setConfigurationDefault({
+					path: { id: projectId },
+					body: { kind, type, configuration_id: configurationId }
+				})
+			)
+		),
+
+	removeDefault: (projectId: string, kind: DefaultKind, type: string) =>
+		unwrapVoid(gen.deleteConfigurationDefault({ path: { id: projectId }, query: { kind, type } }))
 };
 
 // --- files -------------------------------------------------------------------
@@ -1794,13 +1858,12 @@ function automationBody(d: AutomationDraft): Wire.AutomationRequest {
 	return {
 		name: d.name,
 		kind: d.kind,
-		flow: d.flow,
+		configuration_id: d.configurationId,
 		enabled: d.enabled,
 		...(d.query ? { query: d.query } : {}),
 		...(d.schedule ? { schedule: d.schedule } : {}),
 		...(d.ticketKey ? { ticket_key: d.ticketKey } : d.ticketId ? { ticket_id: d.ticketId } : {}),
-		...(d.repo ? { repo: d.repo } : {}),
-		...(d.params && Object.keys(d.params).length ? { params: d.params } : {})
+		...(d.repo ? { repo: d.repo } : {})
 	};
 }
 
@@ -2172,6 +2235,7 @@ export const api = {
 	workspace,
 	egress,
 	pings,
+	configurations,
 	tickets,
 	projects,
 	integrations,

@@ -27,7 +27,7 @@ export type WorkshopTab =
 	| 'runs'
 	| 'tickets'
 	| 'mrs'
-	| 'flows'
+	| 'configurations'
 	| 'artifacts'
 	| 'automations'
 	| 'health'
@@ -107,7 +107,13 @@ export const to = {
 		const s = qs(query, ['project', 'tab']);
 		return `/w/${projectId}/artifacts-library/${snapshotId}${s ? `?${s}` : ''}`;
 	},
-	flow: (projectId: string, name: string) => `/w/${projectId}/flows/${encodeURIComponent(name)}`,
+	// The flow library: one's own flows and the built-ins, a section of its
+	// own in the sidebar. A workshop's flow is read through the workshop: its
+	// owner is sent on to the library editor, a member sees it read-only.
+	flows: () => '/flows',
+	flow: (name: string) => `/flows/${encodeURIComponent(name)}`,
+	workshopFlow: (projectId: string, name: string) =>
+		`/w/${projectId}/flows/${encodeURIComponent(name)}`,
 	system: (section: SystemSection = 'integrations') => `/system/${section}`,
 	integrations: (port: IntegrationPort) => `/system/integrations/${port}`,
 	/** The instance's caps, on System → Provisioner. */

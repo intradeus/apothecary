@@ -75,7 +75,7 @@ func TestVerbsRefuseAnActiveRun(t *testing.T) {
 	wantErrText(t, h.e.Archive(ctx, id), "is still active; abort it first")
 	_, err := h.e.Rerun(ctx, id, runinput.Input{})
 	wantErrText(t, err, "is still active; abort it first")
-	wantErrText(t, h.e.RetryRun(ctx, id), "is still active")
+	wantErrText(t, h.e.RetryRun(ctx, id, false), "is still active")
 	wantErrText(t, h.e.Play(ctx, id), "is still active")
 	if got := h.e.ActiveRunIDs(); len(got) != 1 || got[0] != id {
 		t.Errorf("active runs = %v", got)
@@ -89,7 +89,7 @@ func TestVerbsOnAnUnknownRun(t *testing.T) {
 	for name, err := range map[string]error{
 		"archive": h.e.Archive(ctx, "ghost"),
 		"rerun":   rerr,
-		"retry":   h.e.RetryRun(ctx, "ghost"),
+		"retry":   h.e.RetryRun(ctx, "ghost", false),
 		"play":    h.e.Play(ctx, "ghost"),
 		"abort":   h.e.Abort("ghost", false),
 	} {
@@ -299,26 +299,26 @@ func TestRetryRefusals(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, mustFlow(t, loopFlowDoc))
 	h.seed(t, "done", created(testProject), &event.RunCompleted{})
-	wantErrText(t, h.e.RetryRun(ctx, "done"), "only abandoned or failed runs can be retried")
+	wantErrText(t, h.e.RetryRun(ctx, "done", false), "only abandoned or failed runs can be retried")
 
 	h.seed(t, "nostage", created(testProject), &event.RunFailed{Reason: "x"})
-	wantErrText(t, h.e.RetryRun(ctx, "nostage"), "has no stage to retry")
+	wantErrText(t, h.e.RetryRun(ctx, "nostage", false), "has no stage to retry")
 
 	h.seed(t, "noenv", created(testProject), &event.StageStarted{StageID: "build", Attempt: 1}, &event.RunFailed{Reason: "x"})
-	wantErrText(t, h.e.RetryRun(ctx, "noenv"), "has no workspace to retry in")
+	wantErrText(t, h.e.RetryRun(ctx, "noenv", false), "has no workspace to retry in")
 
 	// The flow moved on and no longer has the stage it stalled at.
 	h.seed(t, "gone", created(testProject), &event.EnvReady{EnvID: "e"}, &event.StageStarted{StageID: "vanished", Attempt: 1},
 		&event.RunAbandoned{StalledAt: "vanished", Reason: "x"})
-	wantErrText(t, h.e.RetryRun(ctx, "gone"), `flow "loop" no longer has a stage "vanished"`)
+	wantErrText(t, h.e.RetryRun(ctx, "gone", false), `flow "loop" no longer has a stage "vanished"`)
 
 	// Archived keeps the outcome, failed included: an archived run is moved
 	// out of the way, never tried again — not even its provisioning.
 	h.seed(t, "archived", created(testProject), &event.EnvReady{EnvID: "e"}, &event.StageStarted{StageID: "build", Attempt: 1},
 		&event.RunFailed{Reason: "x"}, &event.RunArchived{})
-	wantErrText(t, h.e.RetryRun(ctx, "archived"), "is archived")
+	wantErrText(t, h.e.RetryRun(ctx, "archived", false), "is archived")
 	h.seed(t, "archivedprov", created(testProject), &event.EnvRequested{}, &event.EnvFailed{Error: "boom"}, &event.RunArchived{})
-	wantErrText(t, h.e.RetryRun(ctx, "archivedprov"), "is archived")
+	wantErrText(t, h.e.RetryRun(ctx, "archivedprov", false), "is archived")
 	for _, id := range []string{"done", "nostage", "noenv", "gone", "archived", "archivedprov"} {
 		if countType(h.events(t, id), event.TypeRunRetried) != 0 {
 			t.Errorf("%s: a refused retry reached the log", id)
@@ -353,7 +353,7 @@ main:
 		t.Fatalf("setup: %s", s)
 	}
 	h.runner.RunFunc = nil
-	if err := h.e.RetryRun(ctx, id); err != nil {
+	if err := h.e.RetryRun(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(id)
@@ -576,7 +576,7 @@ func TestAbortCanArchive(t *testing.T) {
 		if len(h.envp.Destroyed) != 0 {
 			t.Errorf("destroyed = %v", h.envp.Destroyed)
 		}
-		if err := h.e.RetryRun(ctx, "r1"); err != nil {
+		if err := h.e.RetryRun(ctx, "r1", false); err != nil {
 			t.Fatalf("retry: %v", err)
 		}
 		h.e.Wait("r1")
@@ -592,7 +592,7 @@ func TestAbortCanArchive(t *testing.T) {
 		aborted := make(chan error, 1)
 		go func() { aborted <- h.e.Abort("r1", true) }()
 		<-held.entered
-		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is still active")
+		wantErrText(t, h.e.RetryRun(ctx, "r1", false), "is still active")
 		close(held.release)
 		if err := <-aborted; err != nil {
 			t.Fatal(err)
@@ -608,7 +608,7 @@ func TestAbortCanArchive(t *testing.T) {
 		if countType(h.events(t, "r1"), event.TypeRunRetried) != 0 {
 			t.Errorf("a refused retry reached the log: %v", eventTypes(h.events(t, "r1")))
 		}
-		wantErrText(t, h.e.RetryRun(ctx, "r1"), "is archived")
+		wantErrText(t, h.e.RetryRun(ctx, "r1", false), "is archived")
 	})
 	t.Run("an archive between the abandon and the archive is refused", func(t *testing.T) {
 		// Another session (or Archive all) sees the run abandoned while the
@@ -923,10 +923,11 @@ func TestCreateRunRefusals(t *testing.T) {
 		t.Errorf("a refused run reached the log: %v", ids)
 	}
 
-	// A resolver failure is a preflight refusal, and "" is the project's flow.
+	// A resolver failure is a preflight refusal, and "" is the workshop's
+	// default configuration (the harness's, of its first flow).
 	id, err := h.e.CreateRun(ctx, runinput.Ticket{Title: "T"}, "", testProject)
 	if err != nil {
-		t.Fatalf("default flow: %v", err)
+		t.Fatalf("default configuration: %v", err)
 	}
 	h.e.Wait(id)
 	h.e.resolver = failingResolver{errors.New("vault sealed")}
@@ -1061,7 +1062,7 @@ func TestPreflightNamesWhatIsMissing(t *testing.T) {
 			h := newHarness(t, mustFlow(t, loopFlowDoc))
 			c.arm(h)
 			wantErrText(t, start(h), c.want)
-			s := stepNamed(h.e.PreflightProject(ctx, testProject), c.step)
+			s := stepNamed(h.e.PreflightProject(ctx, testProject, ""), c.step)
 			if s == nil || s.OK || s.Error == "" {
 				t.Errorf("step %s = %+v", c.step, s)
 			}
@@ -1081,7 +1082,7 @@ func TestPreflightNamesWhatIsMissing(t *testing.T) {
 		if err := start(h); err != nil {
 			t.Errorf("err = %v", err)
 		}
-		for _, s := range h.e.PreflightProject(ctx, testProject) {
+		for _, s := range h.e.PreflightProject(ctx, testProject, "") {
 			if strings.HasPrefix(s.ID, "repo_file:") {
 				t.Errorf("an unset agent guide has no step: %+v", s)
 			}
@@ -1090,7 +1091,7 @@ func TestPreflightNamesWhatIsMissing(t *testing.T) {
 	t.Run("a project that does not resolve stops at the first step", func(t *testing.T) {
 		h := newHarness(t, mustFlow(t, loopFlowDoc))
 		h.e.resolver = failingResolver{boom}
-		steps := h.e.PreflightProject(ctx, testProject)
+		steps := h.e.PreflightProject(ctx, testProject, "")
 		if len(steps) != 1 || steps[0].ID != "resolve" || steps[0].OK {
 			t.Errorf("steps = %+v", steps)
 		}
@@ -1112,7 +1113,7 @@ func TestPreflightReportsAFailedLookup(t *testing.T) {
 	h.res.RepoHost = fileProbeErr{h.repoHost, errors.New("rate limited")}
 	_, err := h.e.CreateRun(context.Background(), runinput.Ticket{Title: "T"}, "loop", testProject)
 	wantErrText(t, err, "preflight: checking AGENTS.md: rate limited")
-	if h.e.PreflightProject(context.Background(), testProject)[0].ID != "resolve" {
+	if h.e.PreflightProject(context.Background(), testProject, "")[0].ID != "resolve" {
 		t.Error("the steps start at resolve")
 	}
 }
@@ -1153,7 +1154,7 @@ main:
 			if c.arm != nil {
 				c.arm(h)
 			}
-			s := stepNamed(h.e.PreflightProject(ctx, testProject), "flow_refs")
+			s := stepNamed(h.e.PreflightProject(ctx, testProject, ""), "flow_refs")
 			if s == nil || s.OK || !strings.Contains(s.Error, c.want) {
 				t.Errorf("flow_refs = %+v, want %q", s, c.want)
 			}

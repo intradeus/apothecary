@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -87,6 +88,68 @@ type env struct {
 	// for tests that make a second account.
 	token string
 	users *auth.Mem
+	// defaultFlow is what a ticket start naming nothing runs while the
+	// workshop sets no default configuration ("" = none: ErrNoDefault).
+	defaultFlow string
+}
+
+// engineConfs is the config store's configurations as the engine reads
+// them, as cmd/apothecaryd adapts them; fallback, when set, is the ticket
+// default of a workshop that sets none (the harnesses' flows are not in
+// the store, so it cannot name them).
+type engineConfs struct {
+	conf     *confstore.Service
+	fallback func() string
+}
+
+func toEngineConf(c confstore.Configuration) engine.Configuration {
+	return engine.Configuration{ID: c.ID, Name: c.Name, FlowName: c.FlowName, Params: c.Params, Skillsets: c.Skillsets}
+}
+
+func (a engineConfs) Configuration(ctx context.Context, projectID, id string) (engine.Configuration, error) {
+	c, err := a.conf.RunConfiguration(ctx, projectID, id)
+	if errors.Is(err, confstore.ErrNotFound) {
+		return engine.Configuration{}, fmt.Errorf("configuration %s: %w", id, engine.ErrNoConfiguration)
+	}
+	return toEngineConf(c), err
+}
+
+func (a engineConfs) DefaultConfiguration(ctx context.Context, projectID, kind, typ string) (engine.Configuration, bool, error) {
+	c, ok, err := a.conf.DefaultConfiguration(ctx, projectID, kind, typ)
+	if err != nil || ok {
+		return toEngineConf(c), ok, err
+	}
+	if a.fallback != nil && kind == "ticket" {
+		if name := a.fallback(); name != "" {
+			return engine.Configuration{ID: "cfg-default", Name: "default", FlowName: name}, true, nil
+		}
+	}
+	return engine.Configuration{}, false, nil
+}
+
+func (a engineConfs) FlowConfigured(ctx context.Context, projectID, flowName string) (bool, error) {
+	return a.conf.FlowConfigured(ctx, projectID, flowName)
+}
+
+func (a engineConfs) Defaults(ctx context.Context, projectID string) ([]engine.ConfigurationDefault, error) {
+	defs, err := a.conf.ListConfigurationDefaults(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []engine.ConfigurationDefault
+	for _, d := range defs {
+		c, err := a.conf.RunConfiguration(ctx, projectID, d.ConfigurationID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, engine.ConfigurationDefault{Kind: d.Kind, Type: d.Type, Configuration: toEngineConf(c)})
+	}
+	if len(out) == 0 && a.fallback != nil {
+		if name := a.fallback(); name != "" {
+			out = append(out, engine.ConfigurationDefault{Kind: "ticket", Configuration: engine.Configuration{ID: "cfg-default", Name: "default", FlowName: name}})
+		}
+	}
+	return out, nil
 }
 
 // signIn wires accounts onto the server: the test user (an admin) with a
@@ -140,12 +203,13 @@ func newEnv(t *testing.T, cfg engine.Config, docs ...string) *env {
 func newEnvWith(t *testing.T, cfg engine.Config, opt func(*engine.Deps), docs ...string) *env {
 	t.Helper()
 	x := &env{
-		store:    event.NewMemStore(),
-		envp:     fake.NewEnvProvisioner(),
-		runner:   &fake.AgentRunner{},
-		repoHost: &fake.RepoHost{},
-		reg:      channels.NewRegistry(),
-		fakeCh:   &fake.Channel{},
+		store:       event.NewMemStore(),
+		envp:        fake.NewEnvProvisioner(),
+		runner:      &fake.AgentRunner{},
+		repoHost:    &fake.RepoHost{},
+		reg:         channels.NewRegistry(),
+		fakeCh:      &fake.Channel{},
+		defaultFlow: "loop",
 	}
 	x.reg.Register("test", func(map[string]any) (notifyport.NotificationChannel, error) {
 		return x.fakeCh, nil
@@ -167,7 +231,6 @@ func newEnvWith(t *testing.T, cfg engine.Config, opt func(*engine.Deps), docs ..
 		UserID:       testUser,
 		RepoRef:      repoport.RepoRef{URL: "https://gitlab.local/g/p.git", DefaultBranch: "main", Locator: "1"},
 		AgentsMDPath: "AGENTS.md",
-		DefaultFlow:  "loop",
 		Commands:     map[string]string{"verify": "make lint && make test"},
 		HarnessKind:  "fake",
 		Envp:         x.envp,
@@ -178,18 +241,27 @@ func newEnvWith(t *testing.T, cfg engine.Config, opt func(*engine.Deps), docs ..
 	if cfg.MRPollInterval == 0 {
 		cfg.MRPollInterval = 5 * time.Millisecond
 	}
-	x.e, x.srv = wire(t, engine.Deps{
-		Config: cfg, Store: x.store, Resolver: resolution.StaticResolver{R: x.res}, Flows: flows,
-		Settings: x.settings, Channels: []notifyport.NotificationChannel{x.reg},
-	}, opt, x.reg, cfg.RunsDir)
-	// Wire the config store so the ticket routes exist, seeded with the
-	// test project the static resolver already serves.
+	// The config store, seeded with the test project the static resolver
+	// already serves: the ticket routes and the configurations read it.
 	key, err := secrets.ParseKey(secrets.GenerateKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.srv.Conf = confstore.New(confstore.NewMem(), key)
-	conftest.SeedProject(t, x.srv.Conf, confstore.Project{ID: testProject, UserID: testUser, Name: "test"})
+	conf := confstore.New(confstore.NewMem(), key)
+	x.e, x.srv = wire(t, engine.Deps{
+		Config: cfg, Store: x.store, Resolver: resolution.StaticResolver{R: x.res}, Flows: flows,
+		Settings: x.settings, Channels: []notifyport.NotificationChannel{x.reg},
+		Configurations: engineConfs{conf: conf, fallback: func() string { return x.defaultFlow }},
+	}, opt, x.reg, cfg.RunsDir)
+	x.srv.Conf = conf
+	// The workshop's stored side, as the static resolution has it: a
+	// configuration's save check reads it (harnesses, commands).
+	harness, err := conf.CreateIntegration(t.Context(), confstore.Integration{UserID: testUser, Port: confstore.PortHarness, Kind: "fake", Name: "fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conftest.SeedProject(t, x.srv.Conf, confstore.Project{ID: testProject, UserID: testUser, Name: "test",
+		HarnessIDs: []string{harness.ID}, Commands: x.res.Commands})
 	x.srv.Live = tickets.NewLive(x.srv.Conf, nil)
 	x.srv.Notices = &notices.Service{Store: notices.NewMemStore()}
 	x.signIn(t)
@@ -367,6 +439,27 @@ func (x *env) runOnProject(t *testing.T, projectID, title string) string {
 	key := x.newTicketOn(t, projectID, title, "")
 	resp, data := x.do(t, "POST", ticketPath(projectID, key)+"/runs", nil, nil)
 	return startedRun(t, resp, data)
+}
+
+// configure makes a configuration of flowName (one the workshop's owner's
+// library or the built-ins resolve) on a workshop, as its owner, returning
+// its id.
+func (x *env) configure(t *testing.T, projectID, name, flowName string, params map[string]string) string {
+	t.Helper()
+	data := x.expect(t, "configuration "+name, nil, "POST", "/api/projects/"+projectID+"/configurations",
+		ConfigurationRequest{Name: name, FlowName: flowName, Params: params}, http.StatusCreated)
+	return decode[confstore.ConfigurationView](t, data).ID
+}
+
+// builderParams are values for what the built-in builder leaves unbound
+// (its model and its tracker statuses), so a configuration of it saves.
+func builderParams(more ...string) map[string]string {
+	p := map[string]string{"harness": "fake", "model": "fake/model", "todo_status": "To do", "in_progress_status": "In progress",
+		"in_review_status": "In review", "done_status": "Done"}
+	for i := 0; i+1 < len(more); i += 2 {
+		p[more[i]] = more[i+1]
+	}
+	return p
 }
 
 // TestTicketEntityFlow drives the ticket-first path end to end: create a

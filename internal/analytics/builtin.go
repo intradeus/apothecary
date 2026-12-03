@@ -14,7 +14,7 @@ import (
 var builtinFS embed.FS
 
 // builtinOrder is the order the built-ins list in (by file name).
-var builtinOrder = []string{"overview", "compare-flows", "compare-skillsets", "stages", "humans", "tickets"}
+var builtinOrder = []string{"overview", "compare-flows", "compare-configurations", "compare-skillsets", "stages", "humans", "tickets"}
 
 const builtinPrefix = "builtin-"
 

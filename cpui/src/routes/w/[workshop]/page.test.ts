@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { api } from '$lib/api';
 import type { Project } from '$lib/domain';
-import { aSnapshotRow, PROJECT_ACTIONS } from '$test/fixtures';
+import { aConfiguration, aSnapshotRow, PROJECT_ACTIONS } from '$test/fixtures';
 import { aWorkshop, choose } from '$test/fixtures/app.svelte';
 import { settled } from '$test/fixtures/run-components';
 import Page from './+page.svelte';
@@ -21,7 +21,7 @@ vi.mock('$app/state', async () => {
 vi.mock('$lib/api', () => ({
 	api: {
 		projects: { get: vi.fn(), list: vi.fn() },
-		flows: { list: vi.fn() },
+		configurations: { list: vi.fn(), defaults: vi.fn() },
 		integrations: { list: vi.fn() },
 		runs: { list: vi.fn() },
 		files: { snapshots: vi.fn(), snapshotUrl: (id: string) => `/api/snapshots/${id}` }
@@ -53,7 +53,8 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	navigate.mockImplementation(async (url) => at(String(url)));
 	vi.mocked(api.projects.list).mockResolvedValue([]);
-	vi.mocked(api.flows.list).mockResolvedValue([]);
+	vi.mocked(api.configurations.list).mockResolvedValue([]);
+	vi.mocked(api.configurations.defaults).mockResolvedValue([]);
 	vi.mocked(api.integrations.list).mockResolvedValue([]);
 	vi.mocked(api.runs.list).mockResolvedValue([]);
 	snapshots.mockResolvedValue({
@@ -72,11 +73,53 @@ beforeEach(() => {
 });
 
 describe('the workshop page', () => {
-	it('lists Artifacts after Flows and before Automations, linked to its tab', async () => {
+	it('orders its tabs, Configurations where Flows was', async () => {
+		await visit('/w/p1');
+		expect(tabs().map((a) => a.textContent?.replace(/\d+$/, '').trim())).toEqual([
+			'Overview',
+			'Runs',
+			'Tickets',
+			'Merge requests',
+			'Configurations',
+			'Artifacts',
+			'Automations',
+			'Health',
+			'Members',
+			'Settings'
+		]);
+	});
+
+	it('lands the old ?tab=flows on Configurations, counting them, read once', async () => {
+		vi.mocked(api.configurations.list).mockResolvedValue([
+			aConfiguration({ id: 'c1', name: 'Fast builder' }),
+			aConfiguration({ id: 'c2', name: 'Careful' })
+		]);
+		await visit('/w/p1?tab=flows');
+		const tab = within(screen.getByRole('navigation', { name: 'Workshop sections' })).getByRole(
+			'link',
+			{ name: /^Configurations/ }
+		);
+		expect(tab).toHaveAttribute('aria-current', 'page');
+		expect(tab).toHaveAttribute('href', '/w/p1?tab=configurations');
+		expect(tab).toHaveTextContent('2');
+		expect(screen.getByRole('heading', { name: 'Defaults' })).toBeInTheDocument();
+		expect(screen.getByRole('group', { name: 'builder' })).toBeInTheDocument();
+		expect(api.configurations.list).toHaveBeenCalledOnce();
+		expect(api.configurations.list).toHaveBeenCalledWith('p1');
+		expect(api.configurations.defaults).toHaveBeenCalledWith('p1');
+	});
+
+	it('shows a failure to read the configurations on their tab', async () => {
+		vi.mocked(api.configurations.list).mockRejectedValue(new Error('store down'));
+		await visit('/w/p1?tab=configurations');
+		expect(screen.getByText('Couldn’t load the configurations')).toBeInTheDocument();
+	});
+
+	it('lists Artifacts after Configurations and before Automations, linked to its tab', async () => {
 		await visit('/w/p1?tab=artifacts&project=p9');
 		const links = tabs();
 		const i = links.indexOf(artifactsTab());
-		expect(links[i - 1]).toHaveTextContent(/^Flows/);
+		expect(links[i - 1]).toHaveTextContent(/^Configurations/);
 		expect(links[i + 1]).toHaveTextContent(/^Automations/);
 		expect(artifactsTab()).toHaveAttribute('href', '/w/p1?tab=artifacts');
 		expect(artifactsTab()).toHaveAttribute('aria-current', 'page');

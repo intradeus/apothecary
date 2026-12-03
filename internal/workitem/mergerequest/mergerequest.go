@@ -86,6 +86,11 @@ func (Kind) Requested(projectID string, _ runinput.Ticket, in runinput.Input) (w
 	return Ref(projectID, in.MR.Repo, in.MR.IID), true
 }
 
+// Types: none yet — one default for every merge request.
+func (Kind) Types() []string { return nil }
+
+func (Kind) Type(runinput.Ticket, runinput.Input) string { return "" }
+
 // Held are the one the run was started on and the ones it opened.
 func (Kind) Held(v run.View) []workitem.Ref {
 	var out []workitem.Ref

@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
-	import type { Flow, Integration } from '$lib/domain';
+	import type { Integration } from '$lib/domain';
 	import { fleet } from '$lib/app/fleet.svelte';
 	import { to } from '$lib/core/urls';
 	import { t } from '$lib/i18n/index.svelte';
@@ -16,16 +16,13 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 
 	let integrations = $state<Integration[]>([]);
-	let flows = $state<Flow[]>([]);
 	let loaded = $state(false);
 	let error = $state('');
 
 	async function load() {
 		error = '';
 		try {
-			// A workshop that does not exist yet owns no flows: it starts on a
-			// template and authors or copies its own afterwards.
-			[integrations, flows] = await Promise.all([api.integrations.list(), api.flows.templates()]);
+			integrations = await api.integrations.list();
 			loaded = true;
 		} catch (e) {
 			error = errorMessage(e);
@@ -72,7 +69,6 @@
 	{:else}
 		<ProjectForm
 			{integrations}
-			{flows}
 			oncancel={() => goto(to.workshops())}
 			onsaved={async (p, envcheck) => {
 				await fleet.refresh();

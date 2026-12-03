@@ -9,6 +9,7 @@ export default {
 	'nav.tickets': 'Tickets',
 	'nav.mrs': 'Merge requests',
 	'nav.skills': 'Skills',
+	'nav.flows': 'Flows',
 	'nav.analytics': 'Analytics',
 	'nav.system': 'System',
 

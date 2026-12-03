@@ -350,7 +350,7 @@ export interface DocParam {
 }
 
 /** The six parameters the engine reads itself. They exist declared or not:
- *  harness and model without a value until the workshop binds them, the
+ *  harness and model without a value until a configuration sets them, the
  *  rest at the engine's defaults. */
 export const KNOWN_PARAMS = [
 	'harness',
@@ -852,8 +852,8 @@ export function docToYaml(doc: FlowDoc): string {
 		const p = doc.parameters[name];
 		const isKnown = (KNOWN_PARAMS as readonly string[]).includes(name);
 		// No default — none given, or an empty one on a parameter read where
-		// it may wait (a model, a harness, a ticket status): the workshop binds
-		// it. Written without one. The server's document says `default: ""`
+		// it may wait (a model, a harness, a ticket status): a configuration
+		// sets it. Written without one. The server's document says `default: ""`
 		// for a parameter that has none, so this is also what keeps a flow it
 		// served as it was.
 		const unbound = p.default === undefined || (p.default === '' && readWhereItMayWait(doc, name));

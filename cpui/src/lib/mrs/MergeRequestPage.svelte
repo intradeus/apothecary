@@ -1,8 +1,8 @@
 <!-- A merge request as the place to start a run on it (DESIGN 7.6, the
      ticket page's twin): its description on the left — what the run is
      given as its work, no ticket made — "Start a run" on the right with the
-     flows that begin on a merge request, and the runs that went through it
-     below. -->
+     configurations whose flow begins on a merge request, and the runs that
+     went through it below. -->
 <script lang="ts">
 	import { errorMessage } from '$lib/core/errors';
 	import { goto } from '$app/navigation';
@@ -35,9 +35,10 @@
 	let loadErr = $state('');
 	let error = $state('');
 
-	let flow = $state(''); // '' = the workshop's default, when it starts on a merge request
+	let configuration = $state(''); // '' = a flow by hand
+	let flow = $state(''); // the flow picked by hand, with no configuration
 	let params = $state<Record<string, string>>({});
-	let skillsets = $state<SkillsetRef[]>([]);
+	let skillsets = $state<SkillsetRef[] | undefined>(undefined); // undefined = untouched
 	let starting = $state(false);
 	/** The run in the way when a start was refused: one at a time on it. */
 	let busyRun = $state('');
@@ -73,7 +74,7 @@
 		busyRun = '';
 		try {
 			const { runId } = await api.projects.startRunOnMR(projectId, iid, {
-				flow: flow.trim() || undefined,
+				...(configuration ? { configuration } : { flow: flow.trim() || undefined }),
 				repo: repo || undefined,
 				params,
 				skillsets
@@ -156,7 +157,8 @@
 
 			<StartRunPanel
 				{projectId}
-				operatesOn="merge_request"
+				kind="merge_request"
+				bind:configuration
 				bind:flow
 				bind:params
 				bind:skillsets

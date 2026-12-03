@@ -7,6 +7,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"apothecary/internal/account/auth"
 	"apothecary/internal/account/authz"
 	"apothecary/internal/engine"
+	"apothecary/internal/flow/builtin"
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/project/confstore/conftest"
 	"apothecary/internal/run/event"
@@ -134,7 +136,7 @@ func TestSharedWorkshop(t *testing.T) {
 			{"GET", runPath + "/terminal/sessions", "run:shell"},
 			{"DELETE", runPath + "/terminal/sessions/a1", "run:shell"},
 			{"POST", projPath + "/members", "project:members"},
-			{"POST", "/api/flow-templates/builder/copy", "project:author"},
+			{"GET", projPath + "/flows/loop/versions", "project:author"},
 		} {
 			if data := x.expect(t, "viewer", sameOrigin(viewer), c.method, c.path, map[string]any{"to_project_id": testProject, "name": "mine"}, 403); !strings.Contains(string(data), c.needs) {
 				t.Errorf("viewer %s %s refused without naming %s: %s", c.method, c.path, c.needs, data)
@@ -185,6 +187,134 @@ func TestSharedWorkshop(t *testing.T) {
 	t.Run("an operator stops the run", func(t *testing.T) {
 		x.expect(t, "operator", operator, "POST", runPath+"/abort", nil, http.StatusAccepted)
 	})
+}
+
+// A member reads a workshop's flows through it: a viewer and an operator
+// the flows its configurations name and the built-ins it runs, and the
+// versions its runs were pinned to; a maintainer (project:author) the
+// owner's whole library. The owner's library itself stays the owner's.
+func TestSharedWorkshopReadsFlowsThrough(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	ctx := t.Context()
+	viewer := x.account(t, "viewer", auth.RoleMember)
+	operator := x.account(t, "operator", auth.RoleMember)
+	maintainer := x.account(t, "maintainer", auth.RoleMember)
+	stranger := x.account(t, "stranger", auth.RoleMember)
+	x.share(t, testProject, "viewer", confstore.MemberViewer)
+	x.share(t, testProject, "operator", confstore.MemberOperator)
+	x.share(t, testProject, "maintainer", confstore.MemberMaintainer)
+	loop, err := x.srv.Conf.SaveFlow(ctx, testUser, "loop", loopFlowDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := x.srv.Conf.SaveFlow(ctx, testUser, "private", strings.Replace(loopFlowDoc, "name: loop", "name: private", 1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.configure(t, testProject, "everyday", "loop", nil)
+	flows := "/api/projects/" + testProject + "/flows"
+	versions := "/api/projects/" + testProject + "/flow-versions/"
+	names := func(hdr map[string]string) map[string]LibraryFlow {
+		out := map[string]LibraryFlow{}
+		for _, f := range decode[[]LibraryFlow](t, x.expect(t, "the workshop's flows", hdr, "GET", flows, nil, 200)) {
+			out[f.Name] = f
+		}
+		return out
+	}
+	builder := builtin.Flow("builder").Hash
+
+	for who, hdr := range map[string]map[string]string{"viewer": viewer, "operator": operator} {
+		got := names(hdr)
+		if _, ok := got["private"]; ok || got["builder"].Name == "" || !got["builder"].Builtin {
+			t.Errorf("%s reads %v", who, slices.Sorted(maps.Keys(got)))
+		}
+		if in := got["loop"].ConfiguredIn; len(in) != 1 || in[0].ProjectID != testProject || !slices.Equal(in[0].Configurations, []string{"everyday"}) {
+			t.Errorf("%s: loop configured in %+v", who, in)
+		}
+		x.expect(t, who+" a configured flow", hdr, "GET", flows+"/loop", nil, 200)
+		x.expect(t, who+" a flow no configuration names", hdr, "GET", flows+"/private", nil, 404)
+		x.expect(t, who+" a built-in", hdr, "GET", flows+"/builder", nil, 200)
+		x.expect(t, who+" no such flow", hdr, "GET", flows+"/nope", nil, 404)
+		x.expect(t, who+" a history", hdr, "GET", flows+"/loop/versions", nil, 403)
+		x.expect(t, who+" a version no run is on", hdr, "GET", versions+loop.Hash, nil, 404)
+		x.expect(t, who+" a built-in's version", hdr, "GET", versions+builder, nil, 200)
+		// The library is the account's own: the owner's is not in it.
+		x.expect(t, who+" the owner's flow in its library", hdr, "GET", "/api/flows/loop", nil, 404)
+	}
+
+	got := names(maintainer)
+	if _, ok := got["private"]; !ok || got["private"].Builtin {
+		t.Errorf("maintainer reads %v", slices.Sorted(maps.Keys(got)))
+	}
+	x.expect(t, "maintainer a flow no configuration names", maintainer, "GET", flows+"/private", nil, 200)
+	if vs := decode[[]confstore.FlowVersion](t, x.expect(t, "maintainer a history", maintainer, "GET", flows+"/private/versions", nil, 200)); len(vs) != 1 {
+		t.Errorf("maintainer's history = %+v", vs)
+	}
+	x.expect(t, "maintainer any version", maintainer, "GET", versions+private.Hash, nil, 200)
+	// The library's routes are the maintainer's own: a save there is its
+	// own flow, and the owner's stays as it was.
+	x.expect(t, "maintainer saves its own", maintainer, "POST", "/api/flows", CreateFlowRequest{Name: "private", YAML: loopFlowDoc}, 400)
+	x.expect(t, "maintainer saves its own", maintainer, "POST", "/api/flows", CreateFlowRequest{Name: "private", YAML: private.YAML + "# mine\n"}, 201)
+	if f := decode[LibraryFlow](t, x.expect(t, "the owner's", nil, "GET", "/api/flows/private", nil, 200)); f.Hash != private.Hash {
+		t.Errorf("the owner's flow after a maintainer's save = %+v", f)
+	}
+
+	// A run pinned to a version opens it to the workshop's readers.
+	if _, err := x.store.Append(ctx, "r-pinned", &event.RunCreated{ProjectID: testProject, UserID: testUser, FlowName: "loop", FlowHash: loop.Hash}); err != nil {
+		t.Fatal(err)
+	}
+	if v := decode[confstore.FlowVersion](t, x.expect(t, "viewer a version a run is on", viewer, "GET", versions+loop.Hash, nil, 200)); v.Name != "loop" {
+		t.Errorf("pinned version = %+v", v)
+	}
+	x.expect(t, "viewer still not another version", viewer, "GET", versions+private.Hash, nil, 404)
+
+	for _, path := range []string{flows, flows + "/loop", versions + loop.Hash} {
+		x.expect(t, "stranger "+path, stranger, "GET", path, nil, 404)
+	}
+}
+
+// A run's page reads the version it ran by the run: its owner and hash, as
+// it recorded them. Deleting its workshop once the run is archived leaves
+// the run's stage view, and opens no other hash.
+func TestRunReadsItsFlowVersionAfterItsWorkshopIsGone(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	ctx := context.Background()
+	viewer := x.account(t, "viewer", auth.RoleMember)
+	stranger := x.account(t, "stranger", auth.RoleMember)
+	x.share(t, testProject, "viewer", confstore.MemberViewer)
+	loop, err := x.srv.Conf.SaveFlow(ctx, testUser, "loop", loopFlowDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.srv.Conf.SaveFlow(ctx, testUser, "loop", loopFlowDoc+"# later\n", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.store.Append(ctx, "r-pinned",
+		&event.RunCreated{ProjectID: testProject, UserID: testUser, FlowName: "loop", FlowHash: loop.Hash}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.store.Append(ctx, "r-unpinned", &event.RunCreated{ProjectID: testProject, UserID: testUser, FlowName: "loop"}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/runs/r-pinned/flow-version"
+	for who, hdr := range map[string]map[string]string{"owner": nil, "viewer": viewer} {
+		if v := decode[confstore.FlowVersion](t, x.expect(t, who+" the run's version", hdr, "GET", path, nil, 200)); v.Hash != loop.Hash || v.Name != "loop" {
+			t.Errorf("%s: the run's version = %+v", who, v)
+		}
+	}
+	x.expect(t, "stranger", stranger, "GET", path, nil, 404)
+	x.expect(t, "a run pinned to nothing", nil, "GET", "/api/runs/r-unpinned/flow-version", nil, 404)
+
+	if _, err := x.store.Append(ctx, "r-pinned", &event.RunAbandoned{Reason: "done"}, &event.RunArchived{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.srv.Conf.DeleteProject(ctx, testProject); err != nil {
+		t.Fatal(err)
+	}
+	x.expect(t, "the workshop's read", nil, "GET", "/api/projects/"+testProject+"/flow-versions/"+loop.Hash, nil, 404)
+	if v := decode[confstore.FlowVersion](t, x.expect(t, "an archived run of a deleted workshop", nil, "GET", path, nil, 200)); v.Hash != loop.Hash || !strings.Contains(v.YAML, "name: loop") {
+		t.Errorf("the archived run's version = %+v", v)
+	}
 }
 
 // Past its checkouts, a workspace is the terminal's reach: the owner's
@@ -702,7 +832,7 @@ func TestOperatorsAttachTheirOwnUploads(t *testing.T) {
 	x.expect(t, "owner", nil, "GET", "/api/attachments/"+edited, nil, http.StatusOK)
 
 	data = x.expect(t, "operator", op, "POST", ticketPath(testProject, tk.TicketID)+"/runs",
-		map[string]any{"flow": "loop", "attachment_ids": []string{goal, owners.ID}}, http.StatusCreated)
+		map[string]any{"attachment_ids": []string{goal, owners.ID}}, http.StatusCreated)
 	var started RunRef
 	if err := json.Unmarshal(data, &started); err != nil {
 		t.Fatal(err)
@@ -721,11 +851,17 @@ func TestOperatorsAttachTheirOwnUploads(t *testing.T) {
 
 // An operator on someone else's workshop installs their own skillsets,
 // never the owner's — not by naming one, and not by rerunning the owner's
-// run: its sets stay at the version the owner's run installed.
+// run: its sets stay at the version the owner's run installed, also when
+// the rerun edits the list and keeps them, and a version of them the run
+// did not hold stays "not found". A configuration's sets are the owner's
+// to give: starting it installs them at their latest, and no older version
+// of them may be named.
 func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 	skl := newTestSkills(t, nil)
 	x := newEnvWith(t, engine.Config{}, skl.deps)
 	skl.serve(t, x)
+	// Every start below leaves its workspace up: room for all of them.
+	x.settings.L.MaxEnvironments = 20
 	op := x.account(t, "op", auth.RoleMember)
 	x.share(t, testProject, "op", "operator")
 	setOf := func(who string, hdr map[string]string) skillstore.Skillset {
@@ -746,12 +882,13 @@ func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 		t.Helper()
 		return decode[RunDetail](t, x.expect(t, "owner", nil, "GET", "/api/runs/"+runID, nil, http.StatusOK)).Run.Skillsets
 	}
+	// The workshop's default (an operator names no flow of their own).
 	with := func(sets ...string) map[string]any {
 		refs := []skills.Ref{}
 		for _, id := range sets {
 			refs = append(refs, skills.Ref{ID: id})
 		}
-		return map[string]any{"flow": "loop", "skillsets": refs}
+		return map[string]any{"skillsets": refs}
 	}
 
 	x.expect(t, "operator", op, "POST", runs, with(owners.ID), http.StatusBadRequest)
@@ -763,15 +900,42 @@ func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 	more := decode[skillstore.Skill](t, x.expect(t, "owner", nil, "POST", "/api/skills", skillBody("more", "d"), http.StatusCreated)).ID
 	x.expect(t, "owner", nil, "PUT", "/api/skillsets/"+owners.ID, SkillsetRequest{Name: "owner", SkillIDs: append(owners.SkillIDs, more)}, http.StatusOK)
 
+	// A configuration names the flow, so the operator may rerun the owner's
+	// runs on it.
+	if _, err := x.srv.Conf.SaveFlow(t.Context(), testUser, "loop", loopFlowDoc, nil); err != nil {
+		t.Fatal(err)
+	}
+	x.configure(t, testProject, "loop", "loop", nil)
 	rerun := "/api/runs/" + theirs + "/rerun"
-	if data := x.expect(t, "operator", op, "POST", rerun, map[string]any{"skillsets": []skills.Ref{{ID: owners.ID}}}, http.StatusNotFound); !strings.Contains(string(data), "skillset "+owners.ID) {
-		t.Errorf("operator's rerun naming the owner's set = %s", data)
+	if data := x.expect(t, "operator", op, "POST", rerun, map[string]any{"skillsets": []skills.Ref{{ID: owners.ID, Seq: 2}}}, http.StatusNotFound); !strings.Contains(string(data), "skillset "+owners.ID) {
+		t.Errorf("operator's rerun naming a newer version of the owner's set = %s", data)
+	}
+	// The operator keeps the owner's set and adds their own.
+	if p := pins(start("operator", op, rerun, with(owners.ID, ops.ID))); len(p) != 2 || p[0].ID != owners.ID || p[0].Seq != 1 || p[1].ID != ops.ID {
+		t.Errorf("operator's edited rerun of the owner's run = %+v, want the owner's set still at v1, then their own", p)
 	}
 	if p := pins(start("operator", op, rerun, nil)); len(p) != 1 || p[0].ID != owners.ID || p[0].Seq != 1 {
 		t.Errorf("operator's rerun of the owner's run = %+v, want the owner's set still at v1", p)
 	}
 	if p := pins(start("owner", nil, rerun, nil)); len(p) != 1 || p[0].ID != owners.ID || p[0].Seq != 2 {
 		t.Errorf("owner's rerun = %+v, want their set at v2", p)
+	}
+
+	// The owner configures the workshop's flow with their set.
+	cfg := decode[confstore.ConfigurationView](t, x.expect(t, "owner", nil, "POST", "/api/projects/"+testProject+"/configurations",
+		ConfigurationRequest{Name: "with-set", FlowName: "loop", Skillsets: []string{owners.ID}}, http.StatusCreated)).ID
+	if p := pins(start("operator", op, runs, map[string]any{"configuration": cfg})); len(p) != 1 || p[0].ID != owners.ID || p[0].Seq != 2 {
+		t.Errorf("operator's start of the configuration = %+v, want the owner's set at its latest (v2)", p)
+	}
+	if p := pins(start("operator", op, runs, map[string]any{"configuration": cfg, "skillsets": []skills.Ref{{ID: owners.ID}, {ID: ops.ID}}})); len(p) != 2 || p[0].ID != owners.ID || p[0].Seq != 2 || p[1].ID != ops.ID {
+		t.Errorf("operator's start naming the configuration's set and their own = %+v", p)
+	}
+	if data := x.expect(t, "operator", op, "POST", runs, map[string]any{"configuration": cfg, "skillsets": []skills.Ref{{ID: owners.ID, Seq: 1}}}, http.StatusBadRequest); !strings.Contains(string(data), owners.ID) {
+		t.Errorf("operator pinning an older version of the owner's set = %s", data)
+	}
+	// No sets at all is a choice too.
+	if p := pins(start("operator", op, runs, map[string]any{"configuration": cfg, "skillsets": []skills.Ref{}})); len(p) != 0 {
+		t.Errorf("an empty list installed %+v", p)
 	}
 }
 
@@ -885,4 +1049,146 @@ func TestSharedOperatorMovesTicketsThroughTheOwnersStatuses(t *testing.T) {
 	if moved.Status != next {
 		t.Errorf("moved to %q, want %q", moved.Status, next)
 	}
+}
+
+// readsSecretFlowDoc is a ticket flow whose MCP server reads a workshop
+// secret.
+const readsSecretFlowDoc = `name: reads
+version: 5
+parameters: { harness: fake, model: fake/model }
+mcp_servers:
+  - { name: tracker, command: [tracker-mcp], env: { T: "${secrets.deploy_key}" } }
+agents:
+  - name: builder
+    prompt: build the thing
+    mcp: [tracker]
+main:
+  - { id: build, type: agent, harness: $harness, model: $model, agent: builder }
+`
+
+// What a workshop runs is its authors' to say: someone without
+// project:author starts its configurations, or a flow one of them names, or
+// a built-in — never a flow of their choosing; a flow reading the
+// workshop's secrets runs for a starter without project:secrets only when a
+// configuration names it. A start's body is read strictly, and a
+// configuration of another workshop is not found.
+func TestStartsNameWhatTheWorkshopRuns(t *testing.T) {
+	x := newEnv(t, engine.Config{}, loopFlowDoc, readsSecretFlowDoc)
+	ctx := t.Context()
+	op := x.account(t, "op", auth.RoleMember)
+	x.share(t, testProject, "op", "operator")
+	runs := ticketPath(testProject, x.newTicket(t, "T", "")) + "/runs"
+	start := func(who string, hdr map[string]string, path string, body any) string {
+		t.Helper()
+		id := decode[RunRef](t, x.expect(t, who, hdr, "POST", path, body, http.StatusCreated)).RunID
+		x.e.Wait(id)
+		return id
+	}
+	for _, name := range []string{"loop", "reads"} {
+		doc := map[string]string{"loop": loopFlowDoc, "reads": readsSecretFlowDoc}[name]
+		if _, err := x.srv.Conf.SaveFlow(ctx, testUser, name, doc, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The operator's own pick of flow is refused; the workshop's default
+	// is not.
+	if data := x.expect(t, "operator", op, "POST", runs, StartRunRequest{Flow: "loop"}, http.StatusForbidden); !strings.Contains(string(data), "project:author") {
+		t.Errorf("operator's custom start = %s", data)
+	}
+	first := start("operator", op, runs, nil)
+	// A built-in the owner has not saved over is the workshop's to run.
+	if res, data := x.do(t, "POST", runs, StartRunRequest{Flow: "builder"}, op); res.StatusCode == http.StatusForbidden {
+		t.Errorf("operator naming a built-in = %d %s", res.StatusCode, data)
+	}
+	// Once a configuration names the flow, the operator may name it, or
+	// start the configuration.
+	cfg := x.configure(t, testProject, "loop", "loop", nil)
+	start("operator", op, runs, StartRunRequest{Flow: "loop"})
+	start("operator", op, runs, StartRunRequest{Configuration: cfg})
+	// The owner (project:author) names any flow.
+	start("owner", nil, runs, StartRunRequest{Flow: "loop"})
+
+	// A configuration of another of the owner's workshops is not found here.
+	here, err := x.srv.Conf.GetProject(ctx, testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conftest.SeedProject(t, x.srv.Conf, confstore.Project{ID: "prj-two", UserID: testUser, Name: "two", HarnessIDs: here.HarnessIDs, Commands: here.Commands})
+	elsewhere := x.configure(t, "prj-two", "loop", "loop", nil)
+	x.expect(t, "a configuration of another workshop", nil, "POST", runs, StartRunRequest{Configuration: elsewhere}, http.StatusNotFound)
+	x.expect(t, "a rerun on it", nil, "POST", "/api/runs/"+first+"/rerun", RerunRequest{Configuration: elsewhere}, http.StatusNotFound)
+	// Unknown fields are refused, on a start and on a rerun.
+	x.expect(t, "unknown start field", nil, "POST", runs, map[string]any{"flow": "loop", "default_flow": "loop"}, http.StatusBadRequest)
+	x.expect(t, "unknown rerun field", nil, "POST", "/api/runs/"+first+"/rerun", map[string]any{"binding": "x"}, http.StatusBadRequest)
+	// The operator's custom rerun is held to the start's rule.
+	x.expect(t, "operator's custom rerun", op, "POST", "/api/runs/"+first+"/rerun", RerunRequest{Flow: "reads"}, http.StatusForbidden)
+
+	// A token that authors but holds no project:secrets cannot hand a flow
+	// the workshop's secrets by naming it...
+	secret, _, err := x.srv.Auth.NewToken(ctx, testUser, "no secrets", nil,
+		auth.Grant{Actions: []string{string(authz.RunOperate), string(authz.ProjectAuthor), string(authz.ProjectRead)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noSecrets := bearer(secret)
+	if data := x.expect(t, "custom start of a secret-reading flow", noSecrets, "POST", runs, StartRunRequest{Flow: "reads"}, http.StatusForbidden); !strings.Contains(string(data), "deploy_key") {
+		t.Errorf("refusal = %s", data)
+	}
+	// ...nor configure it; once someone holding them has, it runs.
+	x.expect(t, "configuring it without project:secrets", noSecrets, "POST", "/api/projects/"+testProject+"/configurations",
+		ConfigurationRequest{Name: "reads", FlowName: "reads"}, http.StatusForbidden)
+	x.expect(t, "configuring it by a name the save trims", noSecrets, "POST", "/api/projects/"+testProject+"/configurations",
+		ConfigurationRequest{Name: "reads", FlowName: " reads "}, http.StatusForbidden)
+	x.expect(t, "the secret", nil, "PUT", "/api/projects/"+testProject+"/secrets/deploy_key", ProjectSecretRequest{Value: "s3cret"}, http.StatusOK)
+	// The reference the flow's YAML decodes counts, though its bytes do not
+	// spell it: neither a new configuration nor an edited one pairs it.
+	escaped := strings.NewReplacer("name: reads", "name: escaped", "${secrets.", `${\x73ecrets.`).Replace(readsSecretFlowDoc)
+	if _, err := x.srv.Conf.SaveFlow(ctx, testUser, "escaped", escaped, nil); err != nil {
+		t.Fatal(err)
+	}
+	if data := x.expect(t, "configuring an escaped reference", noSecrets, "POST", "/api/projects/"+testProject+"/configurations",
+		ConfigurationRequest{Name: "escaped", FlowName: "escaped"}, http.StatusForbidden); !strings.Contains(string(data), "deploy_key") {
+		t.Errorf("refusal = %s", data)
+	}
+	x.expect(t, "a configuration edited onto it", noSecrets, "PUT", "/api/projects/"+testProject+"/configurations/"+cfg,
+		ConfigurationRequest{Name: "loop", FlowName: "escaped"}, http.StatusForbidden)
+	x.configure(t, testProject, "reads", "reads", nil)
+	res, data := x.do(t, "POST", runs, StartRunRequest{Flow: "reads"}, noSecrets)
+	if res.StatusCode == http.StatusForbidden {
+		t.Errorf("a configured secret-reading flow = %d %s", res.StatusCode, data)
+	}
+	if res.StatusCode == http.StatusCreated {
+		x.e.Wait(decode[RunRef](t, data).RunID)
+	}
+}
+
+// A rerun that names neither a flow nor a configuration runs on the
+// original's flow, so the custom-start rule holds for that flow: an
+// operator cannot rerun the owner's run on a private flow no configuration
+// names by leaving the flow out, any more than by naming it.
+func TestOperatorRerunOfAnUnconfiguredFlowIsRefused(t *testing.T) {
+	x := newEnv(t, engine.Config{}, loopFlowDoc)
+	op := x.account(t, "op", auth.RoleMember)
+	x.share(t, testProject, "op", "operator")
+	runs := ticketPath(testProject, x.newTicket(t, "T", "")) + "/runs"
+	if _, err := x.srv.Conf.SaveFlow(t.Context(), testUser, "loop", loopFlowDoc, nil); err != nil {
+		t.Fatal(err)
+	}
+	owners := decode[RunRef](t, x.expect(t, "owner's custom start", nil, "POST", runs, StartRunRequest{Flow: "loop"}, http.StatusCreated)).RunID
+	x.e.Wait(owners)
+	rerun := "/api/runs/" + owners + "/rerun"
+
+	x.expect(t, "operator naming the flow", op, "POST", rerun, RerunRequest{Flow: "loop"}, http.StatusForbidden)
+	if data := x.expect(t, "operator leaving the flow out", op, "POST", rerun, nil, http.StatusForbidden); !strings.Contains(string(data), `loop`) || !strings.Contains(string(data), "project:author") {
+		t.Errorf("refusal = %s", data)
+	}
+	x.expect(t, "operator with an empty body object", op, "POST", rerun, RerunRequest{Goal: "again"}, http.StatusForbidden)
+
+	// Once a configuration names it, the operator reruns as it ran.
+	x.configure(t, testProject, "loop", "loop", nil)
+	again := decode[RunRef](t, x.expect(t, "operator's rerun of a configured flow", op, "POST", rerun, nil, http.StatusCreated)).RunID
+	x.e.Wait(again)
+	// The owner reruns any flow as it ran.
+	x.e.Wait(decode[RunRef](t, x.expect(t, "owner's rerun", nil, "POST", rerun, nil, http.StatusCreated)).RunID)
 }

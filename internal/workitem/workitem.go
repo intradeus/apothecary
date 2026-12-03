@@ -67,6 +67,12 @@ type Kind interface {
 	Alone() bool
 	// Requested is the item of this kind a start names, if any.
 	Requested(projectID string, t runinput.Ticket, in runinput.Input) (Ref, bool)
+	// Types are the types its items come in — what a workshop sets a
+	// default configuration per — none for a kind whose items have no type.
+	Types() []string
+	// Type is the type of the item of this kind a start is on ("" for a
+	// kind with no types).
+	Type(t runinput.Ticket, in runinput.Input) string
 	// Held are the items of this kind a run holds, read from its view: the
 	// one it was started on, and any it made its own on the way.
 	Held(v run.View) []Ref
@@ -136,6 +142,34 @@ func (r *Registry) Requested(projectID string, t runinput.Ticket, in runinput.In
 		}
 	}
 	return out
+}
+
+// On is the kind and type of item a start is on, for the default
+// configuration it gets when it names none: the item it names that cannot
+// come along with another (a merge request), else one that can (a ticket),
+// else the kind a run of which is started on no item (nothing).
+func (r *Registry) On(projectID string, t runinput.Ticket, in runinput.Input) (kind, typ string) {
+	var along Kind
+	for _, k := range r.kinds {
+		if _, ok := k.Requested(projectID, t, in); !ok {
+			continue
+		}
+		if !k.Accompanies() {
+			return k.Name(), k.Type(t, in)
+		}
+		if along == nil {
+			along = k
+		}
+	}
+	if along != nil {
+		return along.Name(), along.Type(t, in)
+	}
+	for _, k := range r.kinds {
+		if k.Alone() {
+			return k.Name(), k.Type(t, in)
+		}
+	}
+	return "", ""
 }
 
 // Held are every item a run holds, of every kind.

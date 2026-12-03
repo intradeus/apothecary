@@ -31,7 +31,8 @@ type Mem struct {
 	links        map[string]TicketLink      // ticketID \x00 url
 	tktVersions  map[string][]TicketVersion // by ticket, oldest first
 	versions     map[string]FlowVersion
-	bindings     map[string]FlowBinding
+	configs      map[string]Configuration
+	defaults     map[string]ConfigurationDefault // project \x00 kind \x00 type
 	automations  map[string]Automation
 	secrets      map[string]StoredProjectSecret // flowKey(project, name)
 	settings     map[string]string
@@ -41,9 +42,9 @@ type Mem struct {
 	// BlockingRuns lists non-archived runs of a project (blocks project
 	// deletion); nil = none.
 	BlockingRuns func(projectID string) []string
-	// FlowPinnedBy lists non-terminal runs of a project pinning a flow name;
-	// nil = none.
-	FlowPinnedBy func(projectID, flowName string) []string
+	// FlowPinnedBy lists non-terminal runs of an owner's workshops pinning
+	// a flow name; nil = none.
+	FlowPinnedBy func(userID, flowName string) []string
 }
 
 func NewMem() *Mem {
@@ -59,7 +60,8 @@ func NewMem() *Mem {
 		links:        map[string]TicketLink{},
 		tktVersions:  map[string][]TicketVersion{},
 		versions:     map[string]FlowVersion{},
-		bindings:     map[string]FlowBinding{},
+		configs:      map[string]Configuration{},
+		defaults:     map[string]ConfigurationDefault{},
 		automations:  map[string]Automation{},
 		secrets:      map[string]StoredProjectSecret{},
 		settings:     map[string]string{},
@@ -139,10 +141,19 @@ func storedFlow(r FlowRow) FlowRow {
 	return r
 }
 
-func storedBinding(b FlowBinding) FlowBinding {
-	b.Params = maps.Clone(b.Params)
-	b.UpdatedAt = pgTime(b.UpdatedAt)
-	return b
+// storedConfiguration: params as the jsonb column reads back (never nil),
+// the skillset rows in position order (none reads back as none).
+func storedConfiguration(c Configuration) Configuration {
+	c.Params = maps.Clone(c.Params)
+	if c.Params == nil {
+		c.Params = map[string]string{}
+	}
+	c.Skillsets = slices.Clone(c.Skillsets)
+	if len(c.Skillsets) == 0 {
+		c.Skillsets = nil
+	}
+	c.CreatedAt, c.UpdatedAt = pgTime(c.CreatedAt), pgTime(c.UpdatedAt)
+	return c
 }
 
 func storedSecret(sec StoredProjectSecret) StoredProjectSecret {
@@ -152,10 +163,6 @@ func storedSecret(sec StoredProjectSecret) StoredProjectSecret {
 }
 
 func storedAutomation(a Automation) Automation {
-	if len(a.Params) == 0 {
-		a.Params = nil
-	}
-	a.Params = maps.Clone(a.Params)
 	a.LastPolledAt, a.LastFiredAt = pgTimePtr(a.LastPolledAt), pgTimePtr(a.LastFiredAt)
 	a.CreatedAt, a.UpdatedAt = pgTime(a.CreatedAt), pgTime(a.UpdatedAt)
 	return a
@@ -258,11 +265,8 @@ func (m *Mem) UpsertProject(_ context.Context, p Project) error {
 	p = storedProject(p)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Parity with pg, in its order: the flow gate says whether a row is written
-	// at all, the unique index fires on the write, the FKs after it.
-	if _, own := m.flows[flowKey(p.ID, p.DefaultFlow)]; !own && !slices.Contains(builtin.FlowNames(), p.DefaultFlow) {
-		return fmt.Errorf("project %s references a missing flow or integration: %w", p.Name, ErrInvalid)
-	}
+	// Parity with pg, in its order: the unique index fires on the write, the
+	// FKs after it.
 	// The owner and created_at are set at insert, so the stored owner is what
 	// a rename conflicts on.
 	if old, ok := m.projects[p.ID]; ok {
@@ -338,9 +342,9 @@ func (m *Mem) DeleteProject(_ context.Context, id string) error {
 	}
 	delete(m.projects, id)
 	// Everything under the project goes with it (pg: ON DELETE CASCADE).
-	maps.DeleteFunc(m.flows, func(_ string, r FlowRow) bool { return r.ProjectID == id })
-	maps.DeleteFunc(m.versions, func(_ string, v FlowVersion) bool { return v.ProjectID == id })
-	maps.DeleteFunc(m.bindings, func(_ string, b FlowBinding) bool { return b.ProjectID == id })
+	// Its owner's flows stay: they are the owner's library.
+	maps.DeleteFunc(m.configs, func(_ string, c Configuration) bool { return c.ProjectID == id })
+	maps.DeleteFunc(m.defaults, func(_ string, d ConfigurationDefault) bool { return d.ProjectID == id })
 	maps.DeleteFunc(m.automations, func(_ string, a Automation) bool { return a.ProjectID == id })
 	maps.DeleteFunc(m.secrets, func(key string, _ StoredProjectSecret) bool { return strings.HasPrefix(key, id+"\x00") })
 	maps.DeleteFunc(m.members, func(_ string, x Member) bool { return x.ProjectID == id })
@@ -671,10 +675,7 @@ func (m *Mem) UpsertFlow(_ context.Context, row FlowRow) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.projects[row.ProjectID]; !ok {
-		return fmt.Errorf("flow %s references a missing project: %w", row.Name, ErrInvalid)
-	}
-	key := flowKey(row.ProjectID, row.Name)
+	key := flowKey(row.UserID, row.Name)
 	// nil layout keeps the stored one (DESIGN3 §2.2; parity with pg's
 	// COALESCE) — a YAML-only save must not wipe node positions.
 	if row.Layout == nil {
@@ -683,33 +684,132 @@ func (m *Mem) UpsertFlow(_ context.Context, row FlowRow) error {
 		}
 	}
 	m.flows[key] = row
-	vkey := flowKey(row.ProjectID, row.Hash)
+	vkey := flowKey(row.UserID, row.Hash)
 	if _, ok := m.versions[vkey]; !ok {
-		m.versions[vkey] = FlowVersion{ProjectID: row.ProjectID, Hash: row.Hash,
+		m.versions[vkey] = FlowVersion{UserID: row.UserID, Hash: row.Hash,
 			Name: row.Name, YAML: row.YAML, CreatedAt: row.UpdatedAt}
 	}
 	return nil
 }
 
-func (m *Mem) GetFlow(_ context.Context, projectID, name string) (FlowRow, error) {
+func (m *Mem) GetFlow(_ context.Context, userID, name string) (FlowRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r, ok := m.flows[flowKey(projectID, name)]
+	r, ok := m.flows[flowKey(userID, name)]
 	if !ok {
 		return FlowRow{}, notFound("flow", name)
 	}
 	return storedFlow(r), nil
 }
 
-// ListFlows returns one project's flows, or every project's when projectID is
-// empty — the cross-project overview the copy action starts from.
-func (m *Mem) ListFlows(_ context.Context, projectID string) ([]FlowRow, error) {
+// ListFlows returns one person's library, or every person's when userID is
+// empty.
+func (m *Mem) ListFlows(_ context.Context, userID string) ([]FlowRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []FlowRow
 	for _, r := range m.flows {
-		if projectID == "" || r.ProjectID == projectID {
+		if userID == "" || r.UserID == userID {
 			out = append(out, storedFlow(r))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UserID != out[j].UserID {
+			return out[i].UserID < out[j].UserID
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+func (m *Mem) DeleteFlow(_ context.Context, userID, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Parity with pg: the references come first, then the row.
+	var refs []string
+	if !slices.Contains(builtin.FlowNames(), name) {
+		for _, c := range m.configs {
+			if p, ok := m.projects[c.ProjectID]; ok && p.UserID == userID && c.FlowName == name {
+				refs = append(refs, "configuration "+c.Name+" of workshop "+p.Name)
+			}
+		}
+	}
+	if m.FlowPinnedBy != nil {
+		for _, r := range m.FlowPinnedBy(userID, name) {
+			refs = append(refs, "run "+r)
+		}
+	}
+	if len(refs) > 0 {
+		sort.Strings(refs)
+		return fmt.Errorf("flow %s is referenced by %s: %w", name, strings.Join(refs, ", "), ErrReferenced)
+	}
+	if _, ok := m.flows[flowKey(userID, name)]; !ok {
+		return notFound("flow", name)
+	}
+	delete(m.flows, flowKey(userID, name)) // versions stay: immutable forever (§7)
+	return nil
+}
+
+func (m *Mem) GetFlowVersion(_ context.Context, userID, hash string) (FlowVersion, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.versions[flowKey(userID, hash)]
+	if !ok {
+		return FlowVersion{}, notFound("flow version", hash)
+	}
+	return v, nil
+}
+
+func (m *Mem) ListFlowVersions(_ context.Context, userID, name string) ([]FlowVersion, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []FlowVersion
+	for _, v := range m.versions {
+		if v.UserID == userID && v.Name == name {
+			out = append(out, v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *Mem) UpsertConfiguration(_ context.Context, c Configuration) error {
+	c = storedConfiguration(c)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Parity with the pg upsert: the project and created_at are set at
+	// insert, the unique name fires on the write.
+	if old, ok := m.configs[c.ID]; ok {
+		c.ProjectID, c.CreatedAt = old.ProjectID, old.CreatedAt
+	} else if _, ok := m.projects[c.ProjectID]; !ok {
+		return fmt.Errorf("configuration %s references a missing project: %w", c.Name, ErrInvalid)
+	}
+	for _, x := range m.configs {
+		if x.ProjectID == c.ProjectID && x.Name == c.Name && x.ID != c.ID {
+			return fmt.Errorf("configuration %s: %w", c.Name, ErrConflict)
+		}
+	}
+	m.configs[c.ID] = c
+	return nil
+}
+
+func (m *Mem) GetConfiguration(_ context.Context, id string) (Configuration, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.configs[id]
+	if !ok {
+		return Configuration{}, notFound("configuration", id)
+	}
+	return storedConfiguration(c), nil
+}
+
+func (m *Mem) ListConfigurations(_ context.Context, projectID string) ([]Configuration, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Configuration
+	for _, c := range m.configs {
+		if projectID == "" || c.ProjectID == projectID {
+			out = append(out, storedConfiguration(c))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -721,104 +821,78 @@ func (m *Mem) ListFlows(_ context.Context, projectID string) ([]FlowRow, error) 
 	return out, nil
 }
 
-func (m *Mem) DeleteFlow(_ context.Context, projectID, name string) error {
+func (m *Mem) DeleteConfiguration(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Only THIS project's references matter now: another project's default
-	// flow of the same name is a different document. They come first (parity
-	// with pg): a project on a template holds a name with no row to find.
-	var refs []string
-	for _, p := range m.projects {
-		if p.ID == projectID && p.DefaultFlow == name && !slices.Contains(builtin.FlowNames(), name) {
-			refs = append(refs, "project "+p.Name)
-		}
+	if _, ok := m.configs[id]; !ok {
+		return notFound("configuration", id)
 	}
-	if m.FlowPinnedBy != nil {
-		for _, r := range m.FlowPinnedBy(projectID, name) {
-			refs = append(refs, "run "+r)
+	var refs []string
+	for _, a := range m.automations {
+		if a.ConfigurationID == id {
+			refs = append(refs, "automation "+a.Name)
 		}
 	}
 	if len(refs) > 0 {
 		sort.Strings(refs)
-		return fmt.Errorf("flow %s is referenced by %s: %w", name, strings.Join(refs, ", "), ErrReferenced)
+		return fmt.Errorf("configuration %s is named by %s: %w", m.configs[id].Name, strings.Join(refs, ", "), ErrReferenced)
 	}
-	if _, ok := m.flows[flowKey(projectID, name)]; !ok {
-		return notFound("flow", name)
-	}
-	delete(m.flows, flowKey(projectID, name)) // versions stay: immutable forever (§7)
+	delete(m.configs, id)
+	maps.DeleteFunc(m.defaults, func(_ string, d ConfigurationDefault) bool { return d.ConfigurationID == id })
 	return nil
 }
 
-func (m *Mem) GetFlowVersion(_ context.Context, projectID, hash string) (FlowVersion, error) {
+func defaultKey(projectID, kind, typ string) string { return projectID + "\x00" + kind + "\x00" + typ }
+
+func (m *Mem) PutConfigurationDefault(_ context.Context, d ConfigurationDefault) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	v, ok := m.versions[flowKey(projectID, hash)]
-	if !ok {
-		return FlowVersion{}, notFound("flow version", hash)
+	if _, ok := m.projects[d.ProjectID]; !ok {
+		return fmt.Errorf("default for %s references a missing project: %w", d.Kind, ErrInvalid)
 	}
-	return v, nil
+	if c, ok := m.configs[d.ConfigurationID]; !ok || c.ProjectID != d.ProjectID {
+		return fmt.Errorf("default for %s names configuration %s, which is not the project's: %w", d.Kind, d.ConfigurationID, ErrInvalid)
+	}
+	m.defaults[defaultKey(d.ProjectID, d.Kind, d.Type)] = d
+	return nil
 }
 
-func (m *Mem) ListFlowVersions(_ context.Context, projectID, name string) ([]FlowVersion, error) {
+func (m *Mem) DeleteConfigurationDefault(_ context.Context, projectID, kind, typ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []FlowVersion
-	for _, v := range m.versions {
-		if v.ProjectID == projectID && v.Name == name {
-			out = append(out, v)
+	key := defaultKey(projectID, kind, typ)
+	if _, ok := m.defaults[key]; !ok {
+		return notFound("default", kind+"/"+typ)
+	}
+	delete(m.defaults, key)
+	return nil
+}
+
+func (m *Mem) ListConfigurationDefaults(_ context.Context, projectID string) ([]ConfigurationDefault, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []ConfigurationDefault
+	for _, d := range m.defaults {
+		if d.ProjectID == projectID {
+			out = append(out, d)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	return out, nil
-}
-
-func (m *Mem) PutFlowBinding(_ context.Context, b FlowBinding) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.projects[b.ProjectID]; !ok {
-		return fmt.Errorf("binding of flow %s references a missing project: %w", b.FlowName, ErrInvalid)
-	}
-	m.bindings[flowKey(b.ProjectID, b.FlowName)] = storedBinding(b)
-	return nil
-}
-
-func (m *Mem) GetFlowBinding(_ context.Context, projectID, flowName string) (FlowBinding, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b, ok := m.bindings[flowKey(projectID, flowName)]
-	if !ok {
-		return FlowBinding{}, notFound("flow binding", flowName)
-	}
-	return storedBinding(b), nil
-}
-
-func (m *Mem) ListFlowBindings(_ context.Context, projectID string) ([]FlowBinding, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []FlowBinding
-	for _, b := range m.bindings {
-		if b.ProjectID == projectID {
-			out = append(out, storedBinding(b))
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
 		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].FlowName < out[j].FlowName })
+		return out[i].Type < out[j].Type
+	})
 	return out, nil
-}
-
-func (m *Mem) DeleteFlowBinding(_ context.Context, projectID, flowName string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.bindings[flowKey(projectID, flowName)]; !ok {
-		return notFound("flow binding", flowName)
-	}
-	delete(m.bindings, flowKey(projectID, flowName))
-	return nil
 }
 
 func (m *Mem) UpsertAutomation(_ context.Context, a Automation) error {
-	// Parity with automations_kind_check.
+	// Parity with automations_kind_check and automations_enabled_configured.
 	if !slices.Contains(AutomationKinds, a.Kind) {
 		return fmt.Errorf("automation %s: kind %q is not one the table knows", a.ID, a.Kind)
+	}
+	if a.Enabled && a.ConfigurationID == "" {
+		return fmt.Errorf("automation %s is enabled with no configuration: %w", a.ID, ErrInvalid)
 	}
 	a = storedAutomation(a)
 	m.mu.Lock()
@@ -829,6 +903,9 @@ func (m *Mem) UpsertAutomation(_ context.Context, a Automation) error {
 		a.ProjectID, a.CreatedAt = old.ProjectID, old.CreatedAt
 	} else if _, ok := m.projects[a.ProjectID]; !ok {
 		return fmt.Errorf("automation %s references a missing project: %w", a.ID, ErrInvalid)
+	}
+	if _, ok := m.configs[a.ConfigurationID]; a.ConfigurationID != "" && !ok {
+		return fmt.Errorf("automation %s references a missing configuration: %w", a.ID, ErrInvalid)
 	}
 	m.automations[a.ID] = a
 	return nil
@@ -872,8 +949,9 @@ func (m *Mem) DeleteAutomation(_ context.Context, id string) error {
 	return nil
 }
 
-// flowKey scopes a flow (and a version) to its project.
-func flowKey(projectID, name string) string { return projectID + "\x00" + name }
+// flowKey scopes a row by its owner — a flow or a version to its person, a
+// secret or a member to its project.
+func flowKey(ownerID, name string) string { return ownerID + "\x00" + name }
 
 func agentKey(projectID, name string) string { return projectID + "\x00" + name }
 

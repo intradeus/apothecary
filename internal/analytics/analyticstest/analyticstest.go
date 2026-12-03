@@ -59,19 +59,20 @@ type seedRun struct {
 	skillset                                     event.SkillsetPin
 	cost                                         float64
 	ping                                         string // type; "" for none
+	config                                       string // the configuration's name; "" for a flow named by hand
 	answer                                       string
 	completed                                    bool
 	archived                                     bool
 }
 
 var seedRuns = []seedRun{
-	{id: "an-a1", user: alice, project: "p-a", ticket: "t-a", title: "Alice one", flow: "fa", hash: "ha1",
+	{id: "an-a1", user: alice, project: "p-a", ticket: "t-a", title: "Alice one", flow: "fa", hash: "ha1", config: "fast",
 		skillset: event.SkillsetPin{ID: "ss-a", Name: "lint", Seq: 1, Hash: "x1"}, cost: 1, ping: "gate", answer: "reject"},
-	{id: "an-a2", user: alice, project: "p-a", ticket: "t-a", title: "Alice one", flow: "fa", hash: "ha1",
+	{id: "an-a2", user: alice, project: "p-a", ticket: "t-a", title: "Alice one", flow: "fa", hash: "ha1", config: "fast",
 		skillset: event.SkillsetPin{ID: "ss-a", Name: "lint", Seq: 1, Hash: "x1"}, cost: 2, ping: "gate", answer: "approve", completed: true, archived: true},
 	{id: "an-a3", user: alice, project: "p-a", ticket: "t-a", title: "Alice one", flow: "fa", hash: "ha2",
 		skillset: event.SkillsetPin{ID: "ss-a", Name: "lint", Seq: 2, Hash: "x2"}, cost: 4, completed: true},
-	{id: "an-b1", user: bob, project: "p-b", ticket: "t-b", title: "Bob one", flow: "fb", hash: "hb1",
+	{id: "an-b1", user: bob, project: "p-b", ticket: "t-b", title: "Bob one", flow: "fb", hash: "hb1", config: "careful",
 		skillset: event.SkillsetPin{ID: "ss-b", Name: "secret", Seq: 1, Hash: "y1"}, cost: 100, ping: "blocker", completed: true},
 }
 
@@ -84,9 +85,13 @@ func seedOf(t *testing.T, f Fixture, runs []seedRun) {
 	t.Helper()
 	ctx := context.Background()
 	for _, r := range runs {
+		created := &event.RunCreated{UserID: r.user, ProjectID: r.project, TicketID: r.ticket, TicketTitle: r.title,
+			TicketChangeType: "feat", FlowName: r.flow, FlowHash: r.hash, Skillsets: []event.SkillsetPin{r.skillset}}
+		if r.config != "" {
+			created.Configuration = &event.RunConfiguration{ID: "c-" + r.config, Name: r.config}
+		}
 		evs := []event.Payload{
-			&event.RunCreated{UserID: r.user, ProjectID: r.project, TicketID: r.ticket, TicketTitle: r.title,
-				TicketChangeType: "feat", FlowName: r.flow, FlowHash: r.hash, Skillsets: []event.SkillsetPin{r.skillset}},
+			created,
 			&event.StageStarted{StageID: "build", Attempt: 1, Harness: "fake", Model: "m-" + r.user},
 		}
 		if r.ping != "" {
@@ -139,6 +144,9 @@ var groupDims = []struct {
 	nAlice, nBob int64
 }{
 	{analytics.GrainRuns, "flow_hash", []string{"ha1", "ha2"}, []string{"hb1"}, 3, 1},
+	// By the configuration's recorded name; a run of a flow named by hand
+	// has none.
+	{analytics.GrainRuns, "configuration", []string{"", "fast"}, []string{"careful"}, 3, 1},
 	{analytics.GrainAttempts, "model", []string{"m-" + alice}, []string{"m-" + bob}, 3, 1},
 	{analytics.GrainSkillsets, "skillset_version", []string{"lint v1", "lint v2"}, []string{"secret v1"}, 3, 1},
 	{analytics.GrainPings, "type", []string{"gate"}, []string{"blocker"}, 2, 1},

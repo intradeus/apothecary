@@ -83,7 +83,7 @@ build every platform's binaries or publish images.
 ## Hard rules
 
 - **No model id anywhere** — code, flows, tests, docs, this file. `task
-  repo:lint` fails the tree on one, and there is no exemption marker. Models are bound per project in the UI.
+  repo:lint` fails the tree on one, and there is no exemption marker. Models are set per configuration in the UI.
 - **Conventional commits**: `<type>(<scope>)!: subject`, a blank line before
   any body; types build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test.
   The lefthook `commit-msg` hook (installed by `npm ci` in `cpui`) rejects

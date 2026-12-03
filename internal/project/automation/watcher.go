@@ -2,7 +2,7 @@
 // and begins runs from them: a tracker query polled on the workshop's ticket
 // source, each issue started once; a schedule firing a run of one ticket per
 // slot. It lives outside the engine on purpose — an automation is a rule
-// that starts a run of a flow the way a person would, and the run neither
+// that starts a run of one of the workshop's configurations the way a person would, and the run neither
 // knows nor cares (its first phase_started says `by: automation`, nothing
 // else).
 // One pass (RunOnce) walks every enabled automation; the daemon runs a pass
@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"strings"
 	"time"
 
@@ -106,17 +105,23 @@ func (w *Watcher) RunOnce(ctx context.Context) error {
 }
 
 func (w *Watcher) pass(ctx context.Context, a confstore.Automation) {
+	if a.ConfigurationID == "" {
+		// Off: it has nothing to start (the store keeps it switched off).
+		return
+	}
 	var fired bool
-	var err error
-	switch a.Kind {
-	case confstore.AutomationTrackerQuery:
-		fired, err = w.pollTracker(ctx, a)
-	case confstore.AutomationCron:
-		fired, err = w.tick(ctx, a)
-	case confstore.AutomationMergeRequest:
-		fired, err = w.pollMRs(ctx, a)
-	default:
-		err = fmt.Errorf("unknown automation kind %q", a.Kind)
+	err := w.configured(ctx, a)
+	if err == nil {
+		switch a.Kind {
+		case confstore.AutomationTrackerQuery:
+			fired, err = w.pollTracker(ctx, a)
+		case confstore.AutomationCron:
+			fired, err = w.tick(ctx, a)
+		case confstore.AutomationMergeRequest:
+			fired, err = w.pollMRs(ctx, a)
+		default:
+			err = fmt.Errorf("unknown automation kind %q", a.Kind)
+		}
 	}
 	now := w.now()
 	m := confstore.AutomationMark{PolledAt: now}
@@ -136,6 +141,22 @@ func (w *Watcher) pass(ctx context.Context, a confstore.Automation) {
 	if merr := w.Conf.MarkAutomation(ctx, a.ID, m); merr != nil {
 		w.log().Error("automation mark failed", "automation", a.ID, "err", merr)
 	}
+}
+
+// configured checks the automation's configuration before anything is
+// polled or a slot spent: one gone, one whose flow no longer resolves, or
+// one whose flow was edited onto something the automation does not start
+// fails into last_error, rather than recording tickets no run can start on.
+func (w *Watcher) configured(ctx context.Context, a confstore.Automation) error {
+	c, err := w.Conf.RunConfiguration(ctx, a.ProjectID, a.ConfigurationID)
+	if err != nil {
+		return fmt.Errorf("configuration %s: %w", a.ConfigurationID, err)
+	}
+	f, err := w.Conf.ParsedFlow(ctx, a.ProjectID, c.FlowName)
+	if err != nil {
+		return fmt.Errorf("configuration %q: flow %q: %w", c.Name, c.FlowName, err)
+	}
+	return confstore.AutomationFits(&a, c.Name, f)
 }
 
 // pollTracker lists the open issues of the workshop's ticket source matching
@@ -242,7 +263,7 @@ func activeRun(err error) (string, bool) {
 }
 
 // pollMRs lists the repository's open merge requests and creates a run of
-// the automation's flow on each one someone else opened that no run has
+// the automation's configuration on each one someone else opened that no run has
 // been through yet — whoever started it — given the merge request's title
 // and description as its work; no ticket is made. Drafts wait until they
 // are marked ready; the integration's own merge requests are never picked.
@@ -286,7 +307,7 @@ func (w *Watcher) pollMRs(ctx context.Context, a confstore.Automation) (bool, er
 
 // startOn creates the automation's run on a merge request.
 func (w *Watcher) startOn(ctx context.Context, a confstore.Automation, mr repoport.MRInfo) (string, error) {
-	id, err := w.Runs.CreateRunWith(ctx, mergerequest.Work(mr), a.Flow, a.ProjectID, runinput.Input{Params: maps.Clone(a.Params), By: By, Automation: a.ID,
+	id, err := w.Runs.CreateRunWith(ctx, mergerequest.Work(mr), "", a.ProjectID, runinput.Input{Configuration: a.ConfigurationID, By: By, Automation: a.ID,
 		MR: &runinput.MR{Repo: a.Repo, IID: mr.Ref.IID}})
 	if err != nil {
 		return "", err
@@ -385,11 +406,11 @@ func (w *Watcher) startOnNothing(ctx context.Context, a confstore.Automation, no
 		}
 	}
 	id, err := w.Runs.CreateRunWith(ctx, runinput.Ticket{Title: a.Name + " - " + now.UTC().Format("2006-01-02 15:04")},
-		a.Flow, a.ProjectID, runinput.Input{Params: maps.Clone(a.Params), By: By, Automation: a.ID})
+		"", a.ProjectID, runinput.Input{Configuration: a.ConfigurationID, By: By, Automation: a.ID})
 	if err != nil {
 		return err
 	}
-	w.log().Info("automation started a run", "automation", a.ID, "name", a.Name, logs.RunID, id, "flow", a.Flow)
+	w.log().Info("automation started a run", "automation", a.ID, "name", a.Name, logs.RunID, id, "configuration", a.ConfigurationID)
 	return nil
 }
 
@@ -407,12 +428,12 @@ func (w *Watcher) start(ctx context.Context, a confstore.Automation, t confstore
 		ChangeType:          string(t.ChangeType),
 		TicketAttachmentIDs: attIDs,
 		SourceID:            t.SourceID, SourceKind: t.SourceKind, SourceKey: t.SourceKey, SourceURL: t.SourceURL,
-	}, a.Flow, a.ProjectID, runinput.Input{Params: maps.Clone(a.Params), By: By, Automation: a.ID})
+	}, "", a.ProjectID, runinput.Input{Configuration: a.ConfigurationID, By: By, Automation: a.ID})
 	if err != nil {
 		return "", err
 	}
 	w.log().Info("automation started a run", "automation", a.ID, "name", a.Name,
-		"ticket", t.ID, logs.RunID, id, "flow", a.Flow)
+		"ticket", t.ID, logs.RunID, id, "configuration", a.ConfigurationID)
 	return id, nil
 }
 

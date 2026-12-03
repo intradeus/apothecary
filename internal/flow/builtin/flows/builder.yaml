@@ -3,12 +3,12 @@ version: 5
 description: "plan-gated build with cross-vendor adversarial review, then the merge request's life: conflicts fixed on your go, review comments fixed and answered once the review goes quiet"
 # The flow's one settings block: what every agent stage inherits, the run's
 # ceilings (the whole life of the ticket, review rounds included), and this
-# flow's own knobs, read where $name appears below. A project binds any of
-# them (Workshop → Flows → Configure) without touching this document, and a
-# run may override — so one flow serves a GitHub project with no remote
-# tracker and a GitLab + Jira one alike.
+# flow's own knobs, read where $name appears below. A workshop's
+# configuration sets any of them (Workshop → Configurations) without touching
+# this document, and a run may override — so one flow serves a GitHub project
+# with no remote tracker and a GitLab + Jira one alike.
 # model has no default on purpose: model ids change, and this document must
-# not. The project binds it (Workshop → Flows → Configure), a run may
+# not. A configuration sets it (Workshop → Configurations), a run may
 # override it, and every agent stage below reads it as $model.
 parameters:
   harness: opencode
@@ -17,7 +17,7 @@ parameters:
   max_cost_usd: 10.0
   max_total_turns: 600
   verify:          { type: string, default: verify, description: "the project command that runs the tests (project.commands)" }
-  review_model:    { type: string, default: $model, description: "the reviewer's model — bind a second vendor's for a real cross-check; unbound, the review runs on $model" }
+  review_model:    { type: string, default: $model, description: "the reviewer's model — set a second vendor's for a real cross-check; unset, the review runs on $model" }
   plan_gate:       { type: bool, default: true, description: "stop for a human to approve the plan before building" }
   conflicts_start: { type: string, default: confirm, enum: [auto, confirm, manual], description: "how a conflict fix begins: by itself, after asking, or by hand from the run page" }
   review_start:    { type: string, default: auto, enum: [auto, confirm, manual], description: "how a review-fix round begins" }
@@ -67,7 +67,7 @@ parameters:
 # the run starts, another once the merge request is open, another once it
 # merges — on the workshop's ticket source: a remote tracker, or Apothecary's
 # internal one. Which status each is the workshop's to say: the four
-# *_status parameters have no default, so a run waits until they are bound
+# *_status parameters have no default, so a run waits until a configuration sets them
 # ("Ready for prod" for a Jira team whose Done is a deploy away; GitHub
 # Issues' closed). The ticket also gets the branch as a link once it is
 # pushed. All of it is best effort: bookkeeping never blocks the work.
@@ -102,7 +102,7 @@ parameters:
 mcp_servers:
   - { name: browser, builtin: browser, description: "the project's browser, reaching the run's app at localhost" }
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
-cache: $enable_cache  # the project's caches: on unless a workshop binds enable_cache false, or a run overrides it
+cache: $enable_cache  # the project's caches: on unless a configuration sets enable_cache false, or a run overrides it
 agents:
   - name: planner
     description: explores the repository and writes the implementation plan

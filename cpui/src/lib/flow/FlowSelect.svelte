@@ -1,10 +1,10 @@
 <script lang="ts">
-	// Flow picker (DESIGN 4.14): "Default · <name>" first (the '' value — the
-	// caller's fallbackLabel says what it means), then the workshop's own
-	// flows, then the built-in templates it has not adopted (both run as-is) —
-	// only those whose runs are started on what the caller starts them on,
-	// when it says (an automation's kind). If the list cannot be loaded it
-	// degrades to free text.
+	// Flow picker (DESIGN 4.14): the flows the workshop reads (its owner's,
+	// then the built-ins the owner has not adopted; both run as-is) — only
+	// those whose runs are started on what the caller starts them on, when it
+	// says. With a fallbackLabel, '' comes first and means what the label
+	// says; without one, every entry is a flow. If the list cannot be loaded
+	// it degrades to free text.
 	import { api } from '$lib/api';
 	import type { Flow } from '$lib/domain';
 	import type { OperatesOn } from '$lib/domain/flowdoc';
@@ -17,22 +17,19 @@
 		fallbackLabel,
 		id,
 		operatesOn,
-		exclude,
-		fallbackFlow
+		exclude
 	}: {
 		projectId: string;
 		value?: string;
-		/** What '' means here, e.g. "Default · full-integration". */
-		fallbackLabel: string;
+		/** What '' means here, e.g. "Same as this run (builder)"; left out,
+		 *  there is no '' entry and a flow is always picked. */
+		fallbackLabel?: string;
 		id?: string;
 		/** Only the flows whose runs are started on this (operates_on). */
 		operatesOn?: OperatesOn;
 		/** Not the flows whose runs are started on this: beside a ticket, a
 		 *  flow that starts on nothing could never be started. */
 		exclude?: OperatesOn;
-		/** The flow '' stands for, when the caller knows it: left out when its
-		 *  runs are not started on operatesOn. */
-		fallbackFlow?: string;
 	} = $props();
 
 	let flows = $state<Flow[] | null>(null);
@@ -44,7 +41,7 @@
 		flows = null;
 		failed = false;
 		api.flows
-			.list(pid)
+			.inWorkshop(pid)
 			.then((fs) => {
 				if (pid === projectId) flows = fs;
 			})
@@ -58,26 +55,24 @@
 			(f) => (!operatesOn || f.operatesOn === operatesOn) && (!exclude || f.operatesOn !== exclude)
 		)
 	);
-	const fallbackFits = $derived(
-		!operatesOn || !fallbackFlow || fits.some((f) => f.name === fallbackFlow)
-	);
-	// A choice the kind no longer fits moves to one it does.
-	$effect(() => {
-		if (!flows || !(operatesOn || exclude)) return;
-		const ok = value === '' ? fallbackFits : fits.some((f) => f.name === value);
-		if (!ok) value = fallbackFits ? '' : (fits[0]?.name ?? '');
-	});
 	const owned = $derived(
 		fits.filter((f) => !f.builtin).sort((a, b) => a.name.localeCompare(b.name))
 	);
 	const templates = $derived(
 		fits.filter((f) => f.builtin).sort((a, b) => a.name.localeCompare(b.name))
 	);
+	// A choice the list does not hold moves to one it does: the fallback,
+	// else the first flow.
+	$effect(() => {
+		if (!flows) return;
+		const ok = value === '' ? fallbackLabel !== undefined : fits.some((f) => f.name === value);
+		if (!ok) value = fallbackLabel !== undefined ? '' : ((owned[0] ?? templates[0])?.name ?? '');
+	});
 	const options = $derived<SelectOption[]>(
 		!flows
 			? []
 			: [
-					...(fallbackFits ? [{ value: '', label: fallbackLabel }] : []),
+					...(fallbackLabel !== undefined ? [{ value: '', label: fallbackLabel }] : []),
 					...owned.map((f) => ({
 						value: f.name,
 						label: `${f.name}${f.shadowsBuiltin ? t('flowselect.customised') : ''}`,

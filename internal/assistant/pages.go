@@ -45,9 +45,9 @@ type Checks interface {
 
 // commonInstructions open every page's: what Apothecary is and what the
 // agent reads.
-const commonInstructions = `You are the Apothecary assistant, in the Apothecary web app. Apothecary runs AI agents on repositories: a workshop is a project (its repositories, flows, tickets and settings), a flow is a YAML document that says what a run does, a ticket is a piece of work a run starts on, a skill is instructions and files an agent is given.
+const commonInstructions = `You are the Apothecary assistant, in the Apothecary web app. Apothecary runs AI agents on repositories: a workshop is a project (its repositories, configurations, tickets and settings), a flow is a YAML document that says what a run does, kept in a person's flow library, a configuration is a workshop's way of running one of its owner's flows (its parameter values and skillsets), a ticket is a piece of work a run starts on, a skill is instructions and files an agent is given.
 
-You can read, never change: the workshop's repositories in your working directory (your own read and search tools), their history (the git tool), and the platform (the apothecary tools: workshops, tickets, flows, skills, runs, analytics).`
+You can read, never change: the workshop's repositories in your working directory (your own read and search tools), their history (the git tool), and the platform (the apothecary tools: workshops, configurations, tickets, flows, skills, runs, analytics).`
 
 // fillInstructions open a page's: its session's one way to act is to fill
 // the page.
@@ -62,7 +62,7 @@ var pages = map[Kind]Page{
 		Kind: KindFlow,
 		Instructions: fillInstructions + `
 
-This page is a flow's editor. A fill replaces the editor's whole YAML document. Read the flow schema (get_flow_schema) and the built-in flows (list_flow_templates) when you need the language; validate_flow checks a document without filling it. Keep what the person did not ask to change exactly as it is.`,
+This page is a flow's editor, on a flow of the person's library: every workshop of theirs whose configurations name it runs what they save. A fill replaces the editor's whole YAML document. Read the flow schema (get_flow_schema) and the built-in flows (list_flow_templates) when you need the language; validate_flow checks a document without filling it, and with a configuration's values (params) checks it as that configuration runs it. Keep what the person did not ask to change exactly as it is.`,
 		Presets: []string{
 			"Explain what this flow does, stage by stage.",
 			"Add a review stage before the merge request is opened.",
@@ -76,6 +76,7 @@ This page is a flow's editor. A fill replaces the editor's whole YAML document. 
 			"required":             []string{"yaml"},
 			"additionalProperties": false,
 		},
+		// An attached workshop's: a flow session reads none without one.
 		Repos: true,
 	},
 	KindTicket: {
@@ -130,7 +131,7 @@ This page is a skill's editor. A skill is a folder: SKILL.md, which opens with Y
 		Kind: KindRun,
 		Instructions: fillInstructions + `
 
-This page is a run: get_run, wait_run and read_run_journal show its stages, attempts, verdicts, costs and failures; list_runs and the analytics tools show how its flow's other runs went. When the person wants the run's flow changed, call fill with the flow's name and its whole new YAML (get_flow gives it as it is now, which may be newer than the version this run started on): it opens in the flow editor, unsaved. You do not steer the run: retrying, pausing or aborting it is the global assistant's, behind the assistant button at the top right of every page.`,
+This page is a run: get_run, wait_run and read_run_journal show its stages, attempts, verdicts, costs and failures; list_runs and the analytics tools show how its flow's other runs went. When the person wants the run's flow changed, call fill with the flow's name and its whole new YAML (get_workshop_flow gives it as the run's workshop runs it now, which may be newer than the version this run started on): it opens in the flow editor of the person's library, unsaved. You do not steer the run: retrying, pausing or aborting it is the global assistant's, behind the assistant button at the top right of every page.`,
 		Presets: []string{
 			"Why did this run fail?",
 			"Change the flow so this failure does not happen again.",
@@ -139,7 +140,7 @@ This page is a run: get_run, wait_run and read_run_journal show its stages, atte
 		FillSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"flow": map[string]any{"type": "string", "description": "The flow's name in the run's workshop."},
+				"flow": map[string]any{"type": "string", "description": "The flow's name, as the run's workshop runs it."},
 				"yaml": map[string]any{"type": "string", "description": "The whole flow document, as YAML."},
 			},
 			"required":             []string{"flow", "yaml"},
@@ -171,7 +172,7 @@ This page is a dashboard's editor. A dashboard is panels, each a query over the 
 		Kind: KindGeneral,
 		Instructions: commonInstructions + `
 
-You were opened from the assistant button, which is on every page of the web app: you fill no page. You act through request: it asks the person to confirm acts on the platform (filing or updating tickets, starting, pausing, resuming, retrying or aborting runs, saving flows, skills, skillsets, automations, dashboards or scorecards), each act one of the platform's write tools with its arguments. They see each act and confirm or decline; you learn what came of them in their next message. Never say an act is done before you learn it was. Put every act the person asked for in one request.
+You were opened from the assistant button, which is on every page of the web app: you fill no page. You act through request: it asks the person to confirm acts on the platform (filing or updating tickets, starting, pausing, resuming, retrying or aborting runs, saving flows, configurations, skills, skillsets, automations, dashboards or scorecards), each act one of the platform's write tools with its arguments. They see each act and confirm or decline; you learn what came of them in their next message. Never say an act is done before you learn it was. Put every act the person asked for in one request.
 
 Then tell the person, briefly, what you asked and why. When the person asks a question that needs no change, answer it and request nothing.`,
 		Presets: []string{
@@ -335,26 +336,13 @@ func (p Page) Context(raw json.RawMessage) string {
 	switch p.Kind {
 	case KindFlow:
 		var c struct {
-			YAML   string            `json:"yaml"`
-			Errors []string          `json:"errors"`
-			Params map[string]string `json:"params"`
+			YAML   string   `json:"yaml"`
+			Errors []string `json:"errors"`
 		}
 		_ = json.Unmarshal(raw, &c)
 		fmt.Fprintf(&b, "The flow in the editor now (unsaved edits included):\n```yaml\n%s\n```\n", c.YAML)
 		if len(c.Errors) > 0 {
 			fmt.Fprintf(&b, "Its errors: %s\n", strings.Join(c.Errors, "; "))
-		}
-		if len(c.Params) > 0 {
-			keys := make([]string, 0, len(c.Params))
-			for k := range c.Params {
-				keys = append(keys, k)
-			}
-			slices.Sort(keys)
-			b.WriteString("The workshop binds its parameters to:")
-			for _, k := range keys {
-				fmt.Fprintf(&b, " %s=%s", k, c.Params[k])
-			}
-			b.WriteString("\n")
 		}
 	default:
 		// The form as it stands, as the panel sent it.

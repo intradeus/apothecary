@@ -10,6 +10,7 @@ package envcheck
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,6 +43,9 @@ type CheckRun struct {
 	ProjectID string `json:"project_id"`
 	Status    string `json:"status"` // running|pass|fail|cancelled
 	Keep      bool   `json:"keep"`
+	// Configuration is the name of the configuration whose flow the check
+	// probes; "" when none resolved (the model and harness steps skip).
+	Configuration string `json:"configuration,omitempty"`
 	// TearingDown: the verdict is in, the throwaway workspace is still being
 	// destroyed (a destroy step follows). Another check can start meanwhile.
 	TearingDown bool        `json:"tearing_down,omitempty"`
@@ -56,12 +60,15 @@ type Options struct {
 	Keep      bool   // keep the workspace for inspection
 	Timeout   time.Duration
 	// Agents are the agent definitions to materialize during the bootstrap
-	// step, taken from the project's default flow (FLOWLANG §1, v3 — agents
+	// step, taken from the configuration's flow (FLOWLANG §1, v3 — agents
 	// belong to a flow, not a project). Empty simply generates no configs.
 	Agents []*agentspec.Spec
-	// Stages are the default flow's stages, for checking each agent stage's
-	// model against what the agent in the workspace actually offers.
+	// Stages are that flow's stages, for checking each agent stage's model
+	// against what the agent in the workspace actually offers.
 	Stages []flow.Stage
+	// NoFlow is why there are no stages (no configuration resolved): the
+	// model and harness steps say it when they skip.
+	NoFlow string
 }
 
 // Run provisions, bootstraps and verifies one throwaway
@@ -259,8 +266,9 @@ func check(ctx context.Context, res *resolution.Resolution, runID string, opts O
 	}
 	// The agent's own model list is the authoritative one: the installed
 	// harness may not know a model its provider still serves.
+	noStages := cmp.Or(opts.NoFlow, "no flow stages to check")
 	if len(opts.Stages) == 0 {
-		skip("agent_models", "no flow stages to check")
+		skip("agent_models", noStages)
 	} else {
 		missing, unasked := modelcheck.AgentModels(ctx, res, env, opts.Stages)
 		var merr error
@@ -275,7 +283,7 @@ func check(ctx context.Context, res *resolution.Resolution, runID string, opts O
 	// Engine-side, like a run's preflight: the providers must accept the
 	// credentials the workspace was just seeded with.
 	if len(opts.Stages) == 0 {
-		skip("harness_auth", "no flow stages to check")
+		skip("harness_auth", noStages)
 	} else {
 		rejected, unverified := modelcheck.Auth(ctx, res, opts.Stages)
 		var aerr error
@@ -369,10 +377,10 @@ func rwRoundTrip(ctx context.Context, envp envport.EnvProvisioner, env envport.E
 
 // --- job registry (API surface, §9) ------------------------------------------
 
-// Flows is what the registry reads from the engine: a project's flow by
-// name, as its project binds it.
+// Flows is what the registry reads from the engine: a configuration's flow,
+// resolved with its values, and its name ("" = the workshop's default).
 type Flows interface {
-	BoundFlow(ctx context.Context, projectID, name string) (*flow.Flow, error)
+	ConfiguredFlow(ctx context.Context, projectID, configurationID string) (*flow.Flow, string, error)
 }
 
 // Registry runs checks for the API and keeps the last 20 finished ones.
@@ -415,29 +423,42 @@ type state struct {
 	cancel context.CancelFunc
 }
 
-// Start launches an envcheck for the project. One runs at a time per
-// project: starting another SUPERSEDES the one running (it is cancelled and
-// cleans up after itself) rather than making the caller wait it out — the
-// usual reason to start a check is that the project just changed. Returns
-// the check id immediately (202 semantics).
-func (r *Registry) Start(ctx context.Context, projectID string, keep bool) (string, error) {
+// Start launches an envcheck for the project, probing configurationID's
+// flow ("" = the workshop's default). One runs at a time per project:
+// starting another SUPERSEDES the one running (it is cancelled and cleans
+// up after itself) rather than making the caller wait it out — the usual
+// reason to start a check is that the project just changed. Returns the
+// check id immediately (202 semantics).
+func (r *Registry) Start(ctx context.Context, projectID, configurationID string, keep bool) (string, error) {
 	res, err := r.Resolver.Resolve(ctx, projectID)
 	if err != nil {
 		return "", err
 	}
-	// Agents ride the project's default flow (FLOWLANG §1, v3), so the probe
-	// generates the same harness configs a real run would. A flow that no
-	// longer resolves is not this check's business — it probes the
-	// environment, so fall through with no agents rather than refusing.
-	var agents []*agentspec.Spec
-	var stages []flow.Stage
-	if fl, ferr := r.Flows.BoundFlow(ctx, res.ProjectID, res.DefaultFlow); ferr == nil {
+	// Agents ride the configuration's flow (FLOWLANG §1, v3), so the probe
+	// generates the same harness configs a real run would. A configuration
+	// that does not resolve is not a reason to refuse — the check probes
+	// the environment — but it is said: a first step names it, and the
+	// model and harness steps skip saying why.
+	var (
+		agents []*agentspec.Spec
+		stages []flow.Stage
+		noFlow string
+		first  CheckStep
+	)
+	fl, confName, ferr := r.Flows.ConfiguredFlow(ctx, res.ProjectID, configurationID)
+	if ferr == nil {
 		agents = fl.WorkspaceAgents()
 		stages = fl.Stages
+		first = CheckStep{ID: "configuration", Status: "pass", Detail: confName}
+	} else {
+		noFlow = "no configuration's flow to check: " + ferr.Error()
+		first = CheckStep{ID: "configuration", Status: "skip", Detail: ferr.Error() + " — the model and harness steps are skipped"}
+		confName = ""
 	}
 	id := r.newID()
 	st := &state{snap: CheckRun{
-		ID: id, ProjectID: projectID, Status: "running", Keep: keep, StartedAt: r.now(),
+		ID: id, ProjectID: projectID, Status: "running", Keep: keep, Configuration: confName,
+		Steps: []CheckStep{first}, StartedAt: r.now(),
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	st.cancel = cancel
@@ -477,7 +498,7 @@ func (r *Registry) Start(ctx context.Context, projectID string, keep bool) (stri
 			r.mu.Unlock()
 		}
 		failed, teardown := check(ctx, res, checkRunID,
-			Options{EngineURL: r.EngineURL, Keep: keep, Agents: agents, Stages: stages}, emit)
+			Options{EngineURL: r.EngineURL, Keep: keep, Agents: agents, Stages: stages, NoFlow: noFlow}, emit)
 		// The verdict is published now; destroying the workspace can take
 		// minutes and says nothing about the project.
 		now := r.now()

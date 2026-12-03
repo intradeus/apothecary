@@ -86,13 +86,13 @@ func (s *Store) Values(ctx context.Context, c analytics.Compiled) ([]string, err
 	return out, err
 }
 
-// FlowVersionLabels numbers each flow's versions within its project by
-// creation, over the given projects only.
+// FlowVersionLabels numbers each flow's versions within its owner's library
+// by creation, over the libraries of the given projects' owners only.
 func (s *Store) FlowVersionLabels(ctx context.Context, projects []string, hashes []string) (map[string]string, error) {
 	rows, _ := s.pool.Query(ctx, `
 		SELECT hash, name || ' v' || n FROM (
-			SELECT v.hash, v.name, row_number() OVER (PARTITION BY v.project_id, v.name ORDER BY v.created_at, v.hash) n
-			FROM flow_versions v WHERE v.project_id = ANY($1)) x
+			SELECT v.hash, v.name, row_number() OVER (PARTITION BY v.user_id, v.name ORDER BY v.created_at, v.hash) n
+			FROM flow_versions v WHERE v.user_id IN (SELECT user_id FROM projects WHERE id = ANY($1))) x
 		WHERE hash = ANY($2)`, nonNil(projects), hashes)
 	return collectPairs(rows)
 }

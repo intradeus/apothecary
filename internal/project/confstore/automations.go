@@ -1,8 +1,9 @@
 package confstore
 
 // Automations: the ways a run begins without a person pressing Start (flow
-// v4). An automation belongs to a project and names a flow whose
-// operates_on fits it, parameter overrides, plus how it fires:
+// v4). An automation belongs to a project and names one of its
+// configurations — whose flow's operates_on fits it — and nothing else,
+// plus how it fires:
 //
 //   - tracker_query polls its workshop's ticket source (Project.TicketSourceID)
 //     with a query ("assigned to the factory"), records every issue it finds
@@ -15,11 +16,12 @@ package confstore
 //     own.
 //
 // The flow is untouched by any of this: an automation is a rule outside the
-// run that starts one, the way a person would.
+// run that starts one, the way a person would. One that names no
+// configuration is off, and cannot be switched on.
 
 import (
 	"context"
-	"maps"
+	"errors"
 	"strings"
 	"time"
 
@@ -51,11 +53,10 @@ type Automation struct {
 	// merge_request: the repository watched ("" = the project's primary, else
 	// an extra repository's name).
 	Repo string `json:"repo,omitempty"`
-	// What a firing creates: a run of Flow with Params laid over the
-	// project's binding.
-	Flow    string            `json:"flow"`
-	Params  map[string]string `json:"params,omitempty"`
-	Enabled bool              `json:"enabled"`
+	// What a firing creates: a run of this configuration of the project
+	// ("" = none: the automation is off).
+	ConfigurationID string `json:"configuration_id,omitempty"`
+	Enabled         bool   `json:"enabled"`
 	// What the watcher last did with it.
 	LastPolledAt *time.Time `json:"last_polled_at,omitempty"`
 	LastFiredAt  *time.Time `json:"last_fired_at,omitempty"`
@@ -154,9 +155,10 @@ func (s *Service) MarkAutomation(ctx context.Context, id string, m AutomationMar
 	return s.db.UpsertAutomation(ctx, a)
 }
 
-// validateAutomation: the kind and what it needs, the project, a flow whose
-// operates_on fits the kind, and params the flow accepts — checked the way a
-// run would check them, so a firing is never the first to find out.
+// validateAutomation: the kind and what it needs, the project, a
+// configuration of it whose flow's operates_on fits the kind — checked the
+// way a run would check it, so a firing is never the first to find out. One
+// with no configuration is saved off.
 func (s *Service) validateAutomation(ctx context.Context, a *Automation) error {
 	a.Name = strings.TrimSpace(a.Name)
 	if a.Name == "" {
@@ -215,45 +217,47 @@ func (s *Service) validateAutomation(ctx context.Context, a *Automation) error {
 	default:
 		return invalidf("kind %q is not one of %s", a.Kind, strings.Join(AutomationKinds, ", "))
 	}
-	a.Flow = strings.TrimSpace(a.Flow)
-	if a.Flow == "" {
-		return invalidf("automation needs a flow")
+	a.ConfigurationID = strings.TrimSpace(a.ConfigurationID)
+	if a.ConfigurationID == "" {
+		if a.Enabled {
+			return invalidf("automation %q names no configuration, so it cannot be switched on: choose one", a.Name)
+		}
+		return nil
 	}
-	src, err := s.flowText(ctx, a.ProjectID, a.Flow)
+	c, err := s.db.GetConfiguration(ctx, a.ConfigurationID)
+	if errors.Is(err, ErrNotFound) || (err == nil && c.ProjectID != a.ProjectID) {
+		return invalidf("configuration %s is not one of this workshop's", a.ConfigurationID)
+	}
 	if err != nil {
 		return err
 	}
-	f, err := flow.Parse(a.Flow, []byte(src))
-	if err != nil {
-		return invalidf("flow %q does not parse: %v", a.Flow, err)
+	f, err := s.ParsedFlow(ctx, a.ProjectID, c.FlowName)
+	switch {
+	case errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalid):
+		return invalidf("configuration %q: flow %q: %v", c.Name, c.FlowName, err)
+	case err != nil:
+		return err
 	}
-	// The flow's runs must be started on what the automation finds: a
-	// merge request (merge_request), or a ticket — or on nothing, which only
-	// a schedule starts: each firing is a run of its own, with no ticket.
+	return AutomationFits(a, c.Name, f)
+}
+
+// AutomationFits: the configuration's flow must be started on what the
+// automation finds — a merge request (merge_request), or a ticket — or on
+// nothing, which only a schedule starts: each firing is a run of its own,
+// with no ticket. A flow can change after the automation was saved, so a
+// firing checks it again.
+func AutomationFits(a *Automation, config string, f *flow.Flow) error {
 	switch onMR := a.Kind == AutomationMergeRequest; {
 	case f.OperatesOnNothing() && a.Kind != AutomationCron:
-		return invalidf("flow %q starts its runs on nothing (operates_on: %s): a %s automation starts runs on what it finds — only a cron automation starts this flow", a.Flow, flow.OperatesOnNothing, a.Kind)
+		return invalidf("configuration %q runs flow %q, which starts its runs on nothing (operates_on: %s): a %s automation starts runs on what it finds — only a cron automation starts this flow", config, f.Name, flow.OperatesOnNothing, a.Kind)
 	case f.OperatesOnNothing() && a.TicketID != "":
-		return invalidf("flow %q starts its runs on nothing (operates_on: %s): a cron automation of it takes no ticket_id", a.Flow, flow.OperatesOnNothing)
+		return invalidf("configuration %q runs flow %q, which starts its runs on nothing (operates_on: %s): a cron automation of it takes no ticket_id", config, f.Name, flow.OperatesOnNothing)
 	case a.Kind == AutomationCron && !f.OperatesOnNothing() && a.TicketID == "":
 		return invalidf("a cron automation needs ticket_id: the ticket each firing runs (only a flow whose runs are started on nothing, operates_on: %s, takes none)", flow.OperatesOnNothing)
 	case onMR && !f.OperatesOnMR():
-		return invalidf("flow %q starts its runs on a ticket (operates_on: %s): a merge_request automation starts flows whose runs are started on a merge request", a.Flow, flow.OperatesOnTicket)
+		return invalidf("configuration %q runs flow %q, which starts its runs on a ticket (operates_on: %s): a merge_request automation starts flows whose runs are started on a merge request", config, f.Name, flow.OperatesOnTicket)
 	case !onMR && f.OperatesOnMR():
-		return invalidf("flow %q starts its runs on a merge request (operates_on: %s): a %s automation starts flows whose runs are started on a ticket", a.Flow, flow.OperatesOnMR, a.Kind)
+		return invalidf("configuration %q runs flow %q, which starts its runs on a merge request (operates_on: %s): a %s automation starts flows whose runs are started on a ticket", config, f.Name, flow.OperatesOnMR, a.Kind)
 	}
-	values := map[string]string{}
-	for k, v := range a.Params {
-		if v = strings.TrimSpace(v); v != "" {
-			values[strings.TrimSpace(k)] = v
-		}
-	}
-	if _, err := flow.ParseBound(a.Flow, []byte(src), values); err != nil {
-		return invalidf("%v", err)
-	}
-	if len(values) == 0 {
-		values = nil
-	}
-	a.Params = maps.Clone(values)
 	return nil
 }

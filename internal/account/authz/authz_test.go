@@ -161,6 +161,8 @@ var instanceMatrix = map[Action][3]Outcome{
 	ChannelWrite:     {A, A, R},
 	SkillRead:        {A, A, A},
 	SkillWrite:       {A, A, R},
+	FlowRead:         {A, A, A},
+	FlowWrite:        {A, A, R},
 	AnalyticsRead:    {A, A, A},
 	AnalyticsWrite:   {A, A, A},
 	NoticeRead:       {A, A, A},
@@ -179,12 +181,12 @@ const ownerAsGuest = H
 
 // personalKinds are never shared: their owner holds them, nobody else
 // knows they are there.
-var personalKinds = []Kind{KindIntegration, KindCredential, KindChannel, KindSkill, KindAnalytics, KindNotice, KindSettings, KindAssistant}
+var personalKinds = []Kind{KindIntegration, KindCredential, KindChannel, KindSkill, KindFlow, KindAnalytics, KindNotice, KindSettings, KindAssistant}
 
 // frozenForGuests are the personal kinds whose changes are a member's: a
 // guest still sees its own, as it still sees its notices, settings and
 // dashboards and changes them.
-var frozenForGuests = []Kind{KindIntegration, KindCredential, KindChannel, KindSkill}
+var frozenForGuests = []Kind{KindIntegration, KindCredential, KindChannel, KindSkill, KindFlow}
 
 // sharedWorld is one workshop P owned by "owner" and shared with one
 // account at each role, plus "none", who is not in it.
@@ -391,9 +393,28 @@ func TestTokenIsAnIntersection(t *testing.T) {
 			t.Errorf("seeing it = %v", got)
 		}
 		for _, act := range []string{"account:manage", "project:leave"} {
-			if err := ValidateGrant([]string{act}); err == nil {
+			if err := ValidateGrant([]string{act}, false); err == nil {
 				t.Errorf("%s was grantable", act)
 			}
+		}
+	})
+
+	t.Run("a token limited to some workshops never writes flows", func(t *testing.T) {
+		// Past the mint's validation, the policies still refuse it: its
+		// own flow, or the route with no resource.
+		mine := &Resource{Kind: KindFlow, ID: "f", Owner: "viewer"}
+		limited := withToken(person("viewer", auth.RoleMember), []string{"flow:read", "flow:write"}, []string{"Q"})
+		for _, res := range []*Resource{nil, mine} {
+			if got := decide(t, a, limited, FlowWrite, res); got != R {
+				t.Errorf("a limited token writing a flow (%+v) = %v", res, got)
+			}
+			if got := decide(t, a, limited, FlowRead, res); got != A {
+				t.Errorf("a limited token reading a flow (%+v) = %v", res, got)
+			}
+		}
+		unlimited := withToken(person("viewer", auth.RoleMember), []string{"flow:write"}, nil)
+		if got := decide(t, a, unlimited, FlowWrite, mine); got != A {
+			t.Errorf("an unlimited token writing its flow = %v", got)
 		}
 	})
 
@@ -534,10 +555,18 @@ func TestValidateGrant(t *testing.T) {
 		{[]string{"run:read", "run:read"}, false},
 		{[]string{"run:fly"}, false},
 		{[]string{"account:manage"}, false},
+		{[]string{"flow:read", "flow:write"}, true},
 	} {
-		if err := ValidateGrant(tc.in); (err == nil) != tc.ok {
+		if err := ValidateGrant(tc.in, false); (err == nil) != tc.ok {
 			t.Errorf("ValidateGrant(%v) = %v", tc.in, err)
 		}
+	}
+	// A token limited to some workshops reads flows but never writes one.
+	if err := ValidateGrant([]string{"flow:read", "project:author"}, true); err != nil {
+		t.Errorf("a limited reader = %v", err)
+	}
+	if err := ValidateGrant([]string{"flow:read", "flow:write"}, true); err == nil {
+		t.Error("a limited token was granted flow:write")
 	}
 	if s, ok := Lookup(RunShell); !ok || s.Kind != KindRun || !s.Grantable {
 		t.Errorf("Lookup = %+v %v", s, ok)
@@ -554,7 +583,7 @@ func TestValidateGrant(t *testing.T) {
 // the authorizer builds.
 func TestVocabularyIsClosed(t *testing.T) {
 	kinds := []Kind{KindInstance, KindAccount, KindProject, KindRun, KindTicket, KindIntegration, KindCredential,
-		KindChannel, KindSkill, KindAnalytics, KindNotice, KindSettings, KindAssistant}
+		KindChannel, KindSkill, KindFlow, KindAnalytics, KindNotice, KindSettings, KindAssistant}
 	for _, s := range vocabulary {
 		if !slices.Contains(kinds, s.Kind) || s.Doc == "" {
 			t.Errorf("%s: kind %q, doc %q", s.Action, s.Kind, s.Doc)

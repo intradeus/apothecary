@@ -30,7 +30,7 @@ export const anIntegration = (over: Partial<Integration> = {}): Integration =>
 
 export const aFlow = (over: Partial<Flow> = {}): Flow =>
 	({
-		projectId: '01TESTPROJ000000000000ABCD',
+		configuredIn: [],
 		name: 'builder',
 		yaml: '',
 		hash: 'e7c90c12deadbeef',

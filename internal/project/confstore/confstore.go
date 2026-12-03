@@ -255,8 +255,9 @@ type EditorConfig struct {
 // specifics (§2).
 type Project struct {
 	ID string `json:"id"`
-	// UserID is the owner. Everything under the project — flows, bindings,
-	// automations, secrets, tickets, runs — is theirs through it.
+	// UserID is the owner. Everything under the project — configurations,
+	// automations, secrets, tickets, runs — is theirs through it, and it runs
+	// the flows of their library.
 	UserID        string `json:"user_id"`
 	Name          string `json:"name"`
 	RepoAccountID string `json:"repo_account_id"`
@@ -274,24 +275,22 @@ type Project struct {
 	HarnessIDs []string   `json:"harness_ids"`
 	Repo       RepoConfig `json:"repo"`
 	// Repos are the additional repositories (multi-repo tasks); see ExtraRepo.
-	Repos       []ExtraRepo       `json:"repos,omitempty"`
-	Commands    map[string]string `json:"commands"`
-	Workspace   WorkspaceConfig   `json:"workspace"`
-	DefaultFlow string            `json:"default_flow"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	Repos     []ExtraRepo       `json:"repos,omitempty"`
+	Commands  map[string]string `json:"commands"`
+	Workspace WorkspaceConfig   `json:"workspace"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
 }
 
 // FlowRow is the current version of a stored flow (§7). Layout is the
 // graph editor's node-position metadata (DESIGN3 §2.2) — display-only,
 // excluded from Hash, absent from versions.
 //
-// A flow belongs to ONE project: its stages name that project's commands and
-// its agents know that repository, so (ProjectID, Name) is the identity. The
-// compiled-in built-ins are the exception that proves it — they are templates
-// with no project, resolved for anyone who has not saved their own copy.
+// A flow belongs to a person's library, like a skill: (UserID, Name) is the
+// identity, and every workshop of that person resolves the name there, then
+// in the compiled-in built-ins (docs/notes/2026-12-03-flows-belong-to-a-person.md).
 type FlowRow struct {
-	ProjectID string          `json:"project_id"`
+	UserID    string          `json:"user_id"`
 	Name      string          `json:"name"`
 	YAML      string          `json:"yaml"`
 	Hash      string          `json:"hash"`
@@ -300,32 +299,52 @@ type FlowRow struct {
 }
 
 // FlowVersion is one immutable content-addressed version (§7), within one
-// project's history: the same document saved in two projects is two versions
-// with one hash, because they are two histories.
+// person's library: the hash covers the document's bytes, its name
+// included, so one owner's rows of one hash are one document.
 type FlowVersion struct {
-	ProjectID string    `json:"project_id"`
+	UserID    string    `json:"user_id"`
 	Hash      string    `json:"hash"`
 	Name      string    `json:"name"`
 	YAML      string    `json:"yaml"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// FlowBinding is a project's values for a flow's parameters (flow v4
-// `parameters:`): what the project bound in Workshop → Flows → Configure,
-// laid over the document's defaults at run creation and under a run's own
-// overrides. Keyed by (project, flow name) — a built-in template has no
-// FlowRow, and binding one is the common case — and never part of the
-// flow's hash: a binding changes nothing in the document.
-type FlowBinding struct {
-	ProjectID string            `json:"project_id"`
-	FlowName  string            `json:"flow_name"`
-	Params    map[string]string `json:"params"`
-	UpdatedAt time.Time         `json:"updated_at"`
+// Configuration is a workshop's named way of running a flow: the flow (one
+// of the workshop owner's library, or a built-in), values for its
+// parameters and the workshop owner's skillsets, always at their latest
+// version. A start names one, or gets the workshop's default for what it is
+// on (ConfigurationDefault); an automation names one and nothing else.
+type Configuration struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	FlowName    string `json:"flow_name"`
+	// Params are values for the flow's parameters; an empty one is not
+	// stored.
+	Params map[string]string `json:"params"`
+	// Skillsets are the ids of the workshop owner's skillsets a run of it
+	// installs, in order.
+	Skillsets []string  `json:"skillsets"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ConfigurationDefault says which configuration a start that names none
+// gets: per kind of work item (a flow's operates_on: ticket, merge_request,
+// nothing) and type of that kind (a ticket's change type); Type "" is every
+// item of the kind with no default of its own.
+type ConfigurationDefault struct {
+	ProjectID       string `json:"project_id"`
+	Kind            string `json:"kind"`
+	Type            string `json:"type"`
+	ConfigurationID string `json:"configuration_id"`
 }
 
 // DB is the persistence boundary. Implementations enforce the §2 delete
 // rules that need adjacent tables (project→runs, integration→projects,
-// flow→projects/runs) and return ErrNotFound/ErrReferenced/ErrConflict.
+// flow→runs/configurations, configuration→automations) and return
+// ErrNotFound/ErrReferenced/ErrConflict.
 //
 // Lists take the owner: a userID scopes them to one person's rows, and ""
 // is every row — for the daemon's own passes (the automation watcher, the
@@ -418,22 +437,37 @@ type DB interface {
 	ListTicketLinks(ctx Ctx, ticketID string) ([]TicketLink, error)
 
 	UpsertFlow(ctx Ctx, row FlowRow) error // also inserts the immutable version (ON CONFLICT DO NOTHING)
-	GetFlow(ctx Ctx, projectID, name string) (FlowRow, error)
-	// ListFlows returns one project's flows, or every project's when
-	// projectID is empty (the cross-project overview, which is also where
-	// copying starts).
-	ListFlows(ctx Ctx, projectID string) ([]FlowRow, error)
-	DeleteFlow(ctx Ctx, projectID, name string) error
-	GetFlowVersion(ctx Ctx, projectID, hash string) (FlowVersion, error)
-	ListFlowVersions(ctx Ctx, projectID, name string) ([]FlowVersion, error)
+	GetFlow(ctx Ctx, userID, name string) (FlowRow, error)
+	// ListFlows returns one person's library, or every person's when userID
+	// is empty (the daemon's usage count).
+	ListFlows(ctx Ctx, userID string) ([]FlowRow, error)
+	// DeleteFlow refuses while a live run of one of the owner's workshops is
+	// on the flow; and, unless a built-in of that name is underneath (then
+	// the delete is the reset to it), while a configuration of one of the
+	// owner's workshops names it — naming them (ErrReferenced). Its versions
+	// stay.
+	DeleteFlow(ctx Ctx, userID, name string) error
+	GetFlowVersion(ctx Ctx, userID, hash string) (FlowVersion, error)
+	ListFlowVersions(ctx Ctx, userID, name string) ([]FlowVersion, error)
 
-	// Flow bindings go with their project (deleted with it), not with the
-	// flow row: a template has none, and the Service decides what a flow's
-	// deletion means for its binding.
-	PutFlowBinding(ctx Ctx, b FlowBinding) error
-	GetFlowBinding(ctx Ctx, projectID, flowName string) (FlowBinding, error)
-	ListFlowBindings(ctx Ctx, projectID string) ([]FlowBinding, error)
-	DeleteFlowBinding(ctx Ctx, projectID, flowName string) error
+	// Configurations go with their project (deleted with it), and so do
+	// the defaults that name them. UpsertConfiguration writes the row and
+	// replaces its skillset list: a name the project already has is
+	// ErrConflict, a missing project or skillset ErrInvalid.
+	UpsertConfiguration(ctx Ctx, c Configuration) error
+	GetConfiguration(ctx Ctx, id string) (Configuration, error)
+	// ListConfigurations returns one project's, or every project's when
+	// projectID is empty, by name.
+	ListConfigurations(ctx Ctx, projectID string) ([]Configuration, error)
+	// DeleteConfiguration refuses while an automation names it, naming
+	// them (ErrReferenced); the defaults that name it go with it.
+	DeleteConfiguration(ctx Ctx, id string) error
+	// PutConfigurationDefault sets the project's default for (kind, type);
+	// a configuration of another project is ErrInvalid.
+	PutConfigurationDefault(ctx Ctx, d ConfigurationDefault) error
+	DeleteConfigurationDefault(ctx Ctx, projectID, kind, typ string) error
+	// ListConfigurationDefaults returns the project's, by kind then type.
+	ListConfigurationDefaults(ctx Ctx, projectID string) ([]ConfigurationDefault, error)
 
 	// A ticketsource integration's status and type lists go with it
 	// (deleted with the integration). Only the internal tracker has
@@ -463,7 +497,8 @@ type DB interface {
 	ListProjectSecrets(ctx Ctx, projectID string) ([]StoredProjectSecret, error)
 	DeleteProjectSecret(ctx Ctx, projectID, name string) error
 
-	// Automations go with their project (deleted with it).
+	// Automations go with their project (deleted with it). One enabled
+	// names a configuration (ErrInvalid otherwise).
 	UpsertAutomation(ctx Ctx, a Automation) error
 	GetAutomation(ctx Ctx, id string) (Automation, error)
 	// ListAutomations returns one project's, or every project's when

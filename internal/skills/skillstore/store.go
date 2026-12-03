@@ -226,6 +226,17 @@ func (s *Store) GetSkillset(ctx context.Context, id string) (Skillset, error) {
 	return s.db.GetSkillset(ctx, id)
 }
 
+// SkillsetOwner is whose skillset id is, and its name: what a configuration
+// checks of the sets it lists (confstore.SkillsetOwner). A set gone is
+// confstore.ErrNotFound.
+func (s *Store) SkillsetOwner(ctx context.Context, id string) (userID, name string, err error) {
+	set, err := s.db.GetSkillset(ctx, id)
+	if err != nil {
+		return "", "", err
+	}
+	return set.UserID, set.Name, nil
+}
+
 func (s *Store) ListSkillsets(ctx context.Context, userID string) ([]Skillset, error) {
 	return s.db.ListSkillsets(ctx, userID)
 }

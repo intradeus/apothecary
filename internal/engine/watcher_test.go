@@ -598,7 +598,7 @@ func TestReplyPostingReconcilesAfterAFailure(t *testing.T) {
 	// between is refused as still active.
 	rh.e.Wait(runID)
 	rh.repoHost.ReplyFailAfter = 0
-	if err := rh.e.RetryRun(context.Background(), runID); err != nil {
+	if err := rh.e.RetryRun(context.Background(), runID, false); err != nil {
 		t.Fatal(err)
 	}
 	rh.waitPhaseRuns(t, runID, "review_fixes", 1)
