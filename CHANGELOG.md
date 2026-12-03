@@ -2,6 +2,18 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v6.3.0 (2026-12-03)
+
+### Features
+
+- **engine**: link channel messages to the gate or run they are about
+- **providers**: add admin-defined OpenAI-compatible custom providers
+
+### Fixes
+
+- **engine**: pass a file too long for a prompt by reference
+- **workspace**: never take a read cut short for the file
+
 ## v6.2.0 (2026-12-01)
 
 ### Features
