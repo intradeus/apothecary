@@ -56,13 +56,20 @@
 	});
 
 	// The configurations an automation may start on (its only start setting).
+	// Until they are read (or when reading them failed) the form keeps the
+	// saved pick and does not save: an empty list must not clear it.
 	let configurations = $state<Configuration[] | null>(null);
-	$effect(() => {
-		const id = project.id;
-		api.configurations.list(id).then(
+	let configurationsError = $state('');
+	function loadConfigurations() {
+		configurationsError = '';
+		api.configurations.list(project.id).then(
 			(list) => (configurations = list),
-			() => (configurations = [])
+			(e) => (configurationsError = errorMessage(e))
 		);
+	}
+	$effect(() => {
+		void project.id;
+		loadConfigurations();
 	});
 	const configurationName = (id: string) =>
 		configurations?.find((c) => c.id === id)?.name ??
@@ -146,9 +153,11 @@
 		{ value: '', label: t('workshop.automations.choose') },
 		...fitting.map((c) => ({ value: c.id, label: c.name }))
 	]);
-	/** The pick, while it still fits the kind. */
+	/** The pick, while it still fits the kind; the saved one until the list is read. */
 	const configurationId = $derived(
-		fitting.some((c) => c.id === draft.configurationId) ? draft.configurationId : ''
+		!configurations || fitting.some((c) => c.id === draft.configurationId)
+			? draft.configurationId
+			: ''
 	);
 	const fitsHelp = $derived(
 		fitsOn === 'merge_request'
@@ -222,6 +231,7 @@
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
+		if (!configurations) return;
 		busy = true;
 		formError = '';
 		// Without a configuration it cannot be switched on.
@@ -464,7 +474,14 @@
 			{/if}
 			<div class="field">
 				<label for="au-configuration">{t('workshop.automations.configuration')}</label>
-				{#if configurations && !fitting.length}
+				{#if configurationsError}
+					<div class="help hue-warning" role="alert">
+						{t('workshop.automations.configurationsError', { error: configurationsError })}
+						<button type="button" class="btn-ghost btn-sm" onclick={loadConfigurations}
+							>{t('ui.error.retry')}</button
+						>
+					</div>
+				{:else if configurations && !fitting.length}
 					<div class="help hue-warning">
 						{t('workshop.automations.noneFits')}
 						<a href={to.workshop(project.id, 'configurations')}
@@ -476,6 +493,10 @@
 						id="au-configuration"
 						options={configurationOptions}
 						value={configurationId}
+						disabled={!configurations}
+						placeholder={configurations
+							? undefined
+							: t('workshop.automations.configurationsLoading')}
 						onchange={(v) => (draft.configurationId = v)}
 					/>
 				{/if}
@@ -501,7 +522,7 @@
 				class="btn-primary"
 				type="submit"
 				form="automation-form"
-				disabled={busy || !draft.name.trim()}
+				disabled={busy || !draft.name.trim() || !configurations}
 				aria-busy={busy}
 				>{busy
 					? t('workshop.automations.saving')

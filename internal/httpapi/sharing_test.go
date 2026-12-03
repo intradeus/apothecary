@@ -807,9 +807,11 @@ func TestOperatorsAttachTheirOwnUploads(t *testing.T) {
 
 // An operator on someone else's workshop installs their own skillsets,
 // never the owner's — not by naming one, and not by rerunning the owner's
-// run: its sets stay at the version the owner's run installed. A
-// configuration's sets are the owner's to give: starting it installs them
-// at their latest, and no older version of them may be named.
+// run: its sets stay at the version the owner's run installed, also when
+// the rerun edits the list and keeps them, and a version of them the run
+// did not hold stays "not found". A configuration's sets are the owner's
+// to give: starting it installs them at their latest, and no older version
+// of them may be named.
 func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 	skl := newTestSkills(t, nil)
 	x := newEnvWith(t, engine.Config{}, skl.deps)
@@ -855,8 +857,12 @@ func TestOperatorsInstallTheirOwnSkillsets(t *testing.T) {
 	x.expect(t, "owner", nil, "PUT", "/api/skillsets/"+owners.ID, SkillsetRequest{Name: "owner", SkillIDs: append(owners.SkillIDs, more)}, http.StatusOK)
 
 	rerun := "/api/runs/" + theirs + "/rerun"
-	if data := x.expect(t, "operator", op, "POST", rerun, map[string]any{"skillsets": []skills.Ref{{ID: owners.ID}}}, http.StatusNotFound); !strings.Contains(string(data), "skillset "+owners.ID) {
-		t.Errorf("operator's rerun naming the owner's set = %s", data)
+	if data := x.expect(t, "operator", op, "POST", rerun, map[string]any{"skillsets": []skills.Ref{{ID: owners.ID, Seq: 2}}}, http.StatusNotFound); !strings.Contains(string(data), "skillset "+owners.ID) {
+		t.Errorf("operator's rerun naming a newer version of the owner's set = %s", data)
+	}
+	// The operator keeps the owner's set and adds their own.
+	if p := pins(start("operator", op, rerun, with(owners.ID, ops.ID))); len(p) != 2 || p[0].ID != owners.ID || p[0].Seq != 1 || p[1].ID != ops.ID {
+		t.Errorf("operator's edited rerun of the owner's run = %+v, want the owner's set still at v1, then their own", p)
 	}
 	if p := pins(start("operator", op, rerun, nil)); len(p) != 1 || p[0].ID != owners.ID || p[0].Seq != 1 {
 		t.Errorf("operator's rerun of the owner's run = %+v, want the owner's set still at v1", p)

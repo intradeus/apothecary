@@ -497,6 +497,39 @@ describe('AutomationsTab, editing', () => {
 		expect(edited()).toMatchObject({ configurationId: 'c-other', enabled: true });
 	});
 
+	it('keeps its configuration, and does not save, while the configurations load', async () => {
+		vi.mocked(api.configurations.list).mockReturnValue(new Promise(() => {}));
+		setup([auto()]);
+		await open();
+		const dialog = within(screen.getByRole('dialog'));
+		expect(dialog.getByRole('switch', { name: /fires from the next pass/ })).toBeChecked();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+		expect(dialog.queryByText(/Switched off by the upgrade/)).not.toBeInTheDocument();
+	});
+
+	it('keeps its configuration when the configurations cannot be listed, and saves once they are', async () => {
+		vi.mocked(api.configurations.list)
+			.mockRejectedValueOnce(new Error('down'))
+			.mockResolvedValue(configurations);
+		setup([auto()]);
+		await open();
+		const dialog = within(screen.getByRole('dialog'));
+		expect(await dialog.findByRole('alert')).toHaveTextContent(
+			/Couldn’t list the configurations.*down/
+		);
+		const save = screen.getByRole('button', { name: 'Save' });
+		expect(save).toBeDisabled();
+		await userEvent.type(screen.getByLabelText('Name'), ' 2');
+		await userEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(save).toBeEnabled());
+		await userEvent.click(save);
+		expect(edited()).toMatchObject({
+			name: 'Nightly 2',
+			configurationId: 'c-build',
+			enabled: true
+		});
+	});
+
 	describe('a schedule', () => {
 		const cron = () =>
 			auto({ kind: 'cron', query: undefined, schedule: '0 9 * * *', ticketId: 't1' });

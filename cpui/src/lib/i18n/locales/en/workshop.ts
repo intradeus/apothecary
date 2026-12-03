@@ -257,6 +257,9 @@ export default {
 	'workshop.automations.fitsNothing': 'Only configurations whose flow starts on nothing.',
 	'workshop.automations.noneFits':
 		'No configuration fits yet: configure a flow on the Configurations tab.',
+	'workshop.automations.configurationsLoading': 'Loading configurations…',
+	'workshop.automations.configurationsError':
+		'Couldn’t list the configurations, so this automation can’t be saved yet: {error}',
 	'workshop.automations.noConfiguration':
 		'Switched off by the upgrade: it named a flow, which automations no longer do. Choose a configuration to switch it on.',
 	'workshop.automations.needsConfiguration': 'Choose a configuration to switch it on',

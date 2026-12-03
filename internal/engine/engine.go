@@ -832,6 +832,37 @@ func (e *Engine) repinSkillsets(ctx context.Context, userID string, pins []event
 	return e.skillLib.RepinSkillsets(ctx, userID, pins)
 }
 
+// rerunSkillsets pins a rerun's edited list, in the order named: a set the
+// original installed, named without a version, carries over as
+// repinSkillsets carries it (the starter's at its head, anyone else's at
+// the version the original installed); anything else is the starter's own,
+// as at a start — so a version of someone else's set the original did not
+// hold stays "not found".
+func (e *Engine) rerunSkillsets(ctx context.Context, starter string, orig []event.SkillsetPin, refs []skills.Ref) ([]event.SkillsetPin, error) {
+	var pins []event.SkillsetPin
+	seen := map[string]bool{}
+	for _, r := range refs {
+		if seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		var (
+			p   []event.SkillsetPin
+			err error
+		)
+		if i := slices.IndexFunc(orig, func(o event.SkillsetPin) bool { return o.ID == r.ID }); i >= 0 && r.Seq == 0 {
+			p, err = e.repinSkillsets(ctx, starter, orig[i:i+1])
+		} else {
+			p, err = e.resolveSkillsets(ctx, starter, []skills.Ref{r})
+		}
+		if err != nil {
+			return nil, err
+		}
+		pins = append(pins, p...)
+	}
+	return pins, nil
+}
+
 // skillTrees is what bootstrap installs for a run's pins. A server with no
 // library configured installs nothing rather than failing a workspace.
 func (e *Engine) skillTrees(ctx context.Context, pins []event.SkillsetPin) ([]skills.Tree, error) {
@@ -1313,11 +1344,17 @@ func (e *Engine) Rerun(ctx context.Context, runID string, in runinput.Input) (st
 		// (an empty list clears them): the starter's re-pinned to their
 		// latest version (as the flow is re-read by name), anyone else's at
 		// the version the original installed — a rerun never reaches a
-		// version of a set its starter could not name.
+		// version of a set its starter could not name. A list the request
+		// edits keeps the original's sets it still names the same way.
+		starter := cmp.Or(in.Starter, v.UserID)
 		if next.Skillsets == nil {
-			if carried, err = e.repinSkillsets(ctx, cmp.Or(in.Starter, v.UserID), v.Skillsets); err != nil {
-				return "", fmt.Errorf("preflight: skillsets: %w", err)
-			}
+			carried, err = e.repinSkillsets(ctx, starter, v.Skillsets)
+		} else {
+			carried, err = e.rerunSkillsets(ctx, starter, v.Skillsets, next.Skillsets)
+			next.Skillsets = nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("preflight: skillsets: %w", err)
 		}
 		if in.Flow == "" || in.Flow == v.FlowName {
 			if fl, ferr := e.flows.Get(ctx, v.ProjectID, flowName); ferr == nil {

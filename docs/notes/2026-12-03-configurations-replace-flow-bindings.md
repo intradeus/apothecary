@@ -46,7 +46,11 @@ the thing that does: a **configuration**.
   whether the start customized it; a run never reads its configuration
   again. A rerun that names nothing runs as the original ran and records the
   original's configuration, marked `rerun`; one that names a configuration
-  gets it as it is now.
+  gets it as it is now. A rerun that edits the original's skillsets keeps
+  each set of the original's it still names (with no version) as an
+  unedited rerun would — the starter's at their latest, anyone else's at the
+  version the original installed — so a collaborator can untick one of the
+  owner's sets or add their own; anything else is the starter's own.
 - **The routes decode strictly.** The four starts and the rerun refuse an
   unknown field (400): a mistyped `configuraton` must not start the default.
 - **An automation names a configuration and nothing else**
@@ -108,7 +112,8 @@ save refusal, the problem on read, defaults per kind and type);
 `TestFlowConfigurationsMigration` (pgstore); `TestStartTable`,
 `TestDefaultConfigurationLookup`, `TestRerunTable`,
 `TestPreflightPerConfiguration`, `TestConfiguredFlow`,
-`TestConfigurationSkillsetsAreTheOwnersAtLatest` (engine); the envcheck
+`TestConfigurationSkillsetsAreTheOwnersAtLatest`,
+`TestRerunEditingTheOwnersSkillsets` (engine); the envcheck
 tests for a named configuration and none; the watcher tests per kind and
 without a configuration; `TestConfigurationAPI`,
 `TestStartsNameWhatTheWorkshopRuns`, `TestOperatorsInstallTheirOwnSkillsets`,
