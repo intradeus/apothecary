@@ -773,17 +773,26 @@ func (s *Server) startWorkshopTicketRun(w http.ResponseWriter, r *http.Request) 
 }
 
 // readStartBody decodes a start's optional body strictly: a field it does
-// not know is 400 rather than a run started without what the caller meant
-// (an old client's flow-and-params start of a configuration). ok=false means
-// the response is written.
+// not know, or anything after the one JSON value, is 400 rather than a run
+// started without what the caller meant (an old client's flow-and-params
+// start of a configuration). ok=false means the response is written.
 func readStartBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
-		writeErr(w, http.StatusBadRequest, "body: "+err.Error())
-		return false
+	err := dec.Decode(v)
+	if errors.Is(err, io.EOF) {
+		return true
 	}
-	return true
+	if err == nil {
+		if err = dec.Decode(&struct{}{}); errors.Is(err, io.EOF) {
+			return true
+		}
+		if err == nil {
+			err = errors.New("one JSON value expected")
+		}
+	}
+	writeErr(w, http.StatusBadRequest, "body: "+err.Error())
+	return false
 }
 
 // personStart is what a person's start carries beyond its body: the

@@ -482,6 +482,20 @@ func TestConfigurationAPI(t *testing.T) {
 	key = x.newTicketOn(t, projectID, "here", "")
 	x.expect(t, "both", nil, "POST", ticketPath(projectID, key)+"/runs", StartRunRequest{Configuration: c.ID, Flow: "builder"}, 400)
 	x.expect(t, "unknown field", nil, "POST", ticketPath(projectID, key)+"/runs", map[string]any{"configuration": c.ID, "flow_params": map[string]string{}}, 400)
+	// A body is one JSON value: a second one, or garbage after it, is
+	// refused rather than read as an empty start on the default.
+	runs := func() int {
+		return len(decode[[]map[string]any](t, x.expect(t, "runs", nil, "GET", "/api/runs?project="+projectID, nil, 200)))
+	}
+	before := runs()
+	for _, body := range []string{`{}{"configuration":42}`, `{} x`, `{"configuration":"` + c.ID + `"}{}`} {
+		if res, data := x.bare(t, "POST", ticketPath(projectID, key)+"/runs", body, bearer(x.token)); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("start with %s = %d %s", body, res.StatusCode, data)
+		}
+	}
+	if n := runs(); n != before {
+		t.Errorf("runs after malformed starts = %d, want %d", n, before)
+	}
 
 	// Automations run a configuration; enabling one needs it. One naming
 	// it holds its delete.

@@ -154,11 +154,15 @@ func (s *Server) ownWorkshops(ctx context.Context, userID string) ([]confstore.P
 	return slices.DeleteFunc(ps, func(p confstore.Project) bool { return p.UserID != userID }), nil
 }
 
-// libraryConfiguredIn is configuredIn over the caller's own workshops.
+// libraryConfiguredIn is configuredIn over the caller's own workshops: those
+// of them its token is limited to, when it is limited to some.
 func (s *Server) libraryConfiguredIn(ctx context.Context) (map[string][]FlowConfiguredIn, error) {
 	ps, err := s.ownWorkshops(ctx, auth.UserID(ctx))
 	if err != nil {
 		return nil, err
+	}
+	if p, _ := auth.PrincipalFrom(ctx); p.Token != nil && p.Token.ProjectIDs != nil {
+		ps = slices.DeleteFunc(ps, func(pr confstore.Project) bool { return !slices.Contains(p.Token.ProjectIDs, pr.ID) })
 	}
 	return s.configuredIn(ctx, ps)
 }

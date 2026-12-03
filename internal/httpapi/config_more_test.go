@@ -393,6 +393,22 @@ func TestFlowRoutes(t *testing.T) {
 			t.Errorf("builder configured in another's workshop: %+v", in)
 		}
 	}
+	// A token limited to one of my workshops reads the library, and where
+	// the flows are configured in that workshop only.
+	limited := bearer(decode[TokenCreated](t, x.expect(t, "a limited token", nil, "POST", "/api/me/tokens",
+		TokenRequest{Name: "one", Actions: []string{"flow:read"}, ProjectIDs: []string{mine}}, 201)).Secret)
+	onlyMine := func(who string, in []FlowConfiguredIn) {
+		t.Helper()
+		if len(in) != 1 || in[0].ProjectID != mine || !slices.Equal(in[0].Configurations, []string{"builder"}) {
+			t.Errorf("%s: builder configured in %+v, want %s's only", who, in, mine)
+		}
+	}
+	for _, f := range decode[[]LibraryFlow](t, x.expect(t, "the limited token's library", limited, "GET", flows, nil, 200)) {
+		if f.Name == "builder" {
+			onlyMine("the list", f.ConfiguredIn)
+		}
+	}
+	onlyMine("the flow", decode[LibraryFlow](t, x.expect(t, "the limited token's flow", limited, "GET", flows+"/builder", nil, 200)).ConfiguredIn)
 	theirsList := decode[[]LibraryFlow](t, x.expect(t, "bob's library", bob, "GET", flows, nil, 200))
 	if len(theirsList) != len(builtin.FlowNames()) {
 		t.Errorf("bob's library = %d flows", len(theirsList))
