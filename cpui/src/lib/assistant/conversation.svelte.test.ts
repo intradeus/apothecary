@@ -761,6 +761,7 @@ describe('typing', () => {
 		c.typing('h');
 		c.typing('he');
 		expect(api.assistant.warm).toHaveBeenCalledTimes(1);
+		expect(api.assistant.warm).toHaveBeenCalledWith('w1');
 		vi.setSystemTime(now + WARM_EVERY_MS - 1);
 		c.typing('hel');
 		expect(api.assistant.warm).toHaveBeenCalledTimes(1);
@@ -777,12 +778,29 @@ describe('typing', () => {
 		expect(api.assistant.warm).not.toHaveBeenCalled();
 	});
 
-	it('shares one clock between the drawer and a page’s modal', async () => {
-		const drawer = await loaded({ kind: 'general', subject: 'palette' });
+	it('shares one clock per workshop between the drawer and a page’s modal', async () => {
+		vi.mocked(api.assistant.status).mockResolvedValue(
+			status({
+				pages: {
+					ticket: { presets: [], repos: true },
+					general: { presets: [], repos: true },
+					dashboard: { presets: [], repos: false }
+				}
+			})
+		);
+		const drawer = await loaded({ kind: 'general', subject: 'palette', workshop: 'w1' });
 		const modal = await loaded();
 		drawer.typing('a');
 		modal.typing('b');
 		expect(api.assistant.warm).toHaveBeenCalledTimes(1);
+		// Another workshop's pages, within the minute: its repositories too.
+		const other = await loaded({ kind: 'general', subject: 'palette', workshop: 'w2' });
+		other.typing('c');
+		expect(vi.mocked(api.assistant.warm).mock.calls).toEqual([['w1'], ['w2']]);
+		// A page that reads no repository warms the pod alone.
+		const board = await loaded({ kind: 'dashboard', subject: 'd1', workshop: 'w3' });
+		board.typing('d');
+		expect(api.assistant.warm).toHaveBeenLastCalledWith(undefined);
 	});
 
 	it('shrugs off a warm that failed', async () => {

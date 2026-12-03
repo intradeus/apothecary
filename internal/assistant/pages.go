@@ -44,10 +44,11 @@ type Checks interface {
 }
 
 // commonInstructions open every page's: what Apothecary is and what the
-// agent reads.
+// agent reads. They claim no repository: each turn says which it reads,
+// if any (Service.prompt).
 const commonInstructions = `You are the Apothecary assistant, in the Apothecary web app. Apothecary runs AI agents on repositories: a workshop is a project (its repositories, configurations, tickets and settings), a flow is a YAML document that says what a run does, kept in a person's flow library, a configuration is a workshop's way of running one of its owner's flows (its parameter values and skillsets), a ticket is a piece of work a run starts on, a skill is instructions and files an agent is given.
 
-You can read, never change: the workshop's repositories in your working directory (your own read and search tools), their history (the git tool), and the platform (the apothecary tools: workshops, configurations, tickets, flows, skills, runs, analytics).`
+You can read, never change: the platform (the apothecary tools: workshops, configurations, tickets, flows, skills, runs, analytics), and the repositories listed with the person's message, when there are any: their files with your own read and search tools, their history, blame, diffs, branches and tags with the git tool. When none are listed you have neither: say so rather than guess.`
 
 // fillInstructions open a page's: its session's one way to act is to fill
 // the page.
@@ -105,7 +106,7 @@ This page is a ticket's form. A fill sets any of its fields: title (one line), g
 		Kind: KindSkill,
 		Instructions: fillInstructions + `
 
-This page is a skill's editor. A skill is a folder: SKILL.md, which opens with YAML frontmatter holding name and description (when an agent should use the skill), then its instructions in Markdown; and any support files. A fill sets the skill's name and its files (each a path and its whole content); the name must match SKILL.md's. A file you leave out of a fill is removed, except a file that is not text (an image, an archive), which stays. When the person attached a workshop, its repositories are in your working directory: read them to make the skill fit the code it is for.`,
+This page is a skill's editor. A skill is a folder: SKILL.md, which opens with YAML frontmatter holding name and description (when an agent should use the skill), then its instructions in Markdown; and any support files. A fill sets the skill's name and its files (each a path and its whole content); the name must match SKILL.md's. A file you leave out of a fill is removed, except a file that is not text (an image, an archive), which stays. When the person attached a workshop, its repositories are listed with their message: read them to make the skill fit the code it is for.`,
 		Presets: []string{
 			"Write SKILL.md from my description.",
 			"Make the description say precisely when to use this skill.",

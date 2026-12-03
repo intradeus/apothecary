@@ -6,7 +6,9 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,6 +121,48 @@ func TestGitToolRefuses(t *testing.T) {
 	// After --, arguments are paths: an option's spelling there is a path.
 	if _, err := gitCall(s, "api", "log", "--", "--output=x"); err != nil {
 		t.Errorf("a path that looks like an option: %v", err)
+	}
+}
+
+// On a clone as fetch makes it, the tool answers "the last five commits on
+// main", "who last touched ci.yml" and "which branches and tags", and each
+// write a model reaches for is refused with what to do instead.
+func TestGitToolOnAFetchedClone(t *testing.T) {
+	url, commit := remoteRepo(t)
+	for i := range 5 {
+		commit(fmt.Sprintf("change %d", i))
+	}
+	remote := strings.TrimPrefix(url, "file://")
+	gitIn(t, remote, "branch", "develop")
+	gitIn(t, remote, "tag", "v1")
+	gitPath, _ := exec.LookPath("git")
+	dir := filepath.Join(t.TempDir(), "w", "api")
+	if res, err := fetchAll(context.Background(), gitPath, []string{"file"}, fetchRequest{Repos: []fetchRepo{{Dir: dir, URL: url, Branch: "main"}}}); err != nil || !res[0].OK {
+		t.Fatalf("fetch = %+v, %v", res, err)
+	}
+	s := &gitServer{repos: map[string]string{"api": dir}, state: t.TempDir(), git: gitPath}
+	if out, err := gitCall(s, "api", "log", "-n", "5", "--format=%s", "main"); err != nil || out != "change 4\nchange 3\nchange 2\nchange 1\nchange 0\n" {
+		t.Errorf("the last five on main = %q, %v", out, err)
+	}
+	if out, err := gitCall(s, "api", "blame", "--line-porcelain", "--", "ci.yml"); err != nil || !strings.Contains(out, "summary change 4") || !strings.Contains(out, "author a\n") {
+		t.Errorf("blame = %q, %v", out, err)
+	}
+	if out, err := gitCall(s, "api", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin", "refs/tags"); err != nil || out != "origin/develop\norigin/main\nv1\n" {
+		t.Errorf("branches and tags = %q, %v", out, err)
+	}
+	for args, hint := range map[string]string{
+		"push origin main":     "no remote",
+		"commit -m x":          "no remote",
+		"remote add o x":       "no remote",
+		"fetch":                "Refresh",
+		"pull":                 "Refresh",
+		"branch new":           "for-each-ref",
+		"tag v9":               "for-each-ref",
+		"checkout -b new main": "read commands",
+	} {
+		if _, err := gitCall(s, "api", strings.Fields(args)...); err == nil || !strings.Contains(err.Error(), hint) {
+			t.Errorf("git %s = %v, want a refusal naming %q", args, err, hint)
+		}
 	}
 }
 

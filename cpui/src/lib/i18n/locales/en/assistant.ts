@@ -13,6 +13,8 @@ export default {
 	'assistant.repos': 'Repositories',
 	'assistant.skillWorkshop': 'Read a workshop’s repositories',
 	'assistant.noWorkshop': 'None',
+	'assistant.noWorkshopOnScreen':
+		'No workshop on screen: open a workshop’s page to let the assistant read its repositories.',
 	'assistant.refresh': 'Refresh',
 	'assistant.fetching': 'fetching…',
 	'assistant.repoFailed': '{name}: {error}',

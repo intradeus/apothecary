@@ -117,11 +117,26 @@ func TestAssistantAdapters(t *testing.T) {
 	}
 
 	// Repositories: the owner reads them, with the repository account's
-	// credential; a stranger and an unknown workshop find nothing.
+	// credential, each on its default branch, the primary and every extra;
+	// a stranger and an unknown workshop find nothing.
+	p, err = a.conf.GetProject(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Repos = []confstore.ExtraRepo{{Name: "docs", URL: "https://example.test/docs.git", DefaultBranch: "dev"}, {Name: "ctx", URL: "https://example.test/ctx.git", DefaultBranch: "trunk"}}
+	if _, err := a.conf.UpdateProject(ctx, p.ID, p); err != nil {
+		t.Fatal(err)
+	}
 	repos := workshopRepos{conf: a.conf, r: a.resolver, users: authsvc, az: az}
 	items, err := repos.Repos(ctx, owner.ID, p.ID)
-	if err != nil || len(items) == 0 || items[0].Repo.Workshop != p.ID || items[0].Repo.Name == "" {
+	if err != nil || len(items) != 3 || items[0].Repo.Workshop != p.ID || items[0].Repo.Name == "" {
 		t.Fatalf("owner's repos = %+v, %v", items, err)
+	}
+	if items[0].Branch != p.Repo.DefaultBranch || items[0].Branch == "" {
+		t.Errorf("the primary's branch = %q, want %q", items[0].Branch, p.Repo.DefaultBranch)
+	}
+	if items[1].Repo.Name != "docs" || items[1].Branch != "dev" || items[2].Repo.Name != "ctx" || items[2].Branch != "trunk" {
+		t.Errorf("the extras = %+v", items[1:])
 	}
 	if _, err := repos.Repos(ctx, stranger.ID, p.ID); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("a stranger's repos = %v", err)

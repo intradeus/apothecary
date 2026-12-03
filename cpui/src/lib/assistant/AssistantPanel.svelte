@@ -259,6 +259,8 @@
 						aria-busy={convo.fetching}>{I.retry} {t('assistant.refresh')}</button
 					>
 				</div>
+			{:else if !target && convo.page?.repos && !compact}
+				<p class="muted small">{t('assistant.noWorkshopOnScreen')}</p>
 			{/if}
 
 			<!-- Not .log: that is LogOutput's monospace (components.css). -->

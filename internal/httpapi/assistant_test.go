@@ -603,10 +603,11 @@ func TestAssistantSessionRoutes(t *testing.T) {
 	x.expect(t, "refresh elsewhere", nil, "POST", "/api/assistant/repos/refresh", AssistantRefreshRequest{Workshop: "nope"}, 404)
 }
 
-// apiPods is a pod that only starts: what a warm reaches.
+// apiPods is a pod that only starts and fetches: what a warm reaches.
 type apiPods struct {
 	assistantport.Pods
 	ensured chan []string
+	fetched chan []assistantport.FetchItem
 }
 
 func (apiPods) Status(context.Context, string) (assistantport.Status, error) {
@@ -616,6 +617,11 @@ func (apiPods) Status(context.Context, string) (assistantport.Status, error) {
 func (p apiPods) Ensure(_ context.Context, _ string, hosts []string) error {
 	p.ensured <- hosts
 	return nil
+}
+
+func (p apiPods) Fetch(_ context.Context, _ string, items []assistantport.FetchItem) ([]assistantport.RepoState, error) {
+	p.fetched <- items
+	return nil, nil
 }
 
 // apiWarmHarnesses open a harness that only names its hosts.
@@ -630,11 +636,13 @@ func (apiWarmHarnesses) Open(context.Context, string, string, envport.EnvProvisi
 }
 
 // A warm starts one's pod with the harness's hosts and answers at once;
-// it is no route on a server with no assistant.
+// with a workshop on screen it fetches that workshop's repositories, one
+// the person cannot read is not found; it is no route on a server with no
+// assistant.
 func TestAssistantWarm(t *testing.T) {
 	x := newAssistantEnv(t)
 	x.expect(t, "no pods", nil, "POST", "/api/assistant/warm", nil, 503)
-	pods := apiPods{ensured: make(chan []string, 1)}
+	pods := apiPods{ensured: make(chan []string, 1), fetched: make(chan []assistantport.FetchItem, 1)}
 	x.srv.Assistant.Pods = pods
 	x.srv.Assistant.Harnesses = apiWarmHarnesses{}
 	x.expect(t, "no harness chosen", nil, "POST", "/api/assistant/warm", nil, 409)
@@ -647,6 +655,14 @@ func TestAssistantWarm(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the pod was not started")
+	}
+	x.expect(t, "a warm on another's workshop", nil, "POST", "/api/assistant/warm", AssistantWarmRequest{Workshop: "prj-bob"}, 404)
+	x.expect(t, "a warm on a workshop", nil, "POST", "/api/assistant/warm", AssistantWarmRequest{Workshop: testProject}, 202)
+	<-pods.ensured
+	select {
+	case <-pods.fetched: // the workshop's repositories (none in these tests)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the workshop's repositories were not fetched")
 	}
 	plain := newEnv(t, engine.Config{})
 	plain.expect(t, "no assistant", nil, "POST", "/api/assistant/warm", nil, 404)

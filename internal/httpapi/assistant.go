@@ -68,6 +68,12 @@ type AssistantRefreshRequest struct {
 	Workshop string `json:"workshop_id"`
 }
 
+// AssistantWarmRequest names the workshop on screen, if any: a warm then
+// fetches its repositories too.
+type AssistantWarmRequest struct {
+	Workshop string `json:"workshop_id,omitempty" doc:"The workshop on screen: its repositories are fetched once the pod is up, unless fetched in the last minutes."`
+}
+
 // AssistantFillRequest is the fill tool's call: the page's fill.
 type AssistantFillRequest struct {
 	Fill json.RawMessage `json:"fill"`
@@ -226,7 +232,14 @@ func (s *Server) refreshAssistantRepos(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) warmAssistant(w http.ResponseWriter, r *http.Request) {
-	if err := s.Assistant.Warm(r.Context(), auth.UserID(r.Context())); err != nil {
+	var body AssistantWarmRequest
+	if !readOptionalJSON(w, r, &body) {
+		return
+	}
+	if body.Workshop != "" && !s.projectIn(w, r, authz.ProjectRead, body.Workshop) {
+		return
+	}
+	if err := s.Assistant.Warm(r.Context(), auth.UserID(r.Context()), body.Workshop); err != nil {
 		writeErr(w, assistantStatus(err), err.Error())
 		return
 	}
@@ -514,8 +527,8 @@ func (s *Server) assistantRoutes() []Route {
 			Handler: s.refreshAssistantRepos, Body: AssistantRefreshRequest{}, Returns: []assistant.RepoView{}, Enabled: haveAssistant, Action: authz.AssistantWrite},
 		{Method: "POST", Path: "/api/assistant/warm", ID: "warmAssistant", Tag: tagAssistant,
 			Summary: "Start one's assistant pod ahead of a question",
-			Doc:     "Called as the person starts typing a question, so its answer does not wait for the pod. Returns at once; one warm runs at a time. 409 when no harness is chosen.",
-			Handler: s.warmAssistant, Status: http.StatusAccepted, Enabled: haveAssistant, Action: authz.AssistantWrite},
+			Doc:     "Called as the person starts typing a question, so its answer does not wait for the pod. With a workshop, its repositories are fetched once the pod is up (unless fetched in the last minutes), so the question finds them fresh; 404 for a workshop one cannot read. The body is optional. Returns at once; one warm runs at a time. 409 when no harness is chosen.",
+			Handler: s.warmAssistant, Body: AssistantWarmRequest{}, BodyOptional: true, Status: http.StatusAccepted, Enabled: haveAssistant, Action: authz.AssistantWrite},
 		{Method: "GET", Path: "/api/assistant/stream", ID: "streamAssistant", Tag: tagAssistant,
 			Summary: "Server-sent event stream of one's assistant",
 			Doc:     "Every session's messages as they land (an answer once it is in), a session's state and what it is doing, fills for the page, requests, repository fetches. id is the frame's sequence: resume with after or Last-Event-ID; a gap event says frames past it are gone.",

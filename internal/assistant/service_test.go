@@ -187,8 +187,11 @@ type fakePods struct {
 	ensureE error
 	// ensureCtx is the context the last Ensure ran on.
 	ensureCtx context.Context
-	// hold, when set, keeps Ensure waiting until it closes.
-	hold chan struct{}
+	// hold, when set, keeps Ensure waiting until it closes; fetchHold
+	// keeps Fetch waiting so.
+	hold, fetchHold chan struct{}
+	// fetchE fails every fetch.
+	fetchE error
 	// writeFail refuses a write to a path holding it.
 	writeFail string
 }
@@ -221,13 +224,21 @@ func (p *fakePods) Folder(r assistantport.Repo) string {
 }
 func (p *fakePods) Fetch(_ context.Context, _ string, items []assistantport.FetchItem) ([]assistantport.RepoState, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.fetches++
+	hold := p.fetchHold
+	p.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	var out []assistantport.RepoState
 	for _, it := range items {
-		out = append(out, assistantport.RepoState{Workshop: it.Repo.Workshop, Name: it.Repo.Name, OK: it.Repo.Name != "broken", Head: "abc", At: time.Now()})
+		st := assistantport.RepoState{Workshop: it.Repo.Workshop, Name: it.Repo.Name, OK: it.Repo.Name != "broken" && it.Repo.Workshop != "w-down", Head: "abc", At: time.Now()}
+		if !st.OK {
+			st.Head, st.Error = "", "clone: repository not found"
+		}
+		out = append(out, st)
 	}
-	return out, nil
+	return out, p.fetchE
 }
 func (p *fakePods) WriteFile(_ context.Context, _, path string, data []byte, _ uint32) error {
 	p.mu.Lock()
@@ -508,9 +519,12 @@ func TestATurn(t *testing.T) {
 		w.pods.files["/state/"+s.ID+"/.claude/.credentials.json"] == "" {
 		t.Errorf("files = %v", w.pods.files)
 	}
-	// The prompt: the instructions (first turn), the repositories, the page.
+	// The prompt: the instructions (first turn), the repositories that came
+	// (the first the working directory), the one that did not and why, the
+	// page.
 	p := w.host.prompts[0]
-	if !strings.Contains(p, "You are the Apothecary assistant") || !strings.Contains(p, "/workshops/w1/api [api]") ||
+	if !strings.Contains(p, "You are the Apothecary assistant") || !strings.Contains(p, "- api [git: api] /workshops/w1/api (your working directory)\n") ||
+		!strings.Contains(p, "Failed to fetch: broken — clone: repository not found\n") || !strings.Contains(p, "with the git tool") ||
 		!strings.Contains(p, `"goal": "notes"`) || !strings.HasSuffix(p, "the login page fails on Safari") {
 		t.Errorf("first prompt = %q", p)
 	}
@@ -551,8 +565,8 @@ func TestATurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	answered(t, w.svc, s.ID, 4)
-	if p := w.host.prompts[1]; strings.Contains(p, "You are the Apothecary assistant") {
-		t.Errorf("the second prompt repeats the instructions: %q", p)
+	if p := w.host.prompts[1]; strings.Contains(p, "You are the Apothecary assistant") || !strings.Contains(p, "- api [git: api]") {
+		t.Errorf("the second prompt repeats the instructions or drops the repositories: %q", p)
 	}
 	if w.host.sessions[1]["session_id"] != "h-1" || w.pods.fetches != 1 {
 		t.Errorf("second turn: session %v, fetches %d", w.host.sessions[1], w.pods.fetches)
@@ -900,8 +914,8 @@ func TestFlowSessionReadsTheLibrary(t *testing.T) {
 		!strings.Contains(c, `"quick" of workshop "acme" (w1); its problem now: skillset gone`) {
 		t.Errorf("configurations = %q, %v", c, err)
 	}
-	p := w.svc.prompt(pages[KindFlow], &s, nil, "hi", json.RawMessage(`{"yaml":"name: builder"}`), c, false, "")
-	if !strings.Contains(p, "name: builder") || !strings.Contains(p, `"careful"`) {
+	p := w.svc.prompt(pages[KindFlow], &s, repoSet{}, "hi", json.RawMessage(`{"yaml":"name: builder"}`), c, false, "")
+	if !strings.Contains(p, "name: builder") || !strings.Contains(p, `"careful"`) || !strings.Contains(p, "no workshop is attached") {
 		t.Errorf("prompt = %q", p)
 	}
 	other, _, _ := w.svc.Open(ctx, "u1", KindFlow, "", "draft-1", false)
@@ -1006,6 +1020,110 @@ func TestASkillReadsAnAttachedWorkshop(t *testing.T) {
 			(tc.read != "" && !strings.Contains(start, tc.read)) {
 			t.Errorf("workshop %q: fetches %d, start %s", tc.workshop, fetches, start)
 		}
+	}
+}
+
+// What a turn is told of repositories is what it has: none and why with no
+// workshop or when none came (and no git tool), the ones that came and the
+// ones that failed otherwise (the git tool over the ones that came only).
+func TestATurnSaysWhichRepositoriesItReads(t *testing.T) {
+	for _, tc := range []struct {
+		name, workshop string
+		fetches        int
+		says, not      []string
+		git            bool
+	}{
+		{"no workshop", "", 0, []string{"No repositories this turn: no workshop is on screen"}, []string{"your working directory", "[git:"}, false},
+		{"one failed", "w1", 1, []string{"- api [git: api] /workshops/w1/api (your working directory)", "Failed to fetch: broken — clone: repository not found"}, []string{"No repositories"}, true},
+		{"all failed", "w-down", 1, []string{"No repositories this turn: none of the workshop's could be fetched", "Failed to fetch: api — ", "Failed to fetch: broken — "}, []string{"your working directory", "[git:"}, false},
+	} {
+		w := newWorld(t, "claude-code")
+		ctx := context.Background()
+		s, _, err := w.svc.Open(ctx, "u1", KindGeneral, tc.workshop, "palette", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.svc.Send(ctx, "u1", s.ID, "what changed in the last 5 commits on main?", nil); err != nil {
+			t.Fatal(err)
+		}
+		answered(t, w.svc, s.ID, 2)
+		w.host.mu.Lock()
+		p, servers := w.host.prompts[0], fmt.Sprint(w.host.sessions[0]["mcp_servers"])
+		w.host.mu.Unlock()
+		w.pods.mu.Lock()
+		fetches := w.pods.fetches
+		w.pods.mu.Unlock()
+		for _, want := range tc.says {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s: the prompt lacks %q: %q", tc.name, want, p)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(p, not) {
+				t.Errorf("%s: the prompt says %q: %q", tc.name, not, p)
+			}
+		}
+		if strings.Contains(servers, "git-mcp") != tc.git || strings.Contains(servers, "broken") || fetches != tc.fetches {
+			t.Errorf("%s: servers %s, fetches %d", tc.name, servers, fetches)
+		}
+	}
+}
+
+// A warm on a workshop's page fetches its repositories once the pod is up;
+// a turn that starts while that fetch runs waits for it and fetches
+// nothing more; a warm on a workshop the person cannot read fetches nothing.
+func TestAWarmFetchesAndATurnWaitsForIt(t *testing.T) {
+	w := newWorld(t, "claude-code")
+	ctx := context.Background()
+	fetches := func() int {
+		w.pods.mu.Lock()
+		defer w.pods.mu.Unlock()
+		return w.pods.fetches
+	}
+	if err := w.svc.Warm(ctx, "u1", "w-denied"); err == nil {
+		t.Error("a warm on a workshop one cannot read went on")
+	}
+	w.pods.fetchHold = make(chan struct{})
+	if err := w.svc.Warm(ctx, "u1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for fetches() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	s, _, err := w.svc.Open(ctx, "u1", KindGeneral, "w1", "palette", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Send(ctx, "u1", s.ID, "who last touched ci.yml?", nil); err != nil {
+		t.Fatal(err)
+	}
+	// A caller that stops waiting leaves the fetch to the others.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := w.svc.freshRepos(cctx, "u1", "w1", false); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled waiter = %v", err)
+	}
+	close(w.pods.fetchHold)
+	answered(t, w.svc, s.ID, 2)
+	w.host.mu.Lock()
+	p := w.host.prompts[0]
+	w.host.mu.Unlock()
+	if n := fetches(); n != 1 || !strings.Contains(p, "- api [git: api]") {
+		t.Errorf("fetches %d, prompt %q", n, p)
+	}
+	// Fresh: another warm fetches nothing.
+	if err := w.svc.Warm(ctx, "u1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n := fetches(); n != 1 {
+		t.Errorf("a warm on fresh repositories fetched: %d", n)
+	}
+	// A fetch that fails is each waiter's error, and is tried again next.
+	w.pods.fetchE = errors.New("exec refused")
+	if _, err := w.svc.Refresh(ctx, "u1", "w1"); err == nil || !strings.Contains(err.Error(), "exec refused") {
+		t.Errorf("a failed fetch = %v", err)
 	}
 }
 
@@ -1301,7 +1419,7 @@ func TestWarm(t *testing.T) {
 	}
 	// The request that asked for it ends at once: the warm goes on.
 	rctx, cancel := context.WithCancel(ctx)
-	if err := w.svc.Warm(rctx, "u1"); err != nil {
+	if err := w.svc.Warm(rctx, "u1", ""); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -1314,7 +1432,7 @@ func TestWarm(t *testing.T) {
 		t.Errorf("the warm ended with its request: %v", err)
 	}
 	w.pods.mu.Unlock()
-	if err := w.svc.Warm(ctx, "u1"); err != nil {
+	if err := w.svc.Warm(ctx, "u1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := ensured(); len(got) != 1 || !slices.Equal(got[0], []string{"api.anthropic.com"}) {
@@ -1323,7 +1441,7 @@ func TestWarm(t *testing.T) {
 	close(w.pods.hold)
 	for time.Now().Before(deadline) {
 		w.svc.mu.Lock()
-		warming := w.svc.warming["u1"]
+		warming := w.svc.warming["u1\x00"]
 		w.svc.mu.Unlock()
 		if !warming {
 			break
@@ -1331,7 +1449,7 @@ func TestWarm(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	// Done: the next warm starts one again.
-	if err := w.svc.Warm(ctx, "u1"); err != nil {
+	if err := w.svc.Warm(ctx, "u1", ""); err != nil {
 		t.Fatal(err)
 	}
 	for len(ensured()) < 2 && time.Now().Before(deadline) {
@@ -1341,10 +1459,10 @@ func TestWarm(t *testing.T) {
 		t.Errorf("ensured after the first warm ended = %v", got)
 	}
 
-	if err := (&Service{Store: NewMemStore()}).Warm(ctx, "u1"); !errors.Is(err, ErrNotEnabled) {
+	if err := (&Service{Store: NewMemStore()}).Warm(ctx, "u1", ""); !errors.Is(err, ErrNotEnabled) {
 		t.Errorf("no pods = %v", err)
 	}
-	if err := w.svc.Warm(ctx, "u2"); !errors.Is(err, ErrNoChoice) {
+	if err := w.svc.Warm(ctx, "u2", ""); !errors.Is(err, ErrNoChoice) {
 		t.Errorf("no choice = %v", err)
 	}
 }
@@ -1560,11 +1678,11 @@ func TestSkillsAndWarmsThatFail(t *testing.T) {
 	if err := w.store.SaveAssistantChoice(ctx, Choice{UserID: "u2", Integration: "int-gone"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.svc.Warm(ctx, "u2"); err == nil || !strings.Contains(err.Error(), "your harness integration") {
+	if err := w.svc.Warm(ctx, "u2", ""); err == nil || !strings.Contains(err.Error(), "your harness integration") {
 		t.Errorf("a warm on a harness gone = %v", err)
 	}
 	w.pods.ensureE = errors.New("no node")
-	if err := w.svc.Warm(ctx, "u1"); err != nil {
+	if err := w.svc.Warm(ctx, "u1", ""); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -1577,7 +1695,7 @@ func TestSkillsAndWarmsThatFail(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if err := w.svc.Warm(ctx, "u1"); err != nil {
+	if err := w.svc.Warm(ctx, "u1", ""); err != nil {
 		t.Errorf("a warm after one that failed = %v", err)
 	}
 }
@@ -1631,7 +1749,7 @@ func TestAStoreThatFails(t *testing.T) {
 	}
 	w := newWorld(t, "claude-code")
 	w.svc.Store = flakyStore{MemStore: w.store, fail: "choice"}
-	if err := w.svc.Warm(ctx, "u1"); !errors.Is(err, errStore) {
+	if err := w.svc.Warm(ctx, "u1", ""); !errors.Is(err, errStore) {
 		t.Errorf("a warm = %v", err)
 	}
 	if _, err := w.svc.Status(ctx, "u1", ""); !errors.Is(err, errStore) {

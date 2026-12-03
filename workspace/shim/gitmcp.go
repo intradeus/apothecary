@@ -185,8 +185,10 @@ func (s *gitServer) toolDef() map[string]any {
 	return map[string]any{
 		"name": "git",
 		"description": "Run a read-only git command in one of your repositories: its history, blame, diffs and files at any commit. " +
+			"Each repository is a read-only clone with its default branch checked out, every branch as origin/<name> and every tag; " +
+			"it has no remote. " +
 			"args are git's own arguments after `git`, one per element, starting with the subcommand " +
-			`(for example ["log", "--oneline", "-n", "20", "--", "ci.yml"] or ["show", "HEAD~3:go.mod"]). ` +
+			`(for example ["log", "--oneline", "-n", "20", "--", "ci.yml"], ["show", "HEAD~3:go.mod"] or ["for-each-ref", "refs/remotes/origin", "refs/tags"]). ` +
 			"Subcommands: " + strings.Join(gitReadCommands, ", ") + ". Nothing that writes, fetches or runs another program.",
 		"inputSchema": map[string]any{
 			"type": "object",
@@ -285,7 +287,11 @@ func checkGitArgs(args []string) error {
 		return errors.New("args needs at least the subcommand")
 	}
 	if !slices.Contains(gitReadCommands, args[0]) {
-		return fmt.Errorf("git %s is not one of the read commands this tool runs: %s", args[0], strings.Join(gitReadCommands, ", "))
+		msg := fmt.Sprintf("git %s is not one of the read commands this tool runs: %s", args[0], strings.Join(gitReadCommands, ", "))
+		if hint := gitRefusedHints[args[0]]; hint != "" {
+			msg += ". " + hint
+		}
+		return errors.New(msg)
 	}
 	for _, a := range args[1:] {
 		if strings.ContainsRune(a, 0) {
@@ -300,6 +306,26 @@ func checkGitArgs(args []string) error {
 	}
 	return nil
 }
+
+// gitRefusedHints name, for the subcommands a model reaches for most, what
+// to do instead.
+var gitRefusedHints = map[string]string{
+	"fetch":  gitHintRefresh,
+	"pull":   gitHintRefresh,
+	"branch": gitHintRefs,
+	"tag":    gitHintRefs,
+	"push":   gitHintReadOnly,
+	"commit": gitHintReadOnly,
+	"remote": gitHintReadOnly,
+	"reset":  gitHintReadOnly,
+	"config": gitHintReadOnly,
+}
+
+const (
+	gitHintRefresh  = "The repositories are refreshed when the conversation starts, and by Refresh in the assistant's panel: this tool never fetches"
+	gitHintRefs     = `List branches and tags with for-each-ref: ["for-each-ref", "refs/remotes/origin", "refs/tags"]`
+	gitHintReadOnly = "The repositories are read-only clones with no remote: nothing here changes a repository or pushes to one"
+)
 
 // gitExactOptions are real options that are prefixes of refused ones: git
 // takes them as themselves, never as an abbreviation.

@@ -1,5 +1,5 @@
 import { tick } from 'svelte';
-import { render, screen } from '@testing-library/svelte';
+import { cleanup, render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
@@ -60,11 +60,18 @@ const request = {
 	acts: [{ tool: 'start_run', title: 'Start one attempt', arguments: { key: 'T-1' } }]
 };
 
-async function setup(messages: AssistantMessage[] = []) {
+async function setup(
+	messages: AssistantMessage[] = [],
+	opts: { workshop?: string; compact?: boolean } = {}
+) {
 	vi.mocked(api.assistant.open).mockResolvedValue({ session, messages, busy: false });
-	const convo = new Conversation({ kind: 'general', subject: 'palette', workshop: 'w1' });
+	const convo = new Conversation({
+		kind: 'general',
+		subject: 'palette',
+		workshop: opts.workshop ?? 'w1'
+	});
 	await convo.load();
-	render(AssistantPanel, { convo });
+	render(AssistantPanel, { convo, compact: opts.compact });
 	return convo;
 }
 
@@ -270,6 +277,19 @@ describe('AssistantPanel', () => {
 		expect(await screen.findByText('web')).toHaveAttribute('title', 'web: 404');
 		c.onFrame({ kind: 'repos', seq: 2, workshop: 'w1', text: 'fetching' } as AssistantFrame);
 		expect(await screen.findByText('fetching…')).toBeInTheDocument();
+	});
+
+	it('says no workshop is on screen in place of the repositories, never in the card', async () => {
+		await setup([], { workshop: '' });
+		expect(screen.getByText(/No workshop on screen/)).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Refresh/ })).not.toBeInTheDocument();
+		cleanup();
+		await setup([], { workshop: '', compact: true });
+		expect(screen.queryByText(/No workshop on screen/)).not.toBeInTheDocument();
+		cleanup();
+		await setup();
+		expect(screen.queryByText(/No workshop on screen/)).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /Refresh/ })).toBeInTheDocument();
 	});
 
 	it('says why it is off, and points at the settings', async () => {

@@ -567,8 +567,12 @@ export const assistant = {
 	 *  another about the same subject. */
 	session: async (id: string): Promise<AssistantSessionView> =>
 		toSessionView(await unwrap(gen.getAssistantSession({ path: { id } }))),
-	/** Start one's pod ahead of a question being typed: answers at once. */
-	warm: () => unwrapVoid(gen.warmAssistant()),
+	/** Start one's pod ahead of a question being typed: answers at once.
+	 *  With the workshop on screen, its repositories are fetched too. */
+	warm: (workshop?: string) =>
+		unwrapVoid(
+			workshop ? gen.warmAssistant({ body: { workshop_id: workshop } }) : gen.warmAssistant()
+		),
 	messages: async (id: string, after = 0): Promise<AssistantMessage[]> =>
 		many(
 			await unwrap(gen.listAssistantMessages({ path: { id }, query: { after } })),

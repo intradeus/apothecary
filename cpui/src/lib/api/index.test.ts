@@ -2710,6 +2710,8 @@ describe('the assistant', () => {
 		const warm = reply('warmAssistant');
 		await assistant.warm();
 		expect(warm).toHaveBeenCalledWith();
+		await assistant.warm('w1');
+		expect(warm).toHaveBeenLastCalledWith({ body: { workshop_id: 'w1' } });
 		const choice = reply('setAssistantChoice', answer({}));
 		await assistant.setChoice({ integration: 'int-1' });
 		expect(choice).toHaveBeenCalledWith({

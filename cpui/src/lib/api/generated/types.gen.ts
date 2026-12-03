@@ -291,6 +291,10 @@ export type AssistantStatus = {
 	repos: Array<AssistantRepo> | null;
 };
 
+export type AssistantWarmRequest = {
+	workshop_id?: string;
+};
+
 export type Attachment = {
 	chat?: string;
 	chat_name?: string;
@@ -4277,7 +4281,7 @@ export type StreamAssistantResponses = {
 export type StreamAssistantResponse = StreamAssistantResponses[keyof StreamAssistantResponses];
 
 export type WarmAssistantData = {
-	body?: never;
+	body?: AssistantWarmRequest;
 	path?: never;
 	query?: never;
 	url: '/api/assistant/warm';
