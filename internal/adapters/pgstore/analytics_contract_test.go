@@ -18,8 +18,8 @@ func TestAnalyticsContract(t *testing.T) {
 	})
 }
 
-// Flow versions are named "<flow> v<n>" by their order within the flow and
-// project, and project names come from the visible projects only.
+// Flow versions are named "<flow> v<n>" by their order within the flow in
+// its owner's library, and project names come from the visible projects only.
 func TestAnalyticsLabels(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
@@ -27,13 +27,18 @@ func TestAnalyticsLabels(t *testing.T) {
 	seedIntegration(t, s, "i2", "u2")
 	seedProject(t, s, mkProject("p1", "Shop", "u1", "i1"))
 	seedProject(t, s, mkProject("p2", "Theirs", "u2", "i2"))
-	for i, v := range []struct{ project, name, hash string }{
-		{"p1", "builder", "h1"}, {"p1", "builder", "h2"}, {"p1", "fixer", "h3"}, {"p2", "builder", "h9"},
+	seedProject(t, s, mkProject("p3", "Also mine", "u1", "i1"))
+	for i, v := range []struct{ user, name, hash string }{
+		{"u1", "builder", "h1"}, {"u1", "builder", "h2"}, {"u1", "fixer", "h3"}, {"u2", "builder", "h9"},
 	} {
-		if _, err := s.pool.Exec(ctx, `INSERT INTO flow_versions (project_id, hash, name, yaml, created_at) VALUES ($1,$2,$3,'',$4)`,
-			v.project, v.hash, v.name, testNow.Add(time.Duration(i)*time.Minute)); err != nil {
+		if _, err := s.pool.Exec(ctx, `INSERT INTO flow_versions (user_id, hash, name, yaml, created_at) VALUES ($1,$2,$3,'',$4)`,
+			v.user, v.hash, v.name, testNow.Add(time.Duration(i)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Any workshop of the owner names the library's versions.
+	if labels, err := s.FlowVersionLabels(ctx, []string{"p3"}, []string{"h2"}); err != nil || labels["h2"] != "builder v2" {
+		t.Errorf("labels via another workshop of the owner = %v, %v", labels, err)
 	}
 	labels, err := s.FlowVersionLabels(ctx, []string{"p1"}, []string{"h1", "h2", "h3", "h9", "nope"})
 	if err != nil {

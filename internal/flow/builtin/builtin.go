@@ -1,4 +1,4 @@
-// Package builtin holds what ships compiled in: the flow templates — every
+// Package builtin holds what ships compiled in: the built-in flows — every
 // flows/*.yaml, each registered under its filename — and the suggested
 // egress-allowlist defaults (EgressDefaults). They are embedded in the
 // binary, so a completely empty database still offers flows to run — no
@@ -6,15 +6,15 @@
 // list is OFFERED, not enforced: a project opts in via the form, unlike
 // flows which back a resolve.
 //
-// No code names a template: which flow a project runs is the project's
-// choice (default_flow, picked in the UI), and a template is found like any
-// other flow, by the name a project or a run gives. A flow carries its own
+// No code names a built-in: which flow a workshop runs is its configurations'
+// choice (Workshop → Configurations), and a built-in is found like any other
+// flow, by the name a configuration or a start gives. A flow carries its own
 // agents (FLOWLANG §1), so there is no separate built-in agent library.
 //
-// Layering contract (shadowing): the database always wins. A user-saved flow
-// with the same name overrides the built-in through the ordinary save path
-// (copy-on-write); deleting the override falls back to the built-in ("reset
-// to default"). Nothing here is ever written to the database.
+// Layering contract (shadowing): a person's library always wins. A flow the
+// workshop's owner saved under a built-in's name overrides the built-in for
+// every workshop of theirs; deleting it falls back to the built-in ("reset to
+// default"). Nothing here is ever written to the database.
 //
 // This package may import only flow and agentspec — stores and the engine
 // import it, never the other way around.

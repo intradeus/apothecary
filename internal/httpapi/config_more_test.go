@@ -151,7 +151,7 @@ func TestProjectCRUDEdges(t *testing.T) {
 	// smuggled in is ignored.
 	res, body = x.do(t, "PUT", path, map[string]any{
 		"user_id": "someone-else", "name": "renamed", "repo_account_id": p.RepoAccountID, "provisioner_id": p.ProvisionerID,
-		"harness_ids": p.HarnessIDs, "repo": p.Repo, "default_flow": p.DefaultFlow,
+		"harness_ids": p.HarnessIDs, "repo": p.Repo,
 	}, nil)
 	got := decode[confstore.Project](t, body)
 	if res.StatusCode != http.StatusOK || got.Name != "renamed" || got.UserID != testUser {
@@ -187,7 +187,7 @@ func TestProjectBranchFormat(t *testing.T) {
 		repo.BranchFormat = format
 		return x.do(t, "PUT", path, map[string]any{
 			"name": p.Name, "repo_account_id": p.RepoAccountID, "provisioner_id": p.ProvisionerID,
-			"harness_ids": p.HarnessIDs, "repo": repo, "default_flow": p.DefaultFlow,
+			"harness_ids": p.HarnessIDs, "repo": repo,
 		}, nil)
 	}
 	res, body := put("{ticket_number}/{ticket_title}")
@@ -308,7 +308,7 @@ func TestFlowRoutes(t *testing.T) {
 	bob := x.addUser(t, "bob", false)
 	mine, second := x.makeProject(t, "mine", nil), x.makeProject(t, "second", nil)
 	theirs := x.makeProject(t, "theirs", bob)
-	flows := "/api/projects/" + mine + "/flows"
+	flows := "/api/flows"
 
 	res, body := x.do(t, "GET", "/api/flows/schema", nil, nil)
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/schema+json" || !strings.Contains(string(body), "$schema") {
@@ -317,132 +317,122 @@ func TestFlowRoutes(t *testing.T) {
 
 	// Create, and again.
 	malformed(t, x.env, "POST", flows)
-	if res, body := x.do(t, "POST", flows, CreateFlowRequest{Name: "v1", YAML: "not: a flow"}, nil); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("invalid doc = %d %s", res.StatusCode, body)
+	x.expect(t, "invalid doc", nil, "POST", flows, CreateFlowRequest{Name: "v1", YAML: "not: a flow"}, http.StatusBadRequest)
+	x.expect(t, "a reserved name", nil, "POST", flows, CreateFlowRequest{Name: "schema", YAML: strings.Replace(v1FlowDoc, "name: v1", "name: schema", 1)}, http.StatusBadRequest)
+	created := decode[FlowSaved](t, x.expect(t, "create", nil, "POST", flows, CreateFlowRequest{Name: "v1", YAML: v1FlowDoc}, http.StatusCreated))
+	if created.Flow.Name != "v1" || created.Flow.Builtin || created.Flow.UpdatedAt == nil || created.Problems == nil || created.Flow.ConfiguredIn == nil {
+		t.Errorf("created = %+v", created)
 	}
-	res, body = x.do(t, "POST", flows, CreateFlowRequest{Name: "v1", YAML: v1FlowDoc}, nil)
-	if res.StatusCode != http.StatusCreated {
-		t.Fatalf("create = %d %s", res.StatusCode, body)
-	}
-	created := decode[flowResp](t, body)
-	if res, body := x.do(t, "POST", flows, CreateFlowRequest{Name: "v1", YAML: v1FlowDoc}, nil); res.StatusCode != http.StatusConflict {
-		t.Errorf("duplicate = %d %s", res.StatusCode, body)
-	}
+	x.expect(t, "duplicate", nil, "POST", flows, CreateFlowRequest{Name: "v1", YAML: v1FlowDoc}, http.StatusConflict)
+	// Through the routes of a workshop, a flow is never written.
+	x.expect(t, "the workshop's flow routes write nothing", nil, "POST", "/api/projects/"+mine+"/flows", CreateFlowRequest{Name: "v9", YAML: v1FlowDoc}, http.StatusMethodNotAllowed)
 
-	// A built-in's name resolves to the template until the project saves one.
+	// A built-in's name is the built-in until the library saves one over it.
 	name := builtin.FlowNames()[0]
-	res, body = x.do(t, "GET", flows+"/"+name, nil, nil)
-	if got := decode[flowResp](t, body); res.StatusCode != http.StatusOK || !got.Builtin || got.ProjectID != mine {
-		t.Errorf("template = %d %s", res.StatusCode, body)
+	if got := decode[LibraryFlow](t, x.expect(t, "built-in", nil, "GET", flows+"/"+name, nil, 200)); !got.Builtin || got.UpdatedAt != nil {
+		t.Errorf("built-in = %+v", got)
 	}
-	if res, body := x.do(t, "GET", flows+"/nope", nil, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("no such flow = %d %s", res.StatusCode, body)
-	}
-	// Nothing of this project's to delete under a template's name.
-	if res, body := x.do(t, "DELETE", flows+"/"+name, nil, nil); res.StatusCode != http.StatusConflict {
-		t.Errorf("delete a template = %d %s", res.StatusCode, body)
-	}
-	if res, body := x.do(t, "DELETE", flows+"/nope", nil, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("delete nothing = %d %s", res.StatusCode, body)
-	}
+	x.expect(t, "no such flow", nil, "GET", flows+"/nope", nil, 404)
+	x.expect(t, "delete a built-in", nil, "DELETE", flows+"/"+name, nil, http.StatusConflict)
+	x.expect(t, "delete nothing", nil, "DELETE", flows+"/nope", nil, 404)
 
-	// Versions.
-	res, body = x.do(t, "PUT", flows+"/v1", UpdateFlowRequest{YAML: strings.Replace(v1FlowDoc, "plan the work", "plan it well", 1)}, nil)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("update = %d %s", res.StatusCode, body)
+	// Versions: the library's own, never another person's by hash.
+	saved := decode[FlowSaved](t, x.expect(t, "update", nil, "PUT", flows+"/v1", UpdateFlowRequest{YAML: strings.Replace(v1FlowDoc, "plan the work", "plan it well", 1)}, 200))
+	if saved.Flow.Hash == created.Flow.Hash {
+		t.Error("the update kept the hash")
 	}
 	malformed(t, x.env, "PUT", flows+"/v1")
-	res, body = x.do(t, "GET", flows+"/v1/versions", nil, nil)
-	if vs := decode[[]confstore.FlowVersion](t, body); res.StatusCode != http.StatusOK || len(vs) != 2 {
-		t.Errorf("versions = %d %s", res.StatusCode, body)
+	if vs := decode[[]confstore.FlowVersion](t, x.expect(t, "versions", nil, "GET", flows+"/v1/versions", nil, 200)); len(vs) != 2 {
+		t.Errorf("versions = %+v", vs)
 	}
-	res, body = x.do(t, "GET", flows+"/nope/versions", nil, nil)
-	if res.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != "[]" {
-		t.Errorf("versions of nothing = %d %s", res.StatusCode, body)
+	if body := x.expect(t, "versions of nothing", nil, "GET", flows+"/nope/versions", nil, 200); strings.TrimSpace(string(body)) != "[]" {
+		t.Errorf("versions of nothing = %s", body)
 	}
-	res, body = x.do(t, "GET", "/api/projects/"+mine+"/flow-versions/"+created.Hash, nil, nil)
-	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "plan the work") {
-		t.Errorf("version = %d %s", res.StatusCode, body)
+	if body := x.expect(t, "a version", nil, "GET", "/api/flow-versions/"+created.Flow.Hash, nil, 200); !strings.Contains(string(body), "plan the work") {
+		t.Errorf("version = %s", body)
 	}
-	// A hash from this project is not an id for another's history.
-	if res, body := x.do(t, "GET", "/api/projects/"+second+"/flow-versions/"+created.Hash, nil, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("version from another project = %d %s", res.StatusCode, body)
+	x.expect(t, "another's version", bob, "GET", "/api/flow-versions/"+created.Flow.Hash, nil, 404)
+	if v := decode[confstore.FlowVersion](t, x.expect(t, "a built-in's version", bob, "GET", "/api/flow-versions/"+builtin.Flow(name).Hash, nil, 200)); v.Name != name {
+		t.Errorf("a built-in's version = %+v", v)
 	}
 
-	// Copy: into one's own project, under a new name; never into someone's.
-	copyPath := flows + "/v1/copy"
-	malformed(t, x.env, "POST", copyPath)
-	res, body = x.do(t, "POST", copyPath, CopyFlowRequest{ToProjectID: second, Name: "v1"}, nil)
-	if res.StatusCode != http.StatusCreated || decode[flowResp](t, body).ProjectID != second {
-		t.Errorf("copy = %d %s", res.StatusCode, body)
+	// Copy: within the library, of a saved flow or a built-in.
+	malformed(t, x.env, "POST", flows+"/v1/copy")
+	if got := decode[LibraryFlow](t, x.expect(t, "copy", nil, "POST", flows+"/v1/copy", CopyFlowRequest{Name: "v2"}, http.StatusCreated)); got.Name != "v2" || !strings.Contains(got.YAML, "name: v2") {
+		t.Errorf("copy = %+v", got)
 	}
-	if res, body := x.do(t, "POST", copyPath, CopyFlowRequest{ToProjectID: theirs}, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("copy into someone's project = %d %s", res.StatusCode, body)
+	x.expect(t, "copy onto a saved name", nil, "POST", flows+"/v1/copy", CopyFlowRequest{Name: "v2"}, http.StatusConflict)
+	x.expect(t, "copy of nothing", nil, "POST", flows+"/nope/copy", CopyFlowRequest{Name: "x"}, 404)
+	// Copying a built-in under its own name saves the person's over it, in
+	// every workshop of theirs: both of mine configure it.
+	over := decode[LibraryFlow](t, x.expect(t, "adopt the built-in", nil, "POST", flows+"/builder/copy", CopyFlowRequest{}, http.StatusCreated))
+	if over.Builtin || !over.ShadowsBuiltin || len(over.ConfiguredIn) != 2 || !slices.Equal(over.ConfiguredIn[0].Configurations, []string{"builder"}) {
+		t.Errorf("adopted = %+v", over)
 	}
-	if res, body := x.do(t, "POST", copyPath, CopyFlowRequest{ToProjectID: mine}, nil); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("copy onto itself = %d %s", res.StatusCode, body)
+	x.expect(t, "a copy of the built-in", nil, "POST", flows+"/builder/copy", CopyFlowRequest{Name: "builder2"}, http.StatusCreated)
+	x.configure(t, mine, "second-builder", "builder2", builderParams())
+
+	// The list is the caller's library and the built-ins none of it
+	// shadows, each with the configurations of the caller's own workshops.
+	all := decode[[]LibraryFlow](t, x.expect(t, "the library", nil, "GET", flows, nil, 200))
+	byName := map[string]LibraryFlow{}
+	for _, f := range all {
+		if _, dup := byName[f.Name]; dup {
+			t.Errorf("%s listed twice", f.Name)
+		}
+		byName[f.Name] = f
 	}
-	if res, body := x.do(t, "POST", copyPath, CopyFlowRequest{}, nil); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("copy with no target = %d %s", res.StatusCode, body)
+	if len(all) != 3+len(builtin.FlowNames()) || byName["builder"].Builtin || byName["v1"].Builtin {
+		t.Errorf("the library = %+v", all)
 	}
-	if res, body := x.do(t, "POST", flows+"/nope/copy", CopyFlowRequest{ToProjectID: second}, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("copy of nothing = %d %s", res.StatusCode, body)
+	if in := byName["builder2"].ConfiguredIn; len(in) != 1 || in[0].ProjectID != mine || in[0].ProjectName != "mine" || !slices.Equal(in[0].Configurations, []string{"second-builder"}) {
+		t.Errorf("builder2 configured in %+v", in)
 	}
-	if res, body := x.do(t, "POST", "/api/flow-templates/"+name+"/copy", CopyFlowRequest{ToProjectID: theirs}, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("template into someone's project = %d %s", res.StatusCode, body)
+	for _, in := range byName["builder"].ConfiguredIn {
+		if in.ProjectID != mine && in.ProjectID != second {
+			t.Errorf("builder configured in another's workshop: %+v", in)
+		}
 	}
-	malformed(t, x.env, "POST", "/api/flow-templates/"+name+"/copy")
-	if res, body := x.do(t, "POST", "/api/flow-templates/nope/copy", CopyFlowRequest{ToProjectID: mine}, nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("no such template = %d %s", res.StatusCode, body)
+	theirsList := decode[[]LibraryFlow](t, x.expect(t, "bob's library", bob, "GET", flows, nil, 200))
+	if len(theirsList) != len(builtin.FlowNames()) {
+		t.Errorf("bob's library = %d flows", len(theirsList))
+	}
+	for _, f := range theirsList {
+		if !f.Builtin || (f.Name == "builder" && (len(f.ConfiguredIn) != 1 || f.ConfiguredIn[0].ProjectID != theirs)) {
+			t.Errorf("bob's %+v", f)
+		}
+	}
+	if got := decode[[]LibraryFlow](t, x.expect(t, "templates", nil, "GET", "/api/flow-templates", nil, 200)); len(got) != len(builtin.FlowNames()) || !got[0].Builtin {
+		t.Errorf("templates = %+v", got)
 	}
 
-	// The overview is the caller's own projects', and only theirs.
-	res, body = x.do(t, "GET", "/api/flows", nil, nil)
-	all := decode[[]flowResp](t, body)
-	if res.StatusCode != http.StatusOK || len(all) != 2 {
-		t.Fatalf("overview = %d %s", res.StatusCode, body)
+	// Deleting: refused while a configuration names the flow; over a
+	// built-in, the reset to it.
+	x.expect(t, "delete a configured flow", nil, "DELETE", flows+"/builder2", nil, http.StatusConflict)
+	if got := decode[FlowDeleted](t, x.expect(t, "reset to the built-in", nil, "DELETE", flows+"/builder", nil, 200)); got.Problems == nil {
+		t.Errorf("deleted = %+v", got)
 	}
-	if res, body := x.do(t, "GET", "/api/flows", nil, bob); res.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != "[]" {
-		t.Errorf("bob's overview = %d %s", res.StatusCode, body)
-	}
-	// The project list adds the templates it has not adopted.
-	_, body = x.do(t, "GET", flows, nil, nil)
-	if got := decode[[]flowResp](t, body); len(got) != 1+len(builtin.FlowNames()) {
-		t.Errorf("project flows = %d rows", len(got))
-	}
-	res, body = x.do(t, "GET", "/api/flow-templates", nil, nil)
-	if got := decode[[]flowResp](t, body); res.StatusCode != http.StatusOK || len(got) != len(builtin.FlowNames()) || !got[0].Builtin {
-		t.Errorf("templates = %d %s", res.StatusCode, body)
-	}
-
-	if res, body := x.do(t, "DELETE", flows+"/v1", nil, nil); res.StatusCode != http.StatusNoContent {
-		t.Errorf("delete = %d %s", res.StatusCode, body)
-	}
+	x.expect(t, "delete", nil, "DELETE", flows+"/v2", nil, 200)
 }
 
 // A row whose document no longer parses is listed without its description, so
 // one bad flow does not take the page down.
 func TestFlowRowThatNoLongerParses(t *testing.T) {
-	got := describeFlow(confstore.FlowRow{Name: "broken", YAML: "not a flow"}, false)
-	if got.Name != "broken" || got.OperatesOn != "" || got.Phases != nil {
+	got := describeFlow(confstore.FlowRow{Name: "broken", YAML: "not a flow"}, false, nil)
+	if got.Name != "broken" || got.OperatesOn != "" || got.Phases != nil || got.ConfiguredIn == nil {
 		t.Errorf("described = %+v", got)
 	}
-	if _, ok := builtinFlowRow("p", "no-such-template"); ok {
+	if _, ok := builtinFlowRow("no-such-template"); ok {
 		t.Error("a template that does not exist was offered")
 	}
 	name := builtin.FlowNames()[0]
-	if shadow := describeFlow(confstore.FlowRow{Name: name, YAML: "not a flow"}, false); !shadow.ShadowsBuiltin {
+	if shadow := describeFlow(confstore.FlowRow{Name: name, YAML: "not a flow"}, false, nil); !shadow.ShadowsBuiltin {
 		t.Errorf("a row with a template's name does not shadow it: %+v", shadow)
 	}
 }
 
-func TestBindingAndSettingsEdges(t *testing.T) {
+func TestSettingsEdges(t *testing.T) {
 	x := newEnv(t, engine.Config{})
-	base := "/api/projects/" + testProject
-	malformed(t, x, "PUT", base+"/flows/builder/binding")
-	if res, body := x.do(t, "DELETE", base+"/flows/builder/binding", nil, nil); res.StatusCode != http.StatusNoContent && res.StatusCode != http.StatusNotFound {
-		t.Errorf("delete of no binding = %d %s", res.StatusCode, body)
-	}
 	malformed(t, x, "PUT", "/api/settings")
 	res, body := x.do(t, "GET", "/api/settings", nil, nil)
 	if res.StatusCode != http.StatusOK {
@@ -740,7 +730,7 @@ func (l listFails) ListInternalTickets(context.Context, string, confstore.Intern
 func (l listFails) ListFlows(context.Context, string) ([]confstore.FlowRow, error) {
 	return nil, l.err
 }
-func (l listFails) ListFlowBindings(context.Context, string) ([]confstore.FlowBinding, error) {
+func (l listFails) ListConfigurations(context.Context, string) ([]confstore.Configuration, error) {
 	return nil, l.err
 }
 func (l listFails) ListAutomations(context.Context, string) ([]confstore.Automation, error) {
@@ -763,6 +753,29 @@ func (l listFails) ListVisibleProjects(context.Context, string, []string) ([]con
 	return nil, l.err
 }
 
+// The library answers an outage of what it reads beside the flow (the
+// caller's workshops and their configurations) with the reason, a save
+// saying it went through.
+func TestLibraryOutage(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	x.expect(t, "a flow", nil, "POST", "/api/flows", CreateFlowRequest{Name: "loop", YAML: loopFlowDoc}, http.StatusCreated)
+	x.srv.Conf = confstore.New(listFails{x.srv.Conf.DB(), errors.New("db down")}, secretsKey(t))
+	for _, c := range []struct {
+		method, path string
+		body         any
+		want         string
+	}{
+		{"GET", "/api/flows/loop", nil, "db down"},
+		{"PUT", "/api/flows/loop", UpdateFlowRequest{YAML: loopFlowDoc + "# edit\n"}, "saved"},
+		{"POST", "/api/flows/loop/copy", CopyFlowRequest{Name: "loop2"}, "db down"},
+		{"DELETE", "/api/flows/loop", nil, "deleted"},
+	} {
+		if data := x.expect(t, c.method+" "+c.path, nil, c.method, c.path, c.body, http.StatusInternalServerError); !strings.Contains(string(data), c.want) {
+			t.Errorf("%s %s = %s", c.method, c.path, data)
+		}
+	}
+}
+
 // A database outage is a 500 with the reason; it never reads as an empty list.
 func TestConfigStoreOutage(t *testing.T) {
 	x := newEnv(t, engine.Config{})
@@ -770,7 +783,7 @@ func TestConfigStoreOutage(t *testing.T) {
 	x.srv.Live = tickets.NewLive(x.srv.Conf, nil)
 	for _, path := range []string{
 		"/api/projects", "/api/integrations", "/api/projects/" + testProject + "/tickets", "/api/flows", "/api/credentials", "/api/settings",
-		"/api/projects/" + testProject + "/flow-bindings", "/api/projects/" + testProject + "/automations",
+		"/api/projects/" + testProject + "/configurations", "/api/projects/" + testProject + "/automations",
 		"/api/projects/" + testProject + "/flows", "/api/projects/" + testProject + "/secrets",
 	} {
 		res, body := x.do(t, "GET", path, nil, nil)
@@ -781,7 +794,7 @@ func TestConfigStoreOutage(t *testing.T) {
 	if res, body := x.do(t, "PUT", "/api/settings", map[string]any{}, nil); res.StatusCode != http.StatusInternalServerError {
 		t.Errorf("settings write = %d %s", res.StatusCode, body)
 	}
-	if res, body := x.do(t, "POST", "/api/projects/"+testProject+"/flows", CreateFlowRequest{Name: "x", YAML: loopFlowDoc}, nil); res.StatusCode != http.StatusInternalServerError {
+	if res, body := x.do(t, "POST", "/api/flows", CreateFlowRequest{Name: "x", YAML: loopFlowDoc}, nil); res.StatusCode != http.StatusInternalServerError {
 		t.Errorf("create flow = %d %s", res.StatusCode, body)
 	}
 }
@@ -797,7 +810,9 @@ func (p projectsFail) ProjectsOf(context.Context, string) ([]confstore.Reach, er
 	return nil, p.err
 }
 
-func TestFlowOverviewCannotListProjects(t *testing.T) {
+// The library reads no workshop the caller reaches, only those it owns:
+// the lists that read them fail with them.
+func TestListsCannotListProjects(t *testing.T) {
 	x := newEnv(t, engine.Config{})
 	x.srv.Conf = confstore.New(projectsFail{x.srv.Conf.DB(), errors.New("db down")}, secretsKey(t))
 	az, err := authz.New(x.srv.Conf)
@@ -805,14 +820,12 @@ func TestFlowOverviewCannotListProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.srv.Authz = az
-	for _, path := range []string{"/api/flows", "/api/runs", "/api/pings", "/api/projects", "/api/swarm"} {
+	for _, path := range []string{"/api/runs", "/api/pings", "/api/projects", "/api/swarm"} {
 		if res, body := x.do(t, "GET", path, nil, nil); res.StatusCode != http.StatusInternalServerError {
 			t.Errorf("%s = %d %s", path, res.StatusCode, body)
 		}
 	}
-	if res, body := x.do(t, "GET", "/api/flows", nil, nil); res.StatusCode != http.StatusInternalServerError {
-		t.Errorf("overview = %d %s", res.StatusCode, body)
-	}
+	x.expect(t, "the library", nil, "GET", "/api/flows", nil, 200)
 }
 
 func TestAutomationEdges(t *testing.T) {
@@ -821,7 +834,7 @@ func TestAutomationEdges(t *testing.T) {
 	ticket := x.newTicketOn(t, a, "Nightly", "")
 	base := "/api/projects/" + a + "/automations"
 	malformed(t, x.env, "POST", base)
-	res, data := x.do(t, "POST", base, AutomationRequest{Name: "n", Kind: "cron", Schedule: "0 3 * * *", TicketID: ticket, Flow: "builder"}, nil)
+	res, data := x.do(t, "POST", base, AutomationRequest{Name: "n", Kind: "cron", Schedule: "0 3 * * *", TicketID: ticket, ConfigurationID: x.configure(t, a, "b", "builder", builderParams())}, nil)
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("create = %d %s", res.StatusCode, data)
 	}

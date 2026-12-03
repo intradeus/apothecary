@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/run"
 	"apothecary/internal/run/runinput"
 	"apothecary/internal/workitem"
@@ -50,6 +51,25 @@ func (Kind) Requested(_ string, t runinput.Ticket, _ runinput.Input) (workitem.R
 		return workitem.Ref{}, false
 	}
 	return Ref(t.TicketID), true
+}
+
+// Types are the change types (trackerport.ChangeTypes): a workshop sets a
+// default configuration for its fixes apart from its features.
+func (Kind) Types() []string {
+	cts := trackerport.ChangeTypes()
+	out := make([]string, len(cts))
+	for i, c := range cts {
+		out[i] = string(c)
+	}
+	return out
+}
+
+// Type is the ticket's change type; one with none is a feature.
+func (Kind) Type(t runinput.Ticket, _ runinput.Input) string {
+	if ct, ok := trackerport.ParseChangeType(t.ChangeType); ok {
+		return string(ct)
+	}
+	return string(trackerport.ChangeFeat)
 }
 
 func (Kind) Held(v run.View) []workitem.Ref {

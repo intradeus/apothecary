@@ -7,7 +7,7 @@ import { fleet } from '$lib/app/fleet.svelte';
 import { confirmState } from '$lib/ui/confirm.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
 import { aRun, aViewerProject } from '$test/fixtures';
-import { aFlow, anIntegration, aWorkshop, confirmed } from '$test/fixtures/app.svelte';
+import { anIntegration, aWorkshop, confirmed } from '$test/fixtures/app.svelte';
 import SettingsTab from './SettingsTab.svelte';
 
 vi.mock('$lib/api', () => ({
@@ -31,19 +31,17 @@ const project = aWorkshop({
 	name: 'billing',
 	repoAccountId: 'repo-1',
 	provisionerId: 'prov-1',
-	harnessIds: ['h-a'],
-	defaultFlow: 'mine'
+	harnessIds: ['h-a']
 });
 const integrations = [
 	anIntegration({ id: 'repo-1', name: 'Gitlab', port: 'repository', kind: 'gitlab' }),
 	anIntegration({ id: 'prov-1', name: 'K8s', port: 'provisioner', kind: 'kubernetes' }),
 	anIntegration({ id: 'h-a', name: 'Claude', port: 'harness', kind: 'claude' })
 ];
-const flows = [aFlow({ name: 'mine' })];
 
 function setup(over: Record<string, unknown> = {}) {
 	const onsaved = vi.fn();
-	render(SettingsTab, { project, integrations, flows, runs: [], onsaved, ...over });
+	render(SettingsTab, { project, integrations, runs: [], onsaved, ...over });
 	return { onsaved };
 }
 const del = () => screen.getByRole('button', { name: 'Delete workshop' });
@@ -73,7 +71,7 @@ beforeEach(() => {
 });
 
 describe('SettingsTab', () => {
-	it('waits for the integrations and flows the form snapshots', () => {
+	it('waits for the integrations the form snapshots', () => {
 		setup({ integrations: null });
 		expect(screen.queryByRole('form')).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Save setup' })).not.toBeInTheDocument();

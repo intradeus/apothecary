@@ -214,6 +214,7 @@ var grains = []*grain{
 			dim("project_id", "Project", TypeText, "f.project_id"),
 			dim("flow_name", "Flow", TypeText, "f.flow_name"),
 			dim("flow_hash", "Flow version", TypeText, "f.flow_hash"),
+			dim("configuration", "Configuration", TypeText, "f.configuration"),
 			dim("ticket_id", "Ticket", TypeText, "f.ticket_id"),
 			dim("ticket_change_type", "Change type", TypeText, "f.ticket_change_type"),
 			dim("ticket_source_type", "Tracker issue type", TypeText, "tk.source_type"),

@@ -640,6 +640,22 @@ func (s *Server) projectIn(w http.ResponseWriter, r *http.Request, act authz.Act
 	return s.allowed(w, r, act, &authz.Resource{Kind: authz.KindProject, ID: projectID, Owner: owner, ProjectID: projectID}, "project "+projectID)
 }
 
+// mayIn reports whether the caller holds act on a workshop, writing
+// nothing: what a handler asks to shape a request rather than refuse it
+// (a start's MaySecrets, a custom start's flow rule).
+func (s *Server) mayIn(ctx context.Context, act authz.Action, projectID string) bool {
+	if s.Authz == nil {
+		return false
+	}
+	owner, err := s.projectOwner(ctx, projectID)
+	if err != nil {
+		return false
+	}
+	p, _ := auth.PrincipalFrom(ctx)
+	d, err := s.Authz.Decide(ctx, p, act, &authz.Resource{Kind: authz.KindProject, ID: projectID, Owner: owner, ProjectID: projectID})
+	return err == nil && d.Allowed()
+}
+
 // --- cookies --------------------------------------------------------------------
 
 func (s *Server) setSession(w http.ResponseWriter, r *http.Request, value string) {

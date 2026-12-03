@@ -141,7 +141,8 @@ var rules = []rule{
 		"internal/project/resolution", "internal/run", "internal/run/event", "internal/run/runinput",
 	}},
 	{pkg: "internal/workitem/ticket", mayImport: []string{
-		"internal/workitem", "internal/run", "internal/run/runinput", "internal/workspace/checkout", "internal/workspace/wsname",
+		"internal/workitem", "internal/ports/trackerport", "internal/run", "internal/run/runinput",
+		"internal/workspace/checkout", "internal/workspace/wsname",
 	}},
 	{pkg: "internal/workitem/mergerequest", mayImport: []string{
 		"internal/workitem", "internal/ports/repoport", "internal/run", "internal/run/event", "internal/run/runinput",

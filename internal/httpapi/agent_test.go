@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -37,6 +38,9 @@ main:
 // record.
 func TestAnOutsideAgentShipsATicket(t *testing.T) {
 	x := newEnvWith(t, engine.Config{}, nil, loopFlowDoc, shipFlowDoc)
+	// What the workshop runs on a ticket naming nothing: the agent's token
+	// does not author it, so it starts what the workshop configured.
+	x.defaultFlow = "ship"
 	ctx := context.Background()
 
 	// The token form's runs purpose, in this workshop only.
@@ -83,7 +87,7 @@ func TestAnOutsideAgentShipsATicket(t *testing.T) {
 	if err := json.Unmarshal([]byte(text(res)), &ticket); err != nil || ticket.Key == "" {
 		t.Fatalf("create_ticket answered %s", text(res))
 	}
-	res = x.mcpTool(t, agent, "start_run", map[string]any{"id": testProject, "key": ticket.Key, "flow": "ship"})
+	res = x.mcpTool(t, agent, "start_run", map[string]any{"id": testProject, "key": ticket.Key})
 	if res.IsError {
 		t.Fatalf("start_run = %s", text(res))
 	}
@@ -132,7 +136,7 @@ func TestAnOutsideAgentShipsATicket(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{
 		{"PUT", "/api/projects/" + testProject},
-		{"PUT", "/api/projects/" + testProject + "/flows/loop"},
+		{"PUT", "/api/flows/loop"},
 		{"POST", "/api/pings/" + ping.ID + "/answer"},
 		{"POST", "/api/runs/" + held + "/messages"},
 		{"POST", "/api/runs/" + held + "/egress-allow"},
@@ -204,9 +208,11 @@ func TestWaitRun(t *testing.T) {
 	}
 }
 
-// The Authoring purpose writes flows, but not one that reads the workshop's
-// secrets (that needs project:secrets, never a tool's), and not an
-// automation (it starts runs: run:operate). The account itself does both.
+// The Authoring purpose writes flows of the library, but not one that reads
+// a workshop's secrets (that needs project:secrets, never a tool's), and
+// not an automation (it starts runs: run:operate). Limited to some
+// workshops it is never minted with flow:write: every workshop of the
+// account runs its flows. The account itself does all of it.
 func TestAuthoringStopsAtSecretsAndRuns(t *testing.T) {
 	x := newEnv(t, engine.Config{})
 	ctx := context.Background()
@@ -216,13 +222,31 @@ func TestAuthoringStopsAtSecretsAndRuns(t *testing.T) {
 			grant = append(grant, p.Action)
 		}
 	}
-	secret, _, err := x.srv.Auth.NewToken(ctx, testUser, "author", nil, auth.Grant{Actions: grant, ProjectIDs: []string{testProject}})
+	if !slices.Contains(grant, "flow:write") {
+		t.Fatalf("authoring = %v", grant)
+	}
+	if _, _, err := x.srv.Auth.NewToken(ctx, testUser, "author", nil, auth.Grant{Actions: grant, ProjectIDs: []string{testProject}}); !errors.Is(err, auth.ErrInvalid) {
+		t.Errorf("a limited token with flow:write = %v", err)
+	}
+	limited, _, err := x.srv.Auth.NewToken(ctx, testUser, "author here", nil,
+		auth.Grant{Actions: slices.DeleteFunc(slices.Clone(grant), func(a string) bool { return a == "flow:write" }), ProjectIDs: []string{testProject}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := x.mcpTool(t, bearer(limited), "list_flows", map[string]any{}); res.IsError {
+		t.Errorf("a limited token reading the library = %s", res.Content[0].Text)
+	}
+	plain := strings.Replace(loopFlowDoc, "name: loop", "name: plain", 1)
+	if names := x.mcpToolNames(t, bearer(limited)); slices.Contains(names, "create_flow") || !slices.Contains(names, "list_flows") {
+		t.Errorf("a limited token's tools = %v", names)
+	}
+	x.expect(t, "a limited token writing a flow", bearer(limited), "POST", "/api/flows", CreateFlowRequest{Name: "plain", YAML: plain}, 403)
+	secret, _, err := x.srv.Auth.NewToken(ctx, testUser, "author", nil, auth.Grant{Actions: grant})
 	if err != nil {
 		t.Fatal(err)
 	}
 	author := bearer(secret)
-	plain := strings.Replace(loopFlowDoc, "name: loop", "name: plain", 1)
-	if res := x.mcpTool(t, author, "create_flow", map[string]any{"id": testProject, "name": "plain", "yaml": plain}); res.IsError {
+	if res := x.mcpTool(t, author, "create_flow", map[string]any{"name": "plain", "yaml": plain}); res.IsError {
 		t.Errorf("a plain flow = %s", res.Content[0].Text)
 	}
 	reads := `name: reads
@@ -237,22 +261,30 @@ agents:
 main:
   - { id: build, type: agent, harness: $harness, model: $model, agent: builder }
 `
-	res := x.mcpTool(t, author, "create_flow", map[string]any{"id": testProject, "name": "reads", "yaml": reads})
+	res := x.mcpTool(t, author, "create_flow", map[string]any{"name": "reads", "yaml": reads})
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "project:secrets") {
 		t.Errorf("a flow reading a secret = %+v", res)
 	}
-	res = x.mcpTool(t, author, "update_flow", map[string]any{"id": testProject, "name": "plain", "yaml": strings.Replace(reads, "name: reads", "name: plain", 1)})
+	res = x.mcpTool(t, author, "update_flow", map[string]any{"name": "plain", "yaml": strings.Replace(reads, "name: reads", "name: plain", 1)})
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "project:secrets") {
 		t.Errorf("a flow edited to read a secret = %+v", res)
 	}
-	auto := map[string]any{"id": testProject, "name": "nightly", "kind": "cron", "schedule": "0 3 * * *", "flow": "plain",
+	x.expect(t, "copying a plain flow", author, "POST", "/api/flows/plain/copy", CopyFlowRequest{Name: "plain2"}, 201)
+	// With project:secrets and no workshop limit, a token writes it.
+	withSecrets, _, err := x.srv.Auth.NewToken(ctx, testUser, "author with secrets", nil, auth.Grant{Actions: append(slices.Clone(grant), "project:secrets")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.expect(t, "a token with project:secrets", bearer(withSecrets), "POST", "/api/flows", CreateFlowRequest{Name: "reads", YAML: reads}, 201)
+	x.expect(t, "copying it without", author, "POST", "/api/flows/reads/copy", CopyFlowRequest{Name: "reads2"}, 403)
+	auto := map[string]any{"id": testProject, "name": "nightly", "kind": "cron", "schedule": "0 3 * * *", "enabled": false,
 		"ticket_id": x.newTicket(t, "Nightly", "")}
 	res = x.mcpTool(t, author, "create_automation", auto)
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "run:operate") {
 		t.Errorf("an automation = %+v", res)
 	}
-	// The account itself holds both.
-	x.expect(t, "a person's flow", nil, "POST", "/api/projects/"+testProject+"/flows", map[string]any{"name": "reads", "yaml": reads}, 201)
+	// The account itself holds all of it.
+	x.expect(t, "a person's flow", nil, "PUT", "/api/flows/plain", UpdateFlowRequest{YAML: strings.Replace(reads, "name: reads", "name: plain", 1)}, 200)
 	delete(auto, "id")
 	x.expect(t, "a person's automation", nil, "POST", "/api/projects/"+testProject+"/automations", auto, 201)
 }

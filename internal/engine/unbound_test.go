@@ -10,7 +10,7 @@ import (
 )
 
 // A flow that leaves its model to the project: the document is fine, the
-// run is refused until the project binds a value or the run brings one.
+// run is refused until its configuration sets a value or the run brings one.
 const unboundFlowDoc = `name: unbound
 version: 5
 parameters:
@@ -25,17 +25,18 @@ main:
 `
 
 func TestUnboundModelRefusesTheRunUntilBound(t *testing.T) {
-	bindings := staticBindings{}
-	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Bindings = bindings }, mustFlow(t, unboundFlowDoc))
+	h := newHarness(t, mustFlow(t, unboundFlowDoc))
 	ctx := context.Background()
-	_, err := h.e.CreateRun(ctx, runinput.Ticket{Title: "T"}, "unbound", testProject)
-	if err == nil || !strings.Contains(err.Error(), "preflight: parameters") || !strings.Contains(err.Error(), `"model" has no value (read by build, review)`) || !strings.Contains(err.Error(), "Configure") {
-		t.Fatalf("err = %v, want the unbound refusal naming the parameter, its stages and where a value comes from", err)
+	for _, flowName := range []string{"", "unbound"} { // the default configuration, then a custom start
+		_, err := h.e.CreateRun(ctx, runinput.Ticket{Title: "T"}, flowName, testProject)
+		if err == nil || !strings.Contains(err.Error(), "preflight: parameters") || !strings.Contains(err.Error(), `"model" has no value (read by build, review)`) || !strings.Contains(err.Error(), "Workshop → Configurations") {
+			t.Fatalf("flow %q: err = %v, want the unbound refusal naming the parameter, its stages and where a value comes from", flowName, err)
+		}
 	}
 	if len(h.envp.ExecCalls) != 0 {
 		t.Error("a workspace was touched for a run that could not say what it runs on")
 	}
-	if s := stepNamed(h.e.PreflightProject(ctx, testProject), "parameters"); s == nil || s.OK || !strings.Contains(s.Error, `"model" has no value`) {
+	if s := stepNamed(h.e.PreflightProject(ctx, testProject, ""), "parameters"); s == nil || s.OK || !strings.Contains(s.Error, `"model" has no value`) {
 		t.Errorf("preflight parameters step = %+v", s)
 	}
 
@@ -53,12 +54,12 @@ func TestUnboundModelRefusesTheRunUntilBound(t *testing.T) {
 		t.Errorf("run did not complete: %v", eventTypes(h.events(t, id)))
 	}
 
-	// Or the project binds it, and a run override still wins.
-	bindings["model"] = "fake/model"
-	if s := stepNamed(h.e.PreflightProject(ctx, testProject), "parameters"); s == nil || !s.OK {
+	// Or the configuration sets it, and the start's own value still wins.
+	h.confs.params(map[string]string{"model": "fake/model"})
+	if s := stepNamed(h.e.PreflightProject(ctx, testProject, ""), "parameters"); s == nil || !s.OK {
 		t.Errorf("preflight parameters step once bound = %+v", s)
 	}
-	id, err = h.e.CreateRunWith(ctx, runinput.Ticket{Title: "T"}, "unbound", testProject, runinput.Input{Params: map[string]string{"review_model": "fake/other"}})
+	id, err = h.e.CreateRunWith(ctx, runinput.Ticket{Title: "T"}, "", testProject, runinput.Input{Params: map[string]string{"review_model": "fake/other"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,23 +92,22 @@ parameters: { harness: fake, model: fake/model, done_status: { type: string } }
 main:
   - { id: finish, type: action, action: ticket_transition, with: { to: $done_status }, on_success: done }
 `
-	bindings := staticBindings{}
-	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Bindings = bindings }, mustFlow(t, doc))
+	h := newHarness(t, mustFlow(t, doc))
 	h.tickets.remote.Tickets[0].Status = "In Review"
 	ctx := context.Background()
-	_, err := h.e.CreateRun(ctx, linkedTicket, "status", testProject)
-	if err == nil || !strings.Contains(err.Error(), "preflight: parameters") || !strings.Contains(err.Error(), `"done_status" has no value (read by finish)`) || !strings.Contains(err.Error(), "Configure") {
+	_, err := h.e.CreateRun(ctx, linkedTicket, "", testProject)
+	if err == nil || !strings.Contains(err.Error(), "preflight: parameters") || !strings.Contains(err.Error(), `"done_status" has no value (read by finish)`) || !strings.Contains(err.Error(), "Workshop → Configurations") {
 		t.Fatalf("err = %v, want the unbound refusal naming the parameter and its stage", err)
 	}
 	if len(h.tickets.remote.Calls) != 0 {
 		t.Errorf("the tracker was called for a refused run: %v", h.tickets.remote.Calls)
 	}
-	if s := stepNamed(h.e.PreflightProject(ctx, testProject), "parameters"); s == nil || s.OK || !strings.Contains(s.Error, `"done_status" has no value`) {
+	if s := stepNamed(h.e.PreflightProject(ctx, testProject, ""), "parameters"); s == nil || s.OK || !strings.Contains(s.Error, `"done_status" has no value`) {
 		t.Errorf("preflight parameters step = %+v", s)
 	}
 
-	bindings["done_status"] = "Done"
-	id, err := h.e.CreateRun(ctx, linkedTicket, "status", testProject)
+	h.confs.params(map[string]string{"done_status": "Done"})
+	id, err := h.e.CreateRun(ctx, linkedTicket, "", testProject)
 	if err != nil {
 		t.Fatal(err)
 	}

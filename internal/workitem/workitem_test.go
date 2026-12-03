@@ -33,6 +33,10 @@ func (p probe) Describe(r workitem.Ref) string { return p.name + " " + r.Key }
 func (p probe) Required() bool                 { return p.required }
 func (p probe) Accompanies() bool              { return p.accompanies }
 func (p probe) Alone() bool                    { return p.alone }
+func (p probe) Types() []string                { return nil }
+func (p probe) Type(runinput.Ticket, runinput.Input) string {
+	return ""
+}
 func (p probe) Requested(project string, t runinput.Ticket, _ runinput.Input) (workitem.Ref, bool) {
 	return workitem.Ref{Kind: p.name, Project: project, Key: t.Title}, t.Title != ""
 }

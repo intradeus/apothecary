@@ -3,8 +3,8 @@
 	// The flow's parameters (FLOWLANG §1): the six the engine reads itself,
 	// pinned at the top, and the flow's own knobs — each declared here with
 	// what it holds (a type, a list of it) and its default, and read where
-	// $name appears. Values come from outside the document: a workshop binds
-	// them, a run may override them.
+	// $name appears. Values come from outside the document: a workshop's
+	// configuration sets them, a run may override them.
 	import { t } from '$lib/i18n/index.svelte';
 	import { confirmDialog } from '$lib/ui/confirm.svelte';
 	import Select from '$lib/ui/Select.svelte';

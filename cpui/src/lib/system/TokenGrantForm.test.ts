@@ -210,6 +210,75 @@ describe('TokenGrantForm', () => {
 		);
 	});
 
+	describe('flow:write, which a token limited to some workshops cannot hold', () => {
+		beforeEach(() =>
+			vi
+				.mocked(api.auth.permissions)
+				.mockResolvedValue([
+					perm('flow:read', { purposes: ['read', 'authoring'] }),
+					perm('flow:write', { purposes: ['authoring'] })
+				])
+		);
+
+		it('leaves it out of an Authoring token once workshops are ticked, and says so', async () => {
+			setup();
+			await userEvent.type(nameField(), 'author');
+			await mcp();
+			await userEvent.click(await screen.findByRole('radio', { name: 'Authoring' }));
+			expect(screen.getByText('flow:read · flow:write')).toBeInTheDocument();
+			expect(screen.queryByText(/cannot write flows/)).not.toBeInTheDocument();
+
+			await userEvent.click(box('web'));
+			expect(screen.getByText('flow:read')).toBeInTheDocument();
+			expect(screen.getByText(/cannot write flows/)).toBeInTheDocument();
+			await userEvent.click(submit());
+			await waitFor(() =>
+				expect(api.auth.createToken).toHaveBeenCalledWith('author', {
+					full: false,
+					actions: ['flow:read'],
+					projectIds: ['p2']
+				})
+			);
+		});
+
+		it('keeps it with no workshop ticked', async () => {
+			setup();
+			await userEvent.type(nameField(), 'author');
+			await mcp();
+			await userEvent.click(await screen.findByRole('radio', { name: 'Authoring' }));
+			await userEvent.click(submit());
+			await waitFor(() =>
+				expect(api.auth.createToken).toHaveBeenCalledWith('author', {
+					full: false,
+					actions: ['flow:read', 'flow:write'],
+					projectIds: []
+				})
+			);
+		});
+
+		it('cannot be ticked on a limited token for some workshops, nor sent', async () => {
+			setup();
+			await userEvent.type(nameField(), 'ci');
+			await limited();
+			await userEvent.click(await screen.findByRole('checkbox', { name: /flow:write/ }));
+			expect(screen.getByRole('group', { name: 'Flows' })).toBeInTheDocument();
+			await userEvent.click(box('billing'));
+			expect(box(/flow:write/)).toBeDisabled();
+			expect(screen.getByText(/cannot write flows/)).toBeInTheDocument();
+			// Only flow:write ticked: nothing left to mint.
+			expect(submit()).toBeDisabled();
+			await userEvent.click(box(/flow:read/));
+			await userEvent.click(submit());
+			await waitFor(() =>
+				expect(api.auth.createToken).toHaveBeenCalledWith('ci', {
+					full: false,
+					actions: ['flow:read'],
+					projectIds: ['p1']
+				})
+			);
+		});
+	});
+
 	it('offers no workshop choice when there is none to choose', async () => {
 		fleet.projects = [];
 		setup();

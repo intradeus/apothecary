@@ -3,10 +3,11 @@
 The engine serves the [Model Context Protocol](https://modelcontextprotocol.io)
 at `/mcp`, over its Streamable HTTP transport. An agent connected to it
 works with your token. It reads the platform: your workshops, their
-tickets, flows, automations and parameter bindings, your skills and
-skillsets, dashboards, and runs. It acts where the token lets it: it files
-tickets, starts runs and waits on them, and writes flows, skills and
-dashboards. Some things stay yours whatever the token holds (see
+tickets, configurations, defaults and automations, your flow library, your
+skills and skillsets, dashboards, and runs. It acts where the token lets
+it: it files tickets, starts runs and waits on them, and writes
+configurations, flows, skills and dashboards. Some things stay yours
+whatever the token holds (see
 [Never a tool](#never-a-tool)).
 
 ## Connect a client
@@ -37,16 +38,17 @@ dashboards. Some things stay yours whatever the token holds (see
 | Reading | every read tool's action: it changes nothing |
 | Tickets | the reads, and `ticket:write`: it files and edits tickets |
 | Runs | the reads, `ticket:write` and `run:operate`: it files tickets, starts, pauses, resumes, retries and aborts runs, and waits on them |
-| Authoring | the reads, `project:author`, `skill:write` and `analytics:write`: it writes flows, skills, skillsets, dashboards and scorecards |
+| Authoring | the reads, `project:author`, `flow:write`, `skill:write` and `analytics:write`: it writes configurations, automations, flows, skills, skillsets, dashboards and scorecards |
 
-Two writes need more than their purpose. A flow that reads the workshop's
+Two writes need more than their purpose. A flow that reads a workshop's
 secrets (`${secrets.<name>}`) also needs `project:secrets`, which no purpose
 holds: a flow runs with what it reads, so writing one that reads a secret
-reads it. An automation also needs `run:operate`: it starts runs. A limited
-token with both actions, or a full-access one, writes them. Skills,
-skillsets, dashboards and scorecards are yours, not a workshop's: a token
-limited to some workshops still writes them, and every workshop's runs use
-the skills.
+reads it. A configuration of such a flow needs it too. An automation also
+needs `run:operate`: it starts runs. A token with those actions, or a
+full-access one, writes them. Flows, skills, skillsets, dashboards and
+scorecards are yours, not a workshop's: a token limited to some workshops
+still writes skills, skillsets, dashboards and scorecards, but never a flow
+(`flow:write`): every workshop of yours runs your flows.
 
 The engine says which actions each purpose holds (`GET /api/permissions`,
 each action's `purposes`), so the form never drifts from the tools.
@@ -135,15 +137,18 @@ changes something says so to the client (`readOnlyHint` false), and
 | `create_ticket`, `update_ticket` | files and edits a ticket on a workshop's built-in tracker |
 | `list_ticket_versions`, `get_ticket_version` | reads a ticket's kept versions (the newest 100 saves that changed it), who made each and what it changed |
 | `restore_ticket_version` | restores one on the built-in tracker, as a new version (a remote tracker's issue is changed there) |
-| `list_flows`, `get_flow`, `list_flow_versions`, `get_flow_version` | reads a workshop's flows and their saved versions |
+| `list_flows`, `get_flow`, `list_flow_versions`, `get_flow_version` | reads your flow library (`/api/flows…`: your saved flows and the built-ins under them) and their saved versions |
+| `list_workshop_flows`, `get_workshop_flow` | reads the flows a workshop's configurations name, and the built-ins it runs, as a member of the workshop may (the whole library of its owner for `project:author`) |
 | `list_flow_templates`, `get_flow_schema`, `validate_flow` | reads the built-in flows and the flow schema; checks a flow's YAML |
-| `create_flow`, `update_flow` | saves a workshop's flow |
-| `list_automations`, `list_flow_bindings` | reads how a workshop's runs start, and the values its flows are bound to |
-| `create_automation`, `update_automation` | writes a workshop's automations (with `run:operate` too) |
+| `create_flow`, `update_flow` | saves a flow in your library (a token limited to some workshops never holds `flow:write`) |
+| `list_configurations`, `get_configuration`, `list_configuration_defaults` | reads a workshop's configurations (a flow, its parameter values, the owner's skillsets) and which one a start on each kind of work item and ticket type uses |
+| `create_configuration`, `update_configuration`, `set_configuration_default` | writes them |
+| `list_automations` | reads how a workshop's runs start |
+| `create_automation`, `update_automation` | writes a workshop's automations, each naming a configuration (`configuration_id`; with `run:operate` too) |
 | `list_skills`, `get_skill`, `list_skillsets`, `get_skillset` | reads your skill library |
 | `create_skill`, `update_skill`, `create_skillset`, `update_skillset` | writes it |
 | `list_runs`, `get_run`, `wait_run`, `read_run_journal` | reads runs and their journals (each stage's attempts, verdicts, decisions and notes), and waits for one to change |
-| `start_run`, `pause_run`, `resume_run`, `retry_run`, `abort_run` | starts a run on a ticket, and steers it |
+| `start_run`, `pause_run`, `resume_run`, `retry_run`, `abort_run` | starts a run on a ticket — on a `configuration`, on the default when it names none, or on a `flow` by hand with `params` and `skillsets` — and steers it |
 | `get_analytics_catalog`, `list_dashboards`, `get_dashboard`, `list_scorecards`, `get_scorecard` | reads the analytics catalog and your dashboards and scorecards |
 | `query_analytics`, `analytics_values`, `drill_analytics` | runs an analytics query over your runs, a dimension's values, and the runs behind a number |
 | `create_dashboard`, `update_dashboard`, `create_scorecard`, `update_scorecard` | writes them |

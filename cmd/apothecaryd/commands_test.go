@@ -18,7 +18,6 @@ import (
 
 	"apothecary/internal/account/auth"
 	"apothecary/internal/adapters/pgstore/pgtest"
-	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/filestore"
 	"apothecary/internal/platform/secrets"
 	"apothecary/internal/project/confstore"
@@ -307,9 +306,8 @@ func envEnv(t *testing.T) (*confstore.Service, confstore.Project) {
 		ProvisionerID: mk(confstore.PortProvisioner, "kubernetes",
 			map[string]any{"namespace": "work", "engine_url": "http://127.0.0.1:1"},
 			map[string]string{"kubeconfig": "apiVersion: v1\nkind: Config\n"}),
-		HarnessIDs:  []string{mk(confstore.PortHarness, "opencode", nil, nil)},
-		Repo:        confstore.RepoConfig{URL: "http://127.0.0.1:1/g/p.git", Locator: "1", DefaultBranch: "main"},
-		DefaultFlow: builtin.FlowNames()[0],
+		HarnessIDs: []string{mk(confstore.PortHarness, "opencode", nil, nil)},
+		Repo:       confstore.RepoConfig{URL: "http://127.0.0.1:1/g/p.git", Locator: "1", DefaultBranch: "main"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -536,10 +534,15 @@ func TestBackgroundPasses(t *testing.T) {
 	finished("hasty-run", "hasty")
 	finished("patient-run", "patient")
 
-	// An automation the watcher will poll: the workshop's own ticket source.
+	// An automation the watcher will poll: the workshop's own ticket source,
+	// running the seeded configuration.
+	confs, err := a.conf.ListConfigurations(ctx, dev.ID)
+	if err != nil || len(confs) != 1 {
+		t.Fatalf("seeded configurations = %+v, %v", confs, err)
+	}
 	auto, err := a.conf.CreateAutomation(ctx, confstore.Automation{
 		ProjectID: dev.ID, Name: "inbox", Kind: confstore.AutomationTrackerQuery,
-		Query: "matches-nothing-at-all", Flow: "dev", Enabled: true,
+		Query: "matches-nothing-at-all", ConfigurationID: confs[0].ID, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)

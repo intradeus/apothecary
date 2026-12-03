@@ -17,7 +17,8 @@ import (
 )
 
 // makeProject builds a project with its own integrations for whoever hdr
-// signs in, over the API.
+// signs in, over the API, its tickets running a configuration of the
+// built-in builder by default.
 func (x *confEnv) makeProject(t *testing.T, name string, hdr map[string]string) string {
 	t.Helper()
 	mk := func(port string) string {
@@ -29,13 +30,18 @@ func (x *confEnv) makeProject(t *testing.T, name string, hdr map[string]string) 
 	}
 	res, data := x.do(t, "POST", "/api/projects", projectBody{
 		Name: name, RepoAccountID: mk("repository"), HarnessIDs: []string{mk("harness")},
-		Repo:        confstore.RepoConfig{URL: "https://git.local/" + name + ".git", Locator: "1", DefaultBranch: "main"},
-		DefaultFlow: "builder",
+		Repo:     confstore.RepoConfig{URL: "https://git.local/" + name + ".git", Locator: "1", DefaultBranch: "main"},
+		Commands: map[string]string{"verify": "true"},
 	}, hdr)
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("project = %d %s", res.StatusCode, data)
 	}
-	return decode[confstore.Project](t, data).ID
+	id := decode[confstore.Project](t, data).ID
+	c := decode[confstore.ConfigurationView](t, x.expect(t, "configuration", hdr, "POST", "/api/projects/"+id+"/configurations",
+		ConfigurationRequest{Name: "builder", FlowName: "builder", Params: builderParams()}, http.StatusCreated))
+	x.expect(t, "default", hdr, "PUT", "/api/projects/"+id+"/configuration-defaults",
+		ConfigurationDefaultRequest{Kind: "ticket", ConfigurationID: c.ID}, http.StatusOK)
+	return id
 }
 
 // A project cannot be built on someone else's integrations: those are their
@@ -65,7 +71,7 @@ func TestProjectCannotBorrowAnIntegration(t *testing.T) {
 		"provisioner_id":  {RepoAccountID: repo, ProvisionerID: mine.ID, HarnessIDs: []string{harness}},
 		"harness_ids":     {RepoAccountID: repo, ProvisionerID: prov, HarnessIDs: p.HarnessIDs},
 	} {
-		body.Name, body.DefaultFlow = "bobs", "builder"
+		body.Name = "bobs"
 		body.Repo = confstore.RepoConfig{URL: "https://git.local/b.git", Locator: "1"}
 		res, data := x.do(t, "POST", "/api/projects", body, bob)
 		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), name) {
@@ -75,7 +81,7 @@ func TestProjectCannotBorrowAnIntegration(t *testing.T) {
 	// An edit is held to the same rule as a create.
 	bobs := x.makeProject(t, "bobs", bob)
 	res, data := x.do(t, "PUT", "/api/projects/"+bobs, projectBody{
-		Name: "bobs", RepoAccountID: p.RepoAccountID, ProvisionerID: prov, HarnessIDs: []string{harness}, DefaultFlow: "builder",
+		Name: "bobs", RepoAccountID: p.RepoAccountID, ProvisionerID: prov, HarnessIDs: []string{harness},
 		Repo: confstore.RepoConfig{URL: "https://git.local/b.git", Locator: "1"},
 	}, bob)
 	if res.StatusCode != http.StatusBadRequest {
@@ -111,11 +117,13 @@ func TestIntegrationCannotBorrowACredential(t *testing.T) {
 }
 
 // A run installs its owner's skillsets, never one named by id from someone
-// else's library.
+// else's library — nor does a configuration: its sets are its workshop
+// owner's.
 func TestRunCannotInstallSomeoneElsesSkillset(t *testing.T) {
 	skl := newTestSkills(t, nil)
 	x := newConfEnvWith(t, skl.deps)
 	x.srv.Skills = skl.lib
+	x.conf.Skillsets = skl.lib.SkillsetOwner
 	x.reserve(t)
 	bob := x.addUser(t, "bob", false)
 	res, data := x.do(t, "POST", "/api/skills", skillBody("pdf", "Reads PDFs."), nil)
@@ -136,6 +144,15 @@ func TestRunCannotInstallSomeoneElsesSkillset(t *testing.T) {
 	res, data = x.do(t, "POST", ticketPath(project, ticket)+"/runs", map[string]any{"skillsets": []map[string]any{{"id": set.ID}}}, bob)
 	if res.StatusCode != http.StatusBadRequest {
 		t.Errorf("run with someone's skillset = %d %s, want 400", res.StatusCode, data)
+	}
+	// A configuration of bob's workshop cannot list it either.
+	res, data = x.do(t, "POST", "/api/projects/"+project+"/configurations", ConfigurationRequest{Name: "borrowed", FlowName: "builder", Params: builderParams(), Skillsets: []string{set.ID}}, bob)
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "not the workshop owner's") {
+		t.Errorf("configuration with someone's skillset = %d %s, want 400", res.StatusCode, data)
+	}
+	// Nor do bob's workshop's sheet reads show it: they are the owner's.
+	if data := x.expect(t, "bob", bob, "GET", "/api/projects/"+project+"/skillsets", nil, http.StatusOK); strings.Contains(string(data), set.ID) {
+		t.Errorf("bob's workshop lists someone's skillset: %s", data)
 	}
 }
 
@@ -171,8 +188,9 @@ func TestAutomationCannotPinSomeoneElsesTicket(t *testing.T) {
 	bob := x.addUser(t, "bob", false)
 	project := x.makeProject(t, "bobs", bob)
 	mine := x.newTicketOn(t, x.makeProject(t, "mine", nil), "mine", "")
+	cfg := decode[[]confstore.ConfigurationView](t, x.expect(t, "bob", bob, "GET", "/api/projects/"+project+"/configurations", nil, http.StatusOK))[0].ID
 	res, data := x.do(t, "POST", "/api/projects/"+project+"/automations", map[string]any{
-		"name": "steal", "kind": "cron", "schedule": "0 * * * *", "ticket_id": mine, "flow": "builder",
+		"name": "steal", "kind": "cron", "schedule": "0 * * * *", "ticket_id": mine, "configuration_id": cfg,
 	}, bob)
 	if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusNotFound {
 		t.Errorf("automation on someone's ticket = %d %s, want it refused", res.StatusCode, data)

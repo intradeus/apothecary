@@ -1,30 +1,39 @@
 <script lang="ts">
-	// "Start a run" beside a work item (DESIGN 7.6): the flow, its options for
-	// this run (parameters, skillsets, the merge request for a flow started on
-	// one), the run in the way when the item already has one going — with a
-	// way to stop it — and Start. Every work item's page mounts it; what is
-	// that kind's own (a ticket's direction and source branch, a merge
-	// request's state) comes in through `before` and `after`.
+	// "Start a run" beside a work item (DESIGN 7.6; plan "Starting a run"),
+	// top to bottom: what the item brings (`before`: a ticket's direction),
+	// the configuration — opened on the item's default, so a ticket whose
+	// type has one starts in two clicks — the merge request when the flow
+	// starts on one, "Customize" (closed unless the configuration has a
+	// problem or there is none: then the flow is picked by hand there), "This
+	// run" (closed: the item's own per-attempt fields, `thisRun`), the run in
+	// the way when the item already has one going — with a way to stop it —
+	// and Start. "Save as a configuration…" keeps what Customize holds under a
+	// name, for those who may author the workshop.
 	import { errorMessage } from '$lib/core/errors';
 	import type { Snippet } from 'svelte';
 	import { api } from '$lib/api';
 	import { fleet } from '$lib/app/fleet.svelte';
+	import { session } from '$lib/app/session.svelte';
 	import { shortId } from '$lib/core/format';
 	import { to } from '$lib/core/urls';
-	import type { SkillsetRef } from '$lib/domain';
-	import type { OperatesOn } from '$lib/domain/flowdoc';
+	import type { Configuration, SkillsetRef } from '$lib/domain';
 	import { t, th } from '$lib/i18n/index.svelte';
 	import FlowSelect from '$lib/flow/FlowSelect.svelte';
 	import TransportIcon from '$lib/ui/TransportIcon.svelte';
 	import { confirmWithCheck } from '$lib/ui/confirm.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
+	import ConfigurationPicker from './ConfigurationPicker.svelte';
+	import SaveConfigurationDialog from './SaveConfigurationDialog.svelte';
 	import StartRunOptions from './StartRunOptions.svelte';
 
 	let {
 		projectId,
-		operatesOn,
+		kind,
+		changeType = '',
+		configuration = $bindable(''),
 		flow = $bindable(''),
 		params = $bindable({}),
-		skillsets = $bindable([]),
+		skillsets = $bindable(undefined),
 		mr = $bindable(0),
 		busyRun = $bindable(''),
 		busyText,
@@ -34,14 +43,21 @@
 		onerror,
 		idPrefix,
 		before,
-		after
+		thisRun,
+		thisRunCount = 0
 	}: {
 		projectId: string;
-		/** Only the flows whose runs start on this; any flow when left out. */
-		operatesOn?: OperatesOn;
-		/** The flow picked; '' = the workshop's default. */
+		/** The kind of item the page is: its configurations are offered (a
+		 *  ticket's page offers merge request ones too). */
+		kind: 'ticket' | 'merge_request';
+		/** The item's type, for the default it opens on ('' = any). */
+		changeType?: string;
+		/** The configuration picked; '' = none (a flow by hand). */
+		configuration?: string;
+		/** The flow picked by hand, with no configuration. */
 		flow?: string;
 		params?: Record<string, string>;
+		/** undefined until Customize's skillsets are touched. */
 		skillsets?: SkillsetRef[];
 		/** The merge request a flow started on one runs on (0 = none). */
 		mr?: number;
@@ -56,16 +72,49 @@
 		onerror: (message: string) => void;
 		idPrefix: string;
 		before?: Snippet;
-		after?: Snippet;
+		/** The item's fields for this attempt only, under a closed "This run". */
+		thisRun?: Snippet;
+		/** How many files this run is given, counted on "This run". */
+		thisRunCount?: number;
 	} = $props();
 
 	/** Starting a run in a workshop needs run:operate there. */
 	const canOperate = $derived(fleet.can(projectId, 'run:operate'));
-
+	/** Saving a configuration needs project:author. */
+	const canAuthor = $derived(fleet.can(projectId, 'project:author'));
 	const project = $derived(fleet.projectById.get(projectId));
+	/** A configuration lists the owner's skillsets: the starter's own are
+	 *  the owner's only when the starter is the owner. */
+	const isOwner = $derived(
+		project?.access.role === 'owner' || (!!session.user && project?.ownerId === session.user.id)
+	);
 
-	/** Stopping the run in the way needs run:operate in its own workshop,
-	 *  this one while it is not listed. */
+	let chosen = $state<Configuration | undefined>(undefined);
+	let loaded = $state(false);
+	let ready = $state(true);
+	let picker = $state<ReturnType<typeof ConfigurationPicker> | undefined>(undefined);
+	const byHand = $derived(loaded && !configuration);
+	const flowName = $derived(chosen?.flowName ?? (byHand ? flow.trim() : ''));
+	const baseSkillsets = $derived(
+		(chosen?.skillsets ?? []).map((id, i) => ({ id, name: chosen?.skillsetNames[i] || id }))
+	);
+	const canStart = $derived(loaded && ready && !!flowName);
+
+	// What "Save as a configuration…" keeps: this start's values over the
+	// configuration's, and its skillsets as they stand.
+	let saving = $state(false);
+	const savedParams = $derived({ ...(chosen?.params ?? {}), ...params });
+	const savedSkillsets = $derived(skillsets?.map((s) => s.id) ?? chosen?.skillsets ?? []);
+	const foreign = $derived(
+		isOwner ? 0 : savedSkillsets.filter((id) => !chosen?.skillsets.includes(id)).length
+	);
+	function saved(c: Configuration) {
+		picker?.add(c);
+		configuration = c.id;
+		params = {};
+		toast(t('run.saveConfig.saved', { name: c.name }));
+	}
+
 	const canStopBusy = $derived(
 		fleet.can(fleet.runById.get(busyRun ?? '')?.projectId ?? projectId, 'run:operate')
 	);
@@ -105,32 +154,66 @@
 	<div class="pane-head"><h2>{t('page.ticket.startRun')}</h2></div>
 	<div class="pane-body sb">
 		{@render before?.()}
-		<div class="field">
-			<label for="{idPrefix}-flow">{t('page.ticket.flow')}</label>
-			<FlowSelect
-				id="{idPrefix}-flow"
-				{projectId}
-				{operatesOn}
-				exclude={operatesOn ? undefined : 'nothing'}
-				fallbackFlow={operatesOn ? project?.defaultFlow : undefined}
-				bind:value={flow}
-				fallbackLabel={t('page.ticket.defaultFlow', {
-					flow: project?.defaultFlow || t('page.ticket.projectDefault')
-				})}
-			/>
-		</div>
-		{#if project}
+		<ConfigurationPicker
+			bind:this={picker}
+			id="{idPrefix}-config"
+			{projectId}
+			kinds={kind === 'ticket' ? ['ticket', 'merge_request'] : ['merge_request']}
+			opensOn={{ kind, type: changeType }}
+			bind:value={configuration}
+			bind:chosen
+			bind:loaded
+		/>
+		{#if loaded}
 			<StartRunOptions
 				{projectId}
-				flowName={flow.trim() || project.defaultFlow}
+				{flowName}
 				bind:params
 				bind:mr
 				bind:skillsets
-				askMR={operatesOn !== 'merge_request'}
+				bind:ready
+				askMR={kind !== 'merge_request'}
+				{baseSkillsets}
+				under={chosen?.params ?? {}}
+				layer={chosen ? 'configuration' : 'flow'}
+				open={byHand || !!chosen?.problem}
 				{idPrefix}
-			/>
+			>
+				{#snippet top()}
+					{#if byHand}
+						<div class="field">
+							<label for="{idPrefix}-flow">{t('page.ticket.flow')}</label>
+							<FlowSelect
+								id="{idPrefix}-flow"
+								{projectId}
+								operatesOn={kind === 'merge_request' ? 'merge_request' : undefined}
+								exclude={kind === 'ticket' ? 'nothing' : undefined}
+								bind:value={flow}
+							/>
+						</div>
+					{/if}
+				{/snippet}
+				{#snippet bottom()}
+					{#if canAuthor}
+						<button class="btn-sm save" onclick={() => (saving = true)}
+							>{t('run.saveConfig.open')}</button
+						>
+					{/if}
+				{/snippet}
+			</StartRunOptions>
 		{/if}
-		{@render after?.()}
+		{#if thisRun}
+			<details class="card-in adv">
+				<summary>
+					{t('run.start.thisRun')}
+					<span class="faint">{t('run.start.thisRunWhat')}</span>
+					{#if thisRunCount}<span class="pill sm tint-brand"
+							>{t('run.start.files', { count: thisRunCount })}</span
+						>{/if}
+				</summary>
+				<div class="body">{@render thisRun()}</div>
+			</details>
+		{/if}
 		{#if busyRun}
 			<div class="busy tint-warning" role="alert">
 				<span>{busyText(shortId(busyRun))}</span>
@@ -147,15 +230,25 @@
 		<button
 			class="btn-primary btn-lg go"
 			onclick={onstart}
-			disabled={disabled || !canOperate}
+			disabled={disabled || !canOperate || !canStart}
 			title={canOperate ? undefined : t('common.needsPermission')}
 			aria-busy={starting}
 		>
 			<TransportIcon kind="play" />
-			{t('page.ticket.startRunBtn')}
+			{starting ? t('run.start.starting') : t('page.ticket.startRunBtn')}
 		</button>
 	</div>
 </aside>
+
+<SaveConfigurationDialog
+	bind:open={saving}
+	{projectId}
+	{flowName}
+	params={savedParams}
+	skillsets={savedSkillsets}
+	{foreign}
+	onsaved={saved}
+/>
 
 <style>
 	.start {
@@ -172,6 +265,28 @@
 	.go {
 		align-self: stretch;
 		margin-top: 2px;
+	}
+	.save {
+		align-self: flex-start;
+	}
+	.adv {
+		padding: 8px 12px;
+	}
+	.adv summary {
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--text-muted);
+		font-size: var(--fs-ui);
+	}
+	.adv[open] summary {
+		margin-bottom: 8px;
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
 	}
 	.busy {
 		display: flex;

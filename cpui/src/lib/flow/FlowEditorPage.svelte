@@ -7,7 +7,7 @@
 	import { api } from '$lib/api';
 	import { errorMessage } from '$lib/core/errors';
 	import { I } from '$lib/design/icons';
-	import { assistant, offerPage } from '$lib/assistant/assistant.svelte';
+	import { offerPage } from '$lib/assistant/assistant.svelte';
 	import FillMark from '$lib/assistant/FillMark.svelte';
 	import { FillGuard } from '$lib/assistant/fillGuard.svelte';
 	import { takeFlowFill } from '$lib/assistant/handoff';
@@ -25,12 +25,20 @@
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import { slide } from '$lib/ui/motion';
+	import { to } from '$lib/core/urls';
 
-	let { projectId, name }: { projectId: string; name: string } = $props();
+	let {
+		name,
+		workshop = ''
+	}: {
+		name: string;
+		/** Read through this workshop, read-only ('' = one's own library). */
+		workshop?: string;
+	} = $props();
 
 	const ed = new FlowEditor(
-		() => projectId,
-		() => name
+		() => name,
+		() => workshop
 	);
 	const { panels } = ed;
 	// What an assistant's fill goes through: into the YAML tab, with undo
@@ -50,37 +58,23 @@
 		untrack(() => {
 			if (handoffTaken) return;
 			handoffTaken = true;
-			const yaml = takeFlowFill(projectId, name);
+			const yaml = takeFlowFill('', name);
 			if (yaml !== null) flowGuard.applyNow({ yaml });
 		});
 	});
-	// The workshop's values for this flow's parameters, read once the
-	// assistant's panel is open: what the agent reads beside the YAML.
-	let boundParams = $state<Record<string, string>>({});
-	$effect(() => {
-		const name = ed.flow?.name;
-		if (!assistant.open || !name) return;
-		untrack(() => {
-			api.flows.binding(projectId, name).then(
-				(b) => (boundParams = b?.params ?? {}),
-				() => (boundParams = {})
-			);
-		});
-	});
-
-	// The flow offers itself to the assistant's page mode: it fills the YAML.
+	// One's own flow offers itself to the assistant's page mode, with no
+	// workshop (a flow is the person's, not a workshop's): it fills the YAML.
+	// The engine tells the assistant which configurations name it.
 	offerPage(() =>
-		ed.flow?.name
+		ed.flow?.name && ed.canWrite
 			? {
 					kind: 'flow',
 					subject: ed.flow.name,
-					workshop: projectId,
 					name: ed.flow.name,
 					guard: flowGuard,
 					pageState: () => ({
 						yaml: ed.currentYAML(),
-						errors: ed.validation?.ok === false ? (ed.validation.errors ?? []) : [],
-						params: boundParams
+						errors: ed.validation?.ok === false ? (ed.validation.errors ?? []) : []
 					})
 				}
 			: null
@@ -146,10 +140,29 @@
 
 <FlowHeader {ed} />
 
-{#if ed.flow?.builtin}
+{#if ed.workshop && ed.flow}
+	<div class="strip glass">
+		<Callout glyph={I.info}>{t('page.flow.readOnly')}</Callout>
+	</div>
+{:else if ed.flow?.builtin}
 	<div class="strip glass">
 		<Callout glyph={I.workshop}>
 			{@html th('page.flow.builtinCallout')}
+		</Callout>
+	</div>
+{/if}
+{#if ed.problems.length}
+	<div class="strip glass">
+		<Callout hue="attention" glyph={I.info} ondismiss={() => (ed.problems = [])}>
+			<p class="ptitle">{t('page.flow.problems', { count: ed.problems.length })}</p>
+			<ul class="problems">
+				{#each ed.problems as p (p.configurationId)}
+					<li>
+						<a href={to.workshop(p.projectId, 'configurations')}>{p.projectName} / {p.name}</a>
+						— {p.problem}
+					</li>
+				{/each}
+			</ul>
 		</Callout>
 	</div>
 {/if}
@@ -297,6 +310,13 @@
 	.strip {
 		margin: var(--shell-gap) var(--shell-gap) 0;
 		border-radius: var(--r-btn);
+	}
+	.ptitle {
+		margin: 0;
+	}
+	.problems {
+		margin: 4px 0 0;
+		padding-left: 18px;
 	}
 	.fe {
 		flex: 1;

@@ -1,14 +1,22 @@
 <script lang="ts">
 	// Workshop overview (DESIGN 7.7): the header, then a tab strip — Overview,
-	// Runs, Tickets, Merge requests, Flows, Artifacts, Automations, Health, Members,
-	// Settings — driven by ?tab=. Settings is listed only to a caller holding
-	// project:write (kept while the workshop loads, when nothing renders under
-	// it anyway); without it ?tab=settings falls back to Overview.
+	// Runs, Tickets, Merge requests, Configurations, Artifacts, Automations,
+	// Health, Members, Settings — driven by ?tab=. Settings is listed only to a
+	// caller holding project:write (kept while the workshop loads, when nothing
+	// renders under it anyway); without it ?tab=settings falls back to
+	// Overview. The old ?tab=flows lands on Configurations: the workshop's
+	// flows are its owner's library now.
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { api } from '$lib/api';
-	import { projectCan, type Flow, type Integration, type Project } from '$lib/domain';
+	import {
+		projectCan,
+		type Configuration,
+		type ConfigurationDefault,
+		type Integration,
+		type Project
+	} from '$lib/domain';
 	import { fleet } from '$lib/app/fleet.svelte';
 	import { to, type WorkshopTab } from '$lib/core/urls';
 	import { t } from '$lib/i18n/index.svelte';
@@ -23,7 +31,7 @@
 	import OverviewTab from '$lib/workshop/OverviewTab.svelte';
 	import RunsTab from '$lib/workshop/RunsTab.svelte';
 	import TicketsTab from '$lib/workshop/TicketsTab.svelte';
-	import FlowsTab from '$lib/workshop/FlowsTab.svelte';
+	import ConfigurationsTab from '$lib/workshop/ConfigurationsTab.svelte';
 	import ArtifactsLibrary from '$lib/review/ArtifactsLibrary.svelte';
 	import AutomationsTab from '$lib/workshop/AutomationsTab.svelte';
 	import MergeRequestsTab from '$lib/workshop/MergeRequestsTab.svelte';
@@ -38,7 +46,7 @@
 		'runs',
 		'tickets',
 		'mrs',
-		'flows',
+		'configurations',
 		'artifacts',
 		'automations',
 		'health',
@@ -49,15 +57,17 @@
 		ALL_TABS.filter((tb) => tb !== 'settings' || !project || projectCan(project, 'project:write'))
 	);
 	const tab = $derived.by<WorkshopTab>(() => {
-		const q = page.url.searchParams.get('tab') as WorkshopTab | null;
+		const raw = page.url.searchParams.get('tab');
+		const q = (raw === 'flows' ? 'configurations' : raw) as WorkshopTab | null;
 		return q && TABS.includes(q) ? q : 'overview';
 	});
 
 	let project = $state<Project | null>(null);
 	let integrations = $state<Integration[] | null>(null);
-	let flows = $state<Flow[] | null>(null);
+	let configurations = $state<Configuration[] | null>(null);
+	let defaults = $state<ConfigurationDefault[] | null>(null);
 	let error = $state('');
-	let flowsError = $state('');
+	let configurationsError = $state('');
 
 	async function loadProject() {
 		try {
@@ -67,18 +77,22 @@
 			error = errorMessage(e);
 		}
 	}
-	async function loadFlows() {
+	// The configurations and the defaults, read again after each change.
+	async function loadConfigurations() {
 		try {
-			flows = await api.flows.list(projectId);
-			flowsError = '';
+			[configurations, defaults] = await Promise.all([
+				api.configurations.list(projectId),
+				api.configurations.defaults(projectId)
+			]);
+			configurationsError = '';
 		} catch (e) {
-			flowsError = errorMessage(e);
+			configurationsError = errorMessage(e);
 		}
 	}
 
 	onMount(() => {
 		void loadProject();
-		void loadFlows();
+		void loadConfigurations();
 		api.integrations
 			.list()
 			.then((l) => (integrations = l))
@@ -88,18 +102,17 @@
 	const runs = $derived(fleet.runs.filter((r) => r.projectId === projectId));
 	const live = $derived(fleet.liveByProject.get(projectId) ?? []);
 	const pings = $derived(fleet.pingsByProject.get(projectId) ?? 0);
-	const ownFlows = $derived((flows ?? []).filter((f) => !f.builtin));
 
 	const counts = $derived<Partial<Record<WorkshopTab, number | undefined>>>({
 		runs: live.length || undefined,
-		flows: flows ? ownFlows.length : undefined
+		configurations: configurations?.length
 	});
 	const LABELS: Record<WorkshopTab, string> = $derived({
 		overview: t('page.workshop.tabOverview'),
 		runs: t('page.runs.title'),
 		tickets: t('page.tickets.title'),
 		mrs: t('page.workshop.tabMrs'),
-		flows: t('page.workshops.flows'),
+		configurations: t('workshop.configurations.tab'),
 		artifacts: t('workshop.artifacts.tab'),
 		automations: t('page.workshop.tabAutomations'),
 		health: t('page.workshop.tabHealth'),
@@ -177,15 +190,21 @@
 		{#if error}<ErrorCard cause={t('page.channels.failed')} detail={error} />{/if}
 		<div class="tab readable">
 			{#if tab === 'overview'}
-				<OverviewTab {project} {integrations} {flows} {runs} />
+				<OverviewTab {project} {integrations} {configurations} {defaults} {runs} />
 			{:else if tab === 'runs'}
 				<RunsTab {project} {runs} />
 			{:else if tab === 'tickets'}
 				<TicketsTab {project} />
 			{:else if tab === 'mrs'}
-				<MergeRequestsTab {project} {flows} />
-			{:else if tab === 'flows'}
-				<FlowsTab {project} {flows} error={flowsError} onreload={loadFlows} />
+				<MergeRequestsTab {project} {configurations} {defaults} />
+			{:else if tab === 'configurations'}
+				<ConfigurationsTab
+					{project}
+					{configurations}
+					{defaults}
+					error={configurationsError}
+					onreload={loadConfigurations}
+				/>
 			{:else if tab === 'artifacts'}
 				<ArtifactsLibrary project={projectId} />
 			{:else if tab === 'automations'}
@@ -195,7 +214,7 @@
 			{:else if tab === 'members'}
 				<MembersTab {project} />
 			{:else if tab === 'settings'}
-				<SettingsTab {project} {integrations} {flows} {runs} onsaved={(p) => (project = p)} />
+				<SettingsTab {project} {integrations} {runs} onsaved={(p) => (project = p)} />
 			{/if}
 		</div>
 	{/if}

@@ -17,7 +17,6 @@ export interface Project {
 	repos: ExtraRepo[];
 	commands: Record<string, string>;
 	workspace: WorkspacePolicy;
-	defaultFlow: string;
 	/** The ticket-source integration the workshop's tickets come from: a
 	 *  remote tracker or the owner's internal one. Several workshops may
 	 *  share one. '' on a draft = the owner's internal tracker. */
@@ -211,6 +210,10 @@ export interface PreflightStep {
 	id: string;
 	ok: boolean;
 	error?: string;
+	/** The configuration it checked (the configuration step). */
+	configuration?: string;
+	/** Not run: no configuration resolved for it. */
+	skipped?: boolean;
 }
 
 export interface Preflight {
@@ -222,6 +225,9 @@ export interface Preflight {
 export interface EnvCheck {
 	id: string;
 	projectId: string;
+	/** The configuration it checked with (its skillsets, flow); absent when
+	 *  none resolved. */
+	configuration?: string;
 	/** cancelled: stopped by hand, or superseded by a newer check. */
 	status: 'running' | 'pass' | 'fail' | 'cancelled';
 	keep: boolean;

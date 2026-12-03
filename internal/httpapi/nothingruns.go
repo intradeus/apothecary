@@ -8,25 +8,25 @@ package httpapi
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
-	"apothecary/internal/account/auth"
 	"apothecary/internal/flow"
 	"apothecary/internal/run/runinput"
 	"apothecary/internal/skills"
 )
 
-// NothingRunRequest starts a run on nothing: of Flow ("" = the project's
-// default flow), which must start its runs on nothing (operates_on:
-// nothing), with Params over the project's bindings. Everything is optional.
+// NothingRunRequest starts a run on nothing: of Configuration (an id of the
+// workshop's), or a custom start of Flow, or — neither named — the
+// workshop's default configuration for runs on nothing; its flow must start
+// its runs on nothing (operates_on: nothing). Everything is optional.
 type NothingRunRequest struct {
 	// Title names the run ("" = "manual run - " and the time, UTC).
-	Title string `json:"title,omitempty"`
-	Flow  string `json:"flow,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Configuration string `json:"configuration,omitempty"`
+	Flow          string `json:"flow,omitempty"`
 	// Branch is the branch the run starts from ("" = the repository's
 	// default branch).
 	Branch string `json:"branch,omitempty"`
@@ -37,10 +37,12 @@ type NothingRunRequest struct {
 	// NewBranch names that fresh branch, used as written ("" = named after
 	// the run, with the run's suffix). Not with OnBranch, and not Branch's
 	// own name: working on an existing branch is what OnBranch says.
-	NewBranch string            `json:"new_branch,omitempty"`
-	Params    map[string]string `json:"params,omitempty"`
-	// Skillsets are the caller's to install into the workspace (seq 0 = latest).
-	Skillsets []skills.Ref `json:"skillsets,omitempty"`
+	NewBranch string `json:"new_branch,omitempty"`
+	// Params override the configuration's values (or the flow's defaults).
+	Params map[string]string `json:"params,omitempty"`
+	// Skillsets to install (seq 0 = latest): the caller's own, or ones the
+	// configuration lists. Absent = the configuration's; an empty list = none.
+	Skillsets []skills.Ref `json:"skillsets,omitzero"`
 }
 
 // manualRunTitle is what a run on nothing is called when no one named it.
@@ -52,36 +54,46 @@ func (s *Server) startNothingRun(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	projectID := r.PathValue("id")
 	var body NothingRunRequest
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-			writeErr(w, http.StatusBadRequest, "body: "+err.Error())
-			return
-		}
+	if !readStartBody(w, r, &body) {
+		return
 	}
 	p, err := s.Conf.GetProject(ctx, projectID)
 	if err != nil {
 		confErr(w, err)
 		return
 	}
-	flowName := body.Flow
-	if flowName == "" {
-		flowName = p.DefaultFlow
+	start, ok := s.personStart(w, r, projectID, body.Configuration, body.Flow)
+	if !ok {
+		return
 	}
 	// The engine takes a bare start for a ticket flow too (a ticket is not
-	// required of one): here, the flow must be one that starts on nothing.
-	f, err := s.Conf.ParsedFlow(ctx, projectID, flowName)
-	if err != nil {
-		confErr(w, err)
-		return
-	}
-	if !f.OperatesOnNothing() {
-		noun := "ticket"
-		if f.OperatesOnMR() {
-			noun = "merge request"
+	// required of one): here, a flow named, or the configuration's, must be
+	// one that starts on nothing. The default for runs on nothing is one
+	// already (confstore skips a default whose flow no longer is).
+	flowName := body.Flow
+	if body.Configuration != "" && flowName == "" {
+		c, err := s.Conf.GetConfiguration(ctx, projectID, body.Configuration)
+		if err != nil {
+			confErr(w, err)
+			return
 		}
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("flow %q starts its runs on a %s (operates_on: %s): start it from the %s's page, or pick a flow that starts on nothing (operates_on: %s)",
-			flowName, noun, f.OperatesOn, noun, flow.OperatesOnNothing))
-		return
+		flowName = c.FlowName
+	}
+	if flowName != "" {
+		f, err := s.Conf.ParsedFlow(ctx, projectID, flowName)
+		if err != nil {
+			confErr(w, err)
+			return
+		}
+		if !f.OperatesOnNothing() {
+			noun := "ticket"
+			if f.OperatesOnMR() {
+				noun = "merge request"
+			}
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("flow %q starts its runs on a %s (operates_on: %s): start it from the %s's page, or pick a flow that starts on nothing (operates_on: %s)",
+				flowName, noun, f.OperatesOn, noun, flow.OperatesOnNothing))
+			return
+		}
 	}
 	t := runinput.Ticket{Title: strings.TrimSpace(body.Title), SourceBranch: strings.TrimSpace(body.Branch)}
 	if t.Title == "" {
@@ -102,8 +114,8 @@ func (s *Server) startNothingRun(w http.ResponseWriter, r *http.Request) {
 		// "" leaves the name to the engine: after the run, with its suffix.
 		t.Branch = newBranch
 	}
-	runID, err := s.Runs.CreateRunWith(ctx, t, flowName, projectID,
-		runinput.Input{Params: body.Params, Skillsets: body.Skillsets, Starter: auth.UserID(ctx)})
+	start.Params, start.Skillsets = body.Params, body.Skillsets
+	runID, err := s.Runs.CreateRunWith(ctx, t, body.Flow, projectID, start)
 	if err != nil {
 		runStartErr(w, err)
 		return

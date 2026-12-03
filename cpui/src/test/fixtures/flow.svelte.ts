@@ -89,7 +89,7 @@ export const anAction = (slug: string, over: Partial<ActionSpec> = {}): ActionSp
 });
 
 export const aFlow = (over: Partial<Flow> = {}): Flow => ({
-	projectId: 'p1',
+	configuredIn: [],
 	name: 'builder',
 	yaml: 'name: builder\n',
 	hash: 'abcdef0123456789',

@@ -1077,8 +1077,9 @@ func TestNewTokenGrant(t *testing.T) {
 		t.Errorf("scoped with no vocabulary = %v", err)
 	}
 	var checked []string
-	s.CheckGrant = func(actions []string) error {
-		checked = actions
+	var limited bool
+	s.CheckGrant = func(actions []string, lim bool) error {
+		checked, limited = actions, lim
 		if slices.Contains(actions, "nope") {
 			return errors.New("unknown action nope")
 		}
@@ -1096,7 +1097,7 @@ func TestNewTokenGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(checked, []string{"run:read"}) || !reflect.DeepEqual(tok.ProjectIDs, []string{"p1", "p2"}) || !tok.Scoped() {
+	if !reflect.DeepEqual(checked, []string{"run:read"}) || !limited || !reflect.DeepEqual(tok.ProjectIDs, []string{"p1", "p2"}) || !tok.Scoped() {
 		t.Errorf("minted = %+v (checked %v)", tok, checked)
 	}
 	in.Actions[0] = "changed"
@@ -1106,7 +1107,7 @@ func TestNewTokenGrant(t *testing.T) {
 	}
 
 	_, tok, err = s.NewToken(ctx, u.ID, "any workshop", nil, Grant{Actions: []string{"run:read"}, ProjectIDs: []string{}})
-	if err != nil || tok.ProjectIDs != nil {
+	if err != nil || tok.ProjectIDs != nil || limited {
 		t.Errorf("empty workshop list = %#v, %v", tok.ProjectIDs, err)
 	}
 	_, tok, err = s.NewToken(ctx, u.ID, "full", nil, Grant{})

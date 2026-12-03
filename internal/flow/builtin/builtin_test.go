@@ -459,9 +459,9 @@ func TestHandsOnTemplate(t *testing.T) {
 }
 
 // TestBuiltinFlowsCarryNoModel: a template names no model — model ids change
-// under a document that must not. The model parameter has no default (the
-// project binds it), every agent stage reads its harness and model from a
-// parameter, and every model parameter either waits for the project or
+// under a document that must not. The model parameter has no default (a
+// configuration sets it), every agent stage reads its harness and model from
+// a parameter, and every model parameter either waits for the configuration or
 // follows another ($model). The shipped example flows leave model unbound
 // too.
 func TestBuiltinFlowsCarryNoModel(t *testing.T) {

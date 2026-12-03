@@ -9,6 +9,6 @@
 	let { children } = $props();
 </script>
 
-{#key page.params.name}
+{#key `${page.params.workshop}/${page.params.name}`}
 	{@render children()}
 {/key}

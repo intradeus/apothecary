@@ -12,7 +12,7 @@ exec deploy/apothecaryd -- apothecaryd <cmd>`):
 |---|---|
 | `apothecaryd serve [-dev]` | the engine (`-dev`: fake adapters + seeded sandbox project) |
 | `apothecaryd keygen` | generate `APOTHECARY_MASTER_KEY` |
-| `apothecaryd envcheck -project <name> [-keep]` | the compliance gate, from the terminal |
+| `apothecaryd envcheck -project <name> [-configuration <name>] [-keep]` | the compliance gate, from the terminal; the models and harnesses checked are the configuration's (default: the workshop's ticket default) |
 | `apothecaryd validate <flow.yaml>` | check a flow file before pasting it into the UI |
 | `apothecaryd rebuild-projections` | rebuild read models from the event log |
 | `apothecaryd user list` | every account, with its role |
@@ -360,3 +360,31 @@ To run an **uncommitted tree** for real, on a local k3d cluster:
 `task k8s:cluster k8s:images k8s:deploy` (see [Kubernetes](kubernetes.md#a-local-cluster)).
 `go run ./cmd/apothecaryd serve -dev` (or `task dev:up`) skips the cluster
 entirely: fake kinds, a seeded sandbox project.
+
+### Upgrading to flow configurations
+
+The release that brings flow configurations and the flow library
+(migrations `0022_flow_configurations` and `0023_flow_library`) drops data on
+upgrade, by design:
+
+- **Saved flows.** Flows leave the workshop for a person's library
+  (*Flows*, `/flows`); the saved flows of every workshop are dropped, and the
+  built-ins remain. Save what you want to keep (copy the YAML) before
+  upgrading, then save it again in the workshop owner's library.
+- **Flow bindings** (the values Workshop → Flows → Configure held) and each
+  **workshop's default flow** are dropped. Make configurations in
+  Workshop → Configurations and set the defaults per kind of work item and
+  ticket type; until a workshop has one, a start that names nothing is
+  refused.
+- **Every automation is switched off.** Its flow and parameters are dropped;
+  it is kept, and can be switched back on once it names a configuration.
+- **Flow versions are kept**, re-keyed by the workshop owner, so a run
+  pinned to one (in flight across the upgrade, or recovered later) still
+  reads its document.
+- Tokens with `project:author` and no workshop limit gain `flow:read` and
+  `flow:write`; a token limited to some workshops never holds `flow:write`.
+
+**No rollback without a dump.** The daemon refuses a database holding a
+migration it does not ship, so the previous release cannot start on an
+upgraded database. Take a dump (`pg_dump`) before upgrading; rolling back
+means the previous chart version and restoring that dump.

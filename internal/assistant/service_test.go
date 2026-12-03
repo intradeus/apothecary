@@ -291,6 +291,17 @@ func (fakeWorkshops) Repos(_ context.Context, person, ws string) ([]assistantpor
 	}, nil
 }
 
+// FlowConfigurations: u1's workshop w1 runs the flow "builder" twice.
+func (fakeWorkshops) FlowConfigurations(_ context.Context, person, flow string) ([]FlowConfiguration, error) {
+	if person != "u1" || flow != "builder" {
+		return nil, nil
+	}
+	return []FlowConfiguration{
+		{Workshop: "w1", WorkshopName: "acme", Name: "careful", Params: map[string]string{"model": "acme/one", "harness": "fake"}},
+		{Workshop: "w1", WorkshopName: "acme", Name: "quick", Problem: "skillset gone"},
+	}, nil
+}
+
 type fakeTokens struct {
 	mu      sync.Mutex
 	n       int
@@ -716,7 +727,6 @@ func TestOpenAndOwnership(t *testing.T) {
 	for name, args := range map[string][3]string{
 		"a bad kind":              {"widget", "w1", "x"},
 		"no subject":              {"flow", "w1", " "},
-		"a flow with no workshop": {"flow", "", "x"},
 		"a workshop out of reach": {"ticket", "w-denied", "x"},
 	} {
 		if _, _, err := w.svc.Open(ctx, "u1", Kind(args[0]), args[1], args[2], false); err == nil {
@@ -725,6 +735,12 @@ func TestOpenAndOwnership(t *testing.T) {
 	}
 	if _, _, err := w.svc.Open(ctx, "u1", KindSkill, "", "skill-1", false); err != nil {
 		t.Errorf("a skill with no workshop: %v", err)
+	}
+	// A flow is the person's library's, in no workshop. Sessions are keyed
+	// by workshop too: one opened on a workshop before is not this one.
+	lib, _, err := w.svc.Open(ctx, "u1", KindFlow, "", "builder", false)
+	if err != nil || lib.Workshop != "" || lib.ID == a.ID {
+		t.Errorf("a flow with no workshop = %+v, %v", lib, err)
 	}
 	// Another person reaches none of it.
 	for name, err := range map[string]error{
@@ -863,6 +879,38 @@ func TestWatchResumes(t *testing.T) {
 		t.Errorf("after a restart = %+v, gap %v, head %d", backlog, gap, fresh.Head())
 	} else {
 		stop()
+	}
+}
+
+// A flow's session is about the person's library: its token reads the
+// library and the language with no workshop limit, and each turn names the
+// configurations of the person's workshops that run the flow.
+func TestFlowSessionReadsTheLibrary(t *testing.T) {
+	w := newWorld(t, "claude-code")
+	ctx := context.Background()
+	s, _, err := w.svc.Open(ctx, "u1", KindFlow, "", "builder", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.svc.token(ctx, &s); err != nil || !slices.Equal(w.tokens.grants[0], []string{"flow:read", "project:read", FillAction}) || w.tokens.scopes[0] != nil {
+		t.Fatalf("flow token = %v %v, %v", w.tokens.grants, w.tokens.scopes, err)
+	}
+	c, err := w.svc.flowConfigurations(ctx, &s)
+	if err != nil || !strings.Contains(c, `"careful" of workshop "acme" (w1), values: harness=fake model=acme/one`) ||
+		!strings.Contains(c, `"quick" of workshop "acme" (w1); its problem now: skillset gone`) {
+		t.Errorf("configurations = %q, %v", c, err)
+	}
+	p := w.svc.prompt(pages[KindFlow], &s, nil, "hi", json.RawMessage(`{"yaml":"name: builder"}`), c, false, "")
+	if !strings.Contains(p, "name: builder") || !strings.Contains(p, `"careful"`) {
+		t.Errorf("prompt = %q", p)
+	}
+	other, _, _ := w.svc.Open(ctx, "u1", KindFlow, "", "draft-1", false)
+	if c, err := w.svc.flowConfigurations(ctx, &other); err != nil || !strings.Contains(c, "No configuration") {
+		t.Errorf("a flow no configuration names = %q, %v", c, err)
+	}
+	gen, _, _ := w.svc.Open(ctx, "u1", KindGeneral, "", "palette", false)
+	if c, err := w.svc.flowConfigurations(ctx, &gen); c != "" || err != nil {
+		t.Errorf("a general session's = %q, %v", c, err)
 	}
 }
 

@@ -9,9 +9,11 @@ import (
 	"apothecary/internal/flow"
 )
 
-// FlowSource adapts the flows table to flow.Source (DESIGN2 §7): documents
-// parse at read time, cached by content hash (saves re-validate, so a
-// cached hash is always parseable).
+// FlowSource adapts the flows table to flow.Source (DESIGN2 §7): a
+// workshop's flow name resolves in its owner's library (the built-ins are
+// layered under it, builtin.FlowSource). Documents parse at read time,
+// cached by content hash (saves re-validate, so a cached hash is always
+// parseable).
 func (s *Service) FlowSource() flow.Source {
 	return &flowSource{svc: s, cache: map[string]*flow.Flow{}}
 }
@@ -22,8 +24,22 @@ type flowSource struct {
 	cache map[string]*flow.Flow
 }
 
+// owner is the workshop's owner, whose library it runs. A workshop gone is
+// a flow not found: nothing of it runs any more.
+func (fs *flowSource) owner(ctx context.Context, projectID, name string) (string, error) {
+	p, err := fs.svc.db.GetProject(ctx, projectID)
+	if errors.Is(err, ErrNotFound) {
+		return "", fmt.Errorf("flow %q: workshop %s: %w", name, projectID, flow.ErrNotFound)
+	}
+	return p.UserID, err
+}
+
 func (fs *flowSource) Get(ctx context.Context, projectID, name string) (*flow.Flow, error) {
-	row, err := fs.svc.db.GetFlow(ctx, projectID, name)
+	userID, err := fs.owner(ctx, projectID, name)
+	if err != nil {
+		return nil, err
+	}
+	row, err := fs.svc.db.GetFlow(ctx, userID, name)
 	if errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("flow %q: %w", name, flow.ErrNotFound)
 	}
@@ -35,9 +51,14 @@ func (fs *flowSource) Get(ctx context.Context, projectID, name string) (*flow.Fl
 
 // GetVersion serves the immutable content-addressed version, so a run keeps
 // executing the document it started with however the name is later edited
-// (flow.PinnedSource, PLAN5 M19).
+// (flow.PinnedSource, PLAN5 M19). Versions are the run's owner's — its
+// workshop's — and read by hash.
 func (fs *flowSource) GetVersion(ctx context.Context, projectID, name, hash string) (*flow.Flow, error) {
-	v, err := fs.svc.db.GetFlowVersion(ctx, projectID, hash)
+	userID, err := fs.owner(ctx, projectID, name)
+	if err != nil {
+		return nil, err
+	}
+	v, err := fs.svc.db.GetFlowVersion(ctx, userID, hash)
 	if errors.Is(err, ErrNotFound) {
 		return nil, fmt.Errorf("flow %q version %s: %w", name, hash, flow.ErrNotFound)
 	}

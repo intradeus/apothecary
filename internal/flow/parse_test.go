@@ -1248,7 +1248,7 @@ func TestTrackerActionSettings(t *testing.T) {
 	if v := fp.Stages[0].Setting("to", ""); v != "In Progress" || v != fq.Stages[0].Setting("to", "") {
 		t.Errorf("plain/quoted text settings differ: %+v vs %+v", fp.Stages[0].Settings, fq.Stages[0].Settings)
 	}
-	// The status may come from a string parameter the workshop binds: with
+	// The status may come from a string parameter a configuration sets: with
 	// no default the flow parses, says what is missing, and runs once bound.
 	withParam := strings.Replace(head, "model: fake/m", "model: fake/m, done_status: { type: string }", 1)
 	viaParam, err := Parse("t.yaml", []byte(withParam+"  - { id: s, type: action, action: ticket_transition, with: { to: $done_status } }\n"))
@@ -1519,7 +1519,7 @@ outcomes:
 }
 
 // A field that reads no parameter refuses one: written there, $name would
-// stay the text "$name", never the value a workshop binds.
+// stay the text "$name", never the value a configuration sets.
 func TestNoParamWhereNoneIsRead(t *testing.T) {
 	head := "name: t\nversion: 5\nparameters: { harness: fake, model: a/b, s: { type: string, default: text } }\n"
 	stage := "main:\n  - { id: a, type: command, run: x }\n"

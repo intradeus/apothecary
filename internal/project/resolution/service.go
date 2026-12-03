@@ -1,12 +1,8 @@
 package resolution
 
 import (
-	"fmt"
 	"strconv"
-	"strings"
 	"time"
-
-	"apothecary/internal/flow"
 )
 
 // Service is one project service as a run uses it (confstore's
@@ -109,27 +105,6 @@ func (r *Resolution) Service(name string) *Service {
 		if r.Services[i].Name == name {
 			return &r.Services[i]
 		}
-	}
-	return nil
-}
-
-// ServicesAvailable checks that every service the flow uses is one the
-// project declares — at run creation, like run_refs: flows are portable,
-// services the project's.
-func (r *Resolution) ServicesAvailable(fl *flow.Flow) error {
-	for _, name := range fl.Services() {
-		if r.Service(name) != nil {
-			continue
-		}
-		names := make([]string, 0, len(r.Services))
-		for _, s := range r.Services {
-			names = append(names, s.Name)
-		}
-		declared := "none — declare it in the project's workspace settings"
-		if len(names) > 0 {
-			declared = strings.Join(names, ", ")
-		}
-		return fmt.Errorf("service %q is not one of the project's services (%s)", name, declared)
 	}
 	return nil
 }

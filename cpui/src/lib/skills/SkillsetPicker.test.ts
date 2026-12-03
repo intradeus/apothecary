@@ -8,7 +8,10 @@ import { deferred } from '$test/helpers';
 import SkillsetPicker from './SkillsetPicker.svelte';
 
 vi.mock('$lib/api', () => ({
-	api: { skillsets: { list: vi.fn(), versions: vi.fn() } }
+	api: {
+		skillsets: { list: vi.fn(), versions: vi.fn() },
+		projects: { skillsets: vi.fn() }
+	}
 }));
 
 const set = (over: Partial<Skillset> = {}) =>
@@ -114,5 +117,60 @@ describe('SkillsetPicker', () => {
 		await userEvent.click(select);
 		expect(await screen.findByRole('option', { name: /latest/ })).toHaveTextContent('v3');
 		expect(screen.getAllByRole('option')).toHaveLength(1);
+	});
+});
+
+describe('SkillsetPicker, a workshop’s skillsets', () => {
+	const shared = (value: SkillsetRef[] = [], names: Record<string, string> = {}) => {
+		const props = bindable({ value, workshop: 'p1', names });
+		render(SkillsetPicker, props);
+		return props;
+	};
+	beforeEach(() => {
+		vi.mocked(api.projects.skillsets).mockResolvedValue([
+			{ id: 's1', name: 'go-backend', description: 'Go services' },
+			{ id: 's2', name: 'svelte-ui', description: '' }
+		]);
+	});
+
+	it("lists the workshop's sets by name, without versions, never the caller's own", async () => {
+		shared([{ id: 's1' }]);
+		expect(await screen.findByRole('checkbox', { name: /go-backend.*Go services/ })).toBeChecked();
+		expect(screen.getByRole('checkbox', { name: 'svelte-ui' })).not.toBeChecked();
+		expect(api.projects.skillsets).toHaveBeenCalledWith('p1');
+		expect(api.skillsets.list).not.toHaveBeenCalled();
+		expect(api.skillsets.versions).not.toHaveBeenCalled();
+		expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+	});
+
+	it('keeps an id it does not know, by the name given, and can untick it', async () => {
+		const props = shared([{ id: 's1' }, { id: 'hidden' }], { hidden: 'release-notes' });
+		const unknown = await screen.findByRole('checkbox', { name: /release-notes/ });
+		expect(unknown).toBeChecked();
+		expect(props.value).toEqual([{ id: 's1' }, { id: 'hidden' }]);
+
+		await userEvent.click(screen.getByRole('checkbox', { name: 'svelte-ui' }));
+		expect(props.value).toEqual([{ id: 's1' }, { id: 's2' }, { id: 'hidden' }]);
+		await userEvent.click(unknown);
+		expect(props.value).toEqual([{ id: 's1' }, { id: 's2' }]);
+	});
+
+	it('shows an unknown id by itself when no name is given', async () => {
+		shared([{ id: 'x9' }]);
+		expect(await screen.findByRole('checkbox', { name: /x9/ })).toBeChecked();
+	});
+
+	it('says the owner has none', async () => {
+		vi.mocked(api.projects.skillsets).mockResolvedValue([]);
+		shared();
+		expect(await screen.findByText('The workshop’s owner has no skillsets.')).toBeInTheDocument();
+		expect(screen.queryByRole('link')).not.toBeInTheDocument();
+	});
+
+	it('shows a failure to list and keeps the value', async () => {
+		vi.mocked(api.projects.skillsets).mockRejectedValue(new Error('forbidden'));
+		const props = shared([{ id: 's1' }]);
+		expect(await screen.findByText('forbidden')).toBeInTheDocument();
+		expect(props.value).toEqual([{ id: 's1' }]);
 	});
 });

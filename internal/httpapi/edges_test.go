@@ -708,7 +708,7 @@ func TestMergeRequestStartRefusals(t *testing.T) {
 	repoHost.Reset()
 	t.Cleanup(repoHost.Reset)
 	mr := repoHost.AddOpenMR("alice", "Add caching", "feature/cache", "main", "a1")
-	if res, data := x.do(t, "POST", "/api/projects/"+pid+"/flows", map[string]any{"name": "on-mr", "yaml": mrFlowYAML}, nil); res.StatusCode != http.StatusCreated {
+	if res, data := x.do(t, "POST", "/api/flows", map[string]any{"name": "on-mr", "yaml": mrFlowYAML}, nil); res.StatusCode != http.StatusCreated {
 		t.Fatalf("flow = %d %s", res.StatusCode, data)
 	}
 	start := "/api/projects/" + pid + "/mrs/" + itoa(int64(mr.IID)) + "/runs"
@@ -723,10 +723,13 @@ func TestMergeRequestStartRefusals(t *testing.T) {
 	if after := len(listTickets(t, x, pid)); after != before {
 		t.Errorf("a refused run left a ticket behind: %d -> %d", before, after)
 	}
-	// The project's default flow when the body names none: here one that does
-	// not take merge requests either.
-	if res, data := x.do(t, "POST", start, nil, nil); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("default flow = %d %s", res.StatusCode, data)
+	// No default for merge requests: a start naming nothing says so.
+	if res, data := x.do(t, "POST", start, nil, nil); res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "no default configuration") {
+		t.Errorf("no default = %d %s", res.StatusCode, data)
+	}
+	// Nor is a body read loosely.
+	if res, data := x.do(t, "POST", start, map[string]any{"flow": "on-mr", "params": map[string]string{}, "binding": "x"}, nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("unknown field = %d %s", res.StatusCode, data)
 	}
 
 	// A closed merge request is no place to start.

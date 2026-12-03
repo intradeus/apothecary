@@ -242,6 +242,31 @@ func (w workshopRepos) Repos(ctx context.Context, person, workshop string) ([]as
 	return out, nil
 }
 
+// FlowConfigurations are the configurations of person's own workshops
+// naming the flow: those run person's library.
+func (w workshopRepos) FlowConfigurations(ctx context.Context, person, flow string) ([]assistant.FlowConfiguration, error) {
+	ps, err := w.conf.ListProjects(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	var out []assistant.FlowConfiguration
+	for _, p := range ps {
+		if p.UserID != person {
+			continue
+		}
+		cs, err := w.conf.ListConfigurations(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cs {
+			if c.FlowName == flow {
+				out = append(out, assistant.FlowConfiguration{Workshop: p.ID, WorkshopName: p.Name, Name: c.Name, Params: c.Params, Problem: c.Problem})
+			}
+		}
+	}
+	return out, nil
+}
+
 // repoName is a repository's last path segment, without .git.
 func repoName(raw string) string {
 	u, err := url.Parse(raw)

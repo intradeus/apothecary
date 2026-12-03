@@ -2,18 +2,14 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { KVRow } from '$lib/ui/KeyValueEditor.svelte';
-import { aFlow, bindable } from '$test/fixtures/app.svelte';
+import { bindable } from '$test/fixtures/app.svelte';
 import { text } from '$test/helpers';
 import WorkshopSection from './WorkshopSection.svelte';
 
 const setup = (over: Record<string, unknown> = {}) => {
 	const props = bindable({
-		ownFlows: [aFlow({ name: 'mine' })],
-		templateFlows: [aFlow({ name: 'tpl', builtin: true })],
-		noFlows: false,
 		dupKeys: new Set<string>(),
 		name: '',
-		defaultFlow: 'mine',
 		commandRows: [{ key: '', value: '' }] as KVRow[],
 		...over
 	});
@@ -38,18 +34,9 @@ describe('WorkshopSection', () => {
 		expect(screen.getByLabelText('Workshop name')).toBeRequired();
 	});
 
-	it("groups flows into the workshop's and the templates, and binds the pick", async () => {
-		const props = setup();
-		await userEvent.click(screen.getByRole('combobox', { name: 'Default flow' }));
-		expect(await screen.findByText('This workshop’s flows')).toBeInTheDocument();
-		expect(screen.getByText('Built-in templates')).toBeInTheDocument();
-		await userEvent.click(screen.getByRole('option', { name: 'tpl' }));
-		expect(props.defaultFlow).toBe('tpl');
-	});
-
-	it('says when no flow exists', () => {
-		setup({ noFlows: true, ownFlows: [], templateFlows: [], defaultFlow: '' });
-		expect(screen.getByText(/No flows exist yet/)).toBeInTheDocument();
+	it('asks for no default flow: configurations replaced it', () => {
+		setup();
+		expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
 	});
 
 	it('edits commands through to the rows, and counts the named ones', async () => {

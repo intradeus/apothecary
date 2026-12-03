@@ -21,7 +21,7 @@
 		initial?: string;
 		/** The submit button's label. */
 		action: string;
-		/** Names already used in this workshop. */
+		/** Names already in your library. */
 		taken?: string[];
 		/** Copy above the field. */
 		children?: Snippet;

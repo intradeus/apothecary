@@ -541,13 +541,18 @@ func TestManualStartPolicySurfacesTheHoldWithoutStarting(t *testing.T) {
 	ph.waitPhaseRuns(t, runID, "conflicts", 1)
 }
 
-// The start policy may come from a parameter the project binds.
+// The start policy may come from a parameter the configuration sets.
 func TestStartPolicyFromAParam(t *testing.T) {
 	doc := strings.Replace(phasedFlowDoc, "parameters: { harness: fake, model: fake/model }",
 		"parameters: { harness: fake, model: fake/model, rebase: { type: string, default: confirm, enum: [auto, confirm, manual] } }", 1)
 	doc = strings.Replace(doc, "on: { signal: mr_conflicts, start: confirm }", "on: { signal: mr_conflicts, start: $rebase }", 1)
-	ph := newPhasedHarnessWith(t, doc, func(_ *harness, d *Deps) { d.Bindings = staticBindings{"rebase": "auto"} })
-	runID := ph.start(t)
+	ph := newPhasedHarnessWith(t, doc, func(h *harness, _ *Deps) { h.confs.params(map[string]string{"rebase": "auto"}) })
+	runID, err := ph.e.CreateRun(context.Background(), runinput.Ticket{Title: "Phased"}, "", testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph.waitState(t, runID, run.InReview)
+	ph.waitIdle(t, runID)
 	ph.repoHost.SetTargetSHA(1, "t1")
 	ph.repoHost.SetMergeable(1, repoport.MergeConflicts, "h1")
 	ph.waitPhaseRuns(t, runID, "conflicts", 1)

@@ -212,8 +212,8 @@ func TestDevBootRunsAFlowAndRecoversIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.DefaultFlow != "dev" || len(p.HarnessIDs) != 1 {
-		t.Fatalf("seeded project = %+v", p)
+	if c, ok, err := a.conf.DefaultConfiguration(ctx, p.ID, "ticket", "feat"); err != nil || !ok || c.FlowName != "dev" || len(p.HarnessIDs) != 1 {
+		t.Fatalf("seeded project = %+v, its tickets' default = %+v %v %v", p, c, ok, err)
 	}
 	// The four fakes, and the internal tracker the dev workshop reads.
 	all, err := a.conf.ListIntegrations(ctx, "")
@@ -235,7 +235,10 @@ func TestDevBootRunsAFlowAndRecoversIt(t *testing.T) {
 	}
 
 	// The seed is ownerless; a dev hands it to the first account by hand —
-	// all but the provisioner, which stays the instance's.
+	// all but the provisioner, which stays the instance's. Flows are their
+	// owner's library now: the dev flow (and its versions, which runs pin)
+	// go with the workshop, or its configuration would name a flow the new
+	// owner does not have.
 	u, err := a.store.GetUserByLogin(ctx, "lu")
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +251,8 @@ func TestDevBootRunsAFlowAndRecoversIt(t *testing.T) {
 	for _, stmt := range []string{
 		"UPDATE projects SET user_id=$1",
 		"UPDATE integrations SET user_id=$1 WHERE port <> 'provisioner'",
+		"UPDATE flows SET user_id=$1 WHERE user_id=''",
+		"UPDATE flow_versions SET user_id=$1 WHERE user_id=''",
 	} {
 		if _, err := db.Exec(ctx, stmt, u.ID); err != nil {
 			t.Fatal(err)
@@ -549,8 +554,17 @@ func TestSeedDevProject(t *testing.T) {
 	if err == nil && p.ProvisionerID != prov.ID {
 		t.Errorf("dev builds on %q, want the instance's %q", p.ProvisionerID, prov.ID)
 	}
-	if err != nil || p.DefaultFlow != "dev" {
+	if err != nil {
 		t.Fatalf("seeded = %+v, %v", p, err)
+	}
+	// The dev flow is the owner's (""), and the workshop's tickets run a
+	// configuration of it by default; nothing else has a default.
+	if _, err := conf.GetFlow(ctx, "", "dev"); err != nil {
+		t.Errorf("the dev flow is not in the owner's library: %v", err)
+	}
+	defs, err := conf.ListConfigurationDefaults(ctx, p.ID)
+	if err != nil || len(defs) != 1 || defs[0].Kind != "ticket" || defs[0].Type != "" || defs[0].ConfigurationName != "dev" || defs[0].Problem != "" {
+		t.Errorf("seeded defaults = %+v, %v", defs, err)
 	}
 	// Seeded twice is seeded once.
 	if err := seedDevProject(ctx, conf); err != nil {

@@ -27,9 +27,10 @@ type Store interface {
 	RunQuery(ctx context.Context, c Compiled) ([]Row, error)
 	Drill(ctx context.Context, c Compiled) ([]DrillRun, error)
 	Values(ctx context.Context, c Compiled) ([]string, error)
-	// FlowVersionLabels names the given projects' flow versions "<name> v<n>", n
-	// counting a flow's versions in its project from 1; a hash with no
-	// version row (a built-in flow) is absent.
+	// FlowVersionLabels names the flow versions of the given projects'
+	// owners' libraries "<name> v<n>", n counting a flow's versions in its
+	// owner's library from 1; a hash with no version row (a built-in flow) is
+	// absent.
 	FlowVersionLabels(ctx context.Context, projects []string, hashes []string) (map[string]string, error)
 	// ProjectNames names the ids among the given projects.
 	ProjectNames(ctx context.Context, projects []string, ids []string) (map[string]string, error)

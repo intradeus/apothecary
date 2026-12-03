@@ -80,8 +80,7 @@ func TestNoRefreshTokenReachesAWorkspace(t *testing.T) {
 			harness("omp", "omp", anthropic, gemini, chatgpt),
 			harness("claude-code", "cc", anthropic),
 		},
-		Repo:        confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"},
-		DefaultFlow: "builder",
+		Repo: confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"},
 	})
 	if err != nil {
 		t.Fatal(err)

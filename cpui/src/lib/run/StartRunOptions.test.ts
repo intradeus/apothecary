@@ -1,108 +1,131 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { flushSync } from 'svelte';
+import { createRawSnippet, flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
-import type { Flow, Integration, Model, OpenMergeRequest, SkillsetRef } from '$lib/domain';
-import { aProject } from '$test/fixtures';
+import type { Flow, Model, OpenMergeRequest, SkillsetRef } from '$lib/domain';
 import { aFlow, anOpenMr, aParam, bound, settled } from '$test/fixtures/run-components';
 import { deferred } from '$test/helpers';
 import StartRunOptions from './StartRunOptions.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
-		flows: { get: vi.fn(), binding: vi.fn() },
-		projects: { get: vi.fn(), mergeRequests: vi.fn() },
-		integrations: { list: vi.fn(), models: vi.fn() },
+		flows: { getInWorkshop: vi.fn() },
+		projects: { harnesses: vi.fn(), harnessModels: vi.fn(), mergeRequests: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
 
+// Every prop a test writes or reads back is listed, so `bound` binds it.
 const defaults = {
 	projectId: 'p1',
 	flowName: 'builder',
 	params: {} as Record<string, string>,
 	mr: 0,
-	skillsets: [] as SkillsetRef[]
+	ready: true,
+	skillsets: undefined as SkillsetRef[] | undefined,
+	baseSkillsets: [] as { id: string; name: string }[],
+	open: false
 };
 
-type Props = Omit<typeof defaults, 'params'> & {
-	params: Record<string, string>;
+type Props = typeof defaults & {
 	askMR?: boolean;
-	askSkillsets?: boolean;
 	under?: Record<string, string>;
-	underLabel?: 'workshop' | 'run';
+	layer?: 'configuration' | 'run' | 'flow';
 };
 
-function mount(over: Partial<Props> = {}) {
+function mount(over: Partial<Props> & Record<string, unknown> = {}) {
 	const props = bound<Props>({ ...defaults, ...over });
 	render(StartRunOptions, { props });
 	return props;
 }
-const flowIs = (over: Partial<Flow>) => vi.mocked(api.flows.get).mockResolvedValue(aFlow(over));
+const flowIs = (over: Partial<Flow>) =>
+	vi.mocked(api.flows.getInWorkshop).mockResolvedValue(aFlow(over));
 const openMrs = (...list: OpenMergeRequest[]) =>
 	vi.mocked(api.projects.mergeRequests).mockResolvedValue(list.map((mr) => ({ mr, runs: 0 })));
 const onMrFlow = { operatesOn: 'merge_request' } as Partial<Flow>;
-const advanced = () => screen.findByText(/Advanced · parameters/);
-const harness = (id: string, kind: string) =>
-	({ id, kind, name: id, port: 'harness' }) as unknown as Integration;
+const loaded = () => screen.findByText(/Change the|Starts on the flow’s own/);
+const customize = () => screen.getByText('Customize').closest('details')!;
+const aSet = (id: string, name: string) =>
+	({ id, name, description: '', headSeq: 1, skillIds: [] }) as never;
 
 describe('StartRunOptions', () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
 		flowIs({});
-		vi.mocked(api.flows.binding).mockResolvedValue({
-			projectId: 'p1',
-			flowName: 'builder',
-			params: {},
-			updatedAt: ''
-		});
-		vi.mocked(api.projects.get).mockResolvedValue(aProject({ harnessIds: [] }));
+		vi.mocked(api.projects.harnesses).mockResolvedValue([]);
+		vi.mocked(api.projects.harnessModels).mockResolvedValue([]);
 		vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
-		vi.mocked(api.integrations.list).mockResolvedValue([]);
-		vi.mocked(api.integrations.models).mockResolvedValue([]);
 		vi.mocked(api.skillsets.list).mockResolvedValue([]);
 		vi.mocked(api.skillsets.versions).mockResolvedValue([]);
 	});
 
+	describe('Customize', () => {
+		it('is closed by default', async () => {
+			mount();
+			await loaded();
+			expect(customize()).not.toHaveAttribute('open');
+		});
+
+		it('opens by itself when asked to (a problem, a flow by hand)', async () => {
+			mount({ open: true });
+			await loaded();
+			expect(customize()).toHaveAttribute('open');
+		});
+
+		it('opens once the reason arrives', async () => {
+			const props = mount();
+			await loaded();
+			flushSync(() => (props.open = true));
+			await waitFor(() => expect(customize()).toHaveAttribute('open'));
+		});
+
+		it('renders what it is given above and below the fields', async () => {
+			const snippet = (text: string) =>
+				createRawSnippet(() => ({ render: () => `<p>${text}</p>` }));
+			mount({ top: snippet('the flow picker'), bottom: snippet('save as') });
+			await loaded();
+			expect(screen.getByText('the flow picker')).toBeInTheDocument();
+			expect(screen.getByText('save as')).toBeInTheDocument();
+		});
+
+		it('shows only the top while no flow is chosen', async () => {
+			const snippet = createRawSnippet(() => ({ render: () => '<p>the flow picker</p>' }));
+			mount({ flowName: '', top: snippet });
+			expect(screen.getByText('the flow picker')).toBeInTheDocument();
+			expect(screen.queryByText('Skillsets')).not.toBeInTheDocument();
+			expect(api.flows.getInWorkshop).not.toHaveBeenCalled();
+		});
+	});
+
 	describe('loading the flow', () => {
-		it('shows nothing until the flow is known', () => {
-			vi.mocked(api.flows.get).mockReturnValue(deferred<Flow>().promise);
-			const { container } = render(StartRunOptions, { props: bound({ ...defaults }) });
-
-			expect(container).toHaveTextContent('');
+		it('shows no fields until the flow is known', () => {
+			vi.mocked(api.flows.getInWorkshop).mockReturnValue(deferred<Flow>().promise);
+			mount();
+			expect(screen.queryByText('Skillsets')).not.toBeInTheDocument();
 		});
 
-		it('asks for the flow it is given', async () => {
+		it('asks the workshop for the flow it is given', async () => {
 			mount({ flowName: 'hotfix' });
-
-			await advanced();
-			expect(api.flows.get).toHaveBeenCalledExactlyOnceWith('p1', 'hotfix');
-			expect(api.flows.binding).toHaveBeenCalledExactlyOnceWith('p1', 'hotfix');
-		});
-
-		it('asks nothing without a project or a flow', () => {
-			mount({ flowName: '' });
-			expect(api.flows.get).not.toHaveBeenCalled();
+			await loaded();
+			expect(api.flows.getInWorkshop).toHaveBeenCalledExactlyOnceWith('p1', 'hotfix');
 		});
 
 		it('says why when the flow cannot be read', async () => {
-			vi.mocked(api.flows.get).mockRejectedValue(new Error('gone'));
+			vi.mocked(api.flows.getInWorkshop).mockRejectedValue(new Error('gone'));
 			mount();
-
 			expect(
 				await screen.findByText('Couldn’t load the flow’s parameters: gone')
 			).toBeInTheDocument();
 		});
 
-		it('clears that once a flow loads', async () => {
-			vi.mocked(api.flows.get).mockRejectedValueOnce(new Error('gone'));
+		it('clears that once a flow loads, or none is chosen', async () => {
+			vi.mocked(api.flows.getInWorkshop).mockRejectedValueOnce(new Error('gone'));
 			const props = mount();
 			await screen.findByText(/Couldn’t load/);
 
 			flushSync(() => (props.flowName = 'hotfix'));
-
-			await advanced();
+			await loaded();
 			expect(screen.queryByText(/Couldn’t load/)).not.toBeInTheDocument();
 
 			flushSync(() => (props.flowName = ''));
@@ -112,7 +135,7 @@ describe('StartRunOptions', () => {
 
 		it('ignores the answer for a flow no longer chosen', async () => {
 			const slow = deferred<Flow>();
-			vi.mocked(api.flows.get).mockImplementation((_, name) =>
+			vi.mocked(api.flows.getInWorkshop).mockImplementation((_, name) =>
 				name === 'slow'
 					? slow.promise
 					: Promise.resolve(aFlow({ parameters: [aParam({ name: 'fresh' })] }))
@@ -131,18 +154,17 @@ describe('StartRunOptions', () => {
 
 		it('ignores the failure of a flow no longer chosen', async () => {
 			const slow = deferred<Flow>();
-			vi.mocked(api.flows.get).mockImplementation((_, name) =>
+			vi.mocked(api.flows.getInWorkshop).mockImplementation((_, name) =>
 				name === 'slow' ? slow.promise : Promise.resolve(aFlow())
 			);
 			const props = mount({ flowName: 'slow' });
 
 			flushSync(() => (props.flowName = 'quick'));
-			await advanced();
+			await loaded();
 
 			slow.reject(new Error('gone'));
 			await settled();
 
-			expect(screen.getByText(/Advanced/)).toBeInTheDocument();
 			expect(screen.queryByText(/Couldn’t load/)).not.toBeInTheDocument();
 		});
 	});
@@ -150,50 +172,33 @@ describe('StartRunOptions', () => {
 	describe('the layer underneath', () => {
 		const depth = { parameters: [aParam({ name: 'depth', default: 'shallow' })] };
 
-		it('reads the workshop’s binding', async () => {
+		it('shows the configuration’s values', async () => {
 			flowIs(depth);
-			vi.mocked(api.flows.binding).mockResolvedValue({
-				projectId: 'p1',
-				flowName: 'builder',
-				params: { depth: 'deep' },
-				updatedAt: ''
-			});
-			mount();
-
-			expect(await screen.findByText('workshop: deep')).toBeInTheDocument();
+			mount({ under: { depth: 'deep' } });
+			expect(await screen.findByText('configuration: deep')).toBeInTheDocument();
+			expect(screen.getByText(/Change the configuration’s values/)).toBeInTheDocument();
 		});
 
-		it('falls back to the flow’s default when the workshop binds nothing', async () => {
+		it('falls back to the flow’s default where the layer says nothing', async () => {
 			flowIs(depth);
 			mount();
 			expect(await screen.findByText('flow default: shallow')).toBeInTheDocument();
 		});
 
-		it('falls back to the flow’s default when the binding cannot be read', async () => {
+		it('shows the run a rerun comes from', async () => {
 			flowIs(depth);
-			vi.mocked(api.flows.binding).mockRejectedValue(new Error('nope'));
-			mount();
-			expect(await screen.findByText('flow default: shallow')).toBeInTheDocument();
-		});
-
-		it('takes the layer it is given and loads none', async () => {
-			flowIs(depth);
-			mount({ under: { depth: 'medium' }, underLabel: 'run' });
-
+			mount({ under: { depth: 'medium' }, layer: 'run' });
 			expect(await screen.findByText('this run: medium')).toBeInTheDocument();
-			expect(api.flows.binding).not.toHaveBeenCalled();
-		});
-
-		it('explains the layer in its help', async () => {
-			mount({ under: {}, underLabel: 'run' });
 			expect(
-				await screen.findByText(/Override what the run you are starting from used/)
+				screen.getByText(/Change what the run you are starting from used/)
 			).toBeInTheDocument();
 		});
 
-		it('explains the workshop’s layer by default', async () => {
-			mount();
-			expect(await screen.findByText(/Override the workshop’s values/)).toBeInTheDocument();
+		it('says a flow by hand starts on its own defaults', async () => {
+			mount({ layer: 'flow' });
+			expect(
+				await screen.findByText('Starts on the flow’s own defaults, with your skillsets.')
+			).toBeInTheDocument();
 		});
 	});
 
@@ -207,20 +212,20 @@ describe('StartRunOptions', () => {
 				]
 			});
 			const { container } = render(StartRunOptions, { props: bound({ ...defaults }) });
-			await advanced();
+			await loaded();
 
 			const names = [...container.querySelectorAll('.pf label .mono')].map((n) => n.textContent);
 			expect(names).toEqual(['timeout', 'max_turns', 'depth']);
 		});
 
-		it('sets an override and counts it', async () => {
+		it('sets an override and counts it as a change', async () => {
 			flowIs({ parameters: [aParam({ name: 'depth' })] });
 			const props = mount();
 
 			await userEvent.type(await screen.findByLabelText(/^depth/), 'deep');
 
 			expect(props.params).toEqual({ depth: 'deep' });
-			expect(screen.getByText('1 overridden')).toBeInTheDocument();
+			expect(screen.getByText('1 change')).toBeInTheDocument();
 		});
 
 		it('drops an override emptied again: empty values never travel', async () => {
@@ -232,46 +237,32 @@ describe('StartRunOptions', () => {
 			await userEvent.clear(field);
 
 			expect(props.params).toEqual({});
-			expect(screen.queryByText(/overridden/)).not.toBeInTheDocument();
+			expect(screen.queryByText(/change/)).not.toBeInTheDocument();
 		});
 
 		it('treats blanks as empty', async () => {
 			flowIs({ parameters: [aParam({ name: 'depth' })] });
 			const props = mount();
-
 			await userEvent.type(await screen.findByLabelText(/^depth/), '   ');
-
 			expect(props.params).toEqual({});
 		});
 
 		it('keeps overrides of parameters the flow declares', async () => {
 			flowIs({ parameters: [aParam({ name: 'depth' })] });
 			const props = mount({ params: { depth: 'deep' } });
-
-			await advanced();
+			await loaded();
 
 			expect(props.params).toEqual({ depth: 'deep' });
 			expect(screen.getByLabelText(/^depth/)).toHaveValue('deep');
-			expect(screen.getByText('1 overridden')).toBeInTheDocument();
 		});
 
-		it('drops overrides the chosen flow does not declare', async () => {
+		it('drops overrides the chosen flow does not declare, again when it changes', async () => {
 			flowIs({ parameters: [aParam({ name: 'depth' })] });
 			const props = mount({ params: { depth: 'deep', old: 'x' } });
-
-			await advanced();
-
 			await vi.waitFor(() => expect(props.params).toEqual({ depth: 'deep' }));
-		});
-
-		it('re-checks them when the flow changes', async () => {
-			flowIs({ parameters: [aParam({ name: 'depth' })] });
-			const props = mount({ params: { depth: 'deep' } });
-			await advanced();
 
 			flowIs({ parameters: [aParam({ name: 'other' })] });
 			flushSync(() => (props.flowName = 'hotfix'));
-
 			await vi.waitFor(() => expect(props.params).toEqual({}));
 		});
 	});
@@ -279,37 +270,53 @@ describe('StartRunOptions', () => {
 	describe('the merge request', () => {
 		it('does not come up for a flow started on a ticket', async () => {
 			mount();
-			await advanced();
-
+			await loaded();
 			expect(screen.queryByText('Merge request')).not.toBeInTheDocument();
 			expect(api.projects.mergeRequests).not.toHaveBeenCalled();
 		});
 
-		it('leaves the choice to an automation', async () => {
+		it('is not asked where the page is the merge request', async () => {
 			flowIs(onMrFlow);
-			mount({ askMR: false });
-			await advanced();
-
+			const props = mount({ askMR: false });
+			await loaded();
 			expect(screen.queryByText('Merge request')).not.toBeInTheDocument();
-			expect(api.projects.mergeRequests).not.toHaveBeenCalled();
+			expect(props.ready).toBe(true);
 		});
 
 		it('says it is listing them', async () => {
 			flowIs(onMrFlow);
 			vi.mocked(api.projects.mergeRequests).mockReturnValue(deferred<never>().promise);
 			mount();
-
 			expect(await screen.findByText('Listing open merge requests…')).toBeInTheDocument();
 		});
 
-		it('starts on the first one open', async () => {
+		it('picks none for the person, and holds the start until they do', async () => {
 			flowIs(onMrFlow);
-			openMrs(anOpenMr({ iid: 20 }), anOpenMr({ iid: 21 }));
+			openMrs(anOpenMr({ iid: 20 }), anOpenMr({ iid: 21, title: 'Other' }));
 			const props = mount();
 
-			expect(await screen.findByRole('combobox', { name: 'Merge request' })).toHaveTextContent(
-				'!20 · Add idempotency keys — ada'
-			);
+			const field = await screen.findByRole('combobox', { name: 'Merge request' });
+			expect(field).toHaveTextContent('Pick a merge request');
+			expect(props.mr).toBe(0);
+			expect(props.ready).toBe(false);
+
+			await userEvent.click(field);
+			await userEvent.click(screen.getByRole('option', { name: /!21/ }));
+
+			expect(props.mr).toBe(21);
+			expect(props.ready).toBe(true);
+		});
+
+		it('keeps the pick while the list is read again for another flow on one', async () => {
+			flowIs(onMrFlow);
+			openMrs(anOpenMr({ iid: 20 }));
+			const props = mount();
+			await userEvent.click(await screen.findByRole('combobox', { name: 'Merge request' }));
+			await userEvent.click(screen.getByRole('option', { name: /!20/ }));
+
+			flushSync(() => (props.flowName = 'other-reviewer'));
+			await settled();
+
 			expect(props.mr).toBe(20);
 		});
 
@@ -317,27 +324,17 @@ describe('StartRunOptions', () => {
 			flowIs(onMrFlow);
 			openMrs(anOpenMr({ iid: 20, draft: true, fork: true }));
 			mount();
-
-			expect(await screen.findByRole('combobox', { name: 'Merge request' })).toHaveTextContent(
-				'!20 · Add idempotency keys — ada · draft · from a fork'
-			);
-		});
-
-		it('binds the one picked, as a number', async () => {
-			flowIs(onMrFlow);
-			openMrs(anOpenMr({ iid: 20 }), anOpenMr({ iid: 21, title: 'Other' }));
-			const props = mount();
-
 			await userEvent.click(await screen.findByRole('combobox', { name: 'Merge request' }));
-			await userEvent.click(screen.getByRole('option', { name: /!21/ }));
-
-			expect(props.mr).toBe(21);
+			expect(
+				screen.getByRole('option', {
+					name: /!20 · Add idempotency keys — ada · draft · from a fork/
+				})
+			).toBeInTheDocument();
 		});
 
-		it('says there are none, and starts on none', async () => {
+		it('says there are none', async () => {
 			flowIs(onMrFlow);
 			const props = mount();
-
 			expect(
 				await screen.findByText('The repository has no open merge request to start on.')
 			).toBeInTheDocument();
@@ -348,7 +345,6 @@ describe('StartRunOptions', () => {
 			flowIs(onMrFlow);
 			vi.mocked(api.projects.mergeRequests).mockRejectedValue(new Error('host down'));
 			mount();
-
 			expect(await screen.findByText('host down')).toBeInTheDocument();
 			expect(screen.queryByRole('combobox', { name: 'Merge request' })).not.toBeInTheDocument();
 		});
@@ -357,13 +353,16 @@ describe('StartRunOptions', () => {
 			flowIs(onMrFlow);
 			openMrs(anOpenMr({ iid: 20 }));
 			const props = mount();
-			await screen.findByRole('combobox', { name: 'Merge request' });
+			await userEvent.click(await screen.findByRole('combobox', { name: 'Merge request' }));
+			await userEvent.click(screen.getByRole('option', { name: /!20/ }));
+			expect(props.mr).toBe(20);
 
 			flowIs({});
 			flushSync(() => (props.flowName = 'hotfix'));
 
 			await vi.waitFor(() => expect(props.mr).toBe(0));
 			await waitFor(() => expect(screen.queryByText('Merge request')).not.toBeInTheDocument());
+			expect(props.ready).toBe(true);
 		});
 
 		it('ignores a list that arrives after the flow changed', async () => {
@@ -379,34 +378,76 @@ describe('StartRunOptions', () => {
 
 			late.resolve([{ mr: anOpenMr({ iid: 20 }), runs: 0 }] as never);
 			await settled();
-
 			expect(props.mr).toBe(0);
 		});
 	});
 
 	describe('skillsets', () => {
-		it('asks by default', async () => {
-			mount();
-			expect(await screen.findByText('Skillsets')).toBeInTheDocument();
+		const base = [
+			{ id: 'o1', name: 'go-backend' },
+			{ id: 'o2', name: 'svelte-ui' }
+		];
+
+		it('shows the layer’s by name, ticked, and sends nothing until touched', async () => {
+			const props = mount({ baseSkillsets: base });
+			await loaded();
+			const group = screen.getByRole('group', { name: 'Skillsets it brings' });
+			expect(within(group).getByRole('checkbox', { name: /go-backend/ })).toBeChecked();
+			expect(within(group).getByRole('checkbox', { name: /svelte-ui/ })).toBeChecked();
+			expect(props.skillsets).toBeUndefined();
 		});
 
-		it('can leave them out', async () => {
-			mount({ askSkillsets: false });
-			await advanced();
+		it('sends the rest once one is unticked, counted as a change', async () => {
+			const props = mount({ baseSkillsets: base });
+			await loaded();
+			await userEvent.click(screen.getByRole('checkbox', { name: /svelte-ui/ }));
 
-			expect(screen.queryByText('Skillsets')).not.toBeInTheDocument();
-			expect(api.skillsets.list).not.toHaveBeenCalled();
+			expect(props.skillsets).toEqual([{ id: 'o1' }]);
+			expect(screen.getByText('1 change')).toBeInTheDocument();
 		});
 
-		it('binds the sets picked', async () => {
+		it('sends none when every one is unticked', async () => {
+			const props = mount({ baseSkillsets: [base[0]] });
+			await loaded();
+			await userEvent.click(screen.getByRole('checkbox', { name: /go-backend/ }));
+			expect(props.skillsets).toEqual([]);
+		});
+
+		it('adds the starter’s own after the layer’s, once each', async () => {
 			vi.mocked(api.skillsets.list).mockResolvedValue([
-				{ id: 's1', name: 'Rust', description: '', headSeq: 1, skillIds: [] } as never
+				aSet('o1', 'go-backend'),
+				aSet('m1', 'my-debug-tricks')
 			]);
-			const props = mount();
+			const props = mount({ baseSkillsets: [base[0]] });
+			await loaded();
+			const picker = await screen.findByRole('group', { name: 'Skillsets' });
 
-			await userEvent.click(await screen.findByRole('checkbox', { name: /Rust/ }));
+			await userEvent.click(within(picker).getByRole('checkbox', { name: /go-backend/ }));
+			await userEvent.click(within(picker).getByRole('checkbox', { name: /my-debug-tricks/ }));
 
-			expect(props.skillsets).toEqual([{ id: 's1' }]);
+			expect(props.skillsets).toEqual([{ id: 'o1' }, { id: 'm1' }]);
+			expect(screen.getByText('1 change')).toBeInTheDocument();
+		});
+
+		it('counts skillsets and parameters together', async () => {
+			flowIs({ parameters: [aParam({ name: 'depth' })] });
+			vi.mocked(api.skillsets.list).mockResolvedValue([aSet('m1', 'my-debug-tricks')]);
+			mount();
+			await userEvent.click(await screen.findByRole('checkbox', { name: /my-debug-tricks/ }));
+			await userEvent.type(screen.getByLabelText(/^depth/), 'deep');
+			expect(screen.getByText('2 changes')).toBeInTheDocument();
+		});
+
+		it('starts untouched again on another layer', async () => {
+			const props = mount({ baseSkillsets: base });
+			await loaded();
+			await userEvent.click(screen.getByRole('checkbox', { name: /svelte-ui/ }));
+			expect(props.skillsets).toBeDefined();
+
+			flushSync(() => (props.baseSkillsets = [{ id: 'o3', name: 'docs' }]));
+
+			await vi.waitFor(() => expect(props.skillsets).toBeUndefined());
+			expect(screen.getByRole('checkbox', { name: /docs/ })).toBeChecked();
 		});
 	});
 
@@ -425,28 +466,25 @@ describe('StartRunOptions', () => {
 
 		beforeEach(() => {
 			flowIs({ parameters: [model] });
-			vi.mocked(api.projects.get).mockResolvedValue(aProject({ harnessIds: ['h1', 'h3'] }));
-			vi.mocked(api.integrations.list).mockResolvedValue([
-				harness('h1', 'claude'),
-				harness('h2', 'codex'),
-				{ ...harness('h3', 'claude'), port: 'repository' } as Integration
+			vi.mocked(api.projects.harnesses).mockResolvedValue([
+				{ id: 'h1', kind: 'claude', name: 'h1' }
 			]);
 		});
 
-		it('suggests what the harness of the model parameter lists', async () => {
-			vi.mocked(api.integrations.models).mockResolvedValue(models('acme/m1', 'acme/m2'));
+		it('suggests what the workshop’s harness lists for the model parameter', async () => {
+			vi.mocked(api.projects.harnessModels).mockResolvedValue(models('acme/m1', 'acme/m2'));
 			mount();
 
 			await vi.waitFor(() => expect(suggestions()).toEqual(['acme/m1', 'acme/m2']));
-			expect(api.integrations.models).toHaveBeenCalledExactlyOnceWith('h1');
+			expect(api.projects.harnessModels).toHaveBeenCalledExactlyOnceWith('p1', 'h1');
 		});
 
 		it('leaves the field free when the harness cannot list', async () => {
-			vi.mocked(api.integrations.models).mockRejectedValue(new Error('nope'));
+			vi.mocked(api.projects.harnessModels).mockRejectedValue(new Error('nope'));
 			mount();
 			const field = await screen.findByLabelText(/^model/);
 
-			await vi.waitFor(() => expect(api.integrations.models).toHaveBeenCalled());
+			await vi.waitFor(() => expect(api.projects.harnessModels).toHaveBeenCalled());
 			await userEvent.type(field, 'acme/m3');
 
 			expect(suggestions()).toEqual([]);
@@ -454,43 +492,38 @@ describe('StartRunOptions', () => {
 		});
 
 		it('asks each harness once, however the form changes', async () => {
-			vi.mocked(api.integrations.models).mockResolvedValue(models('acme/m1'));
+			vi.mocked(api.projects.harnessModels).mockResolvedValue(models('acme/m1'));
 			flowIs({ parameters: [model, aParam({ name: 'depth' })] });
 			mount();
 
 			await userEvent.type(await screen.findByLabelText(/^depth/), 'deep');
-
-			expect(api.integrations.models).toHaveBeenCalledOnce();
+			expect(api.projects.harnessModels).toHaveBeenCalledOnce();
 		});
 
 		it('asks nothing for a harness the workshop does not have', async () => {
 			flowIs({ parameters: [{ ...model, harness: 'codex' }] });
 			mount();
-			await advanced();
-
-			expect(api.integrations.models).not.toHaveBeenCalled();
+			await loaded();
+			expect(api.projects.harnessModels).not.toHaveBeenCalled();
 		});
 
-		it('offers only this workshop’s harnesses for a harness parameter', async () => {
+		it('offers the workshop’s harnesses for a harness parameter', async () => {
 			flowIs({
 				parameters: [aParam({ name: 'harness', known: true, role: 'harness', default: '' })]
 			});
 			mount();
 
 			await userEvent.click(await screen.findByRole('combobox', { name: /^harness/ }));
-
-			const list = screen.getByRole('listbox');
-			expect(within(list).getByRole('option', { name: 'claude · h1' })).toBeInTheDocument();
-			expect(within(list).queryByRole('option', { name: /codex/ })).not.toBeInTheDocument();
-			expect(within(list).queryByRole('option', { name: /h3/ })).not.toBeInTheDocument();
+			expect(
+				within(screen.getByRole('listbox')).getByRole('option', { name: 'claude · h1' })
+			).toBeInTheDocument();
 		});
 
-		it('still asks for a model when the project cannot be read', async () => {
-			vi.mocked(api.projects.get).mockRejectedValue(new Error('nope'));
+		it('still asks for a model when the harnesses cannot be listed', async () => {
+			vi.mocked(api.projects.harnesses).mockRejectedValue(new Error('nope'));
 			mount();
-
 			expect(await screen.findByLabelText(/^model/)).toBeInTheDocument();
-			expect(api.integrations.models).not.toHaveBeenCalled();
+			expect(api.projects.harnessModels).not.toHaveBeenCalled();
 		});
 	});
 });

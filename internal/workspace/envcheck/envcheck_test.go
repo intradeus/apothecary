@@ -17,7 +17,7 @@ import (
 
 const fixtureProject = "p1"
 
-// loopDoc is the project's default flow; modelsDoc routes a second agent
+// loopDoc is the configuration's flow; modelsDoc routes a second agent
 // stage through a model the workspace agent does not offer.
 const loopDoc = `name: loop
 version: 5
@@ -47,10 +47,22 @@ func mustParse(t *testing.T, doc string) *flow.Flow {
 	return f
 }
 
-// flows serves one flow to the registry, as a project binds it.
-type flows struct{ f *flow.Flow }
+// flows serves one configuration's flow to the registry, and records the
+// configuration asked for; err set is a workshop where none resolves.
+type flows struct {
+	f     *flow.Flow
+	name  string
+	err   error
+	asked string
+}
 
-func (s flows) BoundFlow(context.Context, string, string) (*flow.Flow, error) { return s.f, nil }
+func (s *flows) ConfiguredFlow(_ context.Context, _, configurationID string) (*flow.Flow, string, error) {
+	s.asked = configurationID
+	if s.err != nil {
+		return nil, "", s.err
+	}
+	return s.f, s.name, nil
+}
 
 // fixture is a project resolution over a fake provisioner, and a registry
 // over it.
@@ -59,6 +71,7 @@ type fixture struct {
 	runner *fake.AgentRunner
 	res    *resolution.Resolution
 	reg    *Registry
+	flows  *flows
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -68,14 +81,14 @@ func newFixture(t *testing.T) *fixture {
 		ProjectName:  "test",
 		RepoRef:      repoport.RepoRef{URL: "https://gitlab.local/g/p.git", DefaultBranch: "main", Locator: "1"},
 		AgentsMDPath: "AGENTS.md",
-		DefaultFlow:  "loop",
 		Commands:     map[string]string{"verify": "make lint && make test"},
 		ProviderEnv:  map[string]string{"ANTHROPIC_API_KEY": "sk-test"},
 		HarnessKind:  "fake",
 		Envp:         h.envp,
 		Runner:       h.runner,
 	}
-	h.reg = NewRegistry(resolution.StaticResolver{R: h.res}, flows{mustParse(t, loopDoc)}, "")
+	h.flows = &flows{f: mustParse(t, loopDoc), name: "nightly"}
+	h.reg = NewRegistry(resolution.StaticResolver{R: h.res}, h.flows, "")
 	return h
 }
 
@@ -196,7 +209,7 @@ func TestRunNamesInducedFailure(t *testing.T) {
 func TestRegistry(t *testing.T) {
 	h := newFixture(t)
 	h.envp.ExecFunc = firewallAwareExec()
-	id, err := h.reg.Start(context.Background(), fixtureProject, false)
+	id, err := h.reg.Start(context.Background(), fixtureProject, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,13 +271,13 @@ func TestNewCheckSupersedesTheRunningOne(t *testing.T) {
 		}
 		return inner(env, cmd)
 	}
-	first, err := h.reg.Start(context.Background(), fixtureProject, false)
+	first, err := h.reg.Start(context.Background(), fixtureProject, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitCheck(t, h, first, func(r CheckRun) bool { return hasStep(r, "provision") })
 
-	second, err := h.reg.Start(context.Background(), fixtureProject, false)
+	second, err := h.reg.Start(context.Background(), fixtureProject, "", false)
 	if err != nil {
 		t.Fatalf("a second check was refused: %v", err)
 	}
@@ -299,7 +312,7 @@ func TestCancel(t *testing.T) {
 		<-release
 		return envport.ExecResult{}, nil
 	}
-	id, _ := h.reg.Start(context.Background(), fixtureProject, false)
+	id, _ := h.reg.Start(context.Background(), fixtureProject, "", false)
 	waitCheck(t, h, id, func(r CheckRun) bool { return hasStep(r, "provision") })
 	if !h.reg.Cancel(id) {
 		t.Fatal("cancel refused")
@@ -467,7 +480,7 @@ func TestRegistryLatestAndGetMisses(t *testing.T) {
 		t.Error("Latest for a project with no checks must miss")
 	}
 	h.envp.ExecFunc = firewallAwareExec()
-	id, err := h.reg.Start(context.Background(), fixtureProject, false)
+	id, err := h.reg.Start(context.Background(), fixtureProject, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,10 +494,68 @@ func TestRegistryLatestAndGetMisses(t *testing.T) {
 	}
 }
 
+func stepOf(r CheckRun, id string) CheckStep {
+	for _, s := range r.Steps {
+		if s.ID == id {
+			return s
+		}
+	}
+	return CheckStep{}
+}
+
+// The check probes the configuration it is asked for and names it; its
+// model and harness steps run on that flow's stages.
+func TestRegistryChecksTheNamedConfiguration(t *testing.T) {
+	h := newFixture(t)
+	h.envp.ExecFunc = firewallAwareExec()
+	id, err := h.reg.Start(context.Background(), fixtureProject, "cfg1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitCheck(t, h, id, func(r CheckRun) bool { return r.Status != "running" && !r.TearingDown })
+	if h.flows.asked != "cfg1" || got.Configuration != "nightly" {
+		t.Errorf("asked %q, configuration %q", h.flows.asked, got.Configuration)
+	}
+	if s := stepOf(got, "configuration"); s.Status != "pass" || s.Detail != "nightly" {
+		t.Errorf("configuration step = %+v", s)
+	}
+	if s := stepOf(got, "harness_auth"); s.Status == "skip" {
+		t.Errorf("harness_auth skipped with a configuration: %+v", s)
+	}
+}
+
+// A workshop with no configuration to check still probes its environment,
+// and says the model and harness steps were skipped and why — not a pass
+// that hides it.
+func TestRegistryWithoutAConfigurationSaysWhatItSkipped(t *testing.T) {
+	h := newFixture(t)
+	h.flows.err = errors.New("no default configuration set in the workshop")
+	h.envp.ExecFunc = firewallAwareExec()
+	id, err := h.reg.Start(context.Background(), fixtureProject, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitCheck(t, h, id, func(r CheckRun) bool { return r.Status != "running" && !r.TearingDown })
+	if got.Configuration != "" {
+		t.Errorf("configuration = %q", got.Configuration)
+	}
+	if s := stepOf(got, "configuration"); s.Status != "skip" || !strings.Contains(s.Detail, "no default configuration") || !strings.Contains(s.Detail, "skipped") {
+		t.Errorf("configuration step = %+v", s)
+	}
+	for _, id := range []string{"agent_models", "harness_auth"} {
+		if s := stepOf(got, id); s.Status != "skip" || !strings.Contains(s.Detail, "no default configuration") {
+			t.Errorf("%s = %+v", id, s)
+		}
+	}
+	if !hasStep(got, "provision") {
+		t.Errorf("the environment was not probed: %+v", got.Steps)
+	}
+}
+
 // A project the resolver cannot resolve fails Start.
 func TestRegistryStartUnresolvable(t *testing.T) {
-	reg := NewRegistry(resolution.StaticResolver{}, flows{mustParse(t, loopDoc)}, "")
-	if _, err := reg.Start(context.Background(), "nope", false); err == nil {
+	reg := NewRegistry(resolution.StaticResolver{}, &flows{f: mustParse(t, loopDoc), name: "nightly"}, "")
+	if _, err := reg.Start(context.Background(), "nope", "", false); err == nil {
 		t.Fatal("Start of an unresolvable project must fail")
 	}
 }

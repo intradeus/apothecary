@@ -7,7 +7,7 @@ import { fleet } from '$lib/app/fleet.svelte';
 import type { TicketDetail } from '$lib/domain';
 import { confirmState } from '$lib/ui/confirm.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
-import { aRun, aTicketDetail, aViewerProject } from '$test/fixtures';
+import { aConfiguration, aDefault, aRun, aTicketDetail, aViewerProject } from '$test/fixtures';
 import { aFlow, aWorkshop, confirmed } from '$test/fixtures/app.svelte';
 import { deferred } from '$test/helpers';
 import { pickArtifact } from '$test/fixtures/artifacts';
@@ -19,7 +19,7 @@ vi.mock('$lib/api', () => ({
 		projects: {
 			ticket: vi.fn(),
 			branches: vi.fn(),
-			get: vi.fn(),
+			harnesses: vi.fn(),
 			mergeRequests: vi.fn(),
 			ticketStatuses: vi.fn(),
 			ticketTypes: vi.fn()
@@ -45,8 +45,8 @@ vi.mock('$lib/api', () => ({
 			snapshotUrl: vi.fn(),
 			limits: vi.fn()
 		},
-		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
-		integrations: { list: vi.fn(), models: vi.fn() },
+		configurations: { list: vi.fn(), defaults: vi.fn(), create: vi.fn() },
+		flows: { inWorkshop: vi.fn(), getInWorkshop: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	},
 	busyRunOf: (e: unknown) =>
@@ -64,12 +64,19 @@ function setup(tk: TicketDetail | Promise<TicketDetail> = aTicketDetail()) {
 	return render(TicketPage, { projectId: 'p1', ticketKey: 'PROJ-7' });
 }
 const startBtn = () => screen.findByRole('button', { name: /Start run/ });
+async function startable() {
+	const btn = await startBtn();
+	await waitFor(() => expect(btn).toBeEnabled());
+	return btn;
+}
+const build = aConfiguration({ id: 'c-build', name: 'Build' });
+const fast = aConfiguration({ id: 'c-fast', name: 'Fast builder' });
 
 beforeEach(() => {
 	vi.resetAllMocks();
 	toasts.list = [];
 	confirmState.current = null;
-	fleet.projects = [aWorkshop({ id: 'p1', name: 'shop', defaultFlow: 'builder' })];
+	fleet.projects = [aWorkshop({ id: 'p1', name: 'shop' })];
 	fleet.runs = [];
 	vi.spyOn(fleet, 'refresh').mockResolvedValue();
 	vi.mocked(api.projects.branches).mockResolvedValue([
@@ -79,16 +86,14 @@ beforeEach(() => {
 	vi.mocked(api.tickets.attachments).mockResolvedValue({ attachments: [], remote: [] });
 	vi.mocked(api.tickets.comments).mockResolvedValue([]);
 	vi.mocked(api.projects.ticketStatuses).mockResolvedValue({ statuses: [], readOnly: true });
-	vi.mocked(api.flows.list).mockResolvedValue([aFlow({ name: 'builder' })]);
-	vi.mocked(api.flows.get).mockResolvedValue(aFlow({ name: 'builder' }));
-	vi.mocked(api.flows.binding).mockResolvedValue({
-		projectId: 'p1',
-		flowName: 'builder',
-		params: {},
-		updatedAt: ''
-	});
-	vi.mocked(api.integrations.list).mockResolvedValue([]);
-	vi.mocked(api.projects.get).mockResolvedValue(aWorkshop({ id: 'p1' }));
+	vi.mocked(api.configurations.list).mockResolvedValue([build, fast]);
+	vi.mocked(api.configurations.defaults).mockResolvedValue([
+		aDefault({ kind: 'ticket', type: '', configurationId: build.id }),
+		aDefault({ kind: 'ticket', type: 'fix', configurationId: fast.id })
+	]);
+	vi.mocked(api.flows.inWorkshop).mockResolvedValue([aFlow({ name: 'builder' })]);
+	vi.mocked(api.flows.getInWorkshop).mockResolvedValue(aFlow({ name: 'builder' }));
+	vi.mocked(api.projects.harnesses).mockResolvedValue([]);
 	vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
 	vi.mocked(api.skillsets.list).mockResolvedValue([]);
 	vi.mocked(api.projects.ticketTypes).mockResolvedValue([]);
@@ -230,7 +235,7 @@ describe('TicketPage, what may be done to it', () => {
 	});
 
 	it('without ticket:write or run:operate, edits, deletes, comments and starts nothing', async () => {
-		fleet.projects = [aViewerProject({ id: 'p1', name: 'shop', defaultFlow: 'builder' })];
+		fleet.projects = [aViewerProject({ id: 'p1', name: 'shop' })];
 		setup(
 			aTicketDetail({
 				internal: true,
@@ -300,22 +305,68 @@ describe('TicketPage, its history', () => {
 });
 
 describe('TicketPage, starting a run', () => {
-	it('starts one through the workshop and opens it', async () => {
+	it('starts one on the configuration it opened on, through the workshop, and opens it', async () => {
 		vi.mocked(api.tickets.startRun).mockResolvedValue('01NEWRUN00000000000000ZZZZ');
 		setup();
 		await screen.findByRole('combobox', { name: 'Source branch' });
 		await userEvent.type(screen.getByLabelText(/Direction/), '  only the API  ');
-		await userEvent.click(await startBtn());
+		await userEvent.click(await startable());
 
 		await waitFor(() => expect(goto).toHaveBeenCalledWith('/runs/01NEWRUN00000000000000ZZZZ'));
-		expect(api.tickets.startRun).toHaveBeenCalledWith(
-			'p1',
-			'PROJ-7',
-			expect.objectContaining({ goal: 'only the API', sourceBranch: 'main' })
-		);
+		expect(api.tickets.startRun).toHaveBeenCalledWith('p1', 'PROJ-7', {
+			configuration: 'c-build',
+			goal: 'only the API',
+			sourceBranch: 'main',
+			attachmentIds: undefined,
+			params: undefined,
+			mr: undefined,
+			skillsets: undefined
+		});
 		expect(api.files.upload).not.toHaveBeenCalled();
 		expect(fleet.refresh).toHaveBeenCalled();
 		expect(toasts.list.at(-1)?.text).toMatch(/started/);
+	});
+
+	it('a fix opens on the fixes’ default: open it, press Start', async () => {
+		vi.mocked(api.tickets.startRun).mockResolvedValue('r1');
+		setup(aTicketDetail({ changeType: 'fix' }));
+		await userEvent.click(await startable());
+		await waitFor(() => expect(api.tickets.startRun).toHaveBeenCalled());
+		expect(vi.mocked(api.tickets.startRun).mock.calls[0][2]).toMatchObject({
+			configuration: 'c-fast'
+		});
+		expect(api.configurations.defaults).toHaveBeenCalledWith('p1');
+	});
+
+	it('sends the flow picked by hand, with no configuration', async () => {
+		vi.mocked(api.tickets.startRun).mockResolvedValue('r1');
+		setup();
+		await startable();
+		await userEvent.click(screen.getByRole('combobox', { name: 'Configuration' }));
+		await userEvent.click(screen.getByRole('option', { name: /No configuration/ }));
+		await waitFor(() =>
+			expect(screen.getByRole('combobox', { name: 'Flow' })).toHaveTextContent('builder')
+		);
+		await userEvent.click(await startable());
+		await waitFor(() => expect(api.tickets.startRun).toHaveBeenCalled());
+		const sent = vi.mocked(api.tickets.startRun).mock.calls[0][2]!;
+		expect(sent.flow).toBe('builder');
+		expect(sent.configuration).toBeUndefined();
+	});
+
+	it('keeps the source branch and the files under a closed This run, counting the files', async () => {
+		const { container } = setup();
+		const branch = await screen.findByRole('combobox', { name: 'Source branch' });
+		const thisRun = screen.getByText('This run').closest('details')!;
+		expect(thisRun).not.toHaveAttribute('open');
+		expect(thisRun).toContainElement(branch);
+		expect(branch).toHaveTextContent('main');
+
+		await userEvent.upload(
+			container.querySelector('input[type="file"]') as HTMLInputElement,
+			aFile('notes.txt')
+		);
+		expect(await screen.findByText('1 file')).toBeInTheDocument();
 	});
 
 	it('sends the files for this run: uploads and picked artifacts, in the order chosen', async () => {
@@ -329,7 +380,7 @@ describe('TicketPage, starting a run', () => {
 			container.querySelector('input[type="file"]') as HTMLInputElement,
 			aFile('notes.txt')
 		);
-		await userEvent.click(await startBtn());
+		await userEvent.click(await startable());
 
 		await waitFor(() =>
 			expect(api.tickets.startRun).toHaveBeenCalledWith(
@@ -345,7 +396,7 @@ describe('TicketPage, starting a run', () => {
 		const pending = deferred<string>();
 		vi.mocked(api.tickets.startRun).mockReturnValue(pending.promise);
 		setup();
-		const btn = await startBtn();
+		const btn = await startable();
 		await userEvent.click(btn);
 		expect(btn).toHaveAttribute('aria-busy', 'true');
 		await userEvent.click(btn);
@@ -356,7 +407,7 @@ describe('TicketPage, starting a run', () => {
 	it('names the run in the way, in whichever workshop it is', async () => {
 		vi.mocked(api.tickets.startRun).mockRejectedValue({ busy: '01BUSY0000000000000000BUSY' });
 		setup();
-		await userEvent.click(await startBtn());
+		await userEvent.click(await startable());
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent(/is active — a ticket has one run at a time/);
 		expect(screen.getByRole('link', { name: /Open run/ })).toHaveAttribute(
@@ -371,11 +422,11 @@ describe('TicketPage, starting a run', () => {
 			new Error('"in_progress_status" has no value')
 		);
 		setup();
-		await userEvent.click(await startBtn());
+		await userEvent.click(await startable());
 		expect(await screen.findByText('"in_progress_status" has no value')).toBeInTheDocument();
 
 		vi.mocked(api.tickets.startRun).mockResolvedValue('r2');
-		await userEvent.click(await startBtn());
+		await userEvent.click(await startable());
 		await waitFor(() => expect(goto).toHaveBeenCalledWith('/runs/r2'));
 	});
 });

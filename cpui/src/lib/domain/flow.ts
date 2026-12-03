@@ -2,35 +2,48 @@
 // name.
 
 import type { FlowDoc, PhaseKind, OperatesOn } from '$lib/domain/flowdoc';
+import type { ConfigurationProblem } from '$lib/domain/configuration';
 
 export interface FlowLayout {
 	nodes: Record<string, { x: number; y: number }>;
 }
 
 export interface Flow {
-	/** The project that owns it. A flow's stages name that project's commands
-	 *  and its agents know that repository, so the same name in two projects is
-	 *  two different documents. Empty on a built-in template, which belongs to
-	 *  no project until one adopts it. */
-	projectId: string;
+	/** A flow of a person's library: their own document, or a built-in they
+	 *  have not saved a copy of. Configurations of their workshops name it. */
 	name: string;
 	yaml: string;
 	hash: string;
 	layout?: FlowLayout;
-	updatedAt: string;
-	/** A compiled-in template this project has not adopted. Saving it creates
-	 *  the project's own copy. */
+	/** Absent on a built-in. */
+	updatedAt?: string;
+	/** A compiled-in template the owner has not saved. Saving it creates
+	 *  their own copy. */
 	builtin: boolean;
-	/** This project's own copy of a template's name; deleting it resets to the
+	/** The owner's own copy of a template's name; deleting it resets to the
 	 *  template. */
 	shadowsBuiltin: boolean;
-	/** What its runs are started on, the document's parameters — what a
-	 *  project may bind (the engine-known six always present) — and its
-	 *  phases: the main chain, the watchers, the outcomes. Empty (operatesOn
-	 *  undefined) when the document no longer parses. */
+	/** What its runs are started on, the document's parameters (the
+	 *  engine-known six always present) and its phases: the main chain, the
+	 *  watchers, the outcomes. Empty (operatesOn undefined) when the
+	 *  document no longer parses. */
 	operatesOn?: OperatesOn;
 	parameters: ParamDecl[];
 	phases: PhaseSummary[];
+	/** The workshops whose configurations name it, and those configurations. */
+	configuredIn: FlowConfiguredIn[];
+}
+
+export interface FlowConfiguredIn {
+	projectId: string;
+	projectName: string;
+	configurations: string[];
+}
+
+/** A flow written, and the configurations the edit left unable to run. */
+export interface FlowSaved {
+	flow: Flow;
+	problems: ConfigurationProblem[];
 }
 
 export interface FlowVersion {
@@ -58,16 +71,6 @@ export interface FlowValidation {
 	phases: PhaseSummary[];
 }
 
-/** A project's values for a flow's parameters: laid over the document's
- *  defaults at run creation (and under a run's own overrides), never written
- *  into the document. A template is bindable without being copied. */
-export interface FlowBinding {
-	projectId: string;
-	flowName: string;
-	params: Record<string, string>;
-	updatedAt: string;
-}
-
 /** One declared parameter of a flow (FLOWLANG §1). */
 export interface ParamDecl {
 	name: string;
@@ -80,7 +83,7 @@ export interface ParamDecl {
 	enum?: string[];
 	/** One of the six the engine reads itself. */
 	known: boolean;
-	/** No default: unbound until the workshop binds it or a run sets it
+	/** No default: unbound until a configuration sets it or a run does
 	 *  (only a model, a harness or a ticket status may wait). */
 	required?: boolean;
 	/** The parameter this one's default reads (`default: $model`). */

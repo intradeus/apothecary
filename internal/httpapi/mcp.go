@@ -74,8 +74,8 @@ const mcpMaxResult = 256 << 10
 
 // mcpInstructions is what an MCP client hands its model about the server.
 const mcpInstructions = "Apothecary runs AI agents on repositories, in sandboxed workspaces. " +
-	"A workshop is a project: its repositories, flows, tickets and settings. " +
-	"A flow is a YAML document that says what a run does, stage by stage; a ticket is a piece of work a run is started on. " +
+	"A workshop is a project: its repositories, configurations, tickets and settings; a configuration is a flow with its values and skillsets — what the workshop's runs run, and which one a start naming none runs is its default. " +
+	"A flow is a YAML document that says what a run does, stage by stage, kept in a person's library (list_flows; a workshop runs its owner's flows and the built-ins); a ticket is a piece of work a run is started on. " +
 	"Start from list_workshops: most tools take a workshop id. Every tool here only reads, except validate_flow, which checks a flow and stores nothing."
 
 // JSON-RPC error codes.
@@ -887,7 +887,7 @@ var mcpPurposes = []struct {
 	{"read", nil},
 	{"tickets", []authz.Action{authz.TicketWrite}},
 	{"runs", []authz.Action{authz.TicketWrite, authz.RunOperate}},
-	{"authoring", []authz.Action{authz.ProjectAuthor, authz.SkillWrite, authz.AnalyticsWrite}},
+	{"authoring", []authz.Action{authz.ProjectAuthor, authz.FlowWrite, authz.SkillWrite, authz.AnalyticsWrite}},
 }
 
 // purposesOf names the purposes whose grant holds a.
@@ -906,5 +906,5 @@ const (
 	argWorkshop      = "The workshop's id, from list_workshops."
 	argTicket        = "The ticket's key, from list_tickets."
 	argTicketVersion = "The version's number (seq), from list_ticket_versions."
-	argFlow          = "The flow's name, from list_flows."
+	argFlow          = "The flow's name, from list_flows (your library or a built-in)."
 )

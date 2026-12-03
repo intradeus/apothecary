@@ -1,7 +1,17 @@
 // Domain objects for tests: valid and boring, so a test states only what it
 // is about. `aRun({ state: 'failed' })` reads as the scenario.
 import { vi } from 'vitest';
-import type { Ping, Project, Run, SnapshotRow, Ticket, TicketDetail, TicketRow } from '$lib/domain';
+import type {
+	Configuration,
+	ConfigurationDefault,
+	Ping,
+	Project,
+	Run,
+	SnapshotRow,
+	Ticket,
+	TicketDetail,
+	TicketRow
+} from '$lib/domain';
 import type { RunStore } from '$lib/run/store.svelte';
 import { fleet } from '$lib/app/fleet.svelte';
 
@@ -56,7 +66,6 @@ export const aProject = (over: Partial<Project> = {}): Project =>
 		},
 		repos: [],
 		commands: {},
-		defaultFlow: 'builder',
 		ticketSourceId: '01TESTSRC0000000000000ABCD',
 		ticketSource: { kind: 'internal', name: 'Internal', home: '' },
 		ownerId: 'u1',
@@ -225,5 +234,32 @@ export const aSnapshotRow = (over: Partial<SnapshotRow> = {}): SnapshotRow => ({
 	ticketKey: 'PROJ-1',
 	ticketTitle: 'Write the plan',
 	flowName: 'build',
+	...over
+});
+
+export const aConfiguration = (over: Partial<Configuration> = {}): Configuration => ({
+	id: '01TESTCONF000000000000ABCD',
+	projectId: '01TESTPROJ000000000000ABCD',
+	name: 'Build',
+	description: '',
+	flowName: 'builder',
+	params: {},
+	skillsets: [],
+	skillsetNames: [],
+	operatesOn: 'ticket',
+	flowBuiltin: false,
+	secrets: [],
+	problem: '',
+	createdAt: AT,
+	updatedAt: AT,
+	...over
+});
+
+export const aDefault = (over: Partial<ConfigurationDefault> = {}): ConfigurationDefault => ({
+	kind: 'ticket',
+	type: '',
+	configurationId: '01TESTCONF000000000000ABCD',
+	configurationName: 'Build',
+	problem: '',
 	...over
 });

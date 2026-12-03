@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/run"
 	"apothecary/internal/run/runinput"
 	"apothecary/internal/workitem"
@@ -31,6 +32,25 @@ func TestTicketKind(t *testing.T) {
 	}
 	if held := k.Held(run.View{ProjectID: "p"}); held != nil {
 		t.Errorf("a ticketless run held %v", held)
+	}
+}
+
+// A ticket's types are the change types, and a ticket's type is its change
+// type: one with none, or one no tracker reads, is a feature — the type a
+// default for features answers.
+func TestTicketTypes(t *testing.T) {
+	k := Kind{}
+	var want []string
+	for _, c := range trackerport.ChangeTypes() {
+		want = append(want, string(c))
+	}
+	if got := k.Types(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("types = %v, want %v", got, want)
+	}
+	for in, typ := range map[string]string{"": "feat", "epic": "feat", "fix": "fix", " Fix ": "fix", "docs": "docs"} {
+		if got := k.Type(runinput.Ticket{TicketID: "tk", ChangeType: in}, runinput.Input{}); got != typ {
+			t.Errorf("type of a ticket of change type %q = %q, want %q", in, got, typ)
+		}
 	}
 }
 

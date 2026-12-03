@@ -81,7 +81,7 @@ export const aParam = (over: Partial<ParamDecl> = {}): ParamDecl => ({
 });
 
 export const aFlow = (over: Partial<Flow> = {}): Flow => ({
-	projectId: '01TESTPROJ000000000000ABCD',
+	configuredIn: [],
 	name: 'builder',
 	yaml: '',
 	hash: 'e7c90c12',

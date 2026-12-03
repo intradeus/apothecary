@@ -229,7 +229,7 @@ func (b *bench) project(repoKind, provKind string, harnessIDs []string, edit fun
 	}
 	p := confstore.Project{Name: "p", RepoAccountID: b.integration(confstore.PortRepository, repoKind),
 		ProvisionerID: b.integration(confstore.PortProvisioner, provKind), HarnessIDs: harnessIDs,
-		Repo: confstore.RepoConfig{URL: "https://git.example/g/p.git", Locator: "1"}, DefaultFlow: "builder"}
+		Repo: confstore.RepoConfig{URL: "https://git.example/g/p.git", Locator: "1"}}
 	if edit != nil {
 		edit(&p)
 	}

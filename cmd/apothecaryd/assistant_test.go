@@ -132,6 +132,19 @@ func TestAssistantAdapters(t *testing.T) {
 	if _, err := repos.Repos(ctx, "nobody", p.ID); err == nil {
 		t.Error("an unknown person's repos: no error")
 	}
+	// A flow's session: the configurations of the person's own workshops
+	// naming it (the seed's), none of another's.
+	cs, err := a.conf.ListConfigurations(ctx, p.ID)
+	if err != nil || len(cs) == 0 {
+		t.Fatalf("the seed's configurations = %+v, %v", cs, err)
+	}
+	fcs, err := repos.FlowConfigurations(ctx, owner.ID, cs[0].FlowName)
+	if err != nil || len(fcs) == 0 || fcs[0].Workshop != p.ID || fcs[0].WorkshopName != p.Name || fcs[0].Name == "" {
+		t.Errorf("owner's configurations of %s = %+v, %v", cs[0].FlowName, fcs, err)
+	}
+	if fcs, err := repos.FlowConfigurations(ctx, stranger.ID, cs[0].FlowName); err != nil || len(fcs) != 0 {
+		t.Errorf("a stranger's = %+v, %v", fcs, err)
+	}
 
 	// Harnesses: only the person's own, of a kind the assistant runs.
 	mine, err := a.conf.CreateIntegration(ctx, confstore.Integration{UserID: owner.ID, Port: confstore.PortHarness, Kind: "claude-code", Name: "mine"})

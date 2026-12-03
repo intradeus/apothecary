@@ -554,7 +554,7 @@ type Param struct {
 	Enum        []string  `json:"enum,omitempty"`
 	Known       bool      `json:"known,omitempty"`
 	// Required: the declaration gives no default, so the parameter has no
-	// value until a project binds it or a run sets it. Only a parameter read
+	// value until a configuration sets it or a run does. Only a parameter read
 	// as a model, a harness or a ticket status (an action setting marked
 	// Unbound) may stay unbound — the document still parses; run creation
 	// refuses until a value exists (FLOWLANG §1).
@@ -1098,7 +1098,7 @@ func UnboundError(ub []Unbound) error {
 	for i, u := range ub {
 		parts[i] = fmt.Sprintf("%q has no value (read by %s)", u.Param, strings.Join(u.Sites, ", "))
 	}
-	return fmt.Errorf("%s: bind it in Workshop → Flows → Configure, or set it when starting the run", strings.Join(parts, "; "))
+	return fmt.Errorf("%s: set it in the workshop's configuration (Workshop → Configurations), or when starting the run", strings.Join(parts, "; "))
 }
 
 // Resolve returns the flow with bindings applied — the document re-parsed

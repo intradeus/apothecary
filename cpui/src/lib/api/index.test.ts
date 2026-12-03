@@ -23,6 +23,7 @@ import {
 	customProviders,
 	egress,
 	files,
+	configurations,
 	flows,
 	integrations,
 	notices,
@@ -129,11 +130,16 @@ describe('a list the engine answers null', () => {
 		['integrations', () => integrations.list(), 'listIntegrations'],
 		['repos of one', () => integrations.repos('i'), 'listIntegrationRepos'],
 		['models', () => integrations.models('i'), 'listIntegrationModels'],
-		['all flows', () => flows.listAll(), 'listAllFlows'],
-		['flows', () => flows.list('p'), 'listFlows'],
+		['library flows', () => flows.list(), 'listAllFlows'],
+		['workshop flows', () => flows.inWorkshop('p'), 'listWorkshopFlows'],
 		['templates', () => flows.templates(), 'listFlowTemplates'],
-		['bindings', () => flows.bindings('p'), 'listFlowBindings'],
-		['versions', () => flows.versions('p', 'f'), 'listFlowVersions'],
+		['versions', () => flows.versions('f'), 'listFlowVersions'],
+		['workshop versions', () => flows.workshopVersions('p', 'f'), 'listWorkshopFlowVersions'],
+		['configurations', () => configurations.list('p'), 'listConfigurations'],
+		['defaults', () => configurations.defaults('p'), 'listConfigurationDefaults'],
+		['workshop harnesses', () => projects.harnesses('p'), 'listProjectHarnesses'],
+		['harness models', () => projects.harnessModels('p', 'h'), 'listProjectHarnessModels'],
+		['workshop skillsets', () => projects.skillsets('p'), 'listProjectSkillsets'],
 		['kinds', () => system.kinds(), 'listKinds'],
 		['actions', () => system.actions(), 'listActions'],
 		['signals', () => system.signals(), 'listSignals'],
@@ -208,8 +214,7 @@ describe('a call that may have nothing to say', () => {
 		['the egress policy', () => egress.policy('r'), 'getRunEgressPolicy'],
 		['the latest check', () => projects.latestEnvCheck('p'), 'getLatestEnvCheck'],
 		['the build cache', () => projects.buildCache('p'), 'getBuildCache'],
-		['the cached folders', () => projects.folderCaches('p'), 'getFolderCaches'],
-		['a binding', () => flows.binding('p', 'f'), 'getFlowBinding']
+		['the cached folders', () => projects.folderCaches('p'), 'getFolderCaches']
 	])('answers null for %s when the engine refuses', async (_, call, name) => {
 		reply(name, refused({ error: 'not here' }, 404));
 		await expect(call()).resolves.toBeNull();
@@ -219,8 +224,7 @@ describe('a call that may have nothing to say', () => {
 		['the egress policy', () => egress.policy('r'), 'getRunEgressPolicy'],
 		['the latest check', () => projects.latestEnvCheck('p'), 'getLatestEnvCheck'],
 		['the build cache', () => projects.buildCache('p'), 'getBuildCache'],
-		['the cached folders', () => projects.folderCaches('p'), 'getFolderCaches'],
-		['a binding', () => flows.binding('p', 'f'), 'getFlowBinding']
+		['the cached folders', () => projects.folderCaches('p'), 'getFolderCaches']
 	])('answers null for %s when the answer is empty', async (_, call, name) => {
 		reply(name, answer(undefined));
 		await expect(call()).resolves.toBeNull();
@@ -244,8 +248,6 @@ describe('a call that may have nothing to say', () => {
 		});
 		reply('getLatestEnvCheck', answer({ id: 'c', status: 'pass' }));
 		await expect(projects.latestEnvCheck('p')).resolves.toMatchObject({ id: 'c', status: 'pass' });
-		reply('getFlowBinding', answer({ flow_name: 'f', params: { a: '1' } }));
-		await expect(flows.binding('p', 'f')).resolves.toMatchObject({ flowName: 'f' });
 		reply('getWorkspaceLog', answer({ data: 'log text', start: 2, end: 10, size: 12 }));
 		await expect(runs.workspaceLog('r', { from: 2, n: 10 })).resolves.toEqual({
 			text: 'log text',
@@ -381,16 +383,16 @@ describe('what each call sends', () => {
 			{ path: { id: 'i' } }
 		],
 		[
-			'a flow’s removal',
-			() => flows.remove('p', 'f'),
-			'deleteFlow',
-			{ path: { id: 'p', name: 'f' } }
+			'a configuration’s removal',
+			() => configurations.remove('p', 'c'),
+			'deleteConfiguration',
+			{ path: { id: 'p', cid: 'c' } }
 		],
 		[
-			'an unbinding',
-			() => flows.unbind('p', 'f'),
-			'deleteFlowBinding',
-			{ path: { id: 'p', name: 'f' } }
+			'a default’s removal',
+			() => configurations.removeDefault('p', 'ticket', 'fix'),
+			'deleteConfigurationDefault',
+			{ path: { id: 'p' }, query: { kind: 'ticket', type: 'fix' } }
 		],
 		[
 			'a channel’s removal',
@@ -500,6 +502,38 @@ describe('what each call sends', () => {
 		const again = reply('rerunRun', answer({ run_id: 'newer' }));
 		await expect(runs.rerun('r', input)).resolves.toBe('newer');
 		expect(again).toHaveBeenCalledWith({ path: { id: 'r' }, body });
+	});
+
+	// The plan's rule: a start sends skillsets iff the person touched the picker.
+	// Absent means the configuration's; [] means none — and the four paths alike.
+	describe('every start', () => {
+		const paths: [string, SdkName, (o: RunInput) => Promise<unknown>][] = [
+			['a ticket', 'startWorkshopTicketRun', (o) => tickets.startRun('p', 'K-1', o)],
+			['a rerun', 'rerunRun', (o) => runs.rerun('r', o)],
+			['a merge request', 'startMrRun', (o) => projects.startRunOnMR('p', 1, o)],
+			['nothing', 'startNothingRun', (o) => projects.startRunOnNothing('p', o)]
+		];
+		it.each(paths)('on %s omits skillsets left untouched', async (_, name, start) => {
+			const fn = reply(name, answer({ run_id: 'x' }));
+			await start({ configuration: 'c1' });
+			// Strict: a skillsets key holding undefined would fail too.
+			expect(fn.mock.lastCall?.[0].body).toStrictEqual({ configuration: 'c1' });
+		});
+
+		it.each(paths)('on %s sends an emptied list as []', async (_, name, start) => {
+			const fn = reply(name, answer({ run_id: 'x' }));
+			await start({ skillsets: [] });
+			expect(fn.mock.lastCall?.[0].body).toStrictEqual({ skillsets: [] });
+		});
+
+		it.each(paths)('on %s sends a picked list with its pins', async (_, name, start) => {
+			const fn = reply(name, answer({ run_id: 'x' }));
+			await start({ configuration: 'c1', skillsets: [{ id: 's', seq: 2 }, { id: 't' }] });
+			expect(fn.mock.lastCall?.[0].body).toStrictEqual({
+				configuration: 'c1',
+				skillsets: [{ id: 's', seq: 2 }, { id: 't' }]
+			});
+		});
 	});
 
 	it('filters runs', async () => {
@@ -832,7 +866,6 @@ describe('what each call sends', () => {
 					trust_workspace: true
 				}
 			},
-			default_flow: 'builder',
 			ticket_source_id: 'jira',
 			created_at: 'c',
 			updated_at: 'u'
@@ -965,60 +998,169 @@ describe('what each call sends', () => {
 			expect(secret).toHaveBeenCalledWith({ path: { id: 'p', name: 's' }, body: { value: 'v' } });
 			const check = reply('startEnvCheck', answer({ check_id: 'c' }));
 			await expect(projects.startEnvCheck('p', true)).resolves.toBe('c');
-			expect(check).toHaveBeenCalledWith({ path: { id: 'p' }, body: { keep: true } });
+			expect(check).toHaveBeenLastCalledWith({ path: { id: 'p' }, body: { keep: true } });
+			await projects.startEnvCheck('p', false, 'c1');
+			expect(check).toHaveBeenLastCalledWith({
+				path: { id: 'p' },
+				body: { keep: false, configuration: 'c1' }
+			});
+		});
+
+		it('preflights the workshop, or as a start on one configuration would be', async () => {
+			const pre = reply(
+				'preflightProject',
+				answer({
+					ok: true,
+					steps: [
+						{ id: 'configuration', ok: true, configuration: 'Build' },
+						{ id: 'secrets', ok: true, skipped: true }
+					]
+				})
+			);
+			await projects.preflight('p');
+			expect(pre).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: undefined });
+			await expect(projects.preflight('p', 'c1')).resolves.toEqual({
+				ok: true,
+				steps: [
+					{ id: 'configuration', ok: true, error: undefined, configuration: 'Build' },
+					{ id: 'secrets', ok: true, error: undefined, skipped: true }
+				]
+			});
+			expect(pre).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { configuration: 'c1' } });
+		});
+
+		it('lists the harnesses, a harness’s models and the skillsets a configuration may use', async () => {
+			reply('listProjectHarnesses', answer([{ id: 'h', kind: 'claude', name: 'Claude' }]));
+			await expect(projects.harnesses('p')).resolves.toEqual([
+				{ id: 'h', kind: 'claude', name: 'Claude' }
+			]);
+			const models = reply('listProjectHarnessModels', answer([{ id: 'm', name: 'M' }]));
+			await expect(projects.harnessModels('p', 'h')).resolves.toMatchObject([{ id: 'm' }]);
+			expect(models).toHaveBeenCalledWith({ path: { id: 'p', hid: 'h' } });
+			reply('listProjectSkillsets', answer([{ id: 's', name: 'S', description: 'd' }]));
+			await expect(projects.skillsets('p')).resolves.toEqual([
+				{ id: 's', name: 'S', description: 'd' }
+			]);
+		});
+	});
+
+	describe('a configuration', () => {
+		const input = {
+			name: 'Build',
+			description: 'd',
+			flowName: 'builder',
+			params: { model: 'x' },
+			skillsets: ['s1']
+		};
+		const body = {
+			name: 'Build',
+			description: 'd',
+			flow_name: 'builder',
+			params: { model: 'x' },
+			skillsets: ['s1']
+		};
+
+		it('is created and updated with its flow, values and skillsets', async () => {
+			const create = reply('createConfiguration', answer({ id: 'c', name: 'Build' }));
+			await expect(configurations.create('p', input)).resolves.toMatchObject({
+				id: 'c',
+				name: 'Build'
+			});
+			expect(create).toHaveBeenCalledWith({ path: { id: 'p' }, body });
+			const update = reply('updateConfiguration', answer({ id: 'c' }));
+			await configurations.update('p', 'c', { ...input, skillsets: [] });
+			expect(update).toHaveBeenCalledWith({
+				path: { id: 'p', cid: 'c' },
+				body: { ...body, skillsets: [] }
+			});
+			const get = reply('getConfiguration', answer({ id: 'c' }));
+			await configurations.get('p', 'c');
+			expect(get).toHaveBeenCalledWith({ path: { id: 'p', cid: 'c' } });
+		});
+
+		it('sets a default per kind and type', async () => {
+			const set = reply(
+				'setConfigurationDefault',
+				answer({ kind: 'ticket', type: 'fix', configuration_id: 'c', configuration_name: 'B' })
+			);
+			await expect(configurations.setDefault('p', 'ticket', 'fix', 'c')).resolves.toEqual({
+				kind: 'ticket',
+				type: 'fix',
+				configurationId: 'c',
+				configurationName: 'B',
+				problem: ''
+			});
+			expect(set).toHaveBeenCalledWith({
+				path: { id: 'p' },
+				body: { kind: 'ticket', type: 'fix', configuration_id: 'c' }
+			});
 		});
 	});
 
 	describe('a flow', () => {
-		it('sends a layout only when there is one', async () => {
-			const save = reply('updateFlow', answer({ name: 'f' }));
-			await flows.save('p', 'f', 'y');
-			expect(save).toHaveBeenLastCalledWith({ path: { id: 'p', name: 'f' }, body: { yaml: 'y' } });
-			await flows.save('p', 'f', 'y', { nodes: {} });
+		const saved = { flow: { name: 'f' }, problems: null };
+
+		it('sends a layout only when there is one, and answers the configurations it broke', async () => {
+			const save = reply(
+				'updateFlow',
+				answer({
+					flow: { name: 'f' },
+					problems: [
+						{
+							project_id: 'p',
+							project_name: 'dev',
+							configuration_id: 'c',
+							name: 'Build',
+							problem: 'no parameter x'
+						}
+					]
+				})
+			);
+			await expect(flows.save('f', 'y')).resolves.toMatchObject({
+				flow: { name: 'f' },
+				problems: [
+					{
+						projectId: 'p',
+						projectName: 'dev',
+						configurationId: 'c',
+						name: 'Build',
+						problem: 'no parameter x'
+					}
+				]
+			});
+			expect(save).toHaveBeenLastCalledWith({ path: { name: 'f' }, body: { yaml: 'y' } });
+			await flows.save('f', 'y', { nodes: {} });
 			expect(save).toHaveBeenLastCalledWith({
-				path: { id: 'p', name: 'f' },
+				path: { name: 'f' },
 				body: { yaml: 'y', layout: { nodes: {} } }
 			});
-			const create = reply('createFlow', answer({ name: 'f' }));
-			await flows.create('p', 'f', 'y');
-			expect(create).toHaveBeenLastCalledWith({
-				path: { id: 'p' },
-				body: { name: 'f', yaml: 'y' }
+			const create = reply('createFlow', answer(saved));
+			await expect(flows.create('f', 'y')).resolves.toMatchObject({
+				flow: { name: 'f' },
+				problems: []
 			});
-			await flows.create('p', 'f', 'y', { nodes: {} });
+			expect(create).toHaveBeenLastCalledWith({ body: { name: 'f', yaml: 'y' } });
+			await flows.create('f', 'y', { nodes: {} });
 			expect(create).toHaveBeenLastCalledWith({
-				path: { id: 'p' },
 				body: { name: 'f', yaml: 'y', layout: { nodes: {} } }
 			});
 		});
 
-		it('copies a flow or a template, renamed only when told', async () => {
-			const copy = reply('copyFlow', answer({ name: 'f' }));
-			await flows.copy('p', 'f', 'q');
-			expect(copy).toHaveBeenLastCalledWith({
-				path: { id: 'p', name: 'f' },
-				body: { to_project_id: 'q' }
-			});
-			await flows.copy('p', 'f', 'q', 'g');
-			expect(copy).toHaveBeenLastCalledWith({
-				path: { id: 'p', name: 'f' },
-				body: { to_project_id: 'q', name: 'g' }
-			});
-			const template = reply('copyFlowTemplate', answer({ name: 'f' }));
-			await flows.copyTemplate('f', 'q', 'g');
-			expect(template).toHaveBeenLastCalledWith({
-				path: { name: 'f' },
-				body: { to_project_id: 'q', name: 'g' }
-			});
+		it('removes one and answers what it left without a flow', async () => {
+			const remove = reply('deleteFlow', answer({ problems: null }));
+			await expect(flows.remove('f')).resolves.toEqual([]);
+			expect(remove).toHaveBeenCalledWith({ path: { name: 'f' } });
 		});
 
-		it('binds parameters and validates text', async () => {
-			const bind = reply('putFlowBinding', answer({ flow_name: 'f', params: { a: '1' } }));
-			await flows.bind('p', 'f', { a: '1' });
-			expect(bind).toHaveBeenCalledWith({
-				path: { id: 'p', name: 'f' },
-				body: { params: { a: '1' } }
-			});
+		it('copies a flow, under its own name unless told', async () => {
+			const copy = reply('copyFlow', answer({ name: 'f' }));
+			await flows.copy('f');
+			expect(copy).toHaveBeenLastCalledWith({ path: { name: 'f' }, body: { name: '' } });
+			await flows.copy('f', 'g');
+			expect(copy).toHaveBeenLastCalledWith({ path: { name: 'f' }, body: { name: 'g' } });
+		});
+
+		it('validates text', async () => {
 			const validate = reply('validateFlow', answer({ ok: true }));
 			await expect(flows.validate('y')).resolves.toMatchObject({ ok: true });
 			expect(validate).toHaveBeenCalledWith({ body: { yaml: 'y' } });
@@ -1028,11 +1170,23 @@ describe('what each call sends', () => {
 			reply('getFlowSchema', answer({ type: 'object' }));
 			await expect(flows.schema()).resolves.toEqual({ type: 'object' });
 			const version = reply('getFlowVersion', answer({ hash: 'h' }));
-			await flows.version('p', 'h');
-			expect(version).toHaveBeenCalledWith({ path: { id: 'p', hash: 'h' } });
+			await flows.version('h');
+			expect(version).toHaveBeenCalledWith({ path: { hash: 'h' } });
 			const get = reply('getFlow', answer({ name: 'f' }));
-			await flows.get('p', 'f');
+			await flows.get('f');
+			expect(get).toHaveBeenCalledWith({ path: { name: 'f' } });
+		});
+
+		it('reads a workshop owner’s flows through the workshop', async () => {
+			const get = reply('getWorkshopFlow', answer({ name: 'f' }));
+			await flows.getInWorkshop('p', 'f');
 			expect(get).toHaveBeenCalledWith({ path: { id: 'p', name: 'f' } });
+			const version = reply('getWorkshopFlowVersion', answer({ hash: 'h' }));
+			await flows.workshopVersion('p', 'h');
+			expect(version).toHaveBeenCalledWith({ path: { id: 'p', hash: 'h' } });
+			const versions = reply('listWorkshopFlowVersions', answer([]));
+			await flows.workshopVersions('p', 'f');
+			expect(versions).toHaveBeenCalledWith({ path: { id: 'p', name: 'f' } });
 		});
 	});
 
@@ -1338,12 +1492,13 @@ describe('what each call sends', () => {
 	});
 
 	describe('automations', () => {
-		const draft = { name: 'n', kind: 'cron', flow: 'f', enabled: true } as const;
+		const draft = { name: 'n', kind: 'cron', configurationId: 'c', enabled: true } as const;
+		const wire = { name: 'n', kind: 'cron', configuration_id: 'c', enabled: true };
 
 		it('leaves what it does not say off the wire', async () => {
 			const fn = reply('createAutomation', answer({ id: 'a' }));
-			await automations.create('p', { ...draft, query: '', params: {} });
-			expect(fn).toHaveBeenCalledWith({ path: { id: 'p' }, body: draft });
+			await automations.create('p', { ...draft, query: '' });
+			expect(fn).toHaveBeenCalledWith({ path: { id: 'p' }, body: wire });
 		});
 
 		it('sends the rule it says', async () => {
@@ -1353,18 +1508,16 @@ describe('what each call sends', () => {
 				query: 'q',
 				schedule: '@daily',
 				ticketId: 't',
-				repo: 'r',
-				params: { x: '1' }
+				repo: 'r'
 			});
 			expect(fn).toHaveBeenCalledWith({
 				path: { id: 'p', aid: 'a' },
 				body: {
-					...draft,
+					...wire,
 					query: 'q',
 					schedule: '@daily',
 					ticket_id: 't',
-					repo: 'r',
-					params: { x: '1' }
+					repo: 'r'
 				}
 			});
 		});
@@ -1374,7 +1527,7 @@ describe('what each call sends', () => {
 			await automations.create('p', { ...draft, ticketId: 't', ticketKey: 'g/p#12' });
 			expect(fn).toHaveBeenCalledWith({
 				path: { id: 'p' },
-				body: { ...draft, ticket_key: 'g/p#12' }
+				body: { ...wire, ticket_key: 'g/p#12' }
 			});
 		});
 	});

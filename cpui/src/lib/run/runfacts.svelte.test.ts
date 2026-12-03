@@ -7,7 +7,7 @@ import { deferred } from '$test/helpers';
 import { runFacts, stageStatus, stageType } from './runfacts.svelte';
 
 vi.mock('$lib/api', () => ({
-	api: { flows: { version: vi.fn() } }
+	api: { flows: { workshopVersion: vi.fn() } }
 }));
 
 // The flow-document cache lives in the module for the page's lifetime, so
@@ -70,7 +70,7 @@ describe('stageType', () => {
 	const pinned = (currentStage?: string) =>
 		fresh({ currentStage, projectId: 'proj', flowHash: `hash-${hash++}` });
 	const recipe = (yaml = RECIPE) =>
-		vi.mocked(api.flows.version).mockResolvedValue({ yaml } as never);
+		vi.mocked(api.flows.workshopVersion).mockResolvedValue({ yaml } as never);
 
 	async function type(run: Run) {
 		stageType(run);
@@ -94,7 +94,7 @@ describe('stageType', () => {
 		['no flow hash', { currentStage: 's', projectId: 'p', flowHash: '' }]
 	])('asks nothing with %s', async (_, over) => {
 		expect(await type(fresh(over))).toBeUndefined();
-		expect(api.flows.version).not.toHaveBeenCalled();
+		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
 	});
 
 	it('is undefined until the document lands', () => {
@@ -107,8 +107,8 @@ describe('stageType', () => {
 		const run = pinned('plan');
 		await type(run);
 		await type({ ...run, id: 'another-run', currentStage: 'seal' });
-		expect(api.flows.version).toHaveBeenCalledOnce();
-		expect(api.flows.version).toHaveBeenCalledWith('proj', run.flowHash);
+		expect(api.flows.workshopVersion).toHaveBeenCalledOnce();
+		expect(api.flows.workshopVersion).toHaveBeenCalledWith('proj', run.flowHash);
 	});
 
 	it('reads a flow version once when two runs ask in the same tick', async () => {
@@ -117,31 +117,34 @@ describe('stageType', () => {
 		stageType(run);
 		stageType({ ...run, id: 'another-run' });
 		await settled();
-		expect(api.flows.version).toHaveBeenCalledOnce();
+		expect(api.flows.workshopVersion).toHaveBeenCalledOnce();
 	});
 
 	it('does not stack a second read on one in flight', async () => {
 		const job = deferred<never>();
-		vi.mocked(api.flows.version).mockReturnValue(job.promise);
+		vi.mocked(api.flows.workshopVersion).mockReturnValue(job.promise);
 		const run = pinned('plan');
 		stageType(run);
 		await settled();
 		stageType(run);
 		await settled();
-		expect(api.flows.version).toHaveBeenCalledOnce();
+		expect(api.flows.workshopVersion).toHaveBeenCalledOnce();
 		job.reject(new Error('stop'));
 		await settled();
 	});
 
 	it.each([
-		['will not fetch', () => vi.mocked(api.flows.version).mockRejectedValue(new Error('gone'))],
+		[
+			'will not fetch',
+			() => vi.mocked(api.flows.workshopVersion).mockRejectedValue(new Error('gone'))
+		],
 		['will not parse', () => recipe('main: [')]
 	])('stays unknown, without retrying, on a document that %s', async (_, arrange) => {
 		arrange();
 		const run = pinned('plan');
 		expect(await type(run)).toBeUndefined();
 		await settled();
-		expect(api.flows.version).toHaveBeenCalledOnce();
+		expect(api.flows.workshopVersion).toHaveBeenCalledOnce();
 	});
 });
 

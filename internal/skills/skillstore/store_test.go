@@ -30,6 +30,23 @@ func skillIn(name string, extra ...envport.TreeFile) SkillInput {
 	return SkillInput{Name: name, Files: files}
 }
 
+// A configuration lists skillsets by id and installs only its workshop
+// owner's: SkillsetOwner says whose a set is, and a set gone is not found.
+func TestSkillsetOwner(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	set, err := s.CreateSkillset(ctx, "u1", SkillsetInput{Name: "Set"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user, name, err := s.SkillsetOwner(ctx, set.ID); err != nil || user != "u1" || name != "Set" {
+		t.Errorf("owner = %q %q, %v", user, name, err)
+	}
+	if _, _, err := s.SkillsetOwner(ctx, "gone"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("a set gone = %v, want not found", err)
+	}
+}
+
 func TestVersionPolicy(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := context.Background()

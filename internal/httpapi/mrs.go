@@ -9,12 +9,10 @@ package httpapi
 // from another.
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
 
-	"apothecary/internal/account/auth"
 	"apothecary/internal/ports/repoport"
 	"apothecary/internal/run"
 	"apothecary/internal/run/runinput"
@@ -44,16 +42,19 @@ type MRRun struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// MRRunRequest starts a run on a merge request: of Flow ("" = the project's
-// default flow), which must start its runs on one (operates_on:
-// merge_request), with Params over the project's bindings, on the merge
-// request in Repo ("" = the primary).
+// MRRunRequest starts a run on a merge request: of Configuration (an id of
+// the workshop's), or a custom start of Flow, or — neither named — the
+// workshop's default configuration for merge requests; its flow must start
+// its runs on one (operates_on: merge_request). The merge request is in Repo
+// ("" = the primary).
 type MRRunRequest struct {
-	Repo   string            `json:"repo,omitempty"`
-	Flow   string            `json:"flow,omitempty"`
-	Params map[string]string `json:"params,omitempty"`
-	// Skillsets are the caller's to install into the workspace (seq 0 = latest).
-	Skillsets []skills.Ref `json:"skillsets,omitempty"`
+	Repo          string            `json:"repo,omitempty"`
+	Configuration string            `json:"configuration,omitempty"`
+	Flow          string            `json:"flow,omitempty"`
+	Params        map[string]string `json:"params,omitempty"`
+	// Skillsets to install (seq 0 = latest): the caller's own, or ones the
+	// configuration lists. Absent = the configuration's; an empty list = none.
+	Skillsets []skills.Ref `json:"skillsets,omitzero"`
 }
 
 // MRRunStarted names the run started.
@@ -128,11 +129,12 @@ func (s *Server) startMRRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body MRRunRequest
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-			writeErr(w, http.StatusBadRequest, "body: "+err.Error())
-			return
-		}
+	if !readStartBody(w, r, &body) {
+		return
+	}
+	start, ok := s.personStart(w, r, projectID, body.Configuration, body.Flow)
+	if !ok {
+		return
 	}
 	mr, err := s.MRs.MR(ctx, projectID, body.Repo, iid)
 	if err != nil {
@@ -143,20 +145,12 @@ func (s *Server) startMRRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	flowName := body.Flow
-	if flowName == "" {
-		p, err := s.Conf.GetProject(ctx, projectID)
-		if err != nil {
-			confErr(w, err)
-			return
-		}
-		flowName = p.DefaultFlow
-	}
 	// A second run on the merge request while one is still working on it —
 	// a double click, or another flow — is refused by the engine: 409
 	// naming the run.
-	runID, err := s.Runs.CreateRunWith(ctx, mergerequest.Work(mr), flowName, projectID,
-		runinput.Input{Params: body.Params, MR: &runinput.MR{Repo: body.Repo, IID: iid}, Skillsets: body.Skillsets, Starter: auth.UserID(ctx)})
+	start.Params, start.Skillsets = body.Params, body.Skillsets
+	start.MR = &runinput.MR{Repo: body.Repo, IID: iid}
+	runID, err := s.Runs.CreateRunWith(ctx, mergerequest.Work(mr), body.Flow, projectID, start)
 	if err != nil {
 		runStartErr(w, err)
 		return

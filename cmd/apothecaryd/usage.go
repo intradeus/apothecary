@@ -18,16 +18,17 @@ import (
 // and automations change at human speed, and the scan reads every flow.
 const usageEvery = 10 * time.Minute
 
-// usageSource is what the snapshot reads: every project's flows and
-// automations ("" lists them all).
+// usageSource is what the snapshot reads: every person's library flows and
+// every workshop's automations ("" lists them all).
 type usageSource interface {
-	ListFlows(ctx context.Context, projectID string) ([]confstore.FlowRow, error)
+	ListFlows(ctx context.Context, userID string) ([]confstore.FlowRow, error)
 	ListAutomations(ctx context.Context, projectID string) ([]confstore.Automation, error)
 }
 
-// featureUsage is the last snapshot: how many saved flows use each
-// flow-language feature, and how many automations of each kind exist — what
-// an operator reads to know which features are load-bearing.
+// featureUsage is the last snapshot: how many flows saved in anyone's
+// library use each flow-language feature, and how many automations of each
+// kind exist — what an operator reads to know which features are
+// load-bearing.
 type featureUsage struct {
 	features    map[string]int64
 	automations map[string]int64
@@ -48,7 +49,7 @@ func countUsage(ctx context.Context, src usageSource, log *slog.Logger) (feature
 	for _, row := range flows {
 		f, err := flow.Parse(row.Name, []byte(row.YAML))
 		if err != nil {
-			log.Debug("feature usage: flow does not parse", logs.ProjectID, row.ProjectID, "flow", row.Name, "err", err)
+			log.Debug("feature usage: flow does not parse", logs.UserID, row.UserID, "flow", row.Name, "err", err)
 			continue
 		}
 		for _, st := range f.Stages {

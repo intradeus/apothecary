@@ -9,11 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"apothecary/internal/account/auth"
 	"apothecary/internal/account/authz"
 	"apothecary/internal/engine"
 	"apothecary/internal/run"
-	"apothecary/internal/run/runinput"
 	"apothecary/internal/workspace/envstate"
 )
 
@@ -182,18 +180,31 @@ func (s *Server) postArchive(w http.ResponseWriter, r *http.Request) {
 
 // postRerun starts a terminal run over as a fresh run; 201 carries the
 // new run id. 409 when the run is active/non-terminal, or another run of its
-// ticket is (run_id names that one), 404 when unknown, 400 when the
-// re-preflight refuses (config drifted since the original).
-// The optional body {flow, goal, attachment_ids} steers THIS attempt —
-// a rerun after a failure is when a human most wants to give direction.
+// ticket is (run_id names that one), 404 when unknown or the configuration
+// named is not the run's workshop's, 403 for a secret the caller may not hand
+// the flow, 400 when the re-preflight refuses (config drifted since the
+// original). The optional body {configuration | flow, goal, attachment_ids}
+// steers THIS attempt — a rerun after a failure is when a human most wants to
+// give direction.
 func (s *Server) postRerun(w http.ResponseWriter, r *http.Request) {
 	var body RerunRequest
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
-
-	newID, err := s.Runs.Rerun(r.Context(), r.PathValue("id"), runinput.Input{
-		Flow: body.Flow, Goal: body.Goal, SourceBranch: body.SourceBranch, AttachmentIDs: body.AttachmentIDs,
-		Params: body.Params, MR: body.MR, Skillsets: body.Skillsets, Starter: auth.UserID(r.Context()),
-	})
+	if !readStartBody(w, r, &body) {
+		return
+	}
+	ctx := r.Context()
+	id := r.PathValue("id")
+	_, projectID, err := s.runOwner(ctx, id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "run "+id+" not found")
+		return
+	}
+	in, ok := s.personStart(w, r, projectID, body.Configuration, body.Flow)
+	if !ok {
+		return
+	}
+	in.Flow, in.Goal, in.SourceBranch, in.AttachmentIDs = body.Flow, body.Goal, body.SourceBranch, body.AttachmentIDs
+	in.Params, in.MR, in.Skillsets = body.Params, body.MR, body.Skillsets
+	newID, err := s.Runs.Rerun(ctx, id, in)
 	var busy runBusy
 	if errors.As(err, &busy) {
 		writeJSON(w, http.StatusConflict, ErrorResponse{Error: err.Error(), RunID: busy.ActiveRunID()})
@@ -203,8 +214,10 @@ func (s *Server) postRerun(w http.ResponseWriter, r *http.Request) {
 		msg := err.Error()
 		status := http.StatusBadRequest
 		switch {
-		case strings.Contains(msg, "not found"):
+		case errors.Is(err, engine.ErrNoConfiguration), strings.Contains(msg, "not found"):
 			status = http.StatusNotFound
+		case errors.Is(err, engine.ErrSecretsNotAllowed):
+			status = http.StatusForbidden
 		case strings.Contains(msg, "still active"), strings.Contains(msg, "only terminal"):
 			status = http.StatusConflict
 		}
@@ -216,9 +229,17 @@ func (s *Server) postRerun(w http.ResponseWriter, r *http.Request) {
 
 // postRetry re-enters the failed stage of an abandoned/failed run in its
 // existing workspace ("try again") — 202, the run continues under the same
-// id. 409 when active/not retryable, 404 when unknown.
+// id. 409 when active/not retryable, 404 when unknown. The run moves to its
+// flow's current document only when the caller may hand it the secrets it
+// reads (project:secrets on the run's workshop, or a configuration names it).
 func (s *Server) postRetry(w http.ResponseWriter, r *http.Request) {
-	err := s.Runs.RetryRun(r.Context(), r.PathValue("id"))
+	ctx := r.Context()
+	id := r.PathValue("id")
+	maySecrets := false
+	if _, projectID, err := s.runOwner(ctx, id); err == nil {
+		maySecrets = s.mayIn(ctx, authz.ProjectSecrets, projectID)
+	}
+	err := s.Runs.RetryRun(ctx, id, maySecrets)
 	if err != nil {
 		msg := err.Error()
 		status := http.StatusBadRequest
@@ -332,10 +353,12 @@ func (s *Server) runRoutes() []Route {
 			Handler: s.postArchive, Status: http.StatusAccepted, Scope: ScopeRun, Action: authz.RunOperate},
 		{Method: "POST", Path: "/api/runs/{id}/retry", ID: "retryRun", Tag: tagRuns,
 			Summary: "Try again: re-enter the failed stage in the same workspace",
+			Doc:     "The run moves to its flow's current document when that still takes its values — unless the document now reads a workshop secret the pinned one did not and the caller holds no project:secrets (and no configuration of the workshop names the flow): then it keeps its pinned one.",
 			Handler: s.postRetry, Status: http.StatusAccepted, Scope: ScopeRun, Action: authz.RunOperate,
-			Tool: &Tool{Name: "retry_run", Doc: "Try a failed run again: it re-enters its failed stage in the same workspace.", Args: map[string]string{"id": "The run's id, from list_runs or start_run."}}},
+			Tool: &Tool{Name: "retry_run", Doc: "Try a failed run again: it re-enters its failed stage in the same workspace, on its flow's current document when that still fits (and reads no secret you may not hand it), else the one it ran.", Args: map[string]string{"id": "The run's id, from list_runs or start_run."}}},
 		{Method: "POST", Path: "/api/runs/{id}/rerun", ID: "rerunRun", Tag: tagRuns,
 			Summary: "Run the ticket again as a new run in a fresh workspace",
+			Doc:     "An empty body runs it as the original ran, its configuration recorded again. configuration runs that configuration of the run's workshop as it is now (another workshop's is 404); flow is a custom start, under the custom-start and secrets rules of a start; not both (400). Unknown body fields are 400.",
 			Handler: s.postRerun, Body: RerunRequest{}, Returns: RunRef{}, Status: http.StatusCreated, Scope: ScopeRun, Action: authz.RunOperate},
 		{Method: "POST", Path: "/api/runs/{id}/rebuild", ID: "rebuildWorkspace", Tag: tagWorkspace,
 			Summary: "Recreate the run's container in place, keeping the checkout",

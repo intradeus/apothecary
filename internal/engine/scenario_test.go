@@ -60,6 +60,9 @@ type harness struct {
 	// tickets is the ticket world the resolution's tracker actions resolve
 	// through: linkedTicket on a fake remote, others hand-written.
 	tickets *ticketWorld
+	// confs are the workshop's configurations: one, of the first flow, the
+	// default for tickets and runs on nothing (newConfigurations).
+	confs *staticConfigurations
 }
 
 // harnessOpt adjusts what a harness's engine is built from; it runs once the
@@ -223,7 +226,6 @@ func newHarnessSourceOn(t *testing.T, store func(*event.MemStore) event.Store, s
 		ProjectName:  "test",
 		RepoRef:      repoport.RepoRef{URL: "https://gitlab.local/g/p.git", DefaultBranch: "main", Locator: "1"},
 		AgentsMDPath: "AGENTS.md",
-		DefaultFlow:  flows[0].Name,
 		Commands:     map[string]string{"verify": "make lint && make test"},
 		ProviderEnv:  map[string]string{"ANTHROPIC_API_KEY": "sk-test"},
 		HarnessKind:  "fake",
@@ -236,6 +238,7 @@ func newHarnessSourceOn(t *testing.T, store func(*event.MemStore) event.Store, s
 	// internal tracker). Tests assert on h.tickets and its fake remote.
 	h.tickets = newTicketWorld(t, newTracker()).wire(h.res)
 	h.settings = &varSettings{L: Limits{}.withDefaults()}
+	h.confs = newConfigurations(flows[0].Name)
 	cfg := Config{MRPollInterval: 5 * time.Millisecond, PingFileRetry: time.Millisecond}
 	var es event.Store = h.store
 	if store != nil {
@@ -245,7 +248,7 @@ func newHarnessSourceOn(t *testing.T, store func(*event.MemStore) event.Store, s
 	d := Deps{
 		Config: cfg, Store: es, Resolver: resolution.StaticResolver{R: h.res}, Flows: src,
 		Settings: h.settings, Channels: []notifyport.NotificationChannel{h.ch},
-		RunPorts: h.rp, Teardown: []EnvTeardown{h.rp},
+		RunPorts: h.rp, Teardown: []EnvTeardown{h.rp}, Configurations: h.confs,
 	}
 	if opt != nil {
 		opt(h, &d)
@@ -1944,7 +1947,7 @@ func TestRetryAfterFailedProvisionProvisionsAgain(t *testing.T) {
 		t.Fatalf("view = %s provision_failed %v stage %q", v.State, v.ProvisionFailed, v.CurrentStage)
 	}
 
-	if err := h.e.RetryRun(ctx, runID); err != nil {
+	if err := h.e.RetryRun(ctx, runID, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(runID)
@@ -1987,7 +1990,7 @@ func TestRetryAfterFailedBootstrapBootstrapsAgain(t *testing.T) {
 	if v := h.view(t, runID); v.State != run.Failed || !v.ProvisionFailed {
 		t.Fatalf("view = %s provision_failed %v", v.State, v.ProvisionFailed)
 	}
-	if err := h.e.RetryRun(ctx, runID); err != nil {
+	if err := h.e.RetryRun(ctx, runID, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(runID)
@@ -2412,7 +2415,7 @@ main:
 
 	// Fix the failing command; resume re-runs push in the SAME env.
 	fail = false
-	if err := h.e.RetryRun(context.Background(), runID); err != nil {
+	if err := h.e.RetryRun(context.Background(), runID, false); err != nil {
 		t.Fatal(err)
 	}
 	h.e.Wait(runID)
@@ -2432,7 +2435,7 @@ main:
 	}
 
 	// A completed run cannot be resumed.
-	if err := h.e.RetryRun(context.Background(), runID); err == nil || !strings.Contains(err.Error(), "can be retried") {
+	if err := h.e.RetryRun(context.Background(), runID, false); err == nil || !strings.Contains(err.Error(), "can be retried") {
 		t.Errorf("resume completed err = %v", err)
 	}
 }

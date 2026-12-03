@@ -8,6 +8,7 @@
 	import { I } from '$lib/design/icons';
 	import Breadcrumbs, { type Crumb } from '$lib/ui/Breadcrumbs.svelte';
 	import StatusChip from '$lib/ui/StatusChip.svelte';
+	import { configurationLabel } from '../configurationLabel';
 	import { accentSplit } from '../derive';
 	import type { RunStore } from '../store.svelte';
 
@@ -103,6 +104,13 @@
 			>
 			· {fmtCost(rs.totals.cost)} · {t('run.header.turns', { count: rs.totals.turns })}
 		</span>
+		{#if run.configuration}
+			<span
+				class="pill sm tint-accent"
+				title={t('run.config.title', { name: run.configuration.name })}
+				>{configurationLabel(run.configuration)}</span
+			>
+		{/if}
 		{#if run.skillsets?.length}
 			<span class="sk" title={t('run.header.skillsets')}
 				>{#each run.skillsets as p (p.id)}<span class="pill sm tint-muted"

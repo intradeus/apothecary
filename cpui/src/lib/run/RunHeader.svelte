@@ -4,10 +4,13 @@
 	// the RUN's lifecycle and the WORKSPACE's apart, then the MR island. The
 	// title gives context; the windows hold the information. The run offers
 	// itself to the assistant's page mode: it reads the run, its journal and
-	// its flow's other runs, and proposes a change to its flow, which opens in
-	// the flow editor against the flow as it is now (the run keeps the version
-	// it started on).
+	// its flow's other runs, and proposes a change to its flow, which the
+	// workshop's owner — whose library holds the flow — opens in the library's
+	// flow editor against the flow as it is now (the run keeps the version it
+	// started on); anyone else may copy the YAML.
 	import { goto } from '$app/navigation';
+	import { fleet } from '$lib/app/fleet.svelte';
+	import { session } from '$lib/app/session.svelte';
 	import { offerPage } from '$lib/assistant/assistant.svelte';
 	import { HandoffGuard } from '$lib/assistant/fillGuard.svelte';
 	import { stashFlowFill } from '$lib/assistant/handoff';
@@ -83,17 +86,22 @@
 				}
 			: null
 	);
+	/** The flow is the workshop owner's: only they open it in the editor. */
+	const isOwner = $derived.by(() => {
+		const p = run.projectId ? fleet.projectById.get(run.projectId) : undefined;
+		return p?.access.role === 'owner' || (!!session.user && p?.ownerId === session.user.id);
+	});
 	/** The YAML of a change this tab could not hold for the editor: its
 	 *  callout stays, saying so, with the YAML to copy instead. */
 	let unheld = $state<string | null>(null);
-	function openInEditor(ws: string, f: RunFill) {
-		if (!stashFlowFill(ws, f.flow, f.yaml)) {
+	function openInEditor(f: RunFill) {
+		if (!stashFlowFill('', f.flow, f.yaml)) {
 			unheld = f.yaml;
 			return;
 		}
 		unheld = null;
 		guard.revert();
-		void goto(to.flow(ws, f.flow));
+		void goto(to.flow(f.flow));
 	}
 	async function copyYaml(yaml: string) {
 		try {
@@ -119,21 +127,24 @@
 {#snippet runHandoff()}
 	{#if guard.handoff && run.projectId}
 		{@const f = guard.handoff}
-		{@const ws = run.projectId}
 		<Callout hue="accent" glyph={I.info} ondismiss={() => guard.revert()}>
 			<div class="col">
 				<span>{t('assistant.handoff', { flow: f.flow })}</span>
 				<div class="row">
-					<button class="btn-primary btn-sm" onclick={() => openInEditor(ws, f)}
-						>{t('assistant.openInEditor')}</button
-					>
-					{#if unheld === f.yaml}
+					{#if isOwner}
+						<button class="btn-primary btn-sm" onclick={() => openInEditor(f)}
+							>{t('assistant.openInEditor')}</button
+						>
+					{/if}
+					{#if !isOwner || unheld === f.yaml}
 						<button class="btn-sm" onclick={() => copyYaml(f.yaml)}
 							>{t('assistant.copyYaml')}</button
 						>
 					{/if}
 				</div>
-				{#if unheld === f.yaml}
+				{#if !isOwner}
+					<span class="help">{t('assistant.handoffNotOwner')}</span>
+				{:else if unheld === f.yaml}
 					<div class="error" role="alert">{t('assistant.handoffUnheld')}</div>
 				{/if}
 			</div>

@@ -54,7 +54,7 @@ func TestWorkshopRuntimeIsChecked(t *testing.T) {
 		t.Errorf("create checked %v, want the instance's %s", offers.checked, p.ProvisionerID)
 	}
 	body := projectBody{Name: p.Name, RepoAccountID: p.RepoAccountID, HarnessIDs: p.HarnessIDs,
-		Repo: p.Repo, DefaultFlow: p.DefaultFlow, Workspace: p.Workspace}
+		Repo: p.Repo, Workspace: p.Workspace}
 	body.Workspace.Runtime = envport.RuntimePrivileged
 	res, data := x.do(t, "PUT", "/api/projects/"+id, body, nil)
 	if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "not approved") || !strings.Contains(string(data), "approved: sysbox") {
@@ -139,7 +139,7 @@ func TestWorkshopIdleSettingIsChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := projectBody{Name: p.Name, RepoAccountID: p.RepoAccountID, HarnessIDs: p.HarnessIDs,
-		Repo: p.Repo, DefaultFlow: p.DefaultFlow, Workspace: p.Workspace}
+		Repo: p.Repo, Workspace: p.Workspace}
 	put := func(minutes int) (int, string) {
 		body.Workspace.IdleMinutes = minutes
 		res, data := x.do(t, "PUT", "/api/projects/"+id, body, nil)
@@ -248,7 +248,7 @@ func TestWorkshopCustomDefinitionIsChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := projectBody{Name: p.Name, RepoAccountID: p.RepoAccountID, HarnessIDs: p.HarnessIDs,
-		Repo: p.Repo, DefaultFlow: p.DefaultFlow, Workspace: p.Workspace}
+		Repo: p.Repo, Workspace: p.Workspace}
 	body.Workspace.Definition = envport.DefinitionCustom
 	body.Workspace.Custom = "version: 1\non_workspace_create:\n  as_root: apt-get install -y jq\n"
 	res, data := x.do(t, "PUT", "/api/projects/"+id, body, nil)

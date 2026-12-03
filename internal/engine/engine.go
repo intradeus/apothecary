@@ -160,10 +160,10 @@ type Engine struct {
 	cfg   Config
 	store event.Store
 	// runs reads run views from store (the read side the services share).
-	runs     *run.Reader
-	resolver resolution.Resolver
-	flows    flow.Source
-	bindings FlowBindings // nil = no project bindings
+	runs           *run.Reader
+	resolver       resolution.Resolver
+	flows          flow.Source
+	configurations Configurations // nil = none: a start names its flow
 	// holds is the idle loop's latest observation of which phase signals
 	// hold, per run (the run page's "pending" for start: manual phases).
 	holds    holdsRegistry
@@ -537,13 +537,26 @@ var (
 	ErrArtifactIsURL = errors.New("ping payload is a URL, not an artifact")
 	// ErrNoArtifact marks a ping without a readable payload artifact.
 	ErrNoArtifact = errors.New("ping has no payload artifact")
+
+	// ErrNoConfiguration: the configuration a start names is not the
+	// workshop's.
+	ErrNoConfiguration = errors.New("no such configuration in this workshop")
+	// ErrNoDefault: a start names neither a configuration nor a flow, and
+	// the workshop sets no default for what it is on.
+	ErrNoDefault = errors.New("no default configuration")
+	// ErrConfigurationAndFlow: a start names both (a configuration names
+	// its flow).
+	ErrConfigurationAndFlow = errors.New("name a configuration or a flow, not both")
+	// ErrSecretsNotAllowed: a person may not start a flow that reads the
+	// workshop's secrets outside its configurations.
+	ErrSecretsNotAllowed = errors.New("not allowed to run a flow that reads the workshop's secrets")
 )
 
 // Deps is everything an Engine is built from. Config, Store, Resolver and
 // Flows are required; every other field may be left zero:
 //
 //   - Settings: StaticSettings at the default limits.
-//   - Bindings: no project parameter bindings.
+//   - Configurations: none; a start must name its flow.
 //   - Sink, Attachments, Snapshots, Skills, PingLookup, ProjectSecrets,
 //     Browser: off (see each type for what "off" means).
 //   - RunPorts: a relay-less runports service (exposure off).
@@ -566,7 +579,8 @@ type Deps struct {
 	Flows    flow.Source
 	Settings SettingsSource
 	Channels []notifyport.NotificationChannel
-	Bindings FlowBindings
+	// Configurations are the workshop's configurations and defaults.
+	Configurations Configurations
 
 	Sink           EventSink
 	Attachments    AttachmentStore
@@ -620,7 +634,7 @@ func New(d Deps) *Engine {
 		runs:           &run.Reader{Store: d.Store},
 		resolver:       d.Resolver,
 		flows:          d.Flows,
-		bindings:       d.Bindings,
+		configurations: d.Configurations,
 		settings:       d.Settings,
 		channels:       d.Channels,
 		clock:          d.Clock,
@@ -856,21 +870,31 @@ func (e *Engine) AppendEvents(ctx context.Context, runID string, ps ...event.Pay
 	return nil
 }
 
-// CreateRun is CreateRunWith on a ticket, with the project's parameter
-// bindings and nothing overridden.
+// CreateRun is CreateRunWith on a ticket with nothing else: flowName ""
+// is the workshop's default configuration for it.
 func (e *Engine) CreateRun(ctx context.Context, t runinput.Ticket, flowName, projectID string) (string, error) {
 	return e.CreateRunWith(ctx, t, flowName, projectID, runinput.Input{})
 }
 
 // CreateRunWith performs §1 preflight against the project's resolved
 // configuration and, if it passes, appends run_created and starts the run's
-// writer goroutine. flowName "" means the project's default flow; in.MR the
-// merge request a flow with operates_on: merge_request is started on, and
-// in.Params this run's parameter overrides, on top of the project's
-// bindings. The flow
-// is resolved with those values before preflight, so a bound harness, model
-// or run_ref is checked exactly like a literal one. Preflight failures
-// refuse the run naming the exact missing item — no events are written.
+// writer goroutine. What runs:
+//
+//   - in.Configuration: that configuration as it is now, in.Params laid
+//     over its values key by key, in.Skillsets (when not nil) in place of
+//     its own;
+//   - flowName (or in.Flow — the same): a custom start, the flow's
+//     defaults under in.Params, the starter's in.Skillsets, no
+//     configuration recorded;
+//   - neither: the workshop's default configuration for the kind and type
+//     of item the start is on (workitem.Registry.On), as the first case;
+//     none is ErrNoDefault. Naming both is ErrConfigurationAndFlow.
+//
+// in.MR is the merge request a flow with operates_on: merge_request is
+// started on. The flow is resolved with the values before preflight, so a
+// configured harness, model or run_ref is checked exactly like a literal
+// one. Preflight failures refuse the run naming the exact missing item —
+// no events are written.
 //
 // The work items a start names (t.TicketID, in.MR — workitem) each have at
 // most one active run: a start naming one a non-terminal run holds is
@@ -886,19 +910,27 @@ func (e *Engine) CreateRun(ctx context.Context, t runinput.Ticket, flowName, pro
 // record before calling; a read that fails never refuses the run.
 //
 // in.Skillsets are in.Starter's (the workshop owner's when no one is
-// named): a set of anyone else's is "not found", whoever owns the workshop.
+// named), plus on a configuration start the ones it lists at their latest:
+// a set of anyone else's is "not found", whoever owns the workshop. A
+// person (in.Starter) starting a flow that reads the workshop's secrets
+// outside its configurations needs in.MaySecrets (ErrSecretsNotAllowed).
 func (e *Engine) CreateRunWith(ctx context.Context, t runinput.Ticket, flowName, projectID string, in runinput.Input) (string, error) {
-	return e.createRun(ctx, t, flowName, projectID, in, nil)
+	return e.createRun(ctx, t, flowName, projectID, in, nil, nil)
 }
 
-// createRun is CreateRunWith plus pins a rerun carried over (repinSkillsets),
-// installed as they are next to in.Skillsets.
-func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, projectID string, in runinput.Input, carried []event.SkillsetPin) (string, error) {
+// createRun is CreateRunWith plus what a rerun carries over: pins
+// (repinSkillsets), installed as they are next to in.Skillsets, and, on a
+// custom start, the original's configuration to record (Rerun).
+func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, projectID string, in runinput.Input, carried []event.SkillsetPin, rerunOf *event.RunConfiguration) (string, error) {
 	if strings.TrimSpace(t.Title) == "" {
 		return "", errors.New("ticket title is required")
 	}
 	if projectID == "" {
 		return "", errors.New("project_id is required")
+	}
+	flowName = cmp.Or(flowName, in.Flow)
+	if flowName != "" && in.Configuration != "" {
+		return "", ErrConfigurationAndFlow
 	}
 	items := e.items.Requested(projectID, t, in)
 	if len(items) > 0 {
@@ -915,14 +947,22 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 	if t.TicketID != "" {
 		t = e.freshRunTicket(ctx, t, projectID)
 	}
+	conf, err := e.startConfiguration(ctx, t, flowName, projectID, in)
+	if err != nil {
+		return "", err
+	}
+	var configured map[string]string
+	recorded := rerunOf
+	if conf != nil {
+		flowName, configured = conf.FlowName, conf.Params
+		recorded = &event.RunConfiguration{ID: conf.ID, Name: conf.Name,
+			Customized: len(in.Params) > 0 || in.Skillsets != nil}
+	}
 	res, err := e.resolver.Resolve(ctx, projectID)
 	if err != nil {
 		return "", fmt.Errorf("preflight: %w", err)
 	}
 	defer res.Close()
-	if flowName == "" {
-		flowName = res.DefaultFlow
-	}
 	fl, err := e.flows.Get(ctx, projectID, flowName)
 	if err != nil {
 		return "", fmt.Errorf("flow %q: %w", flowName, err)
@@ -930,18 +970,23 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 	if err := e.items.StartsOn(fl.Name, fl.OperatesOn, items); err != nil {
 		return "", err
 	}
-	params, err := e.resolveParams(ctx, fl, projectID, in.Params)
+	params, err := e.resolveParams(fl, projectID, configured, in.Params)
 	if err != nil {
 		return "", fmt.Errorf("preflight: parameters: %w", err)
 	}
 	if fl, err = fl.Resolve(params); err != nil {
 		return "", fmt.Errorf("preflight: parameters: %w", err)
 	}
-	// A model or a harness the flow left to the project, still unbound: the
-	// run cannot say what its agents run on. Refused here, before any
-	// workspace, naming where a value comes from.
+	// A model or a harness the flow left to the configuration, still
+	// unbound: the run cannot say what its agents run on. Refused here,
+	// before any workspace, naming where a value comes from.
 	if err := flow.UnboundError(fl.Unbound()); err != nil {
 		return "", fmt.Errorf("preflight: parameters: %w", err)
+	}
+	if in.Starter != "" && conf == nil && !in.MaySecrets {
+		if err := e.secretsAllowed(ctx, projectID, fl, nil); err != nil {
+			return "", err
+		}
 	}
 	if err := e.preflight(ctx, res, fl); err != nil {
 		return "", err
@@ -949,7 +994,7 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 	if err := e.preflightTicket(ctx, res, fl, t); err != nil {
 		return "", err
 	}
-	pins, err := e.resolveSkillsets(ctx, cmp.Or(in.Starter, res.UserID), in.Skillsets)
+	pins, err := e.startSkillsets(ctx, res.UserID, in.Starter, conf, in.Skillsets)
 	if err != nil {
 		return "", fmt.Errorf("preflight: skillsets: %w", err)
 	}
@@ -1028,6 +1073,7 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 		Automation:          in.Automation,
 		MR:                  adopted,
 		Skillsets:           pins,
+		Configuration:       recorded,
 	}); err != nil {
 		return "", err
 	}
@@ -1235,51 +1281,70 @@ func (e *Engine) Rerun(ctx context.Context, runID string, in runinput.Input) (st
 	// tail (new unique branch, same readable stem). Legacy runs with no ticket
 	// keep the old behavior: preserve a user branch, but regenerate an auto
 	// branch so the OLD run's id doesn't get baked into the new run's name.
-	flowName := in.Flow
-	if flowName == "" {
-		flowName = v.FlowName
+	if in.Configuration != "" && in.Flow != "" {
+		return "", ErrConfigurationAndFlow
 	}
 	// A restart reuses the original run's source branch unless overridden.
 	sourceBranch := v.SourceBranch
 	if in.SourceBranch != "" {
 		sourceBranch = in.SourceBranch
 	}
-	// The attempt runs with the original's parameter values — unless the
-	// flow changed, or the request says otherwise. Values the flow no
-	// longer declares drop.
-	next := runinput.Input{Params: map[string]string{}, By: in.By, MR: in.MR, Skillsets: in.Skillsets, Starter: in.Starter}
+	next := runinput.Input{By: in.By, MR: in.MR, Skillsets: in.Skillsets, Starter: in.Starter, MaySecrets: in.MaySecrets}
 	// A run started on someone's merge request is rerun on it.
 	if next.MR == nil && v.Adopted != nil {
 		next.MR = &runinput.MR{Repo: v.Adopted.Repo, IID: v.Adopted.IID}
 	}
-	// The original's skillsets carry over unless the request says which (an
-	// empty list clears them): the starter's re-pinned to their latest
-	// version (as the flow is re-read by name), anyone else's at the version
-	// the original installed — a rerun never reaches a version of a set its
-	// starter could not name.
-	var carried []event.SkillsetPin
-	if next.Skillsets == nil {
-		if carried, err = e.repinSkillsets(ctx, cmp.Or(in.Starter, v.UserID), v.Skillsets); err != nil {
-			return "", fmt.Errorf("preflight: skillsets: %w", err)
-		}
-	}
-	if in.Flow == "" || in.Flow == v.FlowName {
-		if fl, ferr := e.flows.Get(ctx, v.ProjectID, flowName); ferr == nil {
-			for k, val := range v.Params {
-				if fl.Param(k) != nil {
-					next.Params[k] = val
-				}
+	var (
+		flowName string
+		carried  []event.SkillsetPin
+		rerunOf  *event.RunConfiguration
+	)
+	if in.Configuration != "" {
+		// A configuration named: it as it is now, the request over it, as a
+		// start — nothing of the original's carries.
+		next.Configuration, next.Params = in.Configuration, in.Params
+	} else {
+		flowName = cmp.Or(in.Flow, v.FlowName)
+		// The attempt runs with the original's parameter values — unless
+		// the flow changed, or the request says otherwise. Values the flow
+		// no longer declares drop.
+		next.Params = map[string]string{}
+		// The original's skillsets carry over unless the request says which
+		// (an empty list clears them): the starter's re-pinned to their
+		// latest version (as the flow is re-read by name), anyone else's at
+		// the version the original installed — a rerun never reaches a
+		// version of a set its starter could not name.
+		if next.Skillsets == nil {
+			if carried, err = e.repinSkillsets(ctx, cmp.Or(in.Starter, v.UserID), v.Skillsets); err != nil {
+				return "", fmt.Errorf("preflight: skillsets: %w", err)
 			}
 		}
+		if in.Flow == "" || in.Flow == v.FlowName {
+			if fl, ferr := e.flows.Get(ctx, v.ProjectID, flowName); ferr == nil {
+				for k, val := range v.Params {
+					if fl.Param(k) != nil {
+						next.Params[k] = val
+					}
+				}
+			}
+			// Still the original's configuration's flow: the rerun is
+			// recorded as a rerun of it, customized when either was.
+			if v.Configuration != nil {
+				rc := *v.Configuration
+				rc.Rerun = true
+				rc.Customized = rc.Customized || len(in.Params) > 0 || in.Skillsets != nil
+				rerunOf = &rc
+			}
+		}
+		maps.Copy(next.Params, in.Params)
 	}
-	maps.Copy(next.Params, in.Params)
 	if v.TicketID != "" {
 		t, err := e.rerunTicket(ctx, v)
 		if err != nil {
 			return "", err
 		}
 		t.SourceBranch, t.RunGoal, t.AttachmentIDs = sourceBranch, in.Goal, in.AttachmentIDs
-		return e.createRun(ctx, t, flowName, v.ProjectID, next, carried)
+		return e.createRun(ctx, t, flowName, v.ProjectID, next, carried, rerunOf)
 	}
 	// A branch the engine named after the run (its base plus the run's
 	// tail; before, the run's whole id) is named again for the new run. One
@@ -1293,7 +1358,7 @@ func (e *Engine) Rerun(ctx context.Context, runID string, in runinput.Input) (st
 		Title: v.TicketTitle, Goal: v.TicketGoal, Branch: branch,
 		SourceBranch: sourceBranch,
 		RunGoal:      in.Goal, AttachmentIDs: in.AttachmentIDs,
-	}, flowName, v.ProjectID, next, carried)
+	}, flowName, v.ProjectID, next, carried, rerunOf)
 }
 
 // RetryRun re-enters the stage where an abandoned/failed run stalled,
@@ -1303,8 +1368,9 @@ func (e *Engine) Rerun(ctx context.Context, runID string, in runinput.Input) (st
 // one). Refused when the run is active, not terminal, completed, archived
 // (its workspace is gone and the run moved out of the way), has no stalled
 // stage, or its workspace is gone — except a run that failed provisioning
-// its workspace: retrying it provisions the workspace again.
-func (e *Engine) RetryRun(ctx context.Context, runID string) error {
+// its workspace: retrying it provisions the workspace again. maySecrets:
+// the person retrying holds the secrets permission (retryPin).
+func (e *Engine) RetryRun(ctx context.Context, runID string, maySecrets bool) error {
 	e.wakeMu.Lock()
 	defer e.wakeMu.Unlock()
 	e.mu.Lock()
@@ -1326,7 +1392,7 @@ func (e *Engine) RetryRun(ctx context.Context, runID string) error {
 	if v.ProvisionFailed {
 		// The workspace is what failed: trying again is provisioning it
 		// again, whether or not a stage ever started or anything was left.
-		return e.retry(ctx, runID, &event.RunRetried{StageID: v.CurrentStage, FlowHash: e.retryPin(ctx, v), Provision: true})
+		return e.retry(ctx, runID, &event.RunRetried{StageID: v.CurrentStage, FlowHash: e.retryPin(ctx, v, maySecrets), Provision: true})
 	}
 	if v.CurrentStage == "" {
 		return fmt.Errorf("run %s has no stage to retry (it never started one); rerun it as a new run instead", runID)
@@ -1338,24 +1404,41 @@ func (e *Engine) RetryRun(ctx context.Context, runID string) error {
 		return fmt.Errorf("run %s cannot resume: flow %q no longer has a stage %q — rerun it as a new run instead",
 			runID, v.FlowName, v.CurrentStage)
 	}
-	return e.retry(ctx, runID, &event.RunRetried{StageID: v.CurrentStage, FlowHash: e.retryPin(ctx, v)})
+	return e.retry(ctx, runID, &event.RunRetried{StageID: v.CurrentStage, FlowHash: e.retryPin(ctx, v, maySecrets)})
 }
 
 // retryPin is the flow version a retry re-pins the run to: the current one.
 // A retry is human-initiated, so it is where an edited flow (an edited
-// prompt, a fixed binding) legitimately reaches a run in flight — unlike
+// prompt, a fixed value) legitimately reaches a run in flight — unlike
 // crash recovery or play, which must never change behavior underneath a
 // running stage (PLAN5 M19). A flow that no longer resolves keeps the old
-// pin ("") rather than blocking the retry.
-func (e *Engine) retryPin(ctx context.Context, v run.View) string {
+// pin ("") rather than blocking the retry, and so does one that now reads
+// a workshop secret the pinned one did not, unless the person retrying may
+// (maySecrets) or a configuration of the workshop names the flow — the
+// secrets rule a start keeps (secretsAllowed).
+func (e *Engine) retryPin(ctx context.Context, v run.View, maySecrets bool) string {
 	fl, err := e.flows.Get(ctx, v.ProjectID, v.FlowName)
 	if err != nil {
 		return ""
 	}
-	if _, rerr := fl.Resolve(v.Params); rerr != nil {
+	cur, rerr := fl.Resolve(v.Params)
+	if rerr != nil {
 		e.log.Warn("retry keeps the pinned flow version: the current one does not resolve with the run's parameters",
 			logs.RunID, v.RunID, "flow", v.FlowName, "err", rerr)
 		return ""
+	}
+	if !maySecrets && fl.Hash != v.FlowHash {
+		// What the pinned version read, when it can still be read by its
+		// hash; one that cannot counts as having read none.
+		var had []string
+		if pinned, perr := e.RunFlow(ctx, v); perr == nil && pinned.Hash == v.FlowHash {
+			had = pinned.Secrets()
+		}
+		if serr := e.secretsAllowed(ctx, v.ProjectID, cur, had); serr != nil {
+			e.log.Warn("retry keeps the pinned flow version: the current one reads a secret the pinned one did not",
+				logs.RunID, v.RunID, "flow", v.FlowName, "err", serr)
+			return ""
+		}
 	}
 	return fl.Hash
 }
@@ -1534,50 +1617,10 @@ func (e *Engine) preflight(ctx context.Context, res *resolution.Resolution, fl *
 	if err := checkDefinition(ctx, res); err != nil {
 		return fmt.Errorf("preflight: %w", err)
 	}
-	for i := range fl.Phases {
-		if err := res.PhaseAvailable(&fl.Phases[i]); err != nil {
-			return fmt.Errorf("preflight: %s: %w", fl.Phases[i].Label(), err)
-		}
-	}
-	if err := res.ServicesAvailable(fl); err != nil {
-		return fmt.Errorf("preflight: %w", err)
-	}
-	// The Ask pane's harness (FLOWLANG §1 ask) is checked like a stage's.
-	if fl.Ask != nil && !res.HarnessInSet(fl.Ask.Harness) {
-		return fmt.Errorf("ask: harness %q is not in the project's harness set %v", fl.Ask.Harness, res.HarnessSet())
-	}
-	for i := range fl.Stages {
-		st := &fl.Stages[i]
-		if st.Type == flow.StageCommand && st.RunRef != "" {
-			if _, ok := res.Commands[st.RunRef]; !ok {
-				return fmt.Errorf("preflight: stage %q: run_ref %q not found in project.commands", st.ID, st.RunRef)
-			}
-		}
-		// Agents need no preflight: since v3 the flow declares them, so a
-		// stage naming an undeclared agent is a parse error (FLOWLANG §1).
-		// Per-step harness (§6.3): a stage may pin any harness KIND in the
-		// project's set; one outside it is refused here, not at parse time —
-		// flows are portable data.
-		if st.Type == flow.StageAgent && st.Harness != "" && !res.HarnessInSet(st.Harness) {
-			return fmt.Errorf("preflight: stage %q pins harness %q, which is not in the project's harness set %v", st.ID, st.Harness, res.HarnessSet())
-		}
-		if st.Type == flow.StageAgent && !appliesHarnessOptions(res, st) {
-			return fmt.Errorf("preflight: stage %q sets harness_options.%s, which the %s harness cannot apply", st.ID, st.Harness, st.Harness)
-		}
-		// Actions and signals resolve like agents and run_refs: the flow names
-		// one, the project must have the integration it needs.
-		if st.Type == flow.StageAction {
-			if err := res.ActionAvailable(st); err != nil {
-				return fmt.Errorf("preflight: stage %q: %w", st.ID, err)
-			}
-		}
-		if st.WaitFor != "" {
-			if err := res.SignalAvailable(st.WaitFor); err != nil {
-				return fmt.Errorf("preflight: stage %q: %w", st.ID, err)
-			}
-		}
-	}
-	if err := res.MCPAvailable(fl, e.browser != nil); err != nil {
+	// What the flow names, against the workshop's stored side and then what
+	// only the live resolution can say: the same checks the workshop's
+	// preflight runs (preflightFlowRefs).
+	if err := e.preflightFlowRefs(res, fl); err != nil {
 		return fmt.Errorf("preflight: %w", err)
 	}
 	// Every agent stage's model must be one its harness can reach — checked
@@ -2680,39 +2723,38 @@ func (e *Engine) finish(runID string, h *runHandle) {
 	close(h.done)
 }
 
-// PreflightProject runs the §6.3 checks for a project's default flow
-// without creating a run (POST /api/projects/{id}/preflight). Each step
-// reports independently so the UI can show exactly what failed.
+// PreflightProject runs the §6.3 checks for a workshop without creating a
+// run (POST /api/projects/{id}/preflight). Each step reports independently
+// so the UI can show exactly what failed: the workshop's own steps once,
+// then the flow steps of the configuration named, or — none named — of
+// each configuration a default names. With neither there is no flow to
+// check, and one skipped step says so.
 type PreflightStep struct {
 	ID    string `json:"id"`
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+	// Configuration is the name of the configuration a flow step checks.
+	Configuration string `json:"configuration,omitempty"`
+	// Skipped: the step could not run (no configuration to check).
+	Skipped bool `json:"skipped,omitempty"`
 }
 
-func (e *Engine) PreflightProject(ctx context.Context, projectID string) []PreflightStep {
-	step := func(id string, err error) PreflightStep {
-		s := PreflightStep{ID: id, OK: err == nil}
-		if err != nil {
-			s.Error = err.Error()
-		}
-		return s
+func preflightStep(id string, err error) PreflightStep {
+	s := PreflightStep{ID: id, OK: err == nil}
+	if err != nil {
+		s.Error = err.Error()
 	}
+	return s
+}
+
+func (e *Engine) PreflightProject(ctx context.Context, projectID, configurationID string) []PreflightStep {
+	step := preflightStep
 	res, err := e.resolver.Resolve(ctx, projectID)
 	if err != nil {
 		return []PreflightStep{step("resolve", err)}
 	}
 	defer res.Close()
 	steps := []PreflightStep{step("resolve", nil)}
-
-	fl, err := e.flows.Get(ctx, res.ProjectID, res.DefaultFlow)
-	steps = append(steps, step("flow:"+res.DefaultFlow, err))
-	if fl != nil {
-		// The project's parameter bindings, applied: a bound harness, model
-		// or run_ref is then checked below exactly like a literal one.
-		bound, perr := e.bindFlow(ctx, fl, res.ProjectID)
-		steps = append(steps, step("parameters", perr))
-		fl = bound // nil when the bindings do not resolve
-	}
 	steps = append(steps, step("repo_access", res.RepoHost.CheckAccess(ctx, res.RepoRef)))
 	for _, x := range res.ExtraRepos {
 		if f := res.RepoHosts[x.Name]; f != nil {
@@ -2728,58 +2770,91 @@ func (e *Engine) PreflightProject(ctx context.Context, projectID string) []Prefl
 		steps = append(steps, step("repo_file:"+res.AgentsMDPath, ferr))
 	}
 	steps = append(steps, step("definition", checkDefinition(ctx, res)))
-	if fl != nil {
-		steps = append(steps, step("flow_refs", e.preflightFlowRefs(res, fl)))
-		if res.Models != nil {
-			mc := modelcheck.Models(ctx, res, fl)
-			var merr error
-			switch {
-			case len(mc.Missing) > 0:
-				merr = errors.New(strings.Join(mc.Missing, "; "))
-			case len(mc.Unverified) > 0:
-				merr = fmt.Errorf("could not list models to check against — %s", strings.Join(mc.Unverified, "; "))
-			}
-			steps = append(steps, step("models", merr))
+
+	var confs []Configuration
+	if configurationID != "" {
+		c, cerr := e.configuration(ctx, projectID, configurationID)
+		if cerr != nil {
+			return append(steps, step("flow", cerr))
 		}
-		if res.CheckAuth != nil {
-			// Only a refusal fails: a subscription login has no probe, and
-			// must not fail the project's preflight forever.
-			var aerr error
-			if rejected, _ := modelcheck.Auth(ctx, res, fl.Stages); len(rejected) > 0 {
-				aerr = errors.New(strings.Join(rejected, "; "))
-			}
-			steps = append(steps, step("harness_auth", aerr))
+		confs = []Configuration{c}
+	} else {
+		if confs, err = e.defaultConfigurations(ctx, projectID); err != nil {
+			return append(steps, step("flow", err))
 		}
+		if len(confs) == 0 {
+			return append(steps, PreflightStep{ID: "flow", Skipped: true,
+				Error: "no default configuration in this workshop — set one, or name a configuration to check its flow"})
+		}
+	}
+	for _, c := range confs {
+		steps = append(steps, e.preflightConfiguration(ctx, res, c)...)
 	}
 	return steps
 }
 
+// preflightConfiguration is the flow steps of one configuration: its flow,
+// its values, what the flow names, its models and its harnesses' logins.
+func (e *Engine) preflightConfiguration(ctx context.Context, res *resolution.Resolution, c Configuration) []PreflightStep {
+	var steps []PreflightStep
+	add := func(id string, err error) {
+		s := preflightStep(id, err)
+		s.Configuration = c.Name
+		steps = append(steps, s)
+	}
+	fl, bound, err := e.configuredFlow(ctx, res.ProjectID, c)
+	if fl == nil {
+		add("flow", err)
+		return steps
+	}
+	add("flow", nil)
+	// The configuration's values, applied: a configured harness, model or
+	// run_ref is then checked below exactly like a literal one.
+	add("parameters", err)
+	if bound == nil {
+		return steps
+	}
+	add("flow_refs", e.preflightFlowRefs(res, bound))
+	if res.Models != nil {
+		mc := modelcheck.Models(ctx, res, bound)
+		var merr error
+		switch {
+		case len(mc.Missing) > 0:
+			merr = errors.New(strings.Join(mc.Missing, "; "))
+		case len(mc.Unverified) > 0:
+			merr = fmt.Errorf("could not list models to check against — %s", strings.Join(mc.Unverified, "; "))
+		}
+		add("models", merr)
+	}
+	if res.CheckAuth != nil {
+		// Only a refusal fails: a subscription login has no probe, and
+		// must not fail the project's preflight forever.
+		var aerr error
+		if rejected, _ := modelcheck.Auth(ctx, res, bound.Stages); len(rejected) > 0 {
+			aerr = errors.New(strings.Join(rejected, "; "))
+		}
+		add("harness_auth", aerr)
+	}
+	return steps
+}
+
+// preflightFlowRefs checks what the flow names against the project: its
+// stored side (resolution.StoredRefs — what a configuration's save checks
+// too), then what only the live resolution can say.
 func (e *Engine) preflightFlowRefs(res *resolution.Resolution, fl *flow.Flow) error {
 	for i := range fl.Phases {
 		if err := res.PhaseAvailable(&fl.Phases[i]); err != nil {
 			return fmt.Errorf("%s: %w", fl.Phases[i].Label(), err)
 		}
 	}
-	if err := res.ServicesAvailable(fl); err != nil {
+	if err := resolution.StoredRefs(res.Stored(), fl); err != nil {
 		return err
 	}
 	if err := res.MCPAvailable(fl, e.browser != nil); err != nil {
 		return err
 	}
-	// The Ask pane's harness (FLOWLANG §1 ask) is checked like a stage's.
-	if fl.Ask != nil && !res.HarnessInSet(fl.Ask.Harness) {
-		return fmt.Errorf("ask: harness %q is not in the project's harness set %v", fl.Ask.Harness, res.HarnessSet())
-	}
 	for i := range fl.Stages {
 		st := &fl.Stages[i]
-		if st.Type == flow.StageCommand && st.RunRef != "" {
-			if _, ok := res.Commands[st.RunRef]; !ok {
-				return fmt.Errorf("stage %q: run_ref %q not found in project.commands", st.ID, st.RunRef)
-			}
-		}
-		if st.Type == flow.StageAgent && st.Harness != "" && !res.HarnessInSet(st.Harness) {
-			return fmt.Errorf("stage %q pins harness %q, which is not in the project's harness set %v", st.ID, st.Harness, res.HarnessSet())
-		}
 		if st.Type == flow.StageAgent && !appliesHarnessOptions(res, st) {
 			return fmt.Errorf("stage %q sets harness_options.%s, which the %s harness cannot apply", st.ID, st.Harness, st.Harness)
 		}

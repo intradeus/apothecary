@@ -250,6 +250,13 @@ func TestMCPPurposesCoverTheTools(t *testing.T) {
 	if got := purposesOf(authz.RunShell, reads); len(got) != 0 {
 		t.Errorf("run:shell is in %v", got)
 	}
+	// The library: every purpose reads it, authoring writes it.
+	if got := purposesOf(authz.FlowRead, reads); !slices.Equal(got, []string{"read", "tickets", "runs", "authoring"}) {
+		t.Errorf("flow:read is in %v", got)
+	}
+	if got := purposesOf(authz.FlowWrite, reads); !slices.Equal(got, []string{"authoring"}) {
+		t.Errorf("flow:write is in %v", got)
+	}
 }
 
 // A declaration the face could not serve fails the catalog, not a call.
@@ -492,9 +499,13 @@ func TestMCPCallRunsTheRoute(t *testing.T) {
 	if res.IsError || !strings.Contains(res.Content[0].Text, key) {
 		t.Errorf("list_tickets with query arguments = %+v", res)
 	}
-	res = x.mcpTool(t, nil, "get_flow", map[string]any{"id": testProject, "name": "builder"})
-	if res.IsError {
-		t.Errorf("get_flow on a template = %+v", res)
+	res = x.mcpTool(t, nil, "get_flow", map[string]any{"name": "builder"})
+	if res.IsError || !strings.Contains(res.Content[0].Text, `"builtin":true`) {
+		t.Errorf("get_flow on a built-in = %+v", res)
+	}
+	res = x.mcpTool(t, nil, "get_workshop_flow", map[string]any{"id": testProject, "name": "builder"})
+	if res.IsError || !strings.Contains(res.Content[0].Text, `"builtin":true`) {
+		t.Errorf("get_workshop_flow on a built-in = %+v", res)
 	}
 
 	// The guard answers as it would over HTTP: another's workshop is not

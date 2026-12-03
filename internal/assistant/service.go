@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -63,6 +64,21 @@ type Workshops interface {
 	// Repos are the workshop's repositories with each one's credential,
 	// when person may read the workshop; an error otherwise.
 	Repos(ctx context.Context, person, workshop string) ([]assistantport.FetchItem, error)
+	// FlowConfigurations are the configurations of person's own workshops
+	// that name the flow of person's library: what a flow's session is told
+	// runs it.
+	FlowConfigurations(ctx context.Context, person, flow string) ([]FlowConfiguration, error)
+}
+
+// FlowConfiguration is one configuration naming a flow, as a flow's
+// session reads it.
+type FlowConfiguration struct {
+	Workshop     string
+	WorkshopName string
+	Name         string
+	Params       map[string]string
+	// Problem is what keeps it from running now ("" = none).
+	Problem string
 }
 
 // Tokens mints and revokes a session's token on the engine's MCP face.
@@ -306,8 +322,8 @@ func (svc *Service) Open(ctx context.Context, person string, kind Kind, workshop
 	if !kind.Valid() || strings.TrimSpace(subject) == "" {
 		return Session{}, nil, errors.Join(ErrInvalid, errors.New("a session needs a kind and a subject"))
 	}
-	if (kind == KindFlow || kind == KindTicket || kind == KindRun) && workshop == "" {
-		return Session{}, nil, errors.Join(ErrInvalid, errors.New("a flow's, a ticket's or a run's session needs its workshop"))
+	if (kind == KindTicket || kind == KindRun) && workshop == "" {
+		return Session{}, nil, errors.Join(ErrInvalid, errors.New("a ticket's or a run's session needs its workshop"))
 	}
 	if workshop != "" {
 		// Reading the workshop is the person's to have: the same check its
@@ -642,7 +658,11 @@ func (svc *Service) run(ctx context.Context, t *turn, s *Session, red *redactor,
 		s.Model = sess.Model
 	}
 	outcomes, told := svc.outcomes(ctx, s.ID)
-	prompt := svc.prompt(page, s, repos, text, pageContext, first, outcomes)
+	configs, err := svc.flowConfigurations(ctx, s)
+	if err != nil {
+		return "", 0, err
+	}
+	prompt := svc.prompt(page, s, repos, text, pageContext, configs, first, outcomes)
 	evs, errs, err := cl.Events(ctx, "", 0)
 	if err != nil {
 		return "", 0, err
@@ -793,8 +813,9 @@ func RepoName(r assistantport.Repo) string {
 }
 
 // prompt is the turn's text: the page's instructions on a session's first
-// turn, the page as it stands, the repositories, the person's words.
-func (svc *Service) prompt(page Page, s *Session, repos []assistantport.Repo, text string, pageContext json.RawMessage, first bool, outcomes string) string {
+// turn, the page as it stands, the repositories, the configurations a
+// flow's page runs in, the person's words.
+func (svc *Service) prompt(page Page, s *Session, repos []assistantport.Repo, text string, pageContext json.RawMessage, configs string, first bool, outcomes string) string {
 	var b strings.Builder
 	if first {
 		b.WriteString(page.Instructions)
@@ -810,10 +831,44 @@ func (svc *Service) prompt(page Page, s *Session, repos []assistantport.Repo, te
 	if c := page.Context(pageContext); c != "" {
 		b.WriteString(c)
 	}
+	b.WriteString(configs)
 	b.WriteString(outcomes)
 	b.WriteString("\nThe person asks:\n")
 	b.WriteString(text)
 	return b.String()
+}
+
+// flowConfigurations renders, for a flow's session, the configurations of
+// the person's workshops that name the flow: where a change to it lands.
+// "" for any other session.
+func (svc *Service) flowConfigurations(ctx context.Context, s *Session) (string, error) {
+	if s.Kind != KindFlow {
+		return "", nil
+	}
+	cs, err := svc.Workshops.FlowConfigurations(ctx, s.UserID, s.Subject)
+	if err != nil {
+		return "", fmt.Errorf("the configurations of flow %s: %w", s.Subject, err)
+	}
+	if len(cs) == 0 {
+		return "No configuration of the person's workshops names this flow: saving it changes no workshop's runs yet.\n", nil
+	}
+	var b strings.Builder
+	b.WriteString("The configurations of the person's workshops that run this flow (saving it changes their next runs):\n")
+	for _, c := range cs {
+		fmt.Fprintf(&b, "- %q of workshop %q (%s)", c.Name, c.WorkshopName, c.Workshop)
+		keys := slices.Sorted(maps.Keys(c.Params))
+		if len(keys) > 0 {
+			b.WriteString(", values:")
+			for _, k := range keys {
+				fmt.Fprintf(&b, " %s=%s", k, c.Params[k])
+			}
+		}
+		if c.Problem != "" {
+			fmt.Fprintf(&b, "; its problem now: %s", c.Problem)
+		}
+		b.WriteString("\n")
+	}
+	return b.String(), nil
 }
 
 // Token is a person's session's live token on the MCP face, minted when it
@@ -842,8 +897,14 @@ func (svc *Service) token(ctx context.Context, s *Session) (secret string, fresh
 		return lt.secret, !lt.installed, nil
 	}
 	actions := slices.Clone(svc.FaceActions)
-	if s.Kind == KindSkill && s.Workshop == "" {
+	switch {
+	case s.Kind == KindSkill && s.Workshop == "":
 		actions = []string{"skill:read"}
+	case s.Kind == KindFlow && s.Workshop == "":
+		// The person's library, the language's catalogue (the schema,
+		// validation, the built-ins) and the workshops whose
+		// configurations name the flow.
+		actions = []string{"flow:read", "project:read"}
 	}
 	actions = append(actions, FillAction)
 	var workshops []string

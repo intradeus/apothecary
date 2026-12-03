@@ -42,9 +42,7 @@ describe('NameFlowDialog', () => {
 		setup({ taken: ['builder'] });
 		await fill(field(), 'builder');
 		expect(submit()).toBeDisabled();
-		expect(
-			screen.getByText('This workshop already has a flow called builder.')
-		).toBeInTheDocument();
+		expect(screen.getByText('Your library already has a flow called builder.')).toBeInTheDocument();
 	});
 
 	it('hands over the name, trimmed', async () => {

@@ -242,7 +242,7 @@ func TestAnalyticsDashboardsAndScorecardsAreScoped(t *testing.T) {
 		}
 	}
 	resp, data = x.do(t, "GET", "/api/analytics/dashboards", nil, bob)
-	if list := decode[[]analytics.Dashboard](t, data); resp.StatusCode != http.StatusOK || len(list) != 6 || !list[0].Builtin {
+	if list := decode[[]analytics.Dashboard](t, data); resp.StatusCode != http.StatusOK || len(list) != 7 || !list[0].Builtin {
 		t.Errorf("bob's list = %d %s", resp.StatusCode, data)
 	}
 	if resp, data := x.do(t, "GET", "/api/analytics/dashboards/builtin-overview", nil, bob); resp.StatusCode != http.StatusOK {

@@ -2,8 +2,8 @@ import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Project, Run } from '$lib/domain';
-import { aRun } from '$test/fixtures';
-import { aFlow, anIntegration, aWorkshop } from '$test/fixtures/app.svelte';
+import { aConfiguration, aDefault, aRun } from '$test/fixtures';
+import { anIntegration, aWorkshop } from '$test/fixtures/app.svelte';
 import OverviewTab from './OverviewTab.svelte';
 
 vi.mock('$lib/api', () => ({ api: {} }));
@@ -14,7 +14,6 @@ const project = (over: Partial<Project> = {}) =>
 		repoAccountId: 'r',
 		provisionerId: 'd',
 		harnessIds: ['h'],
-		defaultFlow: 'builder',
 		ticketSourceId: 'src',
 		...over
 	});
@@ -28,7 +27,14 @@ const integrations = [
 	anIntegration({ id: 'src', name: 'Mine', kind: 'internal', port: 'ticketsource' })
 ];
 const setup = (p: Project = project(), runs: Run[] = [], over: Record<string, unknown> = {}) =>
-	render(OverviewTab, { project: p, integrations, flows: [], runs, ...over });
+	render(OverviewTab, {
+		project: p,
+		integrations,
+		configurations: [],
+		defaults: [],
+		runs,
+		...over
+	});
 const pane = (heading: string) =>
 	within(screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement);
 
@@ -166,29 +172,56 @@ describe('OverviewTab, commands', () => {
 	});
 });
 
-describe('OverviewTab, the formula', () => {
-	it('names and links the default flow', () => {
-		setup(project(), [], { flows: [aFlow({ name: 'builder', hash: 'abcdef1234' })] });
-		expect(screen.getByRole('link', { name: 'builder' })).toHaveAttribute(
+describe('OverviewTab, defaults', () => {
+	it('lists what each kind of start opens on, by type', () => {
+		setup(project(), [], {
+			configurations: [aConfiguration({ name: 'Fast builder' }), aConfiguration({ id: 'c2' })],
+			defaults: [
+				aDefault({ kind: 'ticket', type: '', configurationName: 'Fast builder' }),
+				aDefault({ kind: 'ticket', type: 'fix', configurationName: 'Careful' }),
+				aDefault({ kind: 'merge_request', type: '', configurationName: 'Reviewer' })
+			]
+		});
+		const d = pane('Defaults');
+		expect(d.getAllByRole('term').map((t) => t.textContent)).toEqual([
+			'Tickets',
+			'Tickets · fix',
+			'Merge requests'
+		]);
+		expect(d.getByText('Careful')).toBeInTheDocument();
+		expect(d.getByRole('link', { name: /2 configurations/ })).toHaveAttribute(
 			'href',
-			'/w/p1/flows/builder'
+			'/w/p1?tab=configurations'
 		);
-		expect(screen.getByText('@abcdef')).toBeInTheDocument();
+		expect(d.queryByText(/Configure a flow/)).not.toBeInTheDocument();
 	});
 
-	it('marks a built-in or a copy of a template', () => {
-		setup(project(), [], { flows: [aFlow({ name: 'builder', builtin: true })] });
-		expect(pane('The formula').getByText('built-in')).toBeInTheDocument();
+	it('marks a default that stopped fitting', () => {
+		setup(project(), [], {
+			defaults: [aDefault({ kind: 'nothing', configurationName: 'Old', problem: 'gone' })]
+		});
+		expect(pane('Defaults').getByText('skipped')).toHaveAttribute('title', 'gone');
 	});
 
-	it('counts only flows of its own', () => {
-		setup(project(), [], { flows: [aFlow({ name: 'a' }), aFlow({ name: 'b', builtin: true })] });
-		expect(screen.getByRole('link', { name: /1 flow/ })).toHaveAttribute('href', '/w/p1?tab=flows');
+	it('nudges to the Configurations tab with no configuration', () => {
+		setup();
+		const d = pane('Defaults');
+		expect(d.getByText(/No configuration yet/)).toBeInTheDocument();
+		expect(d.getByRole('link', { name: /^Configurations/ })).toHaveAttribute(
+			'href',
+			'/w/p1?tab=configurations'
+		);
 	});
 
-	it('shows a dash with no default', () => {
-		setup(project({ defaultFlow: '' }));
-		expect(pane('The formula').getByText('—')).toBeInTheDocument();
+	it('nudges to set defaults when configurations exist without one', () => {
+		setup(project(), [], { configurations: [aConfiguration()] });
+		expect(pane('Defaults').getByText(/No defaults/)).toBeInTheDocument();
+	});
+
+	it('waits for the defaults', () => {
+		setup(project(), [], { defaults: null, configurations: null });
+		expect(pane('Defaults').getByText('…')).toBeInTheDocument();
+		expect(pane('Defaults').queryByText(/No defaults/)).not.toBeInTheDocument();
 	});
 });
 

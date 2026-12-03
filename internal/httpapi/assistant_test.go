@@ -79,6 +79,28 @@ func (w apiWorkshops) Repos(ctx context.Context, person, ws string) ([]assistant
 	return nil, nil
 }
 
+// FlowConfigurations are the configurations of the person's own workshops
+// naming the flow.
+func (w apiWorkshops) FlowConfigurations(ctx context.Context, person, flow string) ([]assistant.FlowConfiguration, error) {
+	ps, err := w.x.srv.Conf.ListProjects(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	var out []assistant.FlowConfiguration
+	for _, p := range ps {
+		cs, err := w.x.srv.Conf.ListConfigurations(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cs {
+			if p.UserID == person && c.FlowName == flow {
+				out = append(out, assistant.FlowConfiguration{Workshop: p.ID, WorkshopName: p.Name, Name: c.Name, Params: c.Params, Problem: c.Problem})
+			}
+		}
+	}
+	return out, nil
+}
+
 type apiTokens struct{ a *auth.Service }
 
 func (t apiTokens) Mint(ctx context.Context, person, name string, actions, ws []string, ttl time.Duration) (string, string, error) {
@@ -495,6 +517,65 @@ func TestAssistantRequestConfirmed(t *testing.T) {
 	}
 	x.expect(t, "a bad seq", nil, "POST", "/api/assistant/sessions/"+s.ID+"/messages/x/confirm", nil, 400)
 	x.expect(t, "no request there", nil, "POST", "/api/assistant/sessions/"+s.ID+"/messages/999/confirm", nil, 404)
+}
+
+// The assistant writes flows of the person's library only by acts they
+// confirm: a session opened on a workshop's page (its token limited to
+// that workshop) and one opened on the flow list (no workshop) each list
+// and read the person's flows with the session's token, propose
+// update_flow, and the person's confirmation saves it. A flow's own page
+// session reads the library with no workshop at all.
+func TestAssistantWritesTheLibraryByConfirmedActs(t *testing.T) {
+	x := newAssistantEnv(t)
+	ctx := context.Background()
+	svc := x.srv.Assistant
+	x.expect(t, "a flow of mine", nil, "POST", "/api/flows", CreateFlowRequest{Name: "loop", YAML: loopFlowDoc}, 201)
+	read := func(hdr map[string]string) {
+		t.Helper()
+		if res := x.mcpTool(t, hdr, "list_flows", map[string]any{}); res.IsError || !strings.Contains(res.Content[0].Text, `"name":"loop"`) {
+			t.Errorf("list_flows = %+v", res)
+		}
+		if res := x.mcpTool(t, hdr, "get_flow", map[string]any{"name": "loop"}); res.IsError || !strings.Contains(res.Content[0].Text, `"builtin":false`) {
+			t.Errorf("get_flow = %+v", res)
+		}
+	}
+	for i, ws := range []string{testProject, ""} {
+		s := decode[AssistantSessionView](t, x.expect(t, "open", nil, "POST", "/api/assistant/sessions",
+			AssistantOpenRequest{Kind: "general", Workshop: ws, Subject: "palette"}, 200)).Session
+		secret, err := svc.Token(ctx, testUser, s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(bearer(secret))
+		doc := loopFlowDoc + fmt.Sprintf("# edit %d\n", i)
+		act := AssistantActIn{Tool: "update_flow", Arguments: map[string]any{"name": "loop", "yaml": doc}}
+		if _, errs := x.srv.checkActs(AssistantActsRequest{Why: "Tighten it.", Acts: []AssistantActIn{act}}); len(errs) > 0 {
+			t.Fatalf("update_flow as an act: %v", errs)
+		}
+		args, _ := json.Marshal(act.Arguments)
+		m, err := svc.Store.AppendAssistantMessage(ctx, assistant.Message{SessionID: s.ID, Role: assistant.RoleAssistant, Text: "Shall I?",
+			Request: &assistant.Request{Why: "Tighten it.", State: assistant.RequestPending, Acts: []assistant.Act{{Tool: "update_flow", Arguments: args}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := decode[assistant.Message](t, x.expect(t, "confirm", nil, "POST", fmt.Sprintf("/api/assistant/sessions/%s/messages/%d/confirm", s.ID, m.Seq), nil, 200))
+		if r := done.Request; r.State != assistant.RequestDone || r.Acts[0].Status != http.StatusOK {
+			t.Fatalf("confirmed (workshop %q) = %+v", ws, r)
+		}
+		if f := decode[LibraryFlow](t, x.expect(t, "the flow", nil, "GET", "/api/flows/loop", nil, 200)); f.YAML != doc {
+			t.Errorf("after the confirmation (workshop %q) = %q", ws, f.YAML)
+		}
+	}
+	page := decode[AssistantSessionView](t, x.expect(t, "a flow's page", nil, "POST", "/api/assistant/sessions",
+		AssistantOpenRequest{Kind: "flow", Subject: "loop"}, 200)).Session
+	if page.Workshop != "" {
+		t.Errorf("a flow's session names workshop %q", page.Workshop)
+	}
+	secret, err := svc.Token(ctx, testUser, page.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(bearer(secret))
 }
 
 // The session's own routes answer for what they change, and refuse what

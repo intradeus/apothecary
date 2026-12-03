@@ -39,7 +39,7 @@ main:
 	if len(ub) != 1 || ub[0].Param != "model" || strings.Join(ub[0].Sites, ",") != "build" {
 		t.Fatalf("unbound = %+v", ub)
 	}
-	if err := UnboundError(ub); err == nil || !strings.Contains(err.Error(), `"model" has no value (read by build)`) || !strings.Contains(err.Error(), "Configure") {
+	if err := UnboundError(ub); err == nil || !strings.Contains(err.Error(), `"model" has no value (read by build)`) || !strings.Contains(err.Error(), "Workshop → Configurations") {
 		t.Errorf("message = %v", err)
 	}
 	bound, err := f.Resolve(map[string]string{"model": "acme/alpha-1"})

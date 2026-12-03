@@ -44,7 +44,7 @@ func TestRunRefusedForAModelItsHarnessCannotReach(t *testing.T) {
 		t.Error("a workspace was touched for a run that could not succeed")
 	}
 
-	steps := h.e.PreflightProject(context.Background(), testProject)
+	steps := h.e.PreflightProject(context.Background(), testProject, "")
 	if s := stepNamed(steps, "models"); s == nil || s.OK || !strings.Contains(s.Error, "acme/alpha-1") {
 		t.Errorf("preflight models step = %+v", s)
 	}
@@ -65,7 +65,7 @@ func TestUnlistableModelsDoNotBlockTheRun(t *testing.T) {
 	if _, ok := findPayload[*event.RunCompleted](h.events(t, runID)); !ok {
 		t.Errorf("run did not complete: %v", eventTypes(h.events(t, runID)))
 	}
-	steps := h.e.PreflightProject(context.Background(), testProject)
+	steps := h.e.PreflightProject(context.Background(), testProject, "")
 	if s := stepNamed(steps, "models"); s == nil || s.OK || !strings.Contains(s.Error, "could not list models") {
 		t.Errorf("preflight models step = %+v", s)
 	}
@@ -76,7 +76,7 @@ func TestPreflightModelsPass(t *testing.T) {
 	h.res.Models = func(context.Context, string) ([]string, error) {
 		return []string{"acme/alpha-1", "acme/alpha-3"}, nil
 	}
-	if s := stepNamed(h.e.PreflightProject(context.Background(), testProject), "models"); s == nil || !s.OK {
+	if s := stepNamed(h.e.PreflightProject(context.Background(), testProject, ""), "models"); s == nil || !s.OK {
 		t.Errorf("models step = %+v", s)
 	}
 }
@@ -179,7 +179,7 @@ func TestRunRefusedWhenTheProviderRejectsTheCredential(t *testing.T) {
 	if len(h.envp.ExecCalls) != 0 {
 		t.Error("a workspace was touched for a run whose credentials were refused")
 	}
-	if s := stepNamed(h.e.PreflightProject(context.Background(), testProject), "harness_auth"); s == nil || s.OK || !strings.Contains(s.Error, "Invalid credential") {
+	if s := stepNamed(h.e.PreflightProject(context.Background(), testProject, ""), "harness_auth"); s == nil || s.OK || !strings.Contains(s.Error, "Invalid credential") {
 		t.Errorf("preflight harness_auth step = %+v", s)
 	}
 }
@@ -196,7 +196,7 @@ func TestUnverifiableCredentialsDoNotBlockTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.e.Wait(runID)
-	if s := stepNamed(h.e.PreflightProject(context.Background(), testProject), "harness_auth"); s == nil || !s.OK {
+	if s := stepNamed(h.e.PreflightProject(context.Background(), testProject, ""), "harness_auth"); s == nil || !s.OK {
 		t.Errorf("preflight harness_auth step = %+v", s)
 	}
 }

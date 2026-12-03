@@ -139,7 +139,7 @@
 	{/if}
 </div>
 <!-- Every agent stage says what it runs on: a kind or a model, or
-     the parameter the workshop binds. No silent fallback. -->
+     the parameter a configuration sets. No silent fallback. -->
 <div class="field">
 	<label for="st-harness"
 		>{t('flow.insp.harness')}

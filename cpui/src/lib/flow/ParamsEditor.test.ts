@@ -16,7 +16,7 @@ const def = () => screen.getByLabelText('Default');
 
 describe('ParamsEditor', () => {
 	describe('the six the engine reads', () => {
-		it('lists all of them, with no default for the two a workshop binds', () => {
+		it('lists all of them, with no default for the two a configuration sets', () => {
 			setup();
 			for (const name of [
 				'harness',
@@ -28,7 +28,7 @@ describe('ParamsEditor', () => {
 			])
 				expect(screen.getByLabelText(new RegExp(`^${name}`))).toBeInTheDocument();
 			expect(screen.getByLabelText(/^harness/)).toHaveAccessibleName(
-				'harness no default · the workshop binds it, or a run sets it'
+				'harness no default · a configuration sets it, or a run does'
 			);
 			expect(screen.getByLabelText(/^timeout/)).toHaveAccessibleName(
 				'timeout engine default · 30m'
@@ -264,7 +264,9 @@ describe('ParamsEditor', () => {
 					aStage('a', 'action', { action: 'ticket_transition', with: { to: '$done_status' } })
 				]
 			});
-			expect(screen.getByText(/or a ticket status, it waits for the workshop/)).toBeInTheDocument();
+			expect(
+				screen.getByText(/or a ticket status, it waits for a configuration/)
+			).toBeInTheDocument();
 		});
 	});
 

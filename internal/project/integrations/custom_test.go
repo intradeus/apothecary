@@ -61,9 +61,8 @@ func TestCustomProviderEgressReachesTheResolution(t *testing.T) {
 	p, err := svc.CreateProject(ctx, confstore.Project{
 		UserID: "u1", Name: "p1",
 		RepoAccountID: mk(confstore.PortRepository, "repo"), ProvisionerID: mk(confstore.PortProvisioner, "prov"),
-		HarnessIDs:  []string{harness("opencode", lan, hosted), harness("omp", lan, hosted)},
-		Repo:        confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"},
-		DefaultFlow: "builder",
+		HarnessIDs: []string{harness("opencode", lan, hosted), harness("omp", lan, hosted)},
+		Repo:       confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +146,7 @@ func TestSeveralCustomProvidersInOneHarness(t *testing.T) {
 	p, err := svc.CreateProject(ctx, confstore.Project{
 		UserID: "u1", Name: "p1",
 		RepoAccountID: mk(confstore.PortRepository, "repo"), ProvisionerID: mk(confstore.PortProvisioner, "prov"),
-		HarnessIDs: ids, Repo: confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"}, DefaultFlow: "builder",
+		HarnessIDs: ids, Repo: confstore.RepoConfig{URL: "https://gitlab.example.com/g/p.git", Locator: "1"},
 	})
 	if err != nil {
 		t.Fatal(err)

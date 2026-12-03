@@ -93,6 +93,7 @@
 
 	// A run on nothing: what its start says, fresh on each opening and for
 	// each workshop (a flow's options are that workshop's).
+	let configuration = $state('');
 	let flow = $state('');
 	let title = $state('');
 	let branch = $state('');
@@ -100,7 +101,7 @@
 	let newBranch = $state('');
 	let blocked = $state(false);
 	let params = $state<Record<string, string>>({});
-	let skillsets = $state<SkillsetRef[]>([]);
+	let skillsets = $state<SkillsetRef[] | undefined>(undefined);
 	let starting = $state(false);
 	let startError = $state('');
 	let unnamed = $state('');
@@ -109,13 +110,14 @@
 		if (!open) return;
 		void scope;
 		untrack(() => {
+			configuration = '';
 			flow = '';
 			title = '';
 			onBranch = false;
 			newBranch = '';
 			blocked = false;
 			params = {};
-			skillsets = [];
+			skillsets = undefined;
 			startError = '';
 			unnamed = manualRunName();
 			tail = branchTail();
@@ -128,7 +130,7 @@
 		startError = '';
 		try {
 			const { runId } = await api.projects.startRunOnNothing(scope, {
-				flow: flow.trim() || undefined,
+				...(configuration ? { configuration } : { flow: flow.trim() || undefined }),
 				// As the form showed it: the name the fresh branch was written after.
 				title: title.trim() || unnamed,
 				branch: branch || undefined,
@@ -178,6 +180,7 @@
 				{#key `${scope} ${tail}`}
 					<NothingRunForm
 						projectId={scope}
+						bind:configuration
 						bind:flow
 						bind:title
 						bind:branch

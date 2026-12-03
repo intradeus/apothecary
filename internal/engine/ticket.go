@@ -20,10 +20,10 @@ package engine
 // internal tracker records as who moved or commented.
 //
 // A move names the tracker's own status or transition (`to: "In Progress"`,
-// or `to: $in_progress_status`, a parameter the workshop binds — the run is
-// refused until it is), handed to the tracker as written: there is no
+// or `to: $in_progress_status`, a parameter a configuration sets — the run
+// is refused until it is), handed to the tracker as written: there is no
 // vocabulary of ours in between, so one flow fits every tracker through its
-// bindings. A write with no meaning on this tracker is not a failure: the
+// configurations. A write with no meaning on this tracker is not a failure: the
 // stage completes as SKIPPED with the reason (*trackerport.ErrNotApplicable:
 // a field the internal tracker does not have, a ticket deleted mid-run).
 //
@@ -139,7 +139,7 @@ func (x *exec) actionTicketTransition(st *flow.Stage) (bool, error) {
 	}
 	to := strings.TrimSpace(st.Setting("to", ""))
 	if to == "" {
-		return x.actionFail(st, event.ReasonInputMissing, st.Action+": to has no value — bind the status parameter it reads")
+		return x.actionFail(st, event.ReasonInputMissing, st.Action+": to has no value — set the status parameter it reads in the run's configuration")
 	}
 	if err := tg.w.Transition(tg.ctx, tg.key, to); err != nil {
 		return x.trackerFail(st, err)

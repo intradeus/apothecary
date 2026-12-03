@@ -41,8 +41,8 @@ main:
 func usageSrc() *fakeUsage {
 	return &fakeUsage{
 		flows: []confstore.FlowRow{
-			{ProjectID: "p1", Name: "t", YAML: usageFlow},
-			{ProjectID: "p2", Name: "broken", YAML: "name: [unterminated"},
+			{UserID: "u1", Name: "t", YAML: usageFlow},
+			{UserID: "u2", Name: "broken", YAML: "name: [unterminated"},
 		},
 		autos: []confstore.Automation{{Kind: "schedule"}, {Kind: "schedule"}, {Kind: "mr_opened"}},
 	}
@@ -57,7 +57,7 @@ func TestCountUsageTalliesEveryProjectsFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(src.asked) != 2 || src.asked[0] != "" || src.asked[1] != "" {
-		t.Errorf("asked for projects %q, want every project (\"\")", src.asked)
+		t.Errorf("asked for %q, want every library and project (\"\")", src.asked)
 	}
 	for k, want := range map[string]int64{"stage.command": 2, "stage.action": 1, "action.create_mr": 1} {
 		if u.features[k] != want {

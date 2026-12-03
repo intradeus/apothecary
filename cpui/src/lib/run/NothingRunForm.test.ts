@@ -4,24 +4,39 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import { aFlow, aWorkshop, bindable } from '$test/fixtures/app.svelte';
-import { aViewerProject } from '$test/fixtures';
+import { aConfiguration, aDefault, aViewerProject } from '$test/fixtures';
+import { aParam } from '$test/fixtures/run-components';
 import NothingRunForm from './NothingRunForm.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
-		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
-		projects: { get: vi.fn(), branches: vi.fn(), mergeRequests: vi.fn() },
-		integrations: { list: vi.fn(), models: vi.fn() },
+		configurations: { list: vi.fn(), defaults: vi.fn() },
+		flows: { inWorkshop: vi.fn(), getInWorkshop: vi.fn() },
+		projects: { branches: vi.fn(), harnesses: vi.fn(), mergeRequests: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
 
-const sandbox = aFlow({ name: 'workspace-only', builtin: true, operatesOn: 'nothing' });
+const sandbox = aFlow({
+	name: 'workspace-only',
+	builtin: true,
+	operatesOn: 'nothing',
+	parameters: [aParam({ name: 'depth' })]
+});
 const builder = aFlow({ name: 'builder', operatesOn: 'ticket' });
+const poke = aConfiguration({
+	id: 'c-poke',
+	name: 'Poke around',
+	flowName: 'workspace-only',
+	operatesOn: 'nothing',
+	params: { depth: 'shallow' }
+});
+const ticketOne = aConfiguration({ id: 'c-build', name: 'Build' });
 
 function setup(over: Record<string, unknown> = {}) {
 	const props = bindable({
 		projectId: 'p1',
+		configuration: '',
 		flow: '',
 		title: '',
 		branch: '',
@@ -29,7 +44,7 @@ function setup(over: Record<string, unknown> = {}) {
 		newBranch: '',
 		blocked: false,
 		params: {},
-		skillsets: [],
+		skillsets: undefined,
 		namePlaceholder: 'manual run - 2026-11-17 18:40',
 		tail: 'gxjj',
 		...over
@@ -41,38 +56,71 @@ const branchPick = () => screen.findByRole('combobox', { name: 'Start from' });
 const itself = (branch = 'main') =>
 	screen.getByRole('checkbox', { name: 'Checkout branch ' + branch });
 const newBranch = () => screen.getByRole('textbox', { name: 'New branch' });
+const picker = () => screen.getByRole('combobox', { name: 'Configuration' });
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	const shop = aWorkshop({ id: 'p1', defaultFlow: 'builder' });
+	const shop = aWorkshop({ id: 'p1' });
 	shop.repo.defaultBranch = 'main';
 	fleet.projects = [shop];
-	vi.mocked(api.flows.list).mockResolvedValue([sandbox, builder]);
-	vi.mocked(api.flows.get).mockResolvedValue(sandbox);
-	vi.mocked(api.flows.binding).mockResolvedValue({
-		projectId: 'p1',
-		flowName: 'workspace-only',
-		params: {},
-		updatedAt: ''
-	});
-	vi.mocked(api.projects.get).mockResolvedValue(shop);
+	vi.mocked(api.configurations.list).mockResolvedValue([poke, ticketOne]);
+	vi.mocked(api.configurations.defaults).mockResolvedValue([
+		aDefault({ kind: 'nothing', configurationId: poke.id })
+	]);
+	vi.mocked(api.flows.inWorkshop).mockResolvedValue([sandbox, builder]);
+	vi.mocked(api.flows.getInWorkshop).mockResolvedValue(sandbox);
+	vi.mocked(api.projects.harnesses).mockResolvedValue([]);
 	vi.mocked(api.projects.branches).mockResolvedValue([
 		{ name: 'dev', isDefault: false },
 		{ name: 'main', isDefault: true }
 	]);
-	vi.mocked(api.integrations.list).mockResolvedValue([]);
 	vi.mocked(api.skillsets.list).mockResolvedValue([]);
 });
 
 describe('NothingRunForm', () => {
-	it('offers only the flows whose runs start on nothing, picking one that fits', async () => {
-		const props = setup();
-		// The workshop's default (builder) starts on a ticket: it is not offered.
-		await waitFor(() => expect(props.flow).toBe('workspace-only'));
-		await userEvent.click(screen.getByRole('combobox', { name: 'Flow' }));
-		const offered = screen.getAllByRole('option');
-		expect(offered).toHaveLength(1);
-		expect(offered[0]).toHaveTextContent('workspace-only');
+	describe('the configuration', () => {
+		it('opens on the workshop’s default for runs on nothing, above the run’s own fields', async () => {
+			const props = setup();
+			await waitFor(() => expect(props.configuration).toBe(poke.id));
+			expect(picker()).toHaveTextContent('Poke around');
+			expect(picker().compareDocumentPosition(screen.getByRole('textbox', { name: 'Name' }))).toBe(
+				Node.DOCUMENT_POSITION_FOLLOWING
+			);
+			expect(await screen.findByText('configuration: shallow')).toBeInTheDocument();
+			expect(props.blocked).toBe(false);
+		});
+
+		it('offers only those that start on nothing', async () => {
+			setup();
+			await vi.waitFor(() => expect(picker()).toBeEnabled());
+			await userEvent.click(picker());
+			expect(screen.queryByRole('option', { name: /Build/ })).not.toBeInTheDocument();
+		});
+
+		it('with none, a flow that starts on nothing is picked by hand under Customize', async () => {
+			const props = setup();
+			await vi.waitFor(() => expect(picker()).toBeEnabled());
+			await userEvent.click(picker());
+			await userEvent.click(screen.getByRole('option', { name: /No configuration/ }));
+
+			await waitFor(() => expect(props.flow).toBe('workspace-only'));
+			await userEvent.click(screen.getByRole('combobox', { name: 'Flow' }));
+			const offered = screen.getAllByRole('option');
+			expect(offered).toHaveLength(1);
+			expect(offered[0]).toHaveTextContent('workspace-only');
+			expect(screen.getByText('Customize').closest('details')).toHaveAttribute('open');
+		});
+
+		it('holds the start while there is no flow to run', async () => {
+			vi.mocked(api.configurations.list).mockResolvedValue([]);
+			vi.mocked(api.flows.inWorkshop).mockResolvedValue([builder]);
+			const props = setup();
+			expect(
+				await screen.findByText(/no configuration for runs on nothing yet/)
+			).toBeInTheDocument();
+			await screen.findByRole('combobox', { name: 'Flow' });
+			await waitFor(() => expect(props.blocked).toBe(true));
+		});
 	});
 
 	it('asks for no name, showing what the run will be called', async () => {

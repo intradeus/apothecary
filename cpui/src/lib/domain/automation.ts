@@ -1,9 +1,8 @@
 // Automations: how runs begin without a person pressing Start. A rule of a
-// workshop naming a flow (one whose operates_on fits its kind) and parameter
-// overrides,
-// plus how it fires — a query polled on the workshop's ticket source into
-// runs, or a schedule for one ticket. The watcher's last poll, firing and
-// error ride along for the list.
+// workshop naming a configuration (one whose flow's operates_on fits its
+// kind), plus how it fires — a query polled on the workshop's ticket source
+// into runs, or a schedule for one ticket. The watcher's last poll, firing
+// and error ride along for the list.
 
 export type AutomationKind = 'tracker_query' | 'cron' | 'merge_request';
 
@@ -20,9 +19,9 @@ export interface Automation {
 	/** merge_request: the repository whose merge requests it watches (empty = the
 	 *  primary). */
 	repo?: string;
-	flow: string;
-	/** Overrides over the workshop's binding, for the runs it creates. */
-	params: Record<string, string>;
+	/** The configuration its runs start on; '' on one left without (it
+	 *  cannot be enabled until it names one). */
+	configurationId: string;
 	enabled: boolean;
 	lastPolledAt?: string;
 	lastFiredAt?: string;
@@ -43,7 +42,6 @@ export interface AutomationDraft {
 	ticketId?: string;
 	ticketKey?: string;
 	repo?: string;
-	flow: string;
-	params?: Record<string, string>;
+	configurationId: string;
 	enabled: boolean;
 }

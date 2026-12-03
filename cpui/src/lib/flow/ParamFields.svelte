@@ -21,7 +21,7 @@
 		all = params,
 		values,
 		under,
-		underLabel = 'workshop',
+		underLabel = 'configuration',
 		harnesses = [],
 		modelsByKind = {},
 		statusParams = [],
@@ -35,11 +35,11 @@
 		all?: ParamDecl[];
 		values: Record<string, string>;
 		/** The layer underneath, per name: what applies when a value is left
-		 *  empty here (the workshop's binding, on the start form). The flow's
-		 *  default applies where it says nothing. */
+		 *  empty here (the configuration's values, on the start form). The
+		 *  flow's default applies where it says nothing. */
 		under?: Record<string, string>;
 		/** Whose values `under` are, for the label. */
-		underLabel?: 'workshop' | 'run';
+		underLabel?: 'configuration' | 'run';
 		/** The harness kinds the workshop can run, for the harness picker. */
 		harnesses?: { kind: string; label: string }[];
 		/** What each harness kind lists, for the model fields: a model
@@ -91,7 +91,7 @@
 		if (u !== undefined)
 			return underLabel === 'run'
 				? t('flow.fields.fromRun', { value: shown(p, u) })
-				: t('flow.fields.fromWorkshop', { value: shown(p, u) });
+				: t('flow.fields.fromConfiguration', { value: shown(p, u) });
 		if (p.defaultRef) return t('flow.fields.follows', { name: p.defaultRef });
 		if (p.required) return t('flow.fields.unbound');
 		return t('flow.fields.flowDefault', { value: shown(p, p.default) });

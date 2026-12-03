@@ -6,9 +6,16 @@ import { errorMessage } from '$lib/core/errors';
 import { goto } from '$app/navigation';
 import type { BeforeNavigate } from '@sveltejs/kit';
 import { api } from '$lib/api';
-import type { ActionSpec, Flow, FlowVersion, HarnessSpec, SignalSpec } from '$lib/domain';
+import type {
+	ActionSpec,
+	ConfigurationProblem,
+	Flow,
+	FlowVersion,
+	HarnessSpec,
+	SignalSpec
+} from '$lib/domain';
 import { to } from '$lib/core/urls';
-import { fleet } from '$lib/app/fleet.svelte';
+import { session } from '$lib/app/session.svelte';
 import { t, th } from '$lib/i18n/index.svelte';
 import { confirmDialog } from '$lib/ui/confirm.svelte';
 import { toast } from '$lib/ui/toast.svelte';
@@ -71,6 +78,9 @@ export class FlowEditor {
 	 *  check all in. */
 	loaded = $state(0);
 	cloning = $state(false);
+	/** The configurations of one's workshops the last save or reset left with
+	 *  a problem (a parameter now unbound, a run_ref gone…). */
+	problems = $state<ConfigurationProblem[]>([]);
 
 	/** What is selected, and the sequence open beside the flow. */
 	readonly panels = new FlowSelection(this);
@@ -88,32 +98,33 @@ export class FlowEditor {
 	#movedDuringSave = false;
 	#leaving = false;
 
-	// The workshop that owns this flow. A flow's stages name that workshop's
-	// commands and its agents know that repository, so the editor is always
-	// editing one workshop's document — never a shared one.
-	readonly #projectId: () => string;
+	// A flow is the person's own, in their library: the editor reads and saves
+	// it there. Opened through a workshop (a member of a shared one reading the
+	// owner's flow a configuration names), it is read-only.
 	readonly #name: () => string;
+	readonly #workshop: () => string;
 
-	constructor(projectId: () => string, name: () => string) {
-		this.#projectId = projectId;
+	constructor(name: () => string, workshop: () => string = () => '') {
 		this.#name = name;
+		this.#workshop = workshop;
 	}
 
-	get projectId() {
-		return this.#projectId();
-	}
 	/** The name the flow is opened under. */
 	get name() {
 		return this.#name();
 	}
-	/** Saving, cloning and deleting the flow need project:author in its
-	 *  workshop; without it the editor is a viewer (nothing is saved). */
+	/** The workshop it is read through; '' in one's own library. */
+	get workshop() {
+		return this.#workshop();
+	}
+	/** Saving, cloning and deleting write one's library: any signed-in
+	 *  account but a guest's. Read through a workshop, nothing is saved. */
 	get canWrite() {
-		return fleet.can(this.projectId, 'project:author');
+		return !this.workshop && !!session.user && !session.guest;
 	}
 
 	// The document itself is still validated on its own terms: agent, harness,
-	// model and run_ref are free text here, checked against the workshop's
+	// model and run_ref are free text here, checked against each workshop's
 	// configuration at run creation (preflight).
 
 	readonly dirty = $derived(
@@ -123,11 +134,18 @@ export class FlowEditor {
 
 	load = async () => {
 		this.error = '';
+		this.problems = [];
 		try {
-			this.flow = await api.flows.get(this.projectId, this.name);
+			this.flow = this.workshop
+				? await api.flows.getInWorkshop(this.workshop, this.name)
+				: await api.flows.get(this.name);
 			this.yaml = this.flow.yaml;
 			this.replaced++;
-			this.versions = await api.flows.versions(this.projectId, this.flow.name);
+			// Through a workshop the versions need project:author there: a
+			// member without it reads the flow, not its history.
+			this.versions = this.workshop
+				? await api.flows.workshopVersions(this.workshop, this.flow.name).catch(() => [])
+				: await api.flows.versions(this.flow.name);
 			const r = await api.flows.validate(this.flow.yaml);
 			if (r.ok && r.doc) {
 				this.doc = r.doc;
@@ -275,11 +293,11 @@ export class FlowEditor {
 			if (!this.flow || this.dirty || this.flow.builtin || !this.canWrite) return;
 			const seq = ++this.#saves;
 			try {
-				const saved = await api.flows.save(this.projectId, this.flow.name, this.flow.yaml, {
+				const saved = await api.flows.save(this.flow.name, this.flow.yaml, {
 					nodes: this.layout
 				});
 				// An explicit save started meanwhile holds the newer flow.
-				if (seq === this.#saves) this.flow = saved;
+				if (seq === this.#saves) this.flow = saved.flow;
 			} catch {
 				/* next explicit save carries it */
 			}
@@ -360,7 +378,9 @@ export class FlowEditor {
 		const wasBuiltin = this.flow.builtin;
 		try {
 			const y = this.#currentYAML();
-			this.flow = await api.flows.save(this.projectId, this.flow.name, y, { nodes: this.layout });
+			const saved = await api.flows.save(this.flow.name, y, { nodes: this.layout });
+			this.flow = saved.flow;
+			this.problems = saved.problems;
 			this.yaml = this.flow.yaml;
 			this.replaced++;
 			// The engine took it: what follows reads it back, and a failure there
@@ -386,9 +406,7 @@ export class FlowEditor {
 					? t('page.flow.savedCopy', { hash: this.flow.hash.slice(0, 8) })
 					: t('page.flow.saved', { hash: this.flow.hash.slice(0, 8) })
 			);
-			this.versions = await api.flows
-				.versions(this.projectId, this.flow.name)
-				.catch(() => this.versions);
+			this.versions = await api.flows.versions(this.flow.name).catch(() => this.versions);
 			if (this.#movedDuringSave) this.#autosaveLayout();
 		} catch (e) {
 			this.validation = { ok: false, title: t('page.flow.saveRefused'), errors: [errorMessage(e)] };
@@ -405,11 +423,11 @@ export class FlowEditor {
 	clone = async (name: string) => {
 		if (!this.flow) return;
 		const y = this.#currentYAML().replace(/^name:[^\n]*$/m, `name: ${name}`);
-		await api.flows.create(this.projectId, name, y, { nodes: this.layout });
+		await api.flows.create(name, y, { nodes: this.layout });
 		this.cloning = false;
 		toast(t('page.flow.cloned', { name }));
 		this.#leaving = true;
-		await goto(to.flow(this.projectId, name));
+		await goto(to.flow(name));
 	};
 
 	loadVersion = async (v: FlowVersion) => {
@@ -424,7 +442,9 @@ export class FlowEditor {
 		)
 			return;
 		try {
-			const full = await api.flows.version(this.projectId, v.hash);
+			const full = this.workshop
+				? await api.flows.workshopVersion(this.workshop, v.hash)
+				: await api.flows.version(v.hash);
 			this.yaml = full.yaml; // into the YAML tab; Save makes it current again
 			this.replaced++;
 			this.tab = 'yaml';
@@ -458,10 +478,16 @@ export class FlowEditor {
 		);
 		if (!ok) return;
 		try {
-			await api.flows.remove(this.projectId, name);
+			const problems = await api.flows.remove(name);
 			toast(reset ? t('page.flow.resetDone', { name }) : t('page.flow.deleted', { name }));
+			if (reset) {
+				// The built-in of the same name takes its place, here.
+				await this.load();
+				this.problems = problems;
+				return;
+			}
 			this.#leaving = true;
-			await goto(to.workshop(this.projectId, 'flows'));
+			await goto(to.flows());
 		} catch (e) {
 			this.error = errorMessage(e);
 		}

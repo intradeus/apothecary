@@ -3,10 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
 import { api } from '$lib/api';
-import type { Flow, MergeRequestRow } from '$lib/domain';
+import type { Configuration, ConfigurationDefault, MergeRequestRow } from '$lib/domain';
 import { toasts } from '$lib/ui/toast.svelte';
-import { aFlow, aWorkshop } from '$test/fixtures/app.svelte';
-import { aViewerProject } from '$test/fixtures';
+import { aWorkshop } from '$test/fixtures/app.svelte';
+import { aConfiguration, aDefault, aViewerProject } from '$test/fixtures';
 import { deferred } from '$test/helpers';
 import MergeRequestsTab from './MergeRequestsTab.svelte';
 
@@ -15,7 +15,20 @@ vi.mock('$lib/api', () => ({
 }));
 
 const project = aWorkshop({ id: 'p1' });
-const reviewer = aFlow({ name: 'reviewer', operatesOn: 'merge_request' });
+const reviewer = aConfiguration({
+	id: 'c-rev',
+	name: 'reviewer',
+	flowName: 'reviewer',
+	operatesOn: 'merge_request'
+});
+const glance = aConfiguration({
+	id: 'c-glance',
+	name: 'a glance',
+	flowName: 'glancer',
+	operatesOn: 'merge_request'
+});
+const builder = aConfiguration({ id: 'c-build', name: 'builder' });
+const mine = { configurations: [reviewer], defaults: [] };
 const row = (over: Partial<MergeRequestRow['mr']> = {}, rest: Partial<MergeRequestRow> = {}) =>
 	({
 		mr: {
@@ -35,9 +48,13 @@ const row = (over: Partial<MergeRequestRow['mr']> = {}, rest: Partial<MergeReque
 		...rest
 	}) as MergeRequestRow;
 
-function setup(rows: MergeRequestRow[] = [row()], flows: Flow[] | null = [reviewer]) {
+function setup(
+	rows: MergeRequestRow[] = [row()],
+	configurations: Configuration[] | null = [reviewer],
+	defaults: ConfigurationDefault[] | null = []
+) {
 	vi.mocked(api.projects.mergeRequests).mockResolvedValue(rows);
-	return render(MergeRequestsTab, { project, flows });
+	return render(MergeRequestsTab, { project, configurations, defaults });
 }
 const start = () => screen.findByRole('button', { name: /Start a run/ });
 
@@ -52,7 +69,7 @@ afterEach(() => {
 describe('MergeRequestsTab, listing', () => {
 	it('holds Start a run where the role may not start one (run:operate)', async () => {
 		vi.mocked(api.projects.mergeRequests).mockResolvedValue([row()]);
-		render(MergeRequestsTab, { project: aViewerProject({ id: 'p1' }), flows: [reviewer] });
+		render(MergeRequestsTab, { project: aViewerProject({ id: 'p1' }), ...mine });
 		const btn = await start();
 		expect(btn).toBeDisabled();
 		expect(btn).toHaveAttribute('title', 'Your role in this workshop does not allow this');
@@ -60,7 +77,7 @@ describe('MergeRequestsTab, listing', () => {
 
 	it('shows a skeleton first', () => {
 		vi.mocked(api.projects.mergeRequests).mockReturnValue(new Promise(() => {}));
-		render(MergeRequestsTab, { project, flows: [reviewer] });
+		render(MergeRequestsTab, { project, ...mine });
 		expect(screen.queryByText('No open merge requests')).not.toBeInTheDocument();
 	});
 
@@ -72,7 +89,7 @@ describe('MergeRequestsTab, listing', () => {
 	it('offers a retry when listing fails', async () => {
 		vi.mocked(api.projects.mergeRequests).mockRejectedValueOnce(new Error('down'));
 		vi.mocked(api.projects.mergeRequests).mockResolvedValueOnce([row()]);
-		render(MergeRequestsTab, { project, flows: [reviewer] });
+		render(MergeRequestsTab, { project, ...mine });
 
 		expect(await screen.findByText('Could not list the merge requests')).toBeInTheDocument();
 		await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
@@ -153,7 +170,7 @@ describe('MergeRequestsTab, listing', () => {
 	it('reads again every thirty seconds, unless the tab is hidden', async () => {
 		vi.useFakeTimers();
 		vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
-		render(MergeRequestsTab, { project, flows: [reviewer] });
+		render(MergeRequestsTab, { project, ...mine });
 		await vi.advanceTimersByTimeAsync(0);
 		expect(api.projects.mergeRequests).toHaveBeenCalledTimes(1);
 
@@ -168,7 +185,7 @@ describe('MergeRequestsTab, listing', () => {
 	it('stops reading once it leaves the page', async () => {
 		vi.useFakeTimers();
 		vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
-		const { unmount } = render(MergeRequestsTab, { project, flows: [reviewer] });
+		const { unmount } = render(MergeRequestsTab, { project, ...mine });
 		await vi.advanceTimersByTimeAsync(0);
 		unmount();
 		await vi.advanceTimersByTimeAsync(60_000);
@@ -177,29 +194,56 @@ describe('MergeRequestsTab, listing', () => {
 });
 
 describe('MergeRequestsTab, starting a run', () => {
-	const pick = async (name = 'reviewer') => {
+	const pick = async (name: string | RegExp = /^reviewer/) => {
 		await userEvent.click(await start());
 		await userEvent.click(await screen.findByRole('button', { name }));
 	};
+	const offered = () =>
+		[...document.querySelectorAll('.pickbox .menu-item')].map((b) => b.textContent?.trim());
 
-	it('offers only the flows that start on a merge request', async () => {
-		setup([row()], [reviewer, aFlow({ name: 'builder', operatesOn: 'ticket' })]);
+	it('offers only the configurations that start on a merge request, each with its flow', async () => {
+		setup([row()], [reviewer, builder]);
 		await userEvent.click(await start());
 		expect(await screen.findByText('Start on !12 with')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'reviewer' })).toBeInTheDocument();
-		expect(screen.queryByRole('button', { name: 'builder' })).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /^reviewer/ })).toHaveTextContent(
+			'reviewer reviewer'
+		);
+		expect(screen.queryByRole('button', { name: /^builder/ })).not.toBeInTheDocument();
 	});
 
-	it('says so when no flow can, and disables the button', async () => {
-		setup([row()], [aFlow({ name: 'builder', operatesOn: 'ticket' })]);
-		expect(await start()).toBeDisabled();
-		expect(screen.getByText(/No flow of this workshop operates/)).toBeInTheDocument();
+	it('lists the default for merge requests first, then by name', async () => {
+		setup(
+			[row()],
+			[reviewer, glance],
+			[aDefault({ kind: 'merge_request', configurationId: reviewer.id })]
+		);
+		await userEvent.click(await start());
+		await screen.findByText('Start on !12 with');
+		expect(offered()).toEqual([
+			expect.stringMatching(/^reviewer\s+reviewer\s+· default$/),
+			expect.stringMatching(/^a glance\s+glancer$/)
+		]);
 	});
 
-	it('says nothing about flows until they have loaded', async () => {
-		setup([row()], null);
+	it('lists them by name with no default', async () => {
+		setup([row()], [reviewer, glance]);
+		await userEvent.click(await start());
+		await screen.findByText('Start on !12 with');
+		expect(offered()[0]).toMatch(/^a glance/);
+	});
+
+	it('says so when no configuration can, and disables the button', async () => {
+		setup([row()], [builder]);
 		expect(await start()).toBeDisabled();
-		expect(screen.queryByText(/No flow of this workshop operates/)).not.toBeInTheDocument();
+		expect(
+			screen.getByText(/No configuration of this workshop starts on a merge request/)
+		).toBeInTheDocument();
+	});
+
+	it('says nothing about configurations until they have loaded', async () => {
+		setup([row()], null, null);
+		expect(await start()).toBeDisabled();
+		expect(screen.queryByText(/No configuration of this workshop/)).not.toBeInTheDocument();
 	});
 
 	it('warns where a stacked one will land', async () => {
@@ -215,7 +259,7 @@ describe('MergeRequestsTab, starting a run', () => {
 		setup();
 		await pick();
 
-		expect(api.projects.startRunOnMR).toHaveBeenCalledWith('p1', 12, { flow: 'reviewer' });
+		expect(api.projects.startRunOnMR).toHaveBeenCalledWith('p1', 12, { configuration: 'c-rev' });
 		await waitFor(() => expect(api.projects.mergeRequests).toHaveBeenCalledTimes(2));
 		const told = toasts.list.at(-1)!;
 		expect(told.text).toBe('reviewer started on !12');
@@ -230,7 +274,7 @@ describe('MergeRequestsTab, starting a run', () => {
 		setup([row(), row({ iid: 13 })]);
 		await screen.findAllByRole('button', { name: /Start a run/ });
 		await userEvent.click(screen.getAllByRole('button', { name: /Start a run/ })[0]);
-		await userEvent.click(await screen.findByRole('button', { name: 'reviewer' }));
+		await userEvent.click(await screen.findByRole('button', { name: /^reviewer/ }));
 
 		const buttons = screen.getAllByRole('button', { name: /Start a run/ });
 		expect(buttons[0]).toBeDisabled();

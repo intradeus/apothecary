@@ -1217,7 +1217,7 @@ describe('docToYaml', () => {
 			expect(params({ p: { type: 'string', default: value } }).p.default).toBe(value);
 		});
 
-		it('writes a blank default on a model parameter as none: the workshop binds it', () => {
+		it('writes a blank default on a model parameter as none: a configuration sets it', () => {
 			const out = params({ m: { type: 'string', default: '' } }, [
 				aStage({ id: 'a', model: '$m' })
 			]);
@@ -1227,7 +1227,7 @@ describe('docToYaml', () => {
 		// The server's document says `default: ""` for a parameter with none:
 		// written back as an empty default, the engine refuses the flow it
 		// served (`with "to": a value is required`).
-		it('writes a blank default on a ticket status parameter as none: the workshop binds it', () => {
+		it('writes a blank default on a ticket status parameter as none: a configuration sets it', () => {
 			const out = params({ done_status: { type: 'string', default: '', description: 'd' } }, [
 				aStage({
 					id: 'a',

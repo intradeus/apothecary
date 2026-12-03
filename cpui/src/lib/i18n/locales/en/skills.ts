@@ -44,6 +44,9 @@ export default {
 	'skills.inSets_other': 'in {count} skillsets',
 	'skills.updated': 'updated {ago}',
 	'skills.open': 'Open',
+	// the skillset picker, listing a workshop's (a configuration's skillsets)
+	'skills.picker.workshopNone': 'The workshop’s owner has no skillsets.',
+	'skills.picker.unknown': 'not among the skillsets you can see here',
 
 	// one skill
 	'skills.skill.crumbNew': 'New skill',

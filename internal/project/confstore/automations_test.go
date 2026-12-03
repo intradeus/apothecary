@@ -8,29 +8,15 @@ import (
 	"time"
 )
 
-func seedTracker(t *testing.T, svc *Service) Integration {
-	t.Helper()
-	in, err := svc.CreateIntegration(context.Background(), Integration{Port: PortTicketSource, Kind: "fake", Name: "tracker"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return in
-}
-
-// An automation is validated the way a firing would be — the kind's own
-// needs, a flow whose operates_on fits it, params it accepts — so the watcher
-// is never the first to find a mistake.
+// An automation names a configuration of its workshop and is validated the
+// way a firing would be — the kind's own needs, a configuration whose flow's
+// operates_on fits it — so the watcher is never the first to find a mistake.
 func TestAutomationValidates(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
 	p := seedProject(t, svc)
-	tracker := seedTracker(t, svc)
+	cs := seedKindConfigs(t, svc, p)
 	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "T"}, Change{Kind: AuthorUser})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A record of another source than the workshop's (its internal tracker).
-	foreign, _, err := svc.RecordTicket(ctx, tracker.ID, TicketSeen{RemoteID: "1", Key: "T-1", Title: "Remote"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,42 +25,39 @@ func TestAutomationValidates(t *testing.T) {
 		a    Automation
 		want string
 	}{
-		{"no name", Automation{Kind: AutomationTrackerQuery, Flow: "builder"}, "needs a name"},
-		{"bad kind", Automation{Name: "x", Kind: "webhook", Flow: "builder"}, `kind "webhook"`},
-		{"query with schedule", Automation{Name: "x", Kind: AutomationTrackerQuery, Schedule: "0 9 * * *", Flow: "builder"}, "takes no schedule"},
-		{"bad schedule", Automation{Name: "x", Kind: AutomationCron, Schedule: "soon", TicketID: tk.ID, Flow: "builder"}, "five fields"},
-		{"no ticket", Automation{Name: "x", Kind: AutomationCron, Schedule: "0 9 * * *", Flow: "builder"}, "needs ticket_id: the ticket each firing runs (only a flow whose runs are started on nothing"},
-		{"a ticket for a flow started on nothing", Automation{Name: "x", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, Flow: "workspace-only"}, "takes no ticket_id"},
-		{"a query for a flow started on nothing", Automation{Name: "x", Kind: AutomationTrackerQuery, Flow: "workspace-only"}, "only a cron automation starts this flow"},
-		{"merge requests for a flow started on nothing", Automation{Name: "x", Kind: AutomationMergeRequest, Flow: "workspace-only"}, "starts its runs on nothing (operates_on: nothing)"},
-		{"ticket of another source", Automation{Name: "x", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: foreign.ID, Flow: "builder"}, "not one of this workshop's"},
-		{"cron with query", Automation{Name: "x", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, Query: "q", Flow: "builder"}, "takes no query"},
-		{"no flow", Automation{Name: "x", Kind: AutomationTrackerQuery}, "needs a flow"},
-		{"no such flow", Automation{Name: "x", Kind: AutomationTrackerQuery, Flow: "nope"}, "nope"},
-		{"started on merge requests", Automation{Name: "x", Kind: AutomationTrackerQuery, Flow: "reviewer"}, "starts its runs on a merge request"},
-		{"started on tickets", Automation{Name: "x", Kind: AutomationMergeRequest, Flow: "builder"}, "starts its runs on a ticket"},
-		{"bad param", Automation{Name: "x", Kind: AutomationTrackerQuery, Flow: "builder", Params: map[string]string{"plan_gate": "maybe"}}, "plan_gate"},
-		{"unknown param", Automation{Name: "x", Kind: AutomationTrackerQuery, Flow: "builder", Params: map[string]string{"nope": "1"}}, "nope"},
+		{"bad schedule", Automation{Kind: AutomationCron, Schedule: "soon", TicketID: tk.ID, ConfigurationID: cs.ticket.ID}, "five fields"},
+		{"enabled with no configuration", Automation{Kind: AutomationTrackerQuery, Enabled: true}, "names no configuration, so it cannot be switched on"},
+		{"cron with no ticket", Automation{Kind: AutomationCron, Schedule: "0 9 * * *", ConfigurationID: cs.ticket.ID}, "needs ticket_id: the ticket each firing runs (only a flow whose runs are started on nothing"},
+		{"a ticket for a flow started on nothing", Automation{Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, ConfigurationID: cs.nothing.ID}, "takes no ticket_id"},
+		{"a query for a flow started on nothing", Automation{Kind: AutomationTrackerQuery, ConfigurationID: cs.nothing.ID}, "only a cron automation starts this flow"},
+		{"merge requests for a flow started on nothing", Automation{Kind: AutomationMergeRequest, ConfigurationID: cs.nothing.ID}, "starts its runs on nothing (operates_on: nothing)"},
+		{"a query for a flow started on merge requests", Automation{Kind: AutomationTrackerQuery, ConfigurationID: cs.mr.ID}, `configuration "on-mr" runs flow "rev", which starts its runs on a merge request`},
+		{"merge requests for a flow started on tickets", Automation{Kind: AutomationMergeRequest, ConfigurationID: cs.ticket.ID}, "starts its runs on a ticket"},
 	} {
 		a := tc.a
-		if a.ProjectID == "" {
-			a.ProjectID = p.ID
-		}
+		a.ProjectID, a.Name = p.ID, "x"
 		_, err := svc.CreateAutomation(ctx, a)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
-		}
-		if tc.name != "no such flow" && !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: err = %v, want ErrInvalid", tc.name, err)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want ErrInvalid with %q", tc.name, err, tc.want)
 		}
 	}
-	if _, err := svc.CreateAutomation(ctx, Automation{ProjectID: "nope", Name: "x", Kind: AutomationTrackerQuery, Flow: "builder"}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("unknown project: err = %v", err)
+	// One that names no configuration is saved off: the upgrade leaves
+	// automations so, and a person chooses one later.
+	off, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "unset", Kind: AutomationTrackerQuery})
+	if err != nil || off.Enabled || off.ConfigurationID != "" {
+		t.Errorf("saved off with no configuration = %+v, %v", off, err)
 	}
-	// A schedule alone starts a flow whose runs are started on nothing.
-	a, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "nightly", Kind: AutomationCron, Schedule: "0 9 * * *", Flow: "workspace-only"})
-	if err != nil || a.TicketID != "" {
-		t.Errorf("cron on nothing = %+v, %v", a, err)
+	// A schedule alone starts a flow whose runs are started on nothing; a
+	// schedule on a ticket starts one started on a ticket.
+	for _, a := range []Automation{
+		{ProjectID: p.ID, Name: "nightly", Kind: AutomationCron, Schedule: "0 9 * * *", ConfigurationID: cs.nothing.ID, Enabled: true},
+		{ProjectID: p.ID, Name: "daily", Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: tk.ID, ConfigurationID: cs.ticket.ID, Enabled: true},
+		{ProjectID: p.ID, Name: "inbox", Kind: AutomationTrackerQuery, ConfigurationID: cs.ticket.ID, Enabled: true},
+		{ProjectID: p.ID, Name: "reviews", Kind: AutomationMergeRequest, ConfigurationID: cs.mr.ID, Enabled: true},
+	} {
+		if _, err := svc.CreateAutomation(ctx, a); err != nil {
+			t.Errorf("%s: %v", a.Name, err)
+		}
 	}
 }
 
@@ -84,26 +67,26 @@ func TestAutomationLifecycle(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
 	p := seedProject(t, svc)
+	cs := seedKindConfigs(t, svc, p)
 	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "T"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
 	q, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: " inbox ", Kind: AutomationTrackerQuery,
-		Query: "assignee = me", Flow: "builder",
-		Params: map[string]string{"plan_gate": "false", "verify": " "}, Enabled: true})
+		Query: "assignee = me", ConfigurationID: cs.ticket.ID, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.ID == "" || q.Name != "inbox" || len(q.Params) != 1 || q.Params["plan_gate"] != "false" || q.CreatedAt.IsZero() || q.LastPolledAt != nil {
+	if q.ID == "" || q.Name != "inbox" || q.ConfigurationID != cs.ticket.ID || q.CreatedAt.IsZero() || q.LastPolledAt != nil {
 		t.Fatalf("created = %+v", q)
 	}
 	c, err := svc.CreateAutomation(ctx, Automation{ProjectID: p.ID, Name: "nightly", Kind: AutomationCron,
-		Schedule: "0 3 * * *", TicketID: tk.ID, Flow: "builder"})
+		Schedule: "0 3 * * *", TicketID: tk.ID, ConfigurationID: cs.ticket.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Params != nil || c.Enabled {
-		t.Errorf("cron created = %+v, want no params and disabled as given", c)
+	if c.Enabled {
+		t.Errorf("cron created = %+v, want disabled as given", c)
 	}
 	list, err := svc.ListAutomations(ctx, p.ID)
 	if err != nil || len(list) != 2 || list[0].ID != q.ID {
@@ -132,15 +115,19 @@ func TestAutomationLifecycle(t *testing.T) {
 	// An update replaces the rule and keeps the marks; the project and the
 	// creation time are not the caller's to change.
 	upd, err := svc.UpdateAutomation(ctx, q.ID, Automation{ProjectID: "other", Name: "inbox-2", Kind: AutomationTrackerQuery,
-		Flow: "builder", Enabled: false})
+		ConfigurationID: cs.ticket.ID, Enabled: false})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if upd.ProjectID != p.ID || upd.Name != "inbox-2" || upd.Enabled || upd.LastFiredAt == nil || !upd.CreatedAt.Equal(pgTime(q.CreatedAt)) || !upd.UpdatedAt.After(q.UpdatedAt) {
 		t.Errorf("updated = %+v", upd)
 	}
-	if _, err := svc.UpdateAutomation(ctx, q.ID, Automation{Name: "x", Kind: AutomationCron, Schedule: "nope", TicketID: tk.ID, Flow: "builder"}); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.UpdateAutomation(ctx, q.ID, Automation{Name: "x", Kind: AutomationCron, Schedule: "nope", TicketID: tk.ID, ConfigurationID: cs.ticket.ID}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("bad update: err = %v", err)
+	}
+	// The configuration an automation names cannot go from under it.
+	if err := svc.DeleteConfiguration(ctx, p.ID, cs.ticket.ID); !errors.Is(err, ErrReferenced) || !strings.Contains(err.Error(), "automation inbox-2") {
+		t.Errorf("delete a named configuration = %v", err)
 	}
 	if err := svc.DeleteAutomation(ctx, c.ID); err != nil {
 		t.Fatal(err)

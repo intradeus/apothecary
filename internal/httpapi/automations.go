@@ -31,12 +31,27 @@ func automationFrom(projectID string, body AutomationRequest) confstore.Automati
 	a := confstore.Automation{
 		ProjectID: projectID, Name: body.Name, Kind: body.Kind,
 		Query: body.Query, Schedule: body.Schedule, TicketID: body.TicketID, Repo: body.Repo,
-		Flow: body.Flow, Params: body.Params, Enabled: true,
+		ConfigurationID: body.ConfigurationID, Enabled: true,
 	}
 	if body.Enabled != nil {
 		a.Enabled = *body.Enabled
 	}
 	return a
+}
+
+// automationConfiguration answers 404 for a configuration_id that is not
+// the workshop's, as every route naming a configuration does. ok=false
+// means the response is written.
+func (s *Server) automationConfiguration(w http.ResponseWriter, r *http.Request, body *AutomationRequest) bool {
+	id := strings.TrimSpace(body.ConfigurationID)
+	if id == "" {
+		return true
+	}
+	if _, err := s.Conf.RunConfiguration(r.Context(), r.PathValue("id"), id); err != nil {
+		confErr(w, err)
+		return false
+	}
+	return true
 }
 
 // automationTicket resolves body's ticket_key — a row of the workshop's live
@@ -81,7 +96,7 @@ func (s *Server) automationRuns(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *Server) createAutomation(w http.ResponseWriter, r *http.Request) {
 	var body AutomationRequest
-	if !s.automationRuns(w, r) || !readJSON(w, r, &body) || !s.automationTicket(w, r, &body) {
+	if !s.automationRuns(w, r) || !readJSON(w, r, &body) || !s.automationConfiguration(w, r, &body) || !s.automationTicket(w, r, &body) {
 		return
 	}
 	a, err := s.Conf.CreateAutomation(r.Context(), automationFrom(r.PathValue("id"), body))
@@ -120,7 +135,7 @@ func (s *Server) updateAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body AutomationRequest
-	if !s.automationRuns(w, r) || !readJSON(w, r, &body) || !s.automationTicket(w, r, &body) {
+	if !s.automationRuns(w, r) || !readJSON(w, r, &body) || !s.automationConfiguration(w, r, &body) || !s.automationTicket(w, r, &body) {
 		return
 	}
 	a, err := s.Conf.UpdateAutomation(r.Context(), r.PathValue("aid"), automationFrom(r.PathValue("id"), body))

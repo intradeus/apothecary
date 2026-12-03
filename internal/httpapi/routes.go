@@ -84,25 +84,26 @@ func haveKinds(s *Server) bool     { return s.Kinds != nil }
 func haveCPUI(s *Server) bool      { return s.CPUIDir != "" }
 
 const (
-	tagRuns         = "runs"
-	tagWorkspace    = "workspace"
-	tagEgress       = "egress"
-	tagPings        = "pings"
-	tagFiles        = "files"
-	tagTickets      = "tickets"
-	tagProjects     = "projects"
-	tagIntegrations = "integrations"
-	tagFlows        = "flows"
-	tagAutomations  = "automations"
-	tagSkills       = "skills"
-	tagChannels     = "channels"
-	tagSystem       = "system"
-	tagAuth         = "auth"
-	tagUsers        = "users"
-	tagAnalytics    = "analytics"
-	tagNotices      = "notices"
-	tagSwarm        = "swarm"
-	tagAssistant    = "assistant"
+	tagRuns           = "runs"
+	tagWorkspace      = "workspace"
+	tagEgress         = "egress"
+	tagPings          = "pings"
+	tagFiles          = "files"
+	tagTickets        = "tickets"
+	tagProjects       = "projects"
+	tagIntegrations   = "integrations"
+	tagFlows          = "flows"
+	tagConfigurations = "configurations"
+	tagAutomations    = "automations"
+	tagSkills         = "skills"
+	tagChannels       = "channels"
+	tagSystem         = "system"
+	tagAuth           = "auth"
+	tagUsers          = "users"
+	tagAnalytics      = "analytics"
+	tagNotices        = "notices"
+	tagSwarm          = "swarm"
+	tagAssistant      = "assistant"
 )
 
 var (
@@ -141,6 +142,8 @@ func (s *Server) routes() []Route {
 		s.memberRoutes(),
 		s.ticketRoutes(),
 		s.flowRoutes(),
+		s.configurationRoutes(),
+		s.automationRoutes(),
 		s.analyticsRoutes(),
 		s.assistantRoutes(),
 		s.swarmRoutes(),

@@ -11,6 +11,7 @@
 		'credential',
 		'channel',
 		'skill',
+		'flow',
 		'analytics',
 		'notice',
 		'settings',
@@ -78,18 +79,19 @@
 	let permsError = $state('');
 
 	const workshops = $derived(fleet.projects.map((p) => ({ value: p.id, label: p.name })));
+	/** Flows are the person's library, used by every workshop: a token limited
+	 *  to some workshops cannot hold flow:write (the engine refuses the mint). */
+	const FLOW_WRITE = 'flow:write';
+	const limitedTo = $derived(projectIds.length > 0);
+	const asked = $derived(mode === 'mcp' ? (mcpActions ?? []) : actions);
+	const held = $derived(limitedTo ? asked.filter((a) => a !== FLOW_WRITE) : asked);
+	const dropsFlowWrite = $derived(limitedTo && asked.includes(FLOW_WRITE));
 	const grant = $derived<TokenGrant>(
 		mode === 'full'
 			? { full: true }
-			: {
-					full: false,
-					actions: mode === 'mcp' ? [...(mcpActions ?? [])] : [...actions],
-					projectIds: [...projectIds]
-				}
+			: { full: false, actions: [...held], projectIds: [...projectIds] }
 	);
-	const valid = $derived(
-		mode === 'full' || (mode === 'mcp' ? !!mcpActions?.length : actions.length > 0)
-	);
+	const valid = $derived(mode === 'full' || held.length > 0);
 
 	async function loadPerms() {
 		permsError = '';
@@ -143,6 +145,7 @@
 			<legend>{t('page.account.workshops')}</legend>
 			<CheckboxGroup row options={workshops} bind:value={projectIds} />
 			<div class="help">{t('page.account.workshopsHelp')}</div>
+			{#if dropsFlowWrite}<div class="help hue-warning">{t('page.account.noFlowWrite')}</div>{/if}
 		</fieldset>
 	{/if}
 {/snippet}
@@ -193,7 +196,7 @@
 					options={MCP_PURPOSES.map((p) => ({ value: p, label: t(`page.account.purpose.${p}`) }))}
 				/>
 				<div class="help">{t(`page.account.purposeHelp.${purpose}`)}</div>
-				<div class="help mono">{mcpActions.join(' · ')}</div>
+				<div class="help mono">{held.join(' · ')}</div>
 			</div>
 			{@render workshopPicker()}
 		{/if}
@@ -216,6 +219,7 @@
 								<Checkbox
 									label={p.action}
 									detail={p.doc}
+									disabled={limitedTo && p.action === FLOW_WRITE}
 									checked={actions.includes(p.action)}
 									onchange={(on) => tick(p.action, on)}
 								/>

@@ -2,95 +2,86 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
-import { aProject } from '$test/fixtures';
-import { aFlow, fill, pick } from '$test/fixtures/flow.svelte';
+import type { Flow } from '$lib/domain';
+import { aFlow, fill } from '$test/fixtures/flow.svelte';
 import { deferred } from '$test/helpers';
 import CopyFlow from './CopyFlow.svelte';
 
-vi.mock('$lib/api', () => ({ api: { flows: { copy: vi.fn(), copyTemplate: vi.fn() } } }));
-
-const here = aProject({ id: 'p1', name: 'here' });
-const there = aProject({ id: 'p2', name: 'there' });
+vi.mock('$lib/api', () => ({ api: { flows: { copy: vi.fn() } } }));
 
 const setup = (over: Partial<Parameters<typeof CopyFlow>[1]> = {}) => {
 	const onclose = vi.fn();
 	const oncopied = vi.fn();
-	const props = { flow: aFlow(), projects: [here, there], sourceLabel: 'here', ...over };
-	// `props:`, since a bare `target` would be read as where to mount.
-	render(CopyFlow, { props: { ...props, onclose, oncopied } });
+	render(CopyFlow, { props: { flow: aFlow(), taken: ['builder'], onclose, oncopied, ...over } });
 	return { onclose, oncopied };
 };
 const name = () => screen.getByLabelText('Name');
-const into = () => screen.getByRole('combobox', { name: 'Into workshop' });
 const submit = () => screen.getByRole('button', { name: 'Copy' });
 
 describe('CopyFlow', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.mocked(api.flows.copy).mockResolvedValue(aFlow({ projectId: 'p2', name: 'builder' }));
+		vi.mocked(api.flows.copy).mockResolvedValue(aFlow({ name: 'builder-copy' }));
 	});
 
-	it('defaults to another workshop, under the same name', () => {
+	it('offers one’s own flow under a new name', () => {
 		setup();
 		expect(screen.getByRole('dialog', { name: 'Copy builder' })).toBeInTheDocument();
-		expect(into()).toHaveTextContent('there');
-		expect(name()).toHaveValue('builder');
-		expect(submit()).toBeEnabled();
-	});
-
-	it('takes the workshop it is given', () => {
-		setup({ target: 'p1' });
-		expect(into()).toHaveTextContent('here (same)');
-	});
-
-	it('copies inside the only workshop under a new name', () => {
-		setup({ projects: [here] });
-		expect(into()).toHaveTextContent('here (same)');
 		expect(name()).toHaveValue('builder-copy');
 		expect(submit()).toBeEnabled();
 	});
 
-	it('refuses the same name in the same workshop', async () => {
-		setup();
-		await pick('Into workshop', 'here (same)');
-		expect(screen.getByText(/needs a different name/)).toBeInTheDocument();
+	it('refuses a name the library already has', async () => {
+		setup({ taken: ['builder', 'taken'] });
+		await fill(name(), 'taken');
+		expect(screen.getByText('Your library already has a flow called taken.')).toBeInTheDocument();
 		expect(submit()).toBeDisabled();
 	});
 
-	it('refuses a name that is no slug', async () => {
+	it('refuses the flow’s own name', async () => {
+		setup({ taken: [] });
+		await fill(name(), 'builder');
+		expect(submit()).toBeDisabled();
+	});
+
+	it('refuses a name that is no slug, or none', async () => {
 		setup();
 		await fill(name(), 'Not Ok');
 		expect(submit()).toBeDisabled();
-	});
-
-	it('refuses an empty name', async () => {
-		setup();
 		await fill(name(), '');
 		expect(submit()).toBeDisabled();
 	});
 
-	it('copies from its project into the target', async () => {
+	it('copies within the library', async () => {
 		const { oncopied } = setup();
 		await fill(name(), ' fork ');
+		vi.mocked(api.flows.copy).mockResolvedValue(aFlow({ name: 'fork' }));
 		await userEvent.click(submit());
-		expect(api.flows.copy).toHaveBeenCalledExactlyOnceWith('p1', 'builder', 'p2', 'fork');
-		expect(api.flows.copyTemplate).not.toHaveBeenCalled();
-		expect(oncopied).toHaveBeenCalledExactlyOnceWith('p2', 'builder');
+		expect(api.flows.copy).toHaveBeenCalledExactlyOnceWith('builder', 'fork');
+		expect(oncopied).toHaveBeenCalledExactlyOnceWith('fork');
 	});
 
-	// A template belongs to no project: it has its own route.
-	it('adopts a template from its own route', async () => {
-		vi.mocked(api.flows.copyTemplate).mockResolvedValue(aFlow({ projectId: 'p2' }));
-		const { oncopied } = setup({ flow: aFlow({ builtin: true, projectId: '' }) });
+	it('adopts a built-in under its own name, saying it takes its place everywhere', async () => {
+		const { oncopied } = setup({ flow: aFlow({ builtin: true }), taken: [] });
 		expect(screen.getByRole('dialog', { name: 'Use builder' })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole('button', { name: 'Copy into workshop' }));
-		expect(api.flows.copyTemplate).toHaveBeenCalledExactlyOnceWith('builder', 'p1', 'builder');
-		expect(api.flows.copy).not.toHaveBeenCalled();
-		expect(oncopied).toHaveBeenCalledOnce();
+		expect(name()).toHaveValue('builder');
+		expect(screen.getByText(/takes its place in every workshop of yours/)).toBeInTheDocument();
+		vi.mocked(api.flows.copy).mockResolvedValue(aFlow({ name: 'builder' }));
+		await userEvent.click(submit());
+		expect(api.flows.copy).toHaveBeenCalledExactlyOnceWith('builder', undefined);
+		expect(oncopied).toHaveBeenCalledExactlyOnceWith('builder');
+	});
+
+	it('copies a built-in under another name', async () => {
+		setup({ flow: aFlow({ builtin: true }), taken: [] });
+		await fill(name(), 'mine');
+		expect(screen.queryByText(/takes its place/)).not.toBeInTheDocument();
+		await userEvent.click(submit());
+		expect(api.flows.copy).toHaveBeenCalledExactlyOnceWith('builder', 'mine');
 	});
 
 	it('holds the button while it copies', async () => {
-		const copy = deferred<ReturnType<typeof aFlow>>();
+		const copy = deferred<Flow>();
 		vi.mocked(api.flows.copy).mockReturnValue(copy.promise);
 		setup();
 		await userEvent.click(submit());

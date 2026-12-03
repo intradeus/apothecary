@@ -11,8 +11,8 @@ vi.mock('$lib/api', () => ({ api: {} }));
 
 const setup = (over: Record<string, unknown> = {}) => {
 	const ed = live({
-		projectId: 'p1',
 		name: 'builder',
+		workshop: '',
 		flow: aFlow({ updatedAt: '2026-10-31T10:00:00Z' }),
 		doc: aDoc({ description: 'Builds it', stages: [aStage('a'), aStage('b')] }),
 		stageCount: 2,
@@ -41,7 +41,7 @@ describe('FlowHeader', () => {
 	beforeEach(() => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		vi.setSystemTime('2026-10-31T12:00:00Z');
-		fleet.projects = [aProject({ id: 'p1', name: 'dev', defaultFlow: 'other' })];
+		fleet.projects = [aProject({ id: 'p1', name: 'dev' })];
 	});
 	afterEach(() => {
 		vi.useRealTimers();
@@ -58,19 +58,22 @@ describe('FlowHeader', () => {
 			expect(screen.getByText(/^saved 2h/)).toBeInTheDocument();
 		});
 
-		it('leads back to the workshop’s flows', () => {
+		it('leads back to the library', () => {
 			setup();
-			expect(screen.getByRole('link', { name: 'dev' })).toHaveAttribute('href', '/w/p1');
-			expect(screen.getByRole('link', { name: 'Flows' })).toHaveAttribute(
-				'href',
-				'/w/p1?tab=flows'
-			);
+			expect(screen.getByRole('link', { name: 'Flows' })).toHaveAttribute('href', '/flows');
 		});
 
-		it('waits for the workshop’s name', () => {
-			fleet.projects = [];
-			setup();
-			expect(screen.getByRole('link', { name: '…' })).toBeInTheDocument();
+		it('leads back to the workshop’s configurations when read through it', () => {
+			setup({ workshop: 'p1', canWrite: false });
+			expect(screen.getByRole('link', { name: 'dev' })).toHaveAttribute('href', '/w/p1');
+			expect(screen.getByRole('link', { name: 'Configurations' })).toHaveAttribute(
+				'href',
+				'/w/p1?tab=configurations'
+			);
+			expect(button('Save')).toHaveAttribute(
+				'title',
+				'Read-only: this flow is in the workshop owner’s library'
+			);
 		});
 
 		it('names the flow before it has loaded, with no actions', () => {
@@ -86,13 +89,7 @@ describe('FlowHeader', () => {
 
 		it('marks a template’s own copy', () => {
 			setup({ flow: aFlow({ shadowsBuiltin: true }) });
-			expect(screen.getByText('from template')).toBeInTheDocument();
-		});
-
-		it('marks the workshop’s default', () => {
-			fleet.projects = [aProject({ id: 'p1', defaultFlow: 'builder' })];
-			setup();
-			expect(screen.getByText('default')).toBeInTheDocument();
+			expect(screen.getByText('shadows built-in')).toBeInTheDocument();
 		});
 	});
 
@@ -150,7 +147,7 @@ describe('FlowHeader', () => {
 			setup({ dirty: true, flow: aFlow({ builtin: true }) });
 			expect(button('Save as copy')).toHaveAttribute(
 				'title',
-				'Saving creates this workshop’s editable copy'
+				'Saving creates your own copy under this name: it changes every workshop of yours that names it'
 			);
 		});
 	});

@@ -383,7 +383,6 @@ func (r *Resolver) Resolve(ctx context.Context, projectID string) (*resolution.R
 		UserID:                 p.UserID,
 		RepoRef:                repoRef,
 		AgentsMDPath:           p.Repo.AgentsMDPath,
-		DefaultFlow:            p.DefaultFlow,
 		Commands:               p.Commands,
 		Services:               services(p.Workspace.Services),
 		GitUser:                gitUser,

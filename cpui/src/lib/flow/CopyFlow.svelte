@@ -1,77 +1,51 @@
 <script lang="ts">
-	// Copy a flow into another project.
+	// Copy a flow within one's library.
 	//
-	// This is how a good flow spreads now that flows are owned rather than
-	// shared: the copy is a NEW document in the target project, with its own
-	// history from this moment. Editing it never reaches back — which is the
-	// point of ownership, and the thing the dialog should say out loud.
+	// The copy is a NEW document with its own history from this moment:
+	// editing it never reaches back. A built-in may be copied under its own
+	// name — the copy then shadows it in every workshop of yours — or under
+	// another; one's own flow needs a name it does not have yet.
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
-	import type { Flow, Project } from '$lib/domain';
+	import type { Flow } from '$lib/domain';
 	import Modal from '$lib/ui/Modal.svelte';
-	import Select, { type SelectOption } from '$lib/ui/Select.svelte';
 	import { I } from '$lib/design/icons';
 	import SlugField, { slugOk } from '$lib/flow/SlugField.svelte';
 	import { untrack } from 'svelte';
-	import { t, th } from '$lib/i18n/index.svelte';
+	import { t } from '$lib/i18n/index.svelte';
 
 	let {
 		flow,
-		projects,
-		sourceLabel,
-		target: preset,
+		taken = [],
 		onclose,
 		oncopied
 	}: {
 		flow: Flow;
-		projects: Project[];
-		/** Where it is being copied FROM, for the sentence at the top. */
-		sourceLabel: string;
-		/** Preselect the target project (e.g. adopting a template into the
-		 *  workshop you are looking at). */
-		target?: string;
+		/** The names of one's own flows: a copy cannot take one. */
+		taken?: string[];
 		onclose: () => void;
-		oncopied: (projectId: string, name: string) => void;
+		oncopied: (name: string) => void;
 	} = $props();
 
-	// Defaults, read once: the dialog mounts fresh per copy, so the props it
-	// opens with are the props it works with. untrack says that on purpose.
-	//
-	// Without a preset the target defaults to a project that is NOT the
-	// source — copying inside one project is legitimate (a variant) but needs a
-	// different name, so it is not the obvious first choice.
-	let target = $state(
-		untrack(
-			() => preset ?? projects.find((p) => p.id !== flow.projectId)?.id ?? projects[0]?.id ?? ''
-		)
-	);
-	// Into its own workshop (the only one, say) a copy needs a new name.
-	let name = $state(untrack(() => (target === flow.projectId ? `${flow.name}-copy` : flow.name)));
+	// Read once: the dialog mounts fresh per copy.
+	let name = $state(untrack(() => (flow.builtin ? flow.name : `${flow.name}-copy`)));
 	let busy = $state(false);
 	let error = $state('');
 	let open = $state(true);
-	const targetOptions = $derived<SelectOption[]>(
-		projects.map((p) => ({
-			value: p.id,
-			label: p.name + (p.id === flow.projectId ? t('copyflow.same') : '')
-		}))
-	);
 
-	const sameProject = $derived(target === flow.projectId);
-	const clash = $derived(sameProject && name.trim() === flow.name);
-	const badName = $derived(!!name.trim() && !slugOk(name));
+	const trimmed = $derived(name.trim());
+	const clash = $derived(taken.includes(trimmed) || (!flow.builtin && trimmed === flow.name));
+	const badName = $derived(!!trimmed && !slugOk(trimmed));
+	const shadows = $derived(flow.builtin && trimmed === flow.name);
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		busy = true;
 		error = '';
 		try {
-			// A template belongs to no project, so it copies from its own route
-			// rather than from under a project id it does not have.
-			const copied = flow.builtin
-				? await api.flows.copyTemplate(flow.name, target, name.trim())
-				: await api.flows.copy(flow.projectId, flow.name, target, name.trim());
-			oncopied(copied.projectId, copied.name);
+			// Under its own name a built-in is adopted: the engine takes no name.
+			const copied = await api.flows.copy(flow.name, shadows ? undefined : trimmed);
+			oncopied(copied.name);
 		} catch (err) {
 			error = errorMessage(err);
 		} finally {
@@ -89,16 +63,12 @@
 	{onclose}
 >
 	<form id="copy-flow" class="cf" onsubmit={submit}>
-		<p>{@html th('copyflow.intro', { source: sourceLabel })}</p>
-		<div class="field">
-			<label for="cf-project">{t('copyflow.into')}</label>
-			<Select id="cf-project" options={targetOptions} bind:value={target} />
-		</div>
+		<p>{t('copyflow.intro')}</p>
 		<SlugField
 			id="cf-name"
 			bind:value={name}
-			conflict={clash ? t('copyflow.clash') : ''}
-			help={t('copyflow.help')}
+			conflict={clash ? t('copyflow.clash', { name: trimmed }) : ''}
+			help={shadows ? t('copyflow.shadows') : t('copyflow.help')}
 		/>
 		{#if error}<div class="error">{error}</div>{/if}
 	</form>
@@ -108,14 +78,10 @@
 			class="btn-primary"
 			type="submit"
 			form="copy-flow"
-			disabled={busy || !target || !name.trim() || clash || badName}
+			disabled={busy || !trimmed || clash || badName}
 			aria-busy={busy}
 		>
-			{busy
-				? t('copyflow.copying')
-				: flow.builtin
-					? t('copyflow.intoWorkshop')
-					: t('copyflow.submit')}
+			{busy ? t('copyflow.copying') : t('copyflow.submit')}
 		</button>
 	{/snippet}
 </Modal>

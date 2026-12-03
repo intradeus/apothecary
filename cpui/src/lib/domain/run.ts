@@ -4,6 +4,7 @@
 
 import type { PhaseKind } from '$lib/domain/flowdoc';
 import type { SkillsetPin, SkillsetRef } from './skill';
+import type { RunConfiguration } from './configuration';
 
 /** Every state a run can be in. Exhaustive: a new one is a type error here. */
 export type RunState =
@@ -78,6 +79,8 @@ export interface Run {
 	startedBy?: string;
 	/** The skillset versions installed in its workspace (run_created). */
 	skillsets?: SkillsetPin[];
+	/** The configuration it was started on; absent for a flow named by hand. */
+	configuration?: RunConfiguration;
 	/** Idle: between phases, or parked at a wait point. */
 	idle: boolean;
 	/** The take-over in force: someone holds the agent's session. */
@@ -246,6 +249,9 @@ export interface RunDetail {
  *  All optional: each field overrides what the ticket or project supplies,
  *  and none of them modify the ticket. */
 export interface RunInput {
+	/** A configuration of the workshop to start on; absent = the default for
+	 *  the item. */
+	configuration?: string;
 	flow?: string;
 	goal?: string;
 	/** Branch to fork off; empty = the project default. */
@@ -257,8 +263,8 @@ export interface RunInput {
 	 *  operates_on: merge_request): its number, in the primary unless repo
 	 *  says otherwise. */
 	mr?: { repo?: string; iid: number };
-	/** Skillsets to install into the workspace. On a rerun, undefined keeps
-	 *  the original's (at their latest), an empty list clears them. */
+	/** Skillsets to install into the workspace. undefined = not sent (the
+	 *  configuration's, or on a rerun the original's); [] = sent empty, none. */
 	skillsets?: SkillsetRef[];
 }
 

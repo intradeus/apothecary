@@ -83,8 +83,6 @@ const UNTESTED_ROUTES = [
 	'tickets/new/+page.svelte',
 	'w/+page.svelte',
 	'w/[workshop]/+layout.svelte',
-	'w/[workshop]/flows/[name]/+layout.svelte',
-	'w/[workshop]/flows/[name]/+page.svelte',
 	'w/[workshop]/tickets/[key]/+page.svelte',
 	'w/new/+page.svelte',
 	'war-room/+page.svelte'

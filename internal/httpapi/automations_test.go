@@ -11,11 +11,14 @@ import (
 )
 
 // The automation endpoints: create (validated by the config store), list,
-// get, update (marks kept), delete — scoped to the project in the path.
+// get, update (marks kept), delete — scoped to the project in the path. An
+// automation runs a configuration of the workshop.
 func TestAutomationAPI(t *testing.T) {
 	x := newConfEnv(t)
 	projectID := x.wizard(t)
 	base := "/api/projects/" + projectID + "/automations"
+	builder := x.configure(t, projectID, "builder", "builder", builderParams())
+	reviewer := x.configure(t, projectID, "reviewer", "reviewer", map[string]string{"harness": "fake", "model": "fake/model"})
 
 	tk := struct{ ID string }{x.newTicketOn(t, projectID, "Nightly", "")}
 
@@ -28,10 +31,12 @@ func TestAutomationAPI(t *testing.T) {
 		body map[string]any
 		want string
 	}{
-		{map[string]any{"name": "x", "kind": "tracker_query", "schedule": "0 3 * * *", "flow": "builder"}, "takes no schedule"},
-		{map[string]any{"name": "x", "kind": "tracker_query", "flow": "reviewer"}, "starts its runs on a merge request"},
-		{map[string]any{"name": "x", "kind": "cron", "schedule": "soon", "ticket_id": tk.ID, "flow": "builder"}, "five fields"},
-		{map[string]any{"name": "x", "kind": "tracker_query", "flow": "builder", "params": map[string]string{"plan_gate": "maybe"}}, "plan_gate"},
+		{map[string]any{"name": "x", "kind": "tracker_query", "schedule": "0 3 * * *", "configuration_id": builder}, "takes no schedule"},
+		{map[string]any{"name": "x", "kind": "tracker_query", "configuration_id": reviewer}, "starts its runs on a merge request"},
+		{map[string]any{"name": "x", "kind": "cron", "schedule": "soon", "ticket_id": tk.ID, "configuration_id": builder}, "five fields"},
+		{map[string]any{"name": "x", "kind": "tracker_query"}, "names no configuration"},
+		// The old shape is not quietly accepted.
+		{map[string]any{"name": "x", "kind": "tracker_query", "flow": "builder"}, "names no configuration"},
 	} {
 		resp, data = x.do(t, "POST", base, bad.body, nil)
 		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), bad.want) {
@@ -39,18 +44,14 @@ func TestAutomationAPI(t *testing.T) {
 		}
 	}
 
-	var a struct {
-		ID      string            `json:"id"`
-		Kind    string            `json:"kind"`
-		Params  map[string]string `json:"params"`
-		Enabled bool              `json:"enabled"`
-	}
+	var a confstore.Automation
 	resp, data = x.do(t, "POST", base, map[string]any{"name": "inbox", "kind": "tracker_query",
-		"query": "assignee = factory", "flow": "builder", "params": map[string]string{"plan_gate": "false"}}, nil)
-	if err := json.Unmarshal(data, &a); err != nil || resp.StatusCode != http.StatusCreated || a.ID == "" || !a.Enabled || a.Params["plan_gate"] != "false" {
+		"query": "assignee = factory", "configuration_id": builder}, nil)
+	if err := json.Unmarshal(data, &a); err != nil || resp.StatusCode != http.StatusCreated || a.ID == "" || !a.Enabled || a.ConfigurationID != builder {
 		t.Fatalf("create = %d %v: %s", resp.StatusCode, err, data)
 	}
-	resp, data = x.do(t, "POST", base, map[string]any{"name": "nightly", "kind": "cron", "schedule": "0 3 * * *", "ticket_id": tk.ID, "flow": "builder", "enabled": false}, nil)
+	// Switched off, it may name none.
+	resp, data = x.do(t, "POST", base, map[string]any{"name": "nightly", "kind": "cron", "schedule": "0 3 * * *", "ticket_id": tk.ID, "enabled": false}, nil)
 	if resp.StatusCode != http.StatusCreated || !strings.Contains(string(data), `"enabled":false`) {
 		t.Fatalf("create cron = %d: %s", resp.StatusCode, data)
 	}
@@ -62,8 +63,8 @@ func TestAutomationAPI(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(string(data), `"name":"inbox"`) {
 		t.Fatalf("get = %d: %s", resp.StatusCode, data)
 	}
-	resp, data = x.do(t, "PUT", base+"/"+a.ID, map[string]any{"name": "inbox", "kind": "tracker_query", "flow": "builder", "enabled": false}, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"enabled":false`) || strings.Contains(string(data), "plan_gate") {
+	resp, data = x.do(t, "PUT", base+"/"+a.ID, map[string]any{"name": "inbox", "kind": "tracker_query", "configuration_id": builder, "enabled": false}, nil)
+	if resp.StatusCode != 200 || !strings.Contains(string(data), `"enabled":false`) {
 		t.Fatalf("update = %d: %s", resp.StatusCode, data)
 	}
 	// Another project's path does not see it.
@@ -88,8 +89,9 @@ func TestCronAutomationByTicketKey(t *testing.T) {
 	if _, found, _ := x.srv.Conf.TicketByRemote(ctx, "int-1", "101"); found {
 		t.Fatal("a record before the automation")
 	}
+	cfg := x.configure(t, testProject, "builder", "builder", builderParams())
 	cron := func(key string) map[string]any {
-		return map[string]any{"name": "nightly", "kind": "cron", "schedule": "0 3 * * *", "ticket_key": key, "flow": "builder"}
+		return map[string]any{"name": "nightly", "kind": "cron", "schedule": "0 3 * * *", "ticket_key": key, "configuration_id": cfg}
 	}
 	res, data := x.do(t, "POST", base, cron("PROJ-8"), nil)
 	if res.StatusCode != http.StatusCreated {
@@ -114,8 +116,8 @@ func TestCronAutomationByTicketKey(t *testing.T) {
 		want string
 	}{
 		{cron("NOPE-1"), "ticket_key"},
-		{map[string]any{"name": "x", "kind": "tracker_query", "ticket_key": "PROJ-8", "flow": "builder"}, "only a cron"},
-		{map[string]any{"name": "x", "kind": "cron", "schedule": "0 3 * * *", "ticket_key": "PROJ-8", "ticket_id": rec.ID, "flow": "builder"}, "not both"},
+		{map[string]any{"name": "x", "kind": "tracker_query", "ticket_key": "PROJ-8", "configuration_id": cfg}, "only a cron"},
+		{map[string]any{"name": "x", "kind": "cron", "schedule": "0 3 * * *", "ticket_key": "PROJ-8", "ticket_id": rec.ID, "configuration_id": cfg}, "not both"},
 	} {
 		if res, data := x.do(t, "POST", base, bad.body, nil); res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), bad.want) {
 			t.Errorf("create %v = %d %s", bad.body, res.StatusCode, data)

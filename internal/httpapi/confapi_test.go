@@ -79,7 +79,7 @@ func newConfEnvWith(t *testing.T, opt func(*engine.Deps)) *confEnv {
 	store := event.NewMemStore()
 	chreg := channels.NewRegistry()
 	e, srv := wire(t, engine.Deps{
-		Store: store, Resolver: resolver, Flows: conf.FlowSource(), Bindings: conf,
+		Store: store, Resolver: resolver, Flows: conf.FlowSource(), Configurations: engineConfs{conf: conf},
 		Settings: engine.StaticSettings{L: engine.Limits{MaxConcurrentRuns: 3, MaxEnvironments: 6}},
 	}, opt, chreg, "")
 	srv.Conf = conf
@@ -164,9 +164,6 @@ func (x *confEnv) wizard(t *testing.T) string {
 		},
 		"commands":  map[string]string{"verify": "true"},
 		"workspace": map[string]any{"template": "dev"},
-		// A project is created on the built-in template: flows belong to a
-		// project, so its own cannot exist before it does.
-		"default_flow": "builder",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create project = %d: %s", resp.StatusCode, data)
@@ -176,22 +173,16 @@ func (x *confEnv) wizard(t *testing.T) string {
 	}
 	_ = json.Unmarshal(data, &p)
 
-	// Now the project can own a flow. No agents to seed: since v3 they live
-	// in the flow itself (FLOWLANG §1).
-	if _, err := x.conf.SaveFlow(t.Context(), p.ID, "v1", v1FlowDoc, nil); err != nil {
+	// The owner's flow, a configuration of it, and that configuration as
+	// the workshop's tickets' default. No agents to seed: since v3 they
+	// live in the flow itself (FLOWLANG §1).
+	if _, err := x.conf.SaveFlow(t.Context(), testUser, "v1", v1FlowDoc, nil); err != nil {
 		t.Fatal(err)
 	}
-	resp, data = x.do(t, "GET", "/api/projects/"+p.ID, nil, nil)
-	if resp.StatusCode != 200 {
-		t.Fatalf("get project = %d: %s", resp.StatusCode, data)
-	}
-	var full map[string]any
-	_ = json.Unmarshal(data, &full)
-	full["default_flow"] = "v1"
-	resp, data = x.do(t, "PUT", "/api/projects/"+p.ID, full, nil)
-	if resp.StatusCode != 200 {
-		t.Fatalf("point project at its flow = %d: %s", resp.StatusCode, data)
-	}
+	c := decode[confstore.ConfigurationView](t, x.expect(t, "configuration", nil, "POST", "/api/projects/"+p.ID+"/configurations",
+		ConfigurationRequest{Name: "v1", FlowName: "v1"}, http.StatusCreated))
+	x.expect(t, "default", nil, "PUT", "/api/projects/"+p.ID+"/configuration-defaults",
+		ConfigurationDefaultRequest{Kind: "ticket", ConfigurationID: c.ID}, http.StatusOK)
 	return p.ID
 }
 
@@ -273,19 +264,15 @@ func TestConfigPlaneCRUDAndMasking(t *testing.T) {
 		t.Fatalf("validate = %d: %s", resp.StatusCode, data)
 	}
 
-	// Flow versions accumulate content-addressed history.
-	var v1row confstore.FlowRow
-	_, data = x.do(t, "GET", "/api/projects/"+projectID+"/flows/v1", nil, nil)
-	_ = json.Unmarshal(data, &v1row)
-	resp, _ = x.do(t, "PUT", "/api/projects/"+projectID+"/flows/v1", map[string]string{"yaml": v1row.YAML + "# tweak\n"}, nil)
-	if resp.StatusCode != 200 {
-		t.Fatalf("flow put = %d", resp.StatusCode)
-	}
-	_, data = x.do(t, "GET", "/api/projects/"+projectID+"/flows/v1/versions", nil, nil)
-	var versions []confstore.FlowVersion
-	_ = json.Unmarshal(data, &versions)
-	if len(versions) != 2 {
+	// Flow versions accumulate content-addressed history in the owner's
+	// library; the workshop reads the version through itself.
+	v1row := decode[LibraryFlow](t, x.expect(t, "v1", nil, "GET", "/api/flows/v1", nil, 200))
+	x.expect(t, "flow put", nil, "PUT", "/api/flows/v1", UpdateFlowRequest{YAML: v1row.YAML + "# tweak\n"}, 200)
+	if versions := decode[[]confstore.FlowVersion](t, x.expect(t, "versions", nil, "GET", "/api/flows/v1/versions", nil, 200)); len(versions) != 2 {
 		t.Fatalf("versions = %d, want 2", len(versions))
+	}
+	if wv := decode[[]confstore.FlowVersion](t, x.expect(t, "versions through the workshop", nil, "GET", "/api/projects/"+projectID+"/flows/v1/versions", nil, 200)); len(wv) != 2 {
+		t.Fatalf("versions through the workshop = %d, want 2", len(wv))
 	}
 	resp, data = x.do(t, "GET", "/api/projects/"+projectID+"/flow-versions/"+v1row.Hash, nil, nil)
 	if resp.StatusCode != 200 || !strings.Contains(string(data), v1row.Hash) {
@@ -297,9 +284,10 @@ func TestConfigPlaneCRUDAndMasking(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(data), "web") {
 		t.Fatalf("referenced delete = %d: %s", resp.StatusCode, data)
 	}
-	resp, _ = x.do(t, "DELETE", "/api/projects/"+projectID+"/flows/v1", nil, nil)
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("default_flow delete = %d, want 409", resp.StatusCode)
+	// The workshop's configuration names v1: deleting it would leave it
+	// running nothing.
+	if data := x.expect(t, "a configured flow's delete", nil, "DELETE", "/api/flows/v1", nil, http.StatusConflict); !strings.Contains(string(data), "configuration") {
+		t.Fatalf("configured delete = %s", data)
 	}
 }
 
@@ -365,183 +353,189 @@ func TestNoSecretLeaksAnywhere(t *testing.T) {
 	}
 }
 
-// TestBuiltinDefaultsAPI covers the compiled-in defaults layering over
-// the flows API: served when unshadowed, shadowed by a save (copy-on-
-// write), reset by deleting the override, undeletable themselves.
+// TestBuiltinDefaultsAPI covers the compiled-in flows under the library:
+// served when unshadowed, shadowed by a save, put back by deleting it,
+// undeletable themselves — in the library and through a workshop alike.
 func TestBuiltinDefaultsAPI(t *testing.T) {
 	x := newConfEnv(t)
 	projectID := x.wizard(t)
+	workshop := "/api/projects/" + projectID + "/flows"
 
-	// Unadopted: the template serves with the flag, for THIS project.
-	resp, data := x.do(t, "GET", "/api/projects/"+projectID+"/flows/builder", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"builtin":true`) {
-		t.Fatalf("get default = %d: %s", resp.StatusCode, data)
+	// Unsaved: the built-in serves with the flag, in the library and as the
+	// workshop runs it.
+	for _, path := range []string{"/api/flows/builder", workshop + "/builder"} {
+		if data := x.expect(t, "a built-in", nil, "GET", path, nil, 200); !strings.Contains(string(data), `"builtin":true`) {
+			t.Fatalf("%s = %s", path, data)
+		}
 	}
-	// The project's own listing offers the template it has not adopted; the
-	// cross-project overview lists only what projects actually own.
-	resp, data = x.do(t, "GET", "/api/projects/"+projectID+"/flows", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"name":"builder"`) {
-		t.Fatalf("project list = %d: %s", resp.StatusCode, data)
+	if data := x.expect(t, "the workshop's flows", nil, "GET", workshop, nil, 200); !strings.Contains(string(data), `"name":"builder"`) {
+		t.Fatalf("workshop list = %s", data)
 	}
-	resp, data = x.do(t, "GET", "/api/flow-templates", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"builtin":true`) {
-		t.Fatalf("templates = %d: %s", resp.StatusCode, data)
+	if data := x.expect(t, "templates", nil, "GET", "/api/flow-templates", nil, 200); !strings.Contains(string(data), `"builtin":true`) {
+		t.Fatalf("templates = %s", data)
 	}
 
-	// Saving under the template's name creates this project's own copy.
+	// Saving under the built-in's name saves the person's own over it.
 	override := "name: builder\nversion: 5\nparameters: { harness: fake, model: fake/model }\nmain:\n  - { id: s, type: command, run: \"true\" }\n"
-	resp, data = x.do(t, "PUT", "/api/projects/"+projectID+"/flows/builder", map[string]string{"yaml": override}, nil)
-	if resp.StatusCode != 200 {
-		t.Fatalf("shadow put = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "GET", "/api/projects/"+projectID+"/flows/builder", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"shadows_builtin":true`) ||
-		strings.Contains(string(data), `"builtin":true`) {
-		t.Fatalf("shadowed get = %d: %s", resp.StatusCode, data)
+	x.expect(t, "shadow put", nil, "PUT", "/api/flows/builder", UpdateFlowRequest{YAML: override}, 200)
+	for _, path := range []string{"/api/flows/builder", workshop + "/builder"} {
+		if data := x.expect(t, "shadowed", nil, "GET", path, nil, 200); !strings.Contains(string(data), `"shadows_builtin":true`) || strings.Contains(string(data), `"builtin":true`) {
+			t.Fatalf("shadowed %s = %s", path, data)
+		}
 	}
 
-	// Deleting the override resets to the built-in; deleting again is a
-	// clear refusal, not a silent 404.
-	resp, _ = x.do(t, "DELETE", "/api/projects/"+projectID+"/flows/builder", nil, nil)
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("override delete = %d", resp.StatusCode)
+	// Deleting it puts the built-in back; deleting again is a clear
+	// refusal, not a silent 404.
+	x.expect(t, "override delete", nil, "DELETE", "/api/flows/builder", nil, 200)
+	if data := x.expect(t, "post-reset", nil, "GET", workshop+"/builder", nil, 200); !strings.Contains(string(data), `"builtin":true`) {
+		t.Fatalf("post-reset get = %s", data)
 	}
-	resp, data = x.do(t, "GET", "/api/projects/"+projectID+"/flows/builder", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"builtin":true`) {
-		t.Fatalf("post-reset get = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "DELETE", "/api/projects/"+projectID+"/flows/builder", nil, nil)
-	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(data), "built-in") {
-		t.Fatalf("builtin delete = %d: %s", resp.StatusCode, data)
+	if data := x.expect(t, "builtin delete", nil, "DELETE", "/api/flows/builder", nil, http.StatusConflict); !strings.Contains(string(data), "built-in") {
+		t.Fatalf("builtin delete = %s", data)
 	}
 }
 
-// TestCopyFlowTemplateAPI covers the template's own copy route: adoption
-// under its own name, a renamed copy, and the refusals (missing target,
-// unknown template, name already taken).
-func TestCopyFlowTemplateAPI(t *testing.T) {
-	x := newConfEnv(t)
-	projectID := x.wizard(t)
-
-	resp, data := x.do(t, "POST", "/api/flow-templates/builder/copy", map[string]string{"to_project_id": projectID}, nil)
-	if resp.StatusCode != http.StatusCreated || !strings.Contains(string(data), `"shadows_builtin":true`) ||
-		!strings.Contains(string(data), `"project_id":"`+projectID+`"`) {
-		t.Fatalf("adopt = %d: %s", resp.StatusCode, data)
-	}
-	// From here on the project owns it: the listing shows it as its own,
-	// and the template has become this project's shadowed document.
-	resp, data = x.do(t, "GET", "/api/projects/"+projectID+"/flows/builder", nil, nil)
-	if resp.StatusCode != 200 || strings.Contains(string(data), `"builtin":true`) {
-		t.Fatalf("adopted get = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "POST", "/api/flow-templates/builder/copy", map[string]string{"to_project_id": projectID}, nil)
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("second adoption = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "POST", "/api/flow-templates/builder/copy", map[string]string{"to_project_id": projectID, "name": "builder-fork"}, nil)
-	if resp.StatusCode != http.StatusCreated || !strings.Contains(string(data), `"name":"builder-fork"`) ||
-		strings.Contains(string(data), `"shadows_builtin":true`) {
-		t.Fatalf("renamed copy = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "POST", "/api/flow-templates/builder/copy", map[string]string{}, nil)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("no target = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "POST", "/api/flow-templates/nope/copy", map[string]string{"to_project_id": projectID}, nil)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("unknown template = %d: %s", resp.StatusCode, data)
-	}
-}
-
-// A project configures a flow without touching it: the binding has its own
-// endpoints, a template is configurable without being copied, and a bad
-// binding is refused naming the parameter.
-func TestFlowBindingAPI(t *testing.T) {
+// A workshop's configurations: created, read and replaced through the API
+// under the save check (a bad value is refused naming the parameter), the
+// defaults a start naming none runs, and a configuration of another
+// workshop is not found anywhere a route names one.
+func TestConfigurationAPI(t *testing.T) {
 	x := newConfEnv(t)
 	projectID := x.wizard(t)
 	base := "/api/projects/" + projectID
-	resp, data := x.do(t, "GET", base+"/flow-bindings", nil, nil)
-	if resp.StatusCode != 200 || strings.TrimSpace(string(data)) != "[]" {
-		t.Fatalf("bindings before any = %d: %s", resp.StatusCode, data)
+	// A second workshop of the same owner, on the same integrations.
+	var pj map[string]any
+	_ = json.Unmarshal(x.expect(t, "project", nil, "GET", base, nil, 200), &pj)
+	pj["name"] = "other"
+	other := decode[confstore.Project](t, x.expect(t, "second project", nil, "POST", "/api/projects", pj, http.StatusCreated)).ID
+
+	all := decode[[]confstore.ConfigurationView](t, x.expect(t, "list", nil, "GET", base+"/configurations", nil, 200))
+	if len(all) != 1 || all[0].Name != "v1" || all[0].OperatesOn != "ticket" || all[0].Problem != "" {
+		t.Fatalf("configurations = %+v", all)
 	}
-	if resp, _ = x.do(t, "GET", base+"/flows/builder/binding", nil, nil); resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("unbound get = %d", resp.StatusCode)
+	v1 := all[0]
+
+	c := decode[confstore.ConfigurationView](t, x.expect(t, "create", nil, "POST", base+"/configurations", ConfigurationRequest{
+		Name: "careful", Description: "plans first", FlowName: "builder",
+		Params: builderParams("plan_gate", "false", "conflicts_start", "manual"),
+	}, http.StatusCreated))
+	if c.ID == "" || c.ProjectID != projectID || !c.FlowBuiltin || c.OperatesOn != "ticket" || c.Params["conflicts_start"] != "manual" {
+		t.Fatalf("created = %+v", c)
 	}
-	var b struct {
-		ProjectID string            `json:"project_id"`
-		FlowName  string            `json:"flow_name"`
-		Params    map[string]string `json:"params"`
-		UpdatedAt string            `json:"updated_at"`
-	}
-	resp, data = x.do(t, "PUT", base+"/flows/builder/binding",
-		map[string]any{"params": map[string]string{"plan_gate": "false", "conflicts_start": "manual", "verify": ""}}, nil)
-	if err := json.Unmarshal(data, &b); err != nil || resp.StatusCode != 200 || b.ProjectID != projectID || b.FlowName != "builder" ||
-		len(b.Params) != 2 || b.Params["plan_gate"] != "false" || b.Params["conflicts_start"] != "manual" || b.UpdatedAt == "" {
-		t.Fatalf("put = %d %v: %s", resp.StatusCode, err, data)
-	}
-	resp, data = x.do(t, "GET", base+"/flows/builder/binding", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"conflicts_start":"manual"`) {
-		t.Fatalf("get = %d: %s", resp.StatusCode, data)
-	}
-	resp, data = x.do(t, "GET", base+"/flow-bindings", nil, nil)
-	if resp.StatusCode != 200 || strings.Count(string(data), `"flow_name"`) != 1 {
-		t.Fatalf("list = %d: %s", resp.StatusCode, data)
-	}
-	// The template is still the template: untouched, and describing what
-	// may be bound and what its runs are started on.
-	var fr struct {
-		Builtin    bool   `json:"builtin"`
-		OperatesOn string `json:"operates_on"`
-		Parameters []struct {
-			Name  string `json:"name"`
-			Known bool   `json:"known"`
-		} `json:"parameters"`
-		Phases []struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-		} `json:"phases"`
-	}
-	resp, data = x.do(t, "GET", base+"/flows/builder", nil, nil)
-	if err := json.Unmarshal(data, &fr); err != nil || resp.StatusCode != 200 || !fr.Builtin || len(fr.Parameters) < 7 ||
-		fr.Parameters[0].Name != "harness" || !fr.Parameters[0].Known || len(fr.Phases) < 2 || fr.Phases[0].ID != "main" || fr.Phases[0].Kind != "main" || fr.OperatesOn != "ticket" {
-		t.Fatalf("flow = %d %v: %s", resp.StatusCode, err, data)
-	}
-	// Refusals name the parameter, and leave the binding as it was.
-	for _, bad := range []map[string]string{{"nope": "x"}, {"conflicts_start": "sometimes"}, {"plan_gate": "maybe"}, {"timeout": "soon"}} {
-		resp, data = x.do(t, "PUT", base+"/flows/builder/binding", map[string]any{"params": bad}, nil)
-		var name string
-		for k := range bad {
-			name = k
-		}
-		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), name) {
-			t.Errorf("put %v = %d: %s", bad, resp.StatusCode, data)
+	// Refusals name the parameter, the flow, the name in use.
+	for _, bad := range []struct {
+		body ConfigurationRequest
+		code int
+		want string
+	}{
+		{ConfigurationRequest{Name: "x", FlowName: "builder", Params: builderParams("nope", "x")}, 400, "nope"},
+		{ConfigurationRequest{Name: "x", FlowName: "builder", Params: builderParams("plan_gate", "maybe")}, 400, "plan_gate"},
+		{ConfigurationRequest{Name: "x", FlowName: "builder"}, 400, "has no value"},
+		{ConfigurationRequest{Name: "x", FlowName: "no-such-flow"}, 400, "no-such-flow"},
+		{ConfigurationRequest{Name: "careful", FlowName: "builder", Params: builderParams()}, 409, "careful"},
+	} {
+		if res, data := x.do(t, "POST", base+"/configurations", bad.body, nil); res.StatusCode != bad.code || !strings.Contains(string(data), bad.want) {
+			t.Errorf("create %+v = %d %s", bad.body, res.StatusCode, data)
 		}
 	}
-	if resp, data = x.do(t, "GET", base+"/flows/builder/binding", nil, nil); resp.StatusCode != 200 || !strings.Contains(string(data), `"plan_gate":"false"`) {
-		t.Errorf("binding after refusals = %d: %s", resp.StatusCode, data)
+	got := decode[confstore.ConfigurationView](t, x.expect(t, "get", nil, "GET", base+"/configurations/"+c.ID, nil, 200))
+	if got.Name != "careful" || got.Description != "plans first" {
+		t.Errorf("get = %+v", got)
 	}
-	if resp, _ = x.do(t, "PUT", "/api/projects/nope/flows/builder/binding", map[string]any{"params": map[string]string{"plan_gate": "false"}}, nil); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("unknown project = %d", resp.StatusCode)
+	upd := decode[confstore.ConfigurationView](t, x.expect(t, "update", nil, "PUT", base+"/configurations/"+c.ID, ConfigurationRequest{
+		Name: "careful", FlowName: "builder", Params: builderParams("plan_gate", "true"),
+	}, 200))
+	if upd.Params["plan_gate"] != "true" || upd.Params["conflicts_start"] != "" || upd.Description != "" {
+		t.Errorf("updated = %+v", upd)
 	}
-	if resp, _ = x.do(t, "PUT", base+"/flows/nope/binding", map[string]any{"params": map[string]string{"plan_gate": "false"}}, nil); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("unknown flow = %d", resp.StatusCode)
+	x.expect(t, "update refused", nil, "PUT", base+"/configurations/"+c.ID, ConfigurationRequest{Name: "careful", FlowName: "builder", Params: builderParams("timeout", "soon")}, 400)
+
+	// Another workshop's configuration is not found under this one, on
+	// every route that names one.
+	o := "/api/projects/" + other
+	x.expect(t, "get elsewhere", nil, "GET", o+"/configurations/"+c.ID, nil, 404)
+	x.expect(t, "update elsewhere", nil, "PUT", o+"/configurations/"+c.ID, ConfigurationRequest{Name: "careful", FlowName: "builder"}, 404)
+	x.expect(t, "delete elsewhere", nil, "DELETE", o+"/configurations/"+c.ID, nil, 404)
+	x.expect(t, "default elsewhere", nil, "PUT", o+"/configuration-defaults", ConfigurationDefaultRequest{Kind: "ticket", ConfigurationID: c.ID}, 404)
+	x.expect(t, "preflight elsewhere", nil, "POST", o+"/preflight?configuration="+c.ID, nil, 404)
+	x.expect(t, "envcheck elsewhere", nil, "POST", o+"/envcheck", EnvCheckRequest{Configuration: c.ID}, 404)
+	x.expect(t, "automation elsewhere", nil, "POST", o+"/automations", AutomationRequest{Name: "a", Kind: "tracker_query", ConfigurationID: c.ID}, 404)
+	key := x.newTicketOn(t, other, "elsewhere", "")
+	x.expect(t, "start elsewhere", nil, "POST", ticketPath(other, key)+"/runs", StartRunRequest{Configuration: c.ID}, 404)
+	// The other workshop sets no default: a bare start says so.
+	if res, data := x.do(t, "POST", ticketPath(other, key)+"/runs", nil, nil); res.StatusCode != 400 || !strings.Contains(string(data), "no default configuration") {
+		t.Errorf("start with no default = %d %s", res.StatusCode, data)
 	}
-	// Clearing every value removes the binding; so does a delete.
-	resp, data = x.do(t, "PUT", base+"/flows/builder/binding", map[string]any{"params": map[string]string{"plan_gate": " "}}, nil)
-	if resp.StatusCode != 200 || !strings.Contains(string(data), `"params":{}`) {
-		t.Fatalf("clearing put = %d: %s", resp.StatusCode, data)
+
+	// Defaults: one per kind and type, only on a kind the flow starts on.
+	x.expect(t, "default of fix", nil, "PUT", base+"/configuration-defaults", ConfigurationDefaultRequest{Kind: "ticket", Type: "fix", ConfigurationID: c.ID}, 200)
+	defs := decode[[]confstore.ConfigurationDefaultView](t, x.expect(t, "defaults", nil, "GET", base+"/configuration-defaults", nil, 200))
+	if len(defs) != 2 || defs[0].ConfigurationID != v1.ID || defs[1].Type != "fix" || defs[1].ConfigurationName != "careful" {
+		t.Errorf("defaults = %+v", defs)
 	}
-	if resp, _ = x.do(t, "GET", base+"/flows/builder/binding", nil, nil); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("after clearing = %d", resp.StatusCode)
+	x.expect(t, "default on nothing", nil, "PUT", base+"/configuration-defaults", ConfigurationDefaultRequest{Kind: "nothing", ConfigurationID: c.ID}, 400)
+	x.expect(t, "drop default", nil, "DELETE", base+"/configuration-defaults?kind=ticket&type=fix", nil, http.StatusNoContent)
+	x.expect(t, "drop it again", nil, "DELETE", base+"/configuration-defaults?kind=ticket&type=fix", nil, http.StatusNotFound)
+
+	// Starts: a configuration and a flow both are refused; an unknown
+	// field is refused rather than ignored.
+	key = x.newTicketOn(t, projectID, "here", "")
+	x.expect(t, "both", nil, "POST", ticketPath(projectID, key)+"/runs", StartRunRequest{Configuration: c.ID, Flow: "builder"}, 400)
+	x.expect(t, "unknown field", nil, "POST", ticketPath(projectID, key)+"/runs", map[string]any{"configuration": c.ID, "flow_params": map[string]string{}}, 400)
+
+	// Automations run a configuration; enabling one needs it. One naming
+	// it holds its delete.
+	x.expect(t, "automation without", nil, "POST", base+"/automations", AutomationRequest{Name: "a", Kind: "tracker_query", Query: "q"}, 400)
+	a := decode[confstore.Automation](t, x.expect(t, "automation", nil, "POST", base+"/automations",
+		AutomationRequest{Name: "a", Kind: "tracker_query", Query: "q", ConfigurationID: c.ID}, http.StatusCreated))
+	if a.ConfigurationID != c.ID || !a.Enabled {
+		t.Errorf("automation = %+v", a)
 	}
-	if resp, _ = x.do(t, "PUT", base+"/flows/builder/binding", map[string]any{"params": map[string]string{"plan_gate": "false"}}, nil); resp.StatusCode != 200 {
-		t.Fatal("re-bind refused")
+	if res, data := x.do(t, "DELETE", base+"/configurations/"+c.ID, nil, nil); res.StatusCode != http.StatusConflict || !strings.Contains(string(data), "automation") {
+		t.Errorf("delete while an automation runs it = %d %s", res.StatusCode, data)
 	}
-	if resp, _ = x.do(t, "DELETE", base+"/flows/builder/binding", nil, nil); resp.StatusCode != http.StatusNoContent {
-		t.Errorf("delete = %d", resp.StatusCode)
+	x.expect(t, "automation off", nil, "DELETE", base+"/automations/"+a.ID, nil, http.StatusNoContent)
+	x.expect(t, "delete", nil, "DELETE", base+"/configurations/"+c.ID, nil, http.StatusNoContent)
+	x.expect(t, "gone", nil, "GET", base+"/configurations/"+c.ID, nil, http.StatusNotFound)
+
+	// The sheet's reads: the workshop's harnesses and their models, the
+	// owner's skillsets.
+	hs := decode[[]ProjectHarness](t, x.expect(t, "harnesses", nil, "GET", base+"/harnesses", nil, 200))
+	if len(hs) != 1 || hs[0].Kind != "fake" || hs[0].Name == "" {
+		t.Fatalf("harnesses = %+v", hs)
 	}
-	if resp, _ = x.do(t, "DELETE", base+"/flows/builder/binding", nil, nil); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("second delete = %d", resp.StatusCode)
+	x.expect(t, "models", nil, "GET", base+"/harnesses/"+hs[0].ID+"/models", nil, 200)
+	x.expect(t, "models of another", nil, "GET", base+"/harnesses/nope/models", nil, 404)
+	x.expect(t, "skillsets", nil, "GET", base+"/skillsets", nil, 200)
+}
+
+// The preflight checks each configuration a default names, or the one the
+// query names; with no default it says the flow step was skipped.
+func TestPreflightPerConfiguration(t *testing.T) {
+	x := newConfEnv(t)
+	projectID := x.wizard(t)
+	base := "/api/projects/" + projectID
+	pf := decode[PreflightResult](t, x.expect(t, "preflight", nil, "POST", base+"/preflight", nil, 200))
+	named := false
+	for _, st := range pf.Steps {
+		named = named || (st.ID == "flow" && st.Configuration == "v1")
+	}
+	if !pf.OK || !named {
+		t.Errorf("preflight = %+v", pf)
+	}
+	c := decode[confstore.ConfigurationView](t, x.expect(t, "create", nil, "POST", base+"/configurations",
+		ConfigurationRequest{Name: "b", FlowName: "builder", Params: builderParams()}, http.StatusCreated))
+	pf = decode[PreflightResult](t, x.expect(t, "preflight of one", nil, "POST", base+"/preflight?configuration="+c.ID, nil, 200))
+	for _, st := range pf.Steps {
+		if st.Configuration != "" && st.Configuration != "b" {
+			t.Errorf("preflight of b checked %q", st.Configuration)
+		}
+	}
+	x.expect(t, "drop default", nil, "DELETE", base+"/configuration-defaults?kind=ticket", nil, http.StatusNoContent)
+	pf = decode[PreflightResult](t, x.expect(t, "preflight with none", nil, "POST", base+"/preflight", nil, 200))
+	last := pf.Steps[len(pf.Steps)-1]
+	if pf.OK || last.ID != "flow" || !last.Skipped {
+		t.Errorf("preflight with no default = %+v", pf)
 	}
 }
 
@@ -570,11 +564,14 @@ func TestFlowResponsesDescribeParametersAndPhases(t *testing.T) {
 			Start  string `json:"start"`
 		} `json:"phases"`
 	}
-	var fr described
-	resp, data := x.do(t, "POST", base+"/flows", map[string]any{"name": "knobs", "yaml": doc}, nil)
+	var saved struct {
+		Flow described `json:"flow"`
+	}
+	resp, data := x.do(t, "POST", "/api/flows", map[string]any{"name": "knobs", "yaml": doc}, nil)
+	fr := &saved.Flow
 	// Parameters come in document order, the omitted engine-known names
 	// synthesized after the declared ones.
-	if err := json.Unmarshal(data, &fr); err != nil || resp.StatusCode != http.StatusCreated || len(fr.Parameters) != 7 || fr.Parameters[2].Name != "mode" ||
+	if err := json.Unmarshal(data, &saved); err != nil || resp.StatusCode != http.StatusCreated || len(fr.Parameters) != 7 || fr.Parameters[2].Name != "mode" ||
 		fr.OperatesOn != "ticket" || len(fr.Phases) != 2 || fr.Phases[0].Kind != "main" || fr.Phases[1].Kind != "watcher" ||
 		fr.Phases[1].Signal != "mr_conflicts" || fr.Phases[1].Start != "confirm" {
 		t.Fatalf("create = %d %v: %s", resp.StatusCode, err, data)

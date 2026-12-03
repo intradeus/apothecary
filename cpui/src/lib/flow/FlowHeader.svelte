@@ -17,39 +17,47 @@
 	const flow = $derived(ed.flow);
 	const doc = $derived(ed.doc);
 	const validation = $derived(ed.validation);
-	const project = $derived(fleet.projectById.get(ed.projectId));
-	const workshopName = $derived(project?.name ?? '…');
-
-	/** Clone, delete and save need project:author in the flow's workshop. */
+	/** Clone, delete and save write one's library; read through a workshop
+	 *  the flow is its owner's, and read-only. */
 	const canWrite = $derived(ed.canWrite);
-	const deny = $derived(canWrite ? undefined : t('common.needsPermission'));
+	const deny = $derived(
+		canWrite ? undefined : ed.workshop ? t('page.flow.ownersOnly') : t('common.needsPermission')
+	);
+	// The library's flows sit under Flows; one read through a workshop under
+	// that workshop's Configurations.
+	const crumbs = $derived(
+		ed.workshop
+			? [
+					{ label: t('nav.desk'), href: to.desk() },
+					{ label: fleet.projectName(ed.workshop), href: to.workshop(ed.workshop) },
+					{
+						label: t('page.flow.configurations'),
+						href: to.workshop(ed.workshop, 'configurations')
+					},
+					{ label: ed.name, mono: true }
+				]
+			: [
+					{ label: t('nav.desk'), href: to.desk() },
+					{ label: t('nav.flows'), href: to.flows() },
+					{ label: ed.name, mono: true }
+				]
+	);
 
 	let validateBtn = $state<HTMLButtonElement | null>(null);
 </script>
 
-<PageHeader
-	crumbs={[
-		{ label: t('nav.desk'), href: to.desk() },
-		{ label: workshopName, href: to.workshop(ed.projectId) },
-		{ label: t('page.workshops.flows'), href: to.workshop(ed.projectId, 'flows') },
-		{ label: ed.name, mono: true }
-	]}
->
+<PageHeader {crumbs}>
 	<div class="trow">
 		<h1 class="mono fname">{flow?.name ?? ed.name}</h1>
 		{#if flow}<span class="tag hash" title={t('page.flow.hashTitle')}>@{flow.hash.slice(0, 8)}</span
 			>{/if}
 		{#if flow?.builtin}<span class="pill tint-muted">{t('page.flow.builtin')}</span>{/if}
-		{#if flow?.shadowsBuiltin}<span class="pill tint-muted">{t('page.flow.fromTemplate')}</span
-			>{/if}
-		{#if flow && project?.defaultFlow === flow.name}<span class="pill tint-brand"
-				>{t('page.flow.default')}</span
-			>{/if}
+		{#if flow?.shadowsBuiltin}<span class="pill tint-muted">{t('page.flow.shadows')}</span>{/if}
 	</div>
 	<div class="meta">
 		{#if doc?.description}<span class="truncate desc">{doc.description}</span>{/if}
 		{#if doc}<span>{t('page.flow.stages', { count: ed.stageCount })}</span>{/if}
-		{#if flow && hasTime(flow.updatedAt)}<span title={fmtAbs(flow.updatedAt)}
+		{#if flow?.updatedAt && hasTime(flow.updatedAt)}<span title={fmtAbs(flow.updatedAt)}
 				>{t('page.flow.savedAgo', { ago: ago(flow.updatedAt) })}</span
 			>{/if}
 	</div>

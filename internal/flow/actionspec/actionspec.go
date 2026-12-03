@@ -277,12 +277,12 @@ var registry = []Action{{
 }, {
 	Slug:        TicketTransition,
 	Title:       "Move the ticket",
-	Description: "Moves the ticket on its tracker — the remote issue, or the internal tracker for a ticket with no remote source. `to` names the tracker's own status or transition, matched case-insensitively: written in the flow, or a string parameter the workshop binds (to: $done_status). Already there: nothing happens. Not reachable from the current status: the stage fails with the statuses that are, for on_fail to route.",
+	Description: "Moves the ticket on its tracker — the remote issue, or the internal tracker for a ticket with no remote source. `to` names the tracker's own status or transition, matched case-insensitively: written in the flow, or a string parameter a configuration sets (to: $done_status). Already there: nothing happens. Not reachable from the current status: the stage fails with the statuses that are, for on_fail to route.",
 	Requires:    RequiresTracker,
 	Remote:      true,
 	Settings: []SettingSig{{
 		Name:        "to",
-		Description: "the tracker's status (or transition) name, or a string parameter the workshop binds",
+		Description: "the tracker's status (or transition) name, or a string parameter a configuration sets",
 		Kind:        KindText,
 		Required:    true,
 		Unbound:     true,

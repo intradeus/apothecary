@@ -1,25 +1,24 @@
 <script lang="ts">
-	// What else a run may choose at creation: the merge request it is started
-	// on, for a flow whose runs are (operates_on: merge_request), and parameter
-	// overrides for this run only, collapsed under Advanced. The component
-	// resolves the chosen flow's declaration and the layer underneath (the
-	// workshop's binding, or the run a rerun comes from) itself, so the forms
-	// that mount it only carry a flow name.
+	// What a start may change for this run only, over the layer it starts
+	// from (a configuration, the run a rerun comes from, or the flow's own
+	// defaults for a flow picked by hand): the merge request it is started on,
+	// for a flow whose runs are (operates_on: merge_request), then, under a
+	// closed "Customize", the skillsets and the parameters. The layer's
+	// skillsets show by name, ticked until unticked; the starter's own can be
+	// added. The list travels only once touched (`skillsets` stays undefined
+	// until then): absent means the layer's. A pill counts the changes. The
+	// component reads the flow's declaration itself, so a form only carries a
+	// flow name and the layer.
+	import { untrack, type Snippet } from 'svelte';
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
-	import type {
-		Flow,
-		Integration,
-		Model,
-		OpenMergeRequest,
-		ParamDecl,
-		SkillsetRef
-	} from '$lib/domain';
+	import type { Flow, Model, OpenMergeRequest, ParamDecl, SkillsetRef } from '$lib/domain';
 	import SkillsetPicker from '$lib/skills/SkillsetPicker.svelte';
 	import { KNOWN_PARAMS } from '$lib/domain/flowdoc';
 	import ParamFields from '$lib/flow/ParamFields.svelte';
 	import { modelHarnessKinds } from '$lib/flow/paramValues';
 	import { t } from '$lib/i18n/index.svelte';
+	import CheckboxGroup from '$lib/ui/CheckboxGroup.svelte';
 	import Select, { type SelectOption } from '$lib/ui/Select.svelte';
 
 	let {
@@ -28,46 +27,65 @@
 		params = $bindable({}),
 		mr = $bindable(0),
 		askMR = true,
-		skillsets = $bindable([]),
-		askSkillsets = true,
-		under,
-		underLabel = 'workshop',
-		idPrefix = 'sro'
+		skillsets = $bindable(undefined),
+		baseSkillsets = [],
+		under = {},
+		layer = 'configuration',
+		open = false,
+		ready = $bindable(true),
+		idPrefix = 'sro',
+		top,
+		bottom
 	}: {
 		projectId: string;
-		/** The flow the run will use (the project default when the picker is
-		 *  empty). */
+		/** The flow the run will use; '' = none yet (only `top` shows). */
 		flowName: string;
 		/** Overrides for this run only; empty values never travel. */
 		params: Record<string, string>;
-		/** The merge request to start the run on (0 = none), asked for when
-		 *  the flow's runs are started on one (operates_on: merge_request). */
+		/** The merge request to start the run on (0 = none picked), asked for
+		 *  when the flow's runs are started on one. None is preselected. */
 		mr?: number;
-		/** Ask which merge request (a person starting a run does; an
-		 *  automation picks them itself). */
+		/** Ask which merge request (not on a merge request's own page). */
 		askMR?: boolean;
-		/** The skillsets to install into the workspace (TODO 38), each at
-		 *  the latest version unless one is picked. */
+		/** The skillsets to install; undefined until the person touches them
+		 *  (the layer's then apply). */
 		skillsets?: SkillsetRef[];
-		askSkillsets?: boolean;
-		/** What applies when a field is left empty: the workshop's binding
-		 *  (loaded here when absent), or the run a rerun comes from. */
+		/** The layer's own skillsets, by name. */
+		baseSkillsets?: { id: string; name: string }[];
+		/** The layer's parameter values: what applies when a field is empty. */
 		under?: Record<string, string>;
-		underLabel?: 'workshop' | 'run';
+		/** What the layer is: a configuration, the run a rerun comes from, or
+		 *  only the flow's defaults (a flow picked by hand). */
+		layer?: 'configuration' | 'run' | 'flow';
+		/** Open Customize by itself (a configuration with a problem, a flow
+		 *  picked by hand). */
+		open?: boolean;
+		/** Out: false while a merge request is still to be picked. */
+		ready?: boolean;
 		idPrefix?: string;
+		/** Inside Customize, first: the flow picker of a start by hand. */
+		top?: Snippet;
+		/** Inside Customize, last: "Save as a configuration…". */
+		bottom?: Snippet;
 	} = $props();
 
 	let flow = $state<Flow | null>(null);
-	let bound = $state<Record<string, string>>({});
 	let harnesses = $state<{ kind: string; label: string; id: string }[]>([]);
 	let modelsByKind = $state<Record<string, Model[]>>({});
 	let loadError = $state('');
+	let expanded = $state(false);
+	$effect(() => {
+		if (open) expanded = true;
+	});
 
 	// A flow whose runs are started on a merge request someone opened: the
-	// form asks which.
+	// form asks which, with none picked for the person.
 	const onMR = $derived(askMR && flow?.operatesOn === 'merge_request');
 	let openMRs = $state<OpenMergeRequest[] | null>(null);
 	let mrError = $state('');
+	$effect(() => {
+		ready = !onMR || mr !== 0;
+	});
 	$effect(() => {
 		if (!onMR || !projectId) {
 			openMRs = null;
@@ -81,7 +99,7 @@
 				const list = rows.map((r) => r.mr);
 				openMRs = list;
 				mrError = '';
-				if (!list.some((m) => m.iid === mr)) mr = list[0]?.iid ?? 0;
+				if (!list.some((m) => m.iid === mr)) mr = 0;
 			},
 			(e: unknown) => {
 				if (!live) return;
@@ -93,41 +111,35 @@
 			live = false;
 		};
 	});
+
 	const known = $derived(
 		KNOWN_PARAMS.map((n) => flow?.parameters.find((p) => p.name === n)).filter(
 			(p): p is ParamDecl => !!p
 		)
 	);
 	const own = $derived((flow?.parameters ?? []).filter((p) => !p.known));
-	const layer = $derived(under ?? bound);
 	const overridden = $derived(Object.values(params).filter((v) => v.trim() !== '').length);
 	// The harness kinds the flow's model parameters run on, as the form
 	// stands: this run's overrides over the layer underneath.
-	const neededKinds = $derived(modelHarnessKinds(flow?.parameters ?? [], [params, layer]));
+	const neededKinds = $derived(modelHarnessKinds(flow?.parameters ?? [], [params, under]));
 
 	$effect(() => {
 		const pid = projectId;
 		const name = flowName;
-		const loadBinding = under === undefined;
 		if (!pid || !name) {
 			flow = null;
+			loadError = '';
 			return;
 		}
 		let live = true;
 		Promise.all([
-			api.flows.get(pid, name),
-			loadBinding ? api.flows.binding(pid, name).catch(() => null) : Promise.resolve(null),
-			api.projects.get(pid).catch(() => null),
-			api.integrations.list().catch(() => [] as Integration[])
+			api.flows.getInWorkshop(pid, name),
+			api.projects.harnesses(pid).catch(() => [])
 		]).then(
-			([f, b, p, ints]) => {
+			([f, hs]) => {
 				if (!live) return;
 				flow = f;
-				bound = b?.params ?? {};
-				const ids = new Set(p?.harnessIds ?? []);
-				harnesses = ints
-					.filter((i) => i.port === 'harness' && ids.has(i.id))
-					.map((i) => ({ kind: i.kind, label: `${i.kind} · ${i.name}`, id: i.id }));
+				harnesses = hs.map((h) => ({ kind: h.kind, label: `${h.kind} · ${h.name}`, id: h.id }));
 				loadError = '';
 				// Overrides of parameters this flow does not declare are dropped.
 				const declared = new Set(f.parameters.map((d) => d.name));
@@ -154,7 +166,7 @@
 			const h = harnesses.find((x) => x.kind === kind);
 			if (!h || asked.has(kind)) continue;
 			asked.add(kind);
-			api.integrations.models(h.id).then(
+			api.projects.harnessModels(projectId, h.id).then(
 				(m) => (modelsByKind = { ...modelsByKind, [kind]: m }),
 				() => (modelsByKind = { ...modelsByKind, [kind]: [] })
 			);
@@ -167,6 +179,35 @@
 		else delete next[name];
 		params = next;
 	}
+
+	// Skillsets: the layer's still ticked, then the starter's own added. A
+	// new layer starts untouched again.
+	let kept = $state<string[]>([]);
+	let added = $state<SkillsetRef[]>([]);
+	const baseKey = $derived(baseSkillsets.map((s) => s.id).join(' '));
+	$effect(() => {
+		const ids = baseKey ? baseKey.split(' ') : [];
+		untrack(() => {
+			kept = ids;
+			added = [];
+			skillsets = undefined;
+		});
+	});
+	function touch() {
+		const picked: SkillsetRef[] = kept.map((id) => ({ id }));
+		for (const r of added) if (!kept.includes(r.id)) picked.push(r);
+		skillsets = picked;
+	}
+	const skillsetChanges = $derived(
+		skillsets === undefined
+			? 0
+			: baseSkillsets.length - kept.length + added.filter((r) => !kept.includes(r.id)).length
+	);
+	const changes = $derived(overridden + skillsetChanges);
+	const baseOptions = $derived(
+		baseSkillsets.map((s) => ({ value: s.id, label: s.name, detail: t(`run.start.from.${layer}`) }))
+	);
+
 	// iids are numbers; the picker's values are strings.
 	const mrOptions = $derived<SelectOption[]>(
 		(openMRs ?? []).map((m) => ({
@@ -178,69 +219,91 @@
 	);
 </script>
 
-{#if flow}
-	{#if onMR}
-		<div class="field">
-			<label for="{idPrefix}-mr">{t('run.start.mr')}</label>
-			{#if openMRs === null}
-				<span class="help">{t('run.start.mrLoading')}</span>
-			{:else if openMRs.length}
-				<Select
-					id="{idPrefix}-mr"
-					options={mrOptions}
-					value={String(mr)}
-					onchange={(v) => (mr = Number(v))}
+{#if flow && onMR}
+	<div class="field">
+		<label for="{idPrefix}-mr">{t('run.start.mr')}</label>
+		{#if openMRs === null}
+			<span class="help">{t('run.start.mrLoading')}</span>
+		{:else if openMRs.length}
+			<Select
+				id="{idPrefix}-mr"
+				options={mrOptions}
+				value={String(mr)}
+				onchange={(v) => (mr = Number(v))}
+				placeholder={t('run.start.mrPick')}
+			/>
+			<span class="help">{t('run.start.mrHelp')}</span>
+		{:else}
+			<span class="help hue-warning">{mrError || t('run.start.mrNone')}</span>
+		{/if}
+	</div>
+{/if}
+<details class="card-in adv" bind:open={expanded}>
+	<summary>
+		{t('run.start.customize')}
+		<span class="faint">{t('run.start.customizeWhat')}</span>
+		{#if changes}<span class="pill sm tint-brand">{t('run.start.changes', { count: changes })}</span
+			>{/if}
+	</summary>
+	<div class="body">
+		{@render top?.()}
+		{#if flow}
+			<p class="help">{t(`run.start.help.${layer}`)}</p>
+			<div class="field">
+				<span class="field-label">{t('run.start.skillsets')}</span>
+				{#if baseOptions.length}
+					<CheckboxGroup
+						options={baseOptions}
+						value={kept}
+						onchange={(v) => {
+							kept = v;
+							touch();
+						}}
+						label={t('run.start.skillsetsLayer')}
+					/>
+					<span class="field-label sub">{t('run.start.addYours')}</span>
+				{/if}
+				<SkillsetPicker
+					bind:value={
+						() => added,
+						(v) => {
+							added = v;
+							touch();
+						}
+					}
+					{idPrefix}
 				/>
-				<span class="help">{t('run.start.mrHelp')}</span>
-			{:else}
-				<span class="help hue-warning">{mrError || t('run.start.mrNone')}</span>
-			{/if}
-		</div>
-	{/if}
-	{#if askSkillsets}
-		<div class="field">
-			<span class="field-label">{t('run.start.skillsets')}</span>
-			<SkillsetPicker bind:value={skillsets} {idPrefix} />
-		</div>
-	{/if}
-	<details class="card-in adv">
-		<summary>
-			{t('run.start.advanced')}
-			{#if overridden}<span class="pill sm tint-brand"
-					>{t('run.start.overrides', { count: overridden })}</span
-				>{/if}
-		</summary>
-		<p class="help">
-			{t(underLabel === 'run' ? 'run.start.advancedHelpRun' : 'run.start.advancedHelp')}
-		</p>
-		<ParamFields
-			params={known}
-			all={flow.parameters}
-			values={params}
-			under={layer}
-			{underLabel}
-			{harnesses}
-			{modelsByKind}
-			idPrefix={`${idPrefix}-p`}
-			onchange={set}
-		/>
-		{#if own.length}
+			</div>
 			<ParamFields
-				params={own}
+				params={known}
 				all={flow.parameters}
 				values={params}
-				under={layer}
-				{underLabel}
+				{under}
+				underLabel={layer === 'run' ? 'run' : 'configuration'}
 				{harnesses}
 				{modelsByKind}
 				idPrefix={`${idPrefix}-p`}
 				onchange={set}
 			/>
+			{#if own.length}
+				<ParamFields
+					params={own}
+					all={flow.parameters}
+					values={params}
+					{under}
+					underLabel={layer === 'run' ? 'run' : 'configuration'}
+					{harnesses}
+					{modelsByKind}
+					idPrefix={`${idPrefix}-p`}
+					onchange={set}
+				/>
+			{/if}
+			{@render bottom?.()}
+		{:else if loadError}
+			<div class="help hue-warning">{t('run.start.loadError', { error: loadError })}</div>
 		{/if}
-	</details>
-{:else if loadError}
-	<div class="help hue-warning">{t('run.start.loadError', { error: loadError })}</div>
-{/if}
+	</div>
+</details>
 
 <style>
 	.adv {
@@ -257,7 +320,15 @@
 	.adv[open] summary {
 		margin-bottom: 8px;
 	}
-	.adv p {
-		margin: 0 0 10px;
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.body p {
+		margin: 0;
+	}
+	.sub {
+		margin-top: 6px;
 	}
 </style>

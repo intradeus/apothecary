@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
-import { fleet } from '$lib/app/fleet.svelte';
-import type { Flow, FlowValidation } from '$lib/domain';
+import { session } from '$lib/app/session.svelte';
+import type { Flow, FlowValidation, Me } from '$lib/domain';
 import type { FlowDoc } from '$lib/domain/flowdoc';
 import { confirmState } from '$lib/ui/confirm.svelte';
 import {
@@ -17,7 +17,6 @@ import {
 	MAIN_PHASE,
 	pick
 } from '$test/fixtures/flow.svelte';
-import { aProject } from '$test/fixtures';
 import { deferred } from '$test/helpers';
 import FlowEditorPage from './FlowEditorPage.svelte';
 import AssistantStub from '$test/fixtures/AssistantStub.svelte';
@@ -36,7 +35,8 @@ vi.mock('$lib/api', () => ({
 			schema: vi.fn(),
 			save: vi.fn(),
 			version: vi.fn(),
-			binding: vi.fn()
+			getInWorkshop: vi.fn(),
+			workshopVersions: vi.fn()
 		},
 		system: { actions: vi.fn(), signals: vi.fn() }
 	}
@@ -67,7 +67,7 @@ const validated = (
 async function setup(doc: FlowDoc = plainDoc(), flow: Partial<Flow> = {}) {
 	vi.mocked(api.flows.get).mockResolvedValue(aFlow(flow));
 	vi.mocked(api.flows.validate).mockImplementation(async () => validated(structuredClone(doc)));
-	render(FlowEditorPage, { projectId: 'p1', name: 'builder' });
+	render(FlowEditorPage, { name: 'builder' });
 	await screen.findByText('nothing selected');
 	return doc;
 }
@@ -82,7 +82,7 @@ const blur = () => (document.activeElement as HTMLElement | null)?.blur();
 describe('FlowEditorPage', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		fleet.projects = [aProject({ id: 'p1' })];
+		session.me = { user: { id: 'u1', handle: 'ada', name: 'Ada', role: 'member' } } as Me;
 		vi.mocked(api.flows.versions).mockResolvedValue([]);
 		vi.mocked(api.flows.schema).mockResolvedValue({ type: 'object' });
 		vi.mocked(api.system.actions).mockResolvedValue([]);
@@ -93,7 +93,7 @@ describe('FlowEditorPage', () => {
 	describe('loading', () => {
 		it('holds a skeleton until the flow is in', () => {
 			vi.mocked(api.flows.get).mockReturnValue(deferred<Flow>().promise);
-			render(FlowEditorPage, { projectId: 'p1', name: 'builder' });
+			render(FlowEditorPage, { name: 'builder' });
 			expect(document.querySelector('[aria-busy="true"]')).toBeInTheDocument();
 			expect(screen.queryByTestId('node')).not.toBeInTheDocument();
 		});
@@ -101,7 +101,7 @@ describe('FlowEditorPage', () => {
 		it('offers a retry when it cannot load, and recovers', async () => {
 			vi.mocked(api.flows.get).mockRejectedValueOnce(new Error('engine down'));
 			vi.mocked(api.flows.validate).mockResolvedValue(validated(plainDoc()));
-			render(FlowEditorPage, { projectId: 'p1', name: 'builder' });
+			render(FlowEditorPage, { name: 'builder' });
 			expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
 			expect(screen.getByText('engine down')).toBeInTheDocument();
 
@@ -115,7 +115,7 @@ describe('FlowEditorPage', () => {
 			await setup();
 			expect(nodeIds()).toContain('build');
 			expect(inspector()).toHaveTextContent('nothing selected');
-			expect(api.flows.get).toHaveBeenCalledExactlyOnceWith('p1', 'builder');
+			expect(api.flows.get).toHaveBeenCalledExactlyOnceWith('builder');
 		});
 
 		it('says a template is one', async () => {
@@ -128,7 +128,7 @@ describe('FlowEditorPage', () => {
 			vi.mocked(api.flows.validate).mockResolvedValue(
 				validated(undefined, { ok: false, errors: ['flow:1: bad'] })
 			);
-			render(FlowEditorPage, { projectId: 'p1', name: 'builder' });
+			render(FlowEditorPage, { name: 'builder' });
 			expect(await screen.findByRole('textbox', { name: 'Flow YAML' })).toHaveValue('nope: [');
 		});
 	});
@@ -280,12 +280,41 @@ describe('FlowEditorPage', () => {
 		])('saves on %s, holding back the browser’s own', async (_, mod) => {
 			await setup();
 			await dirty();
-			vi.mocked(api.flows.save).mockResolvedValue(aFlow({ hash: 'ffff0000' }));
+			vi.mocked(api.flows.save).mockResolvedValue({
+				flow: aFlow({ hash: 'ffff0000' }),
+				problems: []
+			});
 			const notPrevented = await fireEvent.keyDown(window, { key: 's', ...mod });
 			expect(notPrevented).toBe(false);
 			await waitFor(() => expect(api.flows.save).toHaveBeenCalledOnce());
-			expect(vi.mocked(api.flows.save).mock.calls[0][1]).toBe('builder');
+			expect(vi.mocked(api.flows.save).mock.calls[0][0]).toBe('builder');
 			await waitFor(() => expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument());
+		});
+
+		it('lists the configurations the save left with a problem, each to its workshop', async () => {
+			await setup();
+			await dirty();
+			vi.mocked(api.flows.save).mockResolvedValue({
+				flow: aFlow({ hash: 'ffff0000' }),
+				problems: [
+					{
+						projectId: 'p1',
+						projectName: 'apothecary',
+						configurationId: 'c1',
+						name: 'Fast builder',
+						problem: 'parameter reviewer_model is unbound'
+					}
+				]
+			});
+			await fireEvent.keyDown(window, { key: 's', metaKey: true });
+			expect(
+				await screen.findByText('Saved. 1 configuration now has a problem:')
+			).toBeInTheDocument();
+			expect(screen.getByRole('link', { name: 'apothecary / Fast builder' })).toHaveAttribute(
+				'href',
+				'/w/p1?tab=configurations'
+			);
+			expect(screen.getByText(/parameter reviewer_model is unbound/)).toBeInTheDocument();
 		});
 
 		it('saves nothing with nothing changed', async () => {
@@ -452,22 +481,15 @@ describe('FlowEditorPage', () => {
 
 		it('opens on the flow, reads it as it stands, fills its text unsaved and undoes', async () => {
 			await setup();
-			vi.mocked(api.flows.binding).mockResolvedValue({
-				projectId: 'p1',
-				flowName: 'builder',
-				params: { model: 'acme/one' },
-				updatedAt: 'T'
-			});
 			expect(modal()).not.toBeInTheDocument();
-			expect(api.flows.binding).not.toHaveBeenCalled();
 			await userEvent.click(fillButton());
-			expect(modal()!.dataset).toMatchObject({ kind: 'flow', subject: 'builder', workshop: 'p1' });
-			await waitFor(() => expect(api.flows.binding).toHaveBeenCalledWith('p1', 'builder'));
+			// A flow is the person's own: its session names no workshop.
+			expect(modal()!.dataset).toMatchObject({ kind: 'flow', subject: 'builder', workshop: '' });
 
 			const read = await readPage();
 			expect(read.yaml).toContain('name: builder');
 			expect(read.errors).toEqual([]);
-			expect(read.params).toEqual({ model: 'acme/one' });
+			expect(read.params).toBeUndefined();
 
 			await offer('name: builder\nstages: {}\n');
 			expect(await screen.findByRole('textbox', { name: 'Flow YAML' })).toHaveValue(
@@ -484,7 +506,6 @@ describe('FlowEditorPage', () => {
 
 		it('reads the parser’s errors with the text', async () => {
 			await setup();
-			vi.mocked(api.flows.binding).mockResolvedValue(null);
 			vi.mocked(api.flows.validate).mockResolvedValue(
 				validated(undefined, { ok: false, errors: ['no stages'] })
 			);
@@ -492,41 +513,33 @@ describe('FlowEditorPage', () => {
 			await userEvent.click(fillButton());
 			const read = await readPage();
 			expect(read.errors).toEqual(['no stages']);
-			expect(read.params).toEqual({});
 		});
 
 		it('has nothing to undo once the flow is saved', async () => {
 			await setup();
-			vi.mocked(api.flows.binding).mockResolvedValue(null);
 			await userEvent.click(fillButton());
 			await offer('name: builder\nstages: {}\n');
 			expect(screen.getByText('Filled: yaml')).toBeInTheDocument();
-			vi.mocked(api.flows.save).mockResolvedValue(aFlow({ hash: 'ffff0000' }));
+			vi.mocked(api.flows.save).mockResolvedValue({
+				flow: aFlow({ hash: 'ffff0000' }),
+				problems: []
+			});
 			await fireEvent.keyDown(window, { key: 's', ctrlKey: true });
 			await waitFor(() => expect(api.flows.save).toHaveBeenCalledOnce());
 			await waitFor(() => expect(screen.queryByText('Filled: yaml')).not.toBeInTheDocument());
 		});
 
-		it('reads no parameters when the binding cannot be read', async () => {
-			await setup();
-			vi.mocked(api.flows.binding).mockRejectedValue(new Error('down'));
-			await userEvent.click(fillButton());
-			await waitFor(() => expect(api.flows.binding).toHaveBeenCalled());
-			expect((await readPage()).params).toEqual({});
-		});
-
 		it('takes a change the assistant proposed from a run, once, with its undo', async () => {
-			sessionStorage.setItem('apothecary.flowFill.p1.builder', 'name: builder\nstages: {}\n');
+			sessionStorage.setItem('apothecary.flowFill..builder', 'name: builder\nstages: {}\n');
 			vi.mocked(api.flows.get).mockResolvedValue(aFlow());
 			vi.mocked(api.flows.validate).mockImplementation(async () => validated(plainDoc()));
-			vi.mocked(api.flows.binding).mockResolvedValue(null);
-			render(FlowEditorPage, { projectId: 'p1', name: 'builder' });
+			render(FlowEditorPage, { name: 'builder' });
 			// Taken once the flow has loaded whole: the YAML tab holding it,
 			// marked with its Undo, and nothing opened.
 			expect(await screen.findByText('Filled: yaml')).toBeInTheDocument();
 			expect(screen.getByRole('radio', { name: 'YAML' })).toHaveAttribute('aria-checked', 'true');
 			expect(modal()).not.toBeInTheDocument();
-			expect(sessionStorage.getItem('apothecary.flowFill.p1.builder')).toBeNull();
+			expect(sessionStorage.getItem('apothecary.flowFill..builder')).toBeNull();
 			await userEvent.click(fillButton());
 			expect((await readPage()).yaml).toBe('name: builder\nstages: {}\n');
 			await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
@@ -535,13 +548,12 @@ describe('FlowEditorPage', () => {
 		});
 
 		it('keeps a handed-off change through a failed load, and fills it once Retry loads', async () => {
-			sessionStorage.setItem('apothecary.flowFill.p1.builder', 'name: builder\nstages: {}\n');
+			sessionStorage.setItem('apothecary.flowFill..builder', 'name: builder\nstages: {}\n');
 			vi.mocked(api.flows.get).mockRejectedValueOnce(new Error('engine down'));
 			vi.mocked(api.flows.validate).mockImplementation(async () => validated(plainDoc()));
-			vi.mocked(api.flows.binding).mockResolvedValue(null);
-			render(FlowEditorPage, { projectId: 'p1', name: 'builder' });
+			render(FlowEditorPage, { name: 'builder' });
 			expect(await screen.findByRole('alert')).toBeInTheDocument();
-			expect(sessionStorage.getItem('apothecary.flowFill.p1.builder')).toBe(
+			expect(sessionStorage.getItem('apothecary.flowFill..builder')).toBe(
 				'name: builder\nstages: {}\n'
 			);
 			expect(screen.queryByText('Filled: yaml')).not.toBeInTheDocument();
@@ -549,12 +561,29 @@ describe('FlowEditorPage', () => {
 			vi.mocked(api.flows.get).mockResolvedValue(aFlow());
 			await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
 			expect(await screen.findByText('Filled: yaml')).toBeInTheDocument();
-			expect(sessionStorage.getItem('apothecary.flowFill.p1.builder')).toBeNull();
+			expect(sessionStorage.getItem('apothecary.flowFill..builder')).toBeNull();
 			expect(api.flows.save).not.toHaveBeenCalled();
 			await userEvent.click(fillButton());
 			expect((await readPage()).yaml).toBe('name: builder\nstages: {}\n');
 			await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
 			expect(screen.queryByText('Filled: yaml')).not.toBeInTheDocument();
+		});
+	});
+
+	describe('read through a workshop', () => {
+		it('shows the owner’s flow read-only, with its stages, and offers no assistant', async () => {
+			vi.mocked(api.flows.getInWorkshop).mockResolvedValue(aFlow());
+			vi.mocked(api.flows.workshopVersions).mockResolvedValue([]);
+			vi.mocked(api.flows.validate).mockImplementation(async () => validated(plainDoc()));
+			render(FlowEditorPage, { name: 'builder', workshop: 'p1' });
+			await screen.findByText('nothing selected');
+			expect(api.flows.getInWorkshop).toHaveBeenCalledWith('p1', 'builder');
+			expect(nodeIds()).toContain('build');
+			expect(screen.getByText(/You can read it here; only its owner edits it/)).toBeInTheDocument();
+			expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+			expect(
+				screen.queryByRole('button', { name: 'Fill with the assistant' })
+			).not.toBeInTheDocument();
 		});
 	});
 });

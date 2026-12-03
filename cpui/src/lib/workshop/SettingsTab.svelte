@@ -4,7 +4,7 @@
 	import { errorMessage } from '$lib/core/errors';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
-	import { projectCan, type Flow, type Integration, type Project, type Run } from '$lib/domain';
+	import { projectCan, type Integration, type Project, type Run } from '$lib/domain';
 	import { fleet } from '$lib/app/fleet.svelte';
 	import { to } from '$lib/core/urls';
 	import { t, th } from '$lib/i18n/index.svelte';
@@ -18,14 +18,12 @@
 	let {
 		project,
 		integrations,
-		flows,
 		runs,
 		onsaved
 	}: {
 		project: Project;
 		/** null while loading: the form snapshots them once, so it waits. */
 		integrations: Integration[] | null;
-		flows: Flow[] | null;
 		runs: Run[];
 		onsaved: (p: Project) => void;
 	} = $props();
@@ -71,11 +69,11 @@
 	}
 </script>
 
-{#if !integrations || !flows}
+{#if !integrations}
 	<Skeleton pane lines={6} />
 {:else}
 	{#key mount}
-		<ProjectForm {integrations} {flows} existing={project} oncancel={() => mount++} onsaved={saved}>
+		<ProjectForm {integrations} existing={project} oncancel={() => mount++} onsaved={saved}>
 			{#snippet after()}
 				{#if projectCan(project, 'project:delete')}
 					<section id="delete" class="glass pane">

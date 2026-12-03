@@ -6,8 +6,8 @@ import { CURRENT_VERSION } from '$lib/domain/flowdoc';
 export const flowSkeleton = (name: string) => `name: ${name}
 version: ${CURRENT_VERSION}
 description: describe what this flow does
-# model has no default here: the workshop binds it (Flows → Configure), and a
-# run may override it. Every agent stage names the harness and model it runs
+# model has no default here: a configuration sets it (Workshop → Configurations),
+# and a run may override it. Every agent stage names the harness and model it runs
 # on — the parameters, or a literal.
 parameters: { harness: opencode, timeout: 30m, max_turns: 50, max_cost_usd: 10.0, max_total_turns: 300 }
 agents:

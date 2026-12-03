@@ -79,7 +79,10 @@ type View struct {
 	// In the view JSON so the skill library can tell a pinned skillset from
 	// a deletable one.
 	Skillsets []event.SkillsetPin `json:"skillsets,omitempty"`
-	MRURL     string              `json:"mr_url,omitempty"`
+	// Configuration is the workshop configuration the run was started with
+	// (run_created); nil for a flow named by hand.
+	Configuration *event.RunConfiguration `json:"configuration,omitempty"`
+	MRURL         string                  `json:"mr_url,omitempty"`
 	// MRs are every merge request the run opened (a multi-repo run has one
 	// per changed repo), in creation order;
 	// MRURL is the first. Checkouts are the run's repositories. Neither is a
@@ -220,6 +223,10 @@ func Apply(v *View, e *event.Event) {
 		v.AutomationID = p.Automation
 		if len(p.Skillsets) > 0 {
 			v.Skillsets = append([]event.SkillsetPin(nil), p.Skillsets...)
+		}
+		if p.Configuration != nil {
+			c := *p.Configuration
+			v.Configuration = &c
 		}
 		if len(p.Checkouts) > 0 {
 			v.Checkouts = append([]event.Checkout(nil), p.Checkouts...)

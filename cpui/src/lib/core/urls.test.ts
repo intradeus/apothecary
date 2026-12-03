@@ -30,7 +30,7 @@ describe('to', () => {
 		[to.newWorkshop(), '/w/new'],
 		[to.workshop('p1'), '/w/p1'],
 		[to.workshop('p1', 'overview'), '/w/p1'],
-		[to.workshop('p1', 'flows'), '/w/p1?tab=flows'],
+		[to.workshop('p1', 'configurations'), '/w/p1?tab=configurations'],
 		[to.workshop('p1', 'members'), '/w/p1?tab=members'],
 		[to.workshopSettings('p1'), '/w/p1?tab=settings'],
 		[to.workshop('p1', 'artifacts'), '/w/p1?tab=artifacts'],
@@ -53,7 +53,9 @@ describe('to', () => {
 			to.workshopArtifact('p1', 'a', new URLSearchParams({ project: 'p2', tab: 'runs', q: 'x' })),
 			'/w/p1/artifacts-library/a?q=x'
 		],
-		[to.flow('p1', 'builder'), '/w/p1/flows/builder'],
+		[to.flows(), '/flows'],
+		[to.flow('builder'), '/flows/builder'],
+		[to.workshopFlow('p1', 'builder'), '/w/p1/flows/builder'],
 		[to.system(), '/system/integrations'],
 		[to.system('provisioner'), '/system/provisioner'],
 		[to.system('assistant'), '/system/assistant'],
@@ -80,7 +82,8 @@ describe('to', () => {
 	});
 
 	it('escapes a flow’s name in its path', () => {
-		expect(to.flow('p1', 'my flow/2')).toBe('/w/p1/flows/my%20flow%2F2');
+		expect(to.flow('my flow/2')).toBe('/flows/my%20flow%2F2');
+		expect(to.workshopFlow('p1', 'my flow/2')).toBe('/w/p1/flows/my%20flow%2F2');
 	});
 });
 

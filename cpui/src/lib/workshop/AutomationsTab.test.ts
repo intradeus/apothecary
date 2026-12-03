@@ -5,28 +5,31 @@ import { api } from '$lib/api';
 import type { Automation, Project, TicketRecord, TicketRow } from '$lib/domain';
 import { confirmState } from '$lib/ui/confirm.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
-import { aTicket, aTicketRow, aViewerProject } from '$test/fixtures';
-import { aFlow, anIntegration, aWorkshop, choose, confirmed } from '$test/fixtures/app.svelte';
+import { aConfiguration, aTicket, aTicketRow, aViewerProject } from '$test/fixtures';
+import { anIntegration, aWorkshop, choose, confirmed } from '$test/fixtures/app.svelte';
 import WithHeader from '$test/fixtures/WithHeader.svelte';
 import AutomationsTab from './AutomationsTab.svelte';
 
 vi.mock('$lib/api', () => ({
 	api: {
 		automations: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
-		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
-		projects: { get: vi.fn(), tickets: vi.fn() },
-		tickets: { get: vi.fn() },
-		integrations: { list: vi.fn(), models: vi.fn() },
-		skillsets: { list: vi.fn(), versions: vi.fn() }
+		configurations: { list: vi.fn() },
+		projects: { tickets: vi.fn() },
+		tickets: { get: vi.fn() }
 	}
 }));
 
 const project = aWorkshop({
 	id: 'p1',
-	defaultFlow: 'builder',
 	repos: [{ name: 'api', url: 'x', defaultBranch: 'main' }] as Project['repos'],
 	ticketSourceId: 'j1'
 });
+const configurations = [
+	aConfiguration({ id: 'c-build', name: 'Fast builder', operatesOn: 'ticket' }),
+	aConfiguration({ id: 'c-other', name: 'Other', operatesOn: 'ticket' }),
+	aConfiguration({ id: 'c-review', name: 'Reviewer', operatesOn: 'merge_request' }),
+	aConfiguration({ id: 'c-nothing', name: 'Chores', operatesOn: 'nothing' })
+];
 const jira = anIntegration({ id: 'j1', name: 'Jira', kind: 'jira', port: 'ticketsource' });
 const auto = (over: Partial<Automation> = {}): Automation =>
 	({
@@ -35,8 +38,7 @@ const auto = (over: Partial<Automation> = {}): Automation =>
 		name: 'Nightly',
 		kind: 'tracker_query',
 		query: 'label=ai',
-		flow: 'builder',
-		params: {},
+		configurationId: 'c-build',
 		enabled: true,
 		...over
 	}) as Automation;
@@ -68,24 +70,14 @@ const openNew = async () => {
 const create = () => screen.getByRole('button', { name: 'Create automation' });
 const sent = () => vi.mocked(api.automations.create).mock.calls.at(-1)![1];
 const edited = () => vi.mocked(api.automations.update).mock.calls.at(-1)![2];
-const ADVANCED = /Advanced · parameters/;
+const pick = (name: string) => choose('Configuration', name);
 const kind = (name: string) => userEvent.click(screen.getByRole('radio', { name }));
 
 beforeEach(() => {
 	vi.resetAllMocks();
 	vi.mocked(api.automations.create).mockImplementation(async (_, d) => auto({ name: d.name }));
 	vi.mocked(api.automations.update).mockImplementation(async (_, __, d) => auto({ name: d.name }));
-	vi.mocked(api.flows.list).mockResolvedValue([
-		aFlow({ name: 'builder', operatesOn: 'ticket' }),
-		aFlow({ name: 'other', operatesOn: 'ticket' }),
-		aFlow({ name: 'reviewer', operatesOn: 'merge_request' }),
-		aFlow({ name: 'workspace-only', operatesOn: 'nothing', builtin: true })
-	]);
-	vi.mocked(api.flows.get).mockResolvedValue(aFlow());
-	vi.mocked(api.flows.binding).mockResolvedValue(null as never);
-	vi.mocked(api.projects.get).mockResolvedValue(project);
-	vi.mocked(api.integrations.list).mockResolvedValue([]);
-	vi.mocked(api.skillsets.list).mockResolvedValue([]);
+	vi.mocked(api.configurations.list).mockResolvedValue(configurations);
 	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '' });
 	vi.mocked(api.tickets.get).mockRejectedValue(new Error('not found'));
 	toasts.list = [];
@@ -170,7 +162,12 @@ describe('AutomationsTab, listing', () => {
 
 	it('sums up a schedule on nothing as one with no ticket', async () => {
 		setup([
-			auto({ kind: 'cron', schedule: '0 3 * * *', ticketId: undefined, flow: 'workspace-only' })
+			auto({
+				kind: 'cron',
+				schedule: '0 3 * * *',
+				ticketId: undefined,
+				configurationId: 'c-nothing'
+			})
 		]);
 		expect(await screen.findByText(/0 3 \* \* \* · no ticket/)).toBeInTheDocument();
 		expect(api.tickets.get).not.toHaveBeenCalled();
@@ -195,9 +192,18 @@ describe('AutomationsTab, listing', () => {
 		).toBeInTheDocument();
 	});
 
-	it('counts parameter overrides', async () => {
-		setup([auto({ params: { a: '1', b: '2' } })]);
-		expect(await screen.findByText(/2 overrides/)).toBeInTheDocument();
+	it('names its configuration', async () => {
+		setup([auto()]);
+		expect(await screen.findByText('Fast builder')).toBeInTheDocument();
+		expect(api.configurations.list).toHaveBeenCalledWith('p1');
+	});
+
+	it('says one left without a configuration was switched off, and cannot be switched on', async () => {
+		setup([auto({ configurationId: '', enabled: false })]);
+		expect(await screen.findByText(/Switched off by the upgrade/)).toBeInTheDocument();
+		const sw = screen.getByRole('switch');
+		expect(sw).toBeDisabled();
+		expect(sw).toHaveAttribute('title', 'Choose a configuration to switch it on');
 	});
 
 	it('says what the watcher last did', async () => {
@@ -235,19 +241,20 @@ describe('AutomationsTab, a new rule', () => {
 		expect(create()).toBeDisabled();
 	});
 
-	it('creates a tracker rule on the default flow, enabled', async () => {
+	it('creates a tracker rule on the configuration picked, enabled', async () => {
 		setup();
 		await screen.findByText('No automations yet');
 		await openNew();
 		await userEvent.type(screen.getByLabelText('Name'), 'Triage');
 		await userEvent.type(screen.getByLabelText('Query'), 'label=ai');
+		await pick('Fast builder');
 		await userEvent.click(create());
 
 		expect(sent()).toMatchObject({
 			name: 'Triage',
 			kind: 'tracker_query',
 			query: 'label=ai',
-			flow: 'builder',
+			configurationId: 'c-build',
 			enabled: true
 		});
 		await waitFor(() => expect(toasts.list.at(-1)?.text).toBe('Automation Triage saved'));
@@ -277,7 +284,7 @@ describe('AutomationsTab, a new rule', () => {
 		expect(sent().query).toBeUndefined();
 	});
 
-	it('schedules a flow whose runs are started on nothing, with no ticket', async () => {
+	it('schedules a configuration whose flow starts on nothing, with no ticket', async () => {
 		setup([], { tickets: [aTicketRow({ key: 'PROJ-1', ticketId: 't1', title: 'Sweep' })] });
 		await screen.findByText('No automations yet');
 		await openNew();
@@ -287,17 +294,22 @@ describe('AutomationsTab, a new rule', () => {
 		await choose('Ticket', 'PROJ-1 · Sweep');
 		await kind('Nothing');
 
-		// No ticket to pick, and only the flows that start on nothing.
+		// No ticket to pick, and only the configurations that start on nothing.
 		expect(screen.queryByRole('combobox', { name: 'Ticket' })).not.toBeInTheDocument();
 		expect(
 			screen.getByText(/A slot is skipped while the previous run is still going/)
 		).toBeInTheDocument();
-		await waitFor(() =>
-			expect(screen.getByRole('combobox', { name: 'Flow' })).toHaveTextContent('workspace-only')
-		);
+		expect(
+			screen.getByText('Only configurations whose flow starts on nothing.')
+		).toBeInTheDocument();
+		await pick('Chores');
 		await userEvent.click(create());
 
-		expect(sent()).toMatchObject({ kind: 'cron', schedule: '0 3 * * *', flow: 'workspace-only' });
+		expect(sent()).toMatchObject({
+			kind: 'cron',
+			schedule: '0 3 * * *',
+			configurationId: 'c-nothing'
+		});
 		// The ticket picked before the switch does not travel.
 		expect(sent().ticketKey).toBeUndefined();
 		expect(sent().ticketId).toBeUndefined();
@@ -353,21 +365,52 @@ describe('AutomationsTab, a new rule', () => {
 		await screen.findByText('No automations yet');
 		await openNew();
 		await userEvent.type(screen.getByLabelText('Name'), 'Triage');
+		await pick('Fast builder');
 		await userEvent.click(screen.getByRole('switch', { name: /fires from the next pass/ }));
 		await userEvent.click(create());
-		expect(sent().enabled).toBe(false);
+		expect(sent()).toMatchObject({ configurationId: 'c-build', enabled: false });
 	});
 
-	it('runs the flow picked, not the default', async () => {
+	it('cannot switch on without a configuration, and saves it off', async () => {
 		setup();
 		await screen.findByText('No automations yet');
 		await openNew();
 		await userEvent.type(screen.getByLabelText('Name'), 'Triage');
-		await waitFor(() => expect(api.flows.list).toHaveBeenCalled());
-		await screen.findByRole('combobox', { name: 'Flow' });
-		await choose('Flow', 'other');
+		const sw = screen.getByRole('switch', { name: /fires from the next pass/ });
+		expect(sw).toBeDisabled();
+		expect(sw).not.toBeChecked();
 		await userEvent.click(create());
-		expect(sent().flow).toBe('other');
+		expect(sent()).toMatchObject({ configurationId: '', enabled: false });
+	});
+
+	it('offers only configurations whose flow fits the kind', async () => {
+		setup();
+		await screen.findByText('No automations yet');
+		await openNew();
+		await userEvent.click(await screen.findByRole('combobox', { name: 'Configuration' }));
+		expect(screen.getByRole('option', { name: 'Fast builder' })).toBeInTheDocument();
+		expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument();
+		expect(screen.queryByRole('option', { name: 'Reviewer' })).not.toBeInTheDocument();
+		expect(screen.getByText(/whose flow starts on a ticket/)).toBeInTheDocument();
+		await userEvent.keyboard('{Escape}');
+
+		await kind('merge requests');
+		await pick('Reviewer');
+		await userEvent.type(screen.getByLabelText('Name'), 'Review');
+		await userEvent.click(create());
+		expect(sent()).toMatchObject({ kind: 'merge_request', configurationId: 'c-review' });
+	});
+
+	it('points to the Configurations tab when none fits', async () => {
+		vi.mocked(api.configurations.list).mockResolvedValue([]);
+		setup();
+		await screen.findByText('No automations yet');
+		await openNew();
+		expect(await screen.findByText(/No configuration fits yet/)).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Configurations' })).toHaveAttribute(
+			'href',
+			'/w/p1?tab=configurations'
+		);
 	});
 
 	it('shows a refusal in the form, and stays open', async () => {
@@ -392,12 +435,13 @@ describe('AutomationsTab, a new rule', () => {
 		expect(api.automations.create).not.toHaveBeenCalled();
 	});
 
-	// AutomationDraft has no skillsets, and the engine's Automation neither.
-	it('does not offer skillsets it cannot keep', async () => {
+	// A configuration is the only start setting an automation holds.
+	it('asks for no flow, parameters or skillsets', async () => {
 		setup();
 		await screen.findByText('No automations yet');
 		await openNew();
-		await screen.findByText(ADVANCED);
+		expect(screen.queryByRole('combobox', { name: 'Flow' })).not.toBeInTheDocument();
+		expect(screen.queryByText(/Advanced/)).not.toBeInTheDocument();
 		expect(screen.queryByText('Skillsets')).not.toBeInTheDocument();
 	});
 });
@@ -416,23 +460,41 @@ describe('AutomationsTab, editing', () => {
 		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 	});
 
-	it('saves over it, keeping its overrides', async () => {
-		setup([auto({ params: { model: 'x' } })]);
+	it('saves over it, keeping its configuration', async () => {
+		setup([auto()]);
 		await open();
 		await userEvent.type(screen.getByLabelText('Name'), ' 2');
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		expect(api.automations.update).toHaveBeenCalledWith('p1', 'a1', expect.anything());
-		expect(edited()).toMatchObject({ name: 'Nightly 2', flow: 'builder' });
+		expect(edited()).toMatchObject({
+			name: 'Nightly 2',
+			configurationId: 'c-build',
+			enabled: true
+		});
 		expect(api.automations.create).not.toHaveBeenCalled();
 	});
 
-	it('keeps a flow other than the default', async () => {
-		setup([auto({ flow: 'other' })]);
+	it('drops a configuration that no longer fits the kind', async () => {
+		setup([auto()]);
 		await open();
-		await screen.findByRole('combobox', { name: 'Flow' });
+		await kind('merge requests');
 		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-		expect(edited().flow).toBe('other');
+		expect(edited()).toMatchObject({ configurationId: '', enabled: false });
+	});
+
+	it('one switched off by the upgrade says so, and switches on once one is chosen', async () => {
+		setup([auto({ configurationId: '', enabled: false })]);
+		await open();
+		const dialog = within(screen.getByRole('dialog'));
+		expect(dialog.getByText(/Switched off by the upgrade/)).toBeInTheDocument();
+		await pick('Other');
+		expect(dialog.queryByText(/Switched off by the upgrade/)).not.toBeInTheDocument();
+		const sw = dialog.getByRole('switch', { name: /fires from the next pass/ });
+		expect(sw).toBeEnabled();
+		await userEvent.click(sw);
+		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(edited()).toMatchObject({ configurationId: 'c-other', enabled: true });
 	});
 
 	describe('a schedule', () => {
@@ -487,7 +549,14 @@ describe('AutomationsTab, editing', () => {
 
 		it('opens one on nothing as such, and can be given a ticket', async () => {
 			setup(
-				[auto({ kind: 'cron', query: undefined, schedule: '0 3 * * *', flow: 'workspace-only' })],
+				[
+					auto({
+						kind: 'cron',
+						query: undefined,
+						schedule: '0 3 * * *',
+						configurationId: 'c-nothing'
+					})
+				],
 				{ tickets: [aTicketRow({ key: 'PROJ-1', ticketId: 't1', title: 'Sweep' })] }
 			);
 			await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
@@ -515,14 +584,14 @@ describe('AutomationsTab, the row', () => {
 	const toggle = () => screen.findByRole('switch');
 
 	it('pauses a rule, sending the whole rule back', async () => {
-		setup([auto({ params: { model: 'x' } })]);
+		setup([auto()]);
 		await userEvent.click(await toggle());
 
 		expect(edited()).toMatchObject({
 			name: 'Nightly',
 			kind: 'tracker_query',
 			query: 'label=ai',
-			params: { model: 'x' },
+			configurationId: 'c-build',
 			enabled: false
 		});
 		expect(api.automations.list).toHaveBeenCalledTimes(2);

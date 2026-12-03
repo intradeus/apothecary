@@ -39,7 +39,6 @@ type Resolution struct {
 	UserID       string
 	RepoRef      repoport.RepoRef
 	AgentsMDPath string
-	DefaultFlow  string
 	// Commands is project.commands: named scripts, run only by a flow's
 	// run_ref — none is special to the engine.
 	Commands map[string]string

@@ -1,10 +1,12 @@
 <script lang="ts">
 	// What a run started on nothing is given (FLOWLANG §1 operates_on:
-	// nothing), in the New run dialog: its flow, a name, the branch it starts
-	// from, and either the name of its fresh branch or that it checks the
-	// branch out itself, then the flow's options. Everything is optional: left
-	// alone, the run is named for the time and gets a fresh branch, named
-	// after it, off the repository's default.
+	// nothing), in the New run dialog: its configuration (opened on the
+	// workshop's default for runs on nothing, or none and a flow picked by
+	// hand under Customize), a name, the branch it starts from, and either
+	// the name of its fresh branch or that it checks the branch out itself,
+	// then Customize. Everything else is optional: left alone, the run is
+	// named for the time and gets a fresh branch, named after it, off the
+	// repository's default.
 	//
 	// The fresh branch's name is written for the person — after the run's
 	// name, following it — until they write their own; ticking or unticking
@@ -13,17 +15,19 @@
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
 	import { fleet } from '$lib/app/fleet.svelte';
-	import type { Branch, SkillsetRef } from '$lib/domain';
+	import type { Branch, Configuration, SkillsetRef } from '$lib/domain';
 	import { t } from '$lib/i18n/index.svelte';
 	import { I } from '$lib/design/icons';
 	import FlowSelect from '$lib/flow/FlowSelect.svelte';
 	import Checkbox from '$lib/ui/Checkbox.svelte';
 	import Select, { type SelectOption } from '$lib/ui/Select.svelte';
+	import ConfigurationPicker from './ConfigurationPicker.svelte';
 	import { manualRunBranch } from './manualRunName';
 	import StartRunOptions from './StartRunOptions.svelte';
 
 	let {
 		projectId,
+		configuration = $bindable(''),
 		flow = $bindable(''),
 		title = $bindable(''),
 		branch = $bindable(''),
@@ -31,12 +35,14 @@
 		newBranch = $bindable(''),
 		blocked = $bindable(false),
 		params = $bindable({}),
-		skillsets = $bindable([]),
+		skillsets = $bindable(undefined),
 		namePlaceholder,
 		tail
 	}: {
 		projectId: string;
-		/** The flow picked; '' = the workshop's default, when it fits. */
+		/** The configuration picked; '' = none (a flow by hand). */
+		configuration?: string;
+		/** The flow picked by hand, with no configuration. */
 		flow?: string;
 		title?: string;
 		/** The branch the run starts from; '' = the repository's default. */
@@ -50,6 +56,7 @@
 		/** Out: the start cannot be sent as it stands. */
 		blocked?: boolean;
 		params?: Record<string, string>;
+		/** undefined until Customize's skillsets are touched. */
 		skillsets?: SkillsetRef[];
 		/** What an unnamed run will be called. */
 		namePlaceholder: string;
@@ -58,6 +65,11 @@
 	} = $props();
 
 	const project = $derived(fleet.projectById.get(projectId));
+
+	let chosen = $state<Configuration | undefined>(undefined);
+	let loaded = $state(false);
+	const byHand = $derived(loaded && !configuration);
+	const flowName = $derived(chosen?.flowName ?? (byHand ? flow.trim() : ''));
 
 	// The repository's branches, its default picked first. A repository host
 	// that cannot be asked leaves the pick to the engine: the default branch.
@@ -103,25 +115,21 @@
 	/** Starting a run in the workshop needs run:operate there. */
 	const canOperate = $derived(fleet.can(projectId, 'run:operate'));
 	$effect(() => {
-		blocked = !!taken || !canOperate;
+		blocked = !!taken || !canOperate || !flowName;
 	});
 </script>
 
 {#if !canOperate}<p class="error">{t('common.needsPermission')}</p>{/if}
 
-<div class="field">
-	<label for="nothing-flow">{t('page.ticket.flow')}</label>
-	<FlowSelect
-		id="nothing-flow"
-		{projectId}
-		operatesOn="nothing"
-		fallbackFlow={project?.defaultFlow}
-		bind:value={flow}
-		fallbackLabel={t('page.ticket.defaultFlow', {
-			flow: project?.defaultFlow || t('page.ticket.projectDefault')
-		})}
-	/>
-</div>
+<ConfigurationPicker
+	id="nothing-config"
+	{projectId}
+	kinds={['nothing']}
+	opensOn={{ kind: 'nothing' }}
+	bind:value={configuration}
+	bind:chosen
+	bind:loaded
+/>
 <div class="field">
 	<label for="nothing-name">{t('page.runs.nothingName')}</label>
 	<input id="nothing-name" bind:value={title} placeholder={namePlaceholder} maxlength="200" />
@@ -175,13 +183,29 @@
 		{/if}
 	</div>
 {/if}
-{#if project && (flow.trim() || project.defaultFlow)}
+{#if loaded}
 	<StartRunOptions
 		{projectId}
-		flowName={flow.trim() || project.defaultFlow}
+		{flowName}
 		bind:params
 		bind:skillsets
 		askMR={false}
+		baseSkillsets={(chosen?.skillsets ?? []).map((id, i) => ({
+			id,
+			name: chosen?.skillsetNames[i] || id
+		}))}
+		under={chosen?.params ?? {}}
+		layer={chosen ? 'configuration' : 'flow'}
+		open={byHand || !!chosen?.problem}
 		idPrefix="nothing"
-	/>
+	>
+		{#snippet top()}
+			{#if byHand}
+				<div class="field">
+					<label for="nothing-flow">{t('page.ticket.flow')}</label>
+					<FlowSelect id="nothing-flow" {projectId} operatesOn="nothing" bind:value={flow} />
+				</div>
+			{/if}
+		{/snippet}
+	</StartRunOptions>
 {/if}

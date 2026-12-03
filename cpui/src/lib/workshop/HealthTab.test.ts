@@ -90,6 +90,24 @@ describe('HealthTab, envcheck', () => {
 		expect(screen.getByText('skipped')).toBeInTheDocument();
 	});
 
+	it('names the configuration it checked with, or says none and its skipped steps', async () => {
+		vi.mocked(api.projects.latestEnvCheck).mockResolvedValue(
+			check({ configuration: 'Fast builder' })
+		);
+		const { unmount } = setup();
+		expect(await screen.findByText('with configuration Fast builder')).toBeInTheDocument();
+		unmount();
+
+		vi.mocked(api.projects.latestEnvCheck).mockResolvedValue(
+			check({ steps: [{ id: 'configuration', status: 'skip', detail: 'no default' }] })
+		);
+		setup();
+		expect(
+			await screen.findByText('No configuration: model and harness steps skipped')
+		).toBeInTheDocument();
+		expect(screen.getByText('skipped: no default')).toBeInTheDocument();
+	});
+
 	it('takes up the keep setting of the check it found', async () => {
 		vi.mocked(api.projects.latestEnvCheck).mockResolvedValue(check({ keep: true }));
 		setup();
@@ -259,6 +277,45 @@ describe('HealthTab, preflight', () => {
 		expect(await p.findByText('1/3 ok')).toBeInTheDocument();
 		expect(p.getByText('daemon down')).toBeInTheDocument();
 		expect(p.getAllByText('failed')).toHaveLength(2);
+	});
+
+	it("groups flow steps under their configuration's name", async () => {
+		vi.mocked(api.projects.preflight).mockResolvedValue({
+			ok: true,
+			steps: [
+				{ id: 'token', ok: true },
+				{ id: 'flow', ok: true, configuration: 'Fast builder' },
+				{ id: 'models', ok: true, configuration: 'Fast builder' },
+				{ id: 'flow', ok: true, configuration: 'Reviewer' }
+			]
+		});
+		setup();
+		await userEvent.click(run());
+		const p = pane('Preflight');
+		const fast = await p.findByText('Configuration Fast builder');
+		const reviewer = p.getByText('Configuration Reviewer');
+		expect(fast.nextElementSibling).toHaveTextContent(/flow.*models/s);
+		expect(reviewer.nextElementSibling).toHaveTextContent('flow');
+		expect(reviewer.nextElementSibling).not.toHaveTextContent('models');
+		expect(p.getByText('4/4 ok')).toBeInTheDocument();
+	});
+
+	it('shows skipped steps as skipped, not passed', async () => {
+		vi.mocked(api.projects.preflight).mockResolvedValue({
+			ok: false,
+			steps: [
+				{ id: 'token', ok: true },
+				{ id: 'flow', ok: false, skipped: true, error: 'no default names a configuration' },
+				{ id: 'models', ok: true, skipped: true }
+			]
+		});
+		setup();
+		await userEvent.click(run());
+		const p = pane('Preflight');
+		expect(await p.findByText('1/3 ok')).toBeInTheDocument();
+		expect(p.getByText('skipped: no default names a configuration')).toBeInTheDocument();
+		expect(p.getByText('skipped')).toBeInTheDocument();
+		expect(p.getAllByText('failed')).toHaveLength(1); // the verdict chip only
 	});
 
 	it('reads a passing preflight as all good', async () => {

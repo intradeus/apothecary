@@ -11,7 +11,7 @@ describe('flowSkeleton', () => {
 		expect(out()).toMatchObject({ name: 'mine', version: CURRENT_VERSION });
 	});
 
-	it('leaves the model to the workshop: no model id in the tree', () => {
+	it('leaves the model to a configuration: no model id in the tree', () => {
 		expect(out().parameters).not.toHaveProperty('model');
 	});
 

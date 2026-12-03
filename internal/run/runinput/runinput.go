@@ -73,10 +73,18 @@ type TicketComment struct {
 }
 
 // Input is the optional per-attempt input when starting a run from a
-// ticket or restarting one: a flow override plus this attempt's direction and
-// attachments.
+// ticket or restarting one: what to run (a configuration, or a flow by
+// hand) plus this attempt's direction and attachments.
 type Input struct {
-	Flow string // "" = the ticket/original run's flow
+	// Configuration names one of the workshop's configurations (its id):
+	// the run gets its flow, its values and its skillsets as they are now.
+	// "" with no Flow is the workshop's default for what the start is on;
+	// naming both is refused (a configuration names its flow).
+	Configuration string
+	// Flow starts the run the custom way: the flow's defaults under Params,
+	// the starter's Skillsets. "" = the configuration's, or on a rerun the
+	// original run's flow.
+	Flow string
 	Goal string // extra direction for this run (a try of the ticket)
 	// SourceBranch overrides the branch the restarted run forks off from;
 	// "" reuses the original run's source branch.
@@ -86,9 +94,16 @@ type Input struct {
 	// workshop: the files are their uploads (the Ticket's AttachmentIDs, or
 	// AttachmentIDs on a rerun) — the claim binds only their unclaimed
 	// uploads, never the run owner's on their behalf — and the Skillsets
-	// their own. "" (an automation) names the workshop's owner's skillsets.
+	// theirs, beside the ones its configuration lists. "" (an automation)
+	// is the workshop's owner.
 	Starter string
-	// Params override the project's parameter bindings for this attempt;
+	// MaySecrets: the starter holds project:secrets on the workshop. A flow
+	// that reads a workshop secret runs there only when a configuration of
+	// the workshop names it, or the starter may (automations start
+	// configurations only).
+	MaySecrets bool
+	// Params are values for this attempt, laid key by key over the
+	// configuration's (or, for a flow named by hand, the flow's defaults).
 	// By records who created the run on run_created ("" = a person,
 	// "automation" for an automation), and Automation which one (its id).
 	Params     map[string]string
@@ -98,10 +113,12 @@ type Input struct {
 	// operates_on: merge_request: Repo is the checkout it belongs to ("" =
 	// the primary), IID its number.
 	MR *MR
-	// Skillsets are the starter's skillsets to install into the workspace,
-	// each at a version (0 = latest). On a rerun, nil means the original
-	// run's: the starter's re-pinned to their latest, anyone else's at the
-	// version the original installed; an empty non-nil list means none.
+	// Skillsets to install into the workspace, each at a version (0 =
+	// latest): the starter's own, at any version, and those the
+	// configuration lists, at their latest only. nil — absent — is the
+	// configuration's (on a rerun, the original run's: the starter's
+	// re-pinned to their latest, anyone else's at the version the original
+	// installed); an empty non-nil list is none.
 	Skillsets []skills.Ref
 }
 

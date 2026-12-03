@@ -335,18 +335,15 @@ export type AuthStatus = {
 };
 
 export type Automation = {
+	configuration_id?: string;
 	created_at: string;
 	enabled: boolean;
-	flow: string;
 	id: string;
 	kind: string;
 	last_error?: string;
 	last_fired_at?: string;
 	last_polled_at?: string;
 	name: string;
-	params?: {
-		[key: string]: string;
-	};
 	project_id: string;
 	query?: string;
 	repo?: string;
@@ -356,13 +353,10 @@ export type Automation = {
 };
 
 export type AutomationRequest = {
+	configuration_id: string;
 	enabled?: boolean | null;
-	flow: string;
 	kind: string;
 	name: string;
-	params?: {
-		[key: string]: string;
-	};
 	query?: string;
 	repo?: string;
 	schedule?: string;
@@ -478,9 +472,60 @@ export type Choice = {
 	note_required?: boolean;
 };
 
-export type CopyFlowRequest = {
+export type ConfigurationDefaultRequest = {
+	configuration_id: string;
+	kind: string;
+	type?: string;
+};
+
+export type ConfigurationDefaultView = {
+	configuration_id?: string;
+	configuration_name: string;
+	kind?: string;
+	problem?: string;
+	project_id?: string;
+	type?: string;
+};
+
+export type ConfigurationProblem = {
+	configuration_id: string;
+	name: string;
+	problem: string;
+	project_id: string;
+	project_name: string;
+};
+
+export type ConfigurationRequest = {
+	description?: string;
+	flow_name: string;
+	name: string;
+	params?: {
+		[key: string]: string;
+	};
+	skillsets?: Array<string>;
+};
+
+export type ConfigurationView = {
+	created_at?: string;
+	description?: string;
+	flow_builtin: boolean;
+	flow_name?: string;
+	id?: string;
 	name?: string;
-	to_project_id: string;
+	operates_on: string;
+	params?: {
+		[key: string]: string;
+	} | null;
+	problem?: string;
+	project_id?: string;
+	secrets: Array<string> | null;
+	skillset_names: Array<string> | null;
+	skillsets?: Array<string> | null;
+	updated_at?: string;
+};
+
+export type CopyFlowRequest = {
+	name: string;
 };
 
 export type CreateFlowRequest = {
@@ -832,6 +877,7 @@ export type EgressRuleResult = {
 };
 
 export type EnvCheck = {
+	configuration?: string;
 	finished_at?: string;
 	id: string;
 	keep: boolean;
@@ -847,6 +893,7 @@ export type EnvCheckRef = {
 };
 
 export type EnvCheckRequest = {
+	configuration?: string;
 	keep: boolean;
 };
 
@@ -942,33 +989,14 @@ export type FileEntry = {
 	size: number;
 };
 
-export type Flow = {
-	builtin?: boolean;
-	hash?: string;
-	layout?: unknown;
-	name?: string;
-	operates_on?: string;
-	parameters?: Array<Param>;
-	phases?: Array<PhaseSummary>;
-	project_id?: string;
-	shadows_builtin?: boolean;
-	updated_at?: string;
-	yaml?: string;
-};
-
-export type FlowBinding = {
-	flow_name: string;
-	params: {
-		[key: string]: string;
-	} | null;
+export type FlowConfiguredIn = {
+	configurations: Array<string> | null;
 	project_id: string;
-	updated_at: string;
+	project_name: string;
 };
 
-export type FlowBindingRequest = {
-	params: {
-		[key: string]: string;
-	} | null;
+export type FlowDeleted = {
+	problems: Array<ConfigurationProblem> | null;
 };
 
 export type FlowDoc = {
@@ -986,6 +1014,11 @@ export type FlowDoc = {
 	sequences?: Array<DocSequence>;
 	version: number;
 	watchers?: Array<DocWatcher>;
+};
+
+export type FlowSaved = {
+	flow: LibraryFlow;
+	problems: Array<ConfigurationProblem> | null;
 };
 
 export type FlowValidation = {
@@ -1007,7 +1040,7 @@ export type FlowVersion = {
 	created_at: string;
 	hash: string;
 	name: string;
-	project_id: string;
+	user_id: string;
 	yaml: string;
 };
 
@@ -1139,6 +1172,20 @@ export type KindDescriptor = {
 	port: string;
 };
 
+export type LibraryFlow = {
+	builtin: boolean;
+	configured_in: Array<FlowConfiguredIn> | null;
+	hash: string;
+	layout?: unknown;
+	name: string;
+	operates_on?: string;
+	parameters?: Array<Param>;
+	phases?: Array<PhaseSummary>;
+	shadows_builtin: boolean;
+	updated_at?: string;
+	yaml: string;
+};
+
 export type LimitsInfo = {
 	max_concurrent_runs: number;
 	max_environments: number;
@@ -1211,6 +1258,7 @@ export type MrRun = {
 };
 
 export type MrRunRequest = {
+	configuration?: string;
 	flow?: string;
 	params?: {
 		[key: string]: string;
@@ -1271,6 +1319,7 @@ export type ModelInfo = {
 
 export type NothingRunRequest = {
 	branch?: string;
+	configuration?: string;
 	flow?: string;
 	new_branch?: string;
 	on_branch?: boolean;
@@ -1529,9 +1578,11 @@ export type PreflightResult = {
 };
 
 export type PreflightStep = {
+	configuration?: string;
 	error?: string;
 	id: string;
 	ok: boolean;
+	skipped?: boolean;
 };
 
 export type ProfileRequest = {
@@ -1545,11 +1596,16 @@ export type ProjectAccess = {
 	role: string;
 };
 
+export type ProjectHarness = {
+	id: string;
+	kind: string;
+	name: string;
+};
+
 export type ProjectRequest = {
 	commands: {
 		[key: string]: string;
 	} | null;
-	default_flow: string;
 	harness_ids: Array<string> | null;
 	name: string;
 	provisioner_id: string;
@@ -1569,13 +1625,18 @@ export type ProjectSecretRequest = {
 	value: string;
 };
 
+export type ProjectSkillset = {
+	description: string;
+	id: string;
+	name: string;
+};
+
 export type ProjectView = {
 	access: ProjectAccess;
 	commands?: {
 		[key: string]: string;
 	} | null;
 	created_at?: string;
-	default_flow?: string;
 	harness_ids?: Array<string> | null;
 	id?: string;
 	name?: string;
@@ -1656,6 +1717,7 @@ export type RepoInfo = {
 
 export type RerunRequest = {
 	attachment_ids?: Array<string>;
+	configuration?: string;
 	flow?: string;
 	goal?: string;
 	mr?: RunMr;
@@ -1743,6 +1805,13 @@ export type RunCheckout = {
 	url: string;
 };
 
+export type RunConfiguration = {
+	customized?: boolean;
+	id: string;
+	name: string;
+	rerun?: boolean;
+};
+
 export type RunDetail = {
 	events: Array<Event> | null;
 	run: RunView;
@@ -1825,6 +1894,7 @@ export type RunView = {
 	branch?: string;
 	branch_base?: string;
 	checkouts?: Array<RunCheckout>;
+	configuration?: RunConfiguration;
 	created_at: string;
 	current_stage?: string;
 	env_destroy_error?: string;
@@ -2214,6 +2284,7 @@ export type StartPhaseRequest = {
 
 export type StartRunRequest = {
 	attachment_ids?: Array<string>;
+	configuration?: string;
 	flow?: string;
 	goal?: string;
 	mr?: RunMr;
@@ -5583,22 +5654,22 @@ export type ListFlowTemplatesResponses = {
 	/**
 	 * OK
 	 */
-	200: Array<Flow> | null;
+	200: Array<LibraryFlow> | null;
 };
 
 export type ListFlowTemplatesResponse =
 	ListFlowTemplatesResponses[keyof ListFlowTemplatesResponses];
 
-export type CopyFlowTemplateData = {
-	body: CopyFlowRequest;
+export type GetFlowVersionData = {
+	body?: never;
 	path: {
-		name: string;
+		hash: string;
 	};
 	query?: never;
-	url: '/api/flow-templates/{name}/copy';
+	url: '/api/flow-versions/{hash}';
 };
 
-export type CopyFlowTemplateErrors = {
+export type GetFlowVersionErrors = {
 	/**
 	 * error
 	 */
@@ -5618,21 +5689,17 @@ export type CopyFlowTemplateErrors = {
 	/**
 	 * error
 	 */
-	409: unknown;
-	/**
-	 * error
-	 */
 	503: unknown;
 };
 
-export type CopyFlowTemplateResponses = {
+export type GetFlowVersionResponses = {
 	/**
-	 * Created
+	 * OK
 	 */
-	201: Flow;
+	200: FlowVersion;
 };
 
-export type CopyFlowTemplateResponse = CopyFlowTemplateResponses[keyof CopyFlowTemplateResponses];
+export type GetFlowVersionResponse = GetFlowVersionResponses[keyof GetFlowVersionResponses];
 
 export type ListAllFlowsData = {
 	body?: never;
@@ -5664,10 +5731,266 @@ export type ListAllFlowsResponses = {
 	/**
 	 * OK
 	 */
-	200: Array<Flow> | null;
+	200: Array<LibraryFlow> | null;
 };
 
 export type ListAllFlowsResponse = ListAllFlowsResponses[keyof ListAllFlowsResponses];
+
+export type CreateFlowData = {
+	body: CreateFlowRequest;
+	path?: never;
+	query?: never;
+	url: '/api/flows';
+};
+
+export type CreateFlowErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type CreateFlowResponses = {
+	/**
+	 * Created
+	 */
+	201: FlowSaved;
+};
+
+export type CreateFlowResponse = CreateFlowResponses[keyof CreateFlowResponses];
+
+export type DeleteFlowData = {
+	body?: never;
+	path: {
+		name: string;
+	};
+	query?: never;
+	url: '/api/flows/{name}';
+};
+
+export type DeleteFlowErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type DeleteFlowResponses = {
+	/**
+	 * OK
+	 */
+	200: FlowDeleted;
+};
+
+export type DeleteFlowResponse = DeleteFlowResponses[keyof DeleteFlowResponses];
+
+export type GetFlowData = {
+	body?: never;
+	path: {
+		name: string;
+	};
+	query?: never;
+	url: '/api/flows/{name}';
+};
+
+export type GetFlowErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type GetFlowResponses = {
+	/**
+	 * OK
+	 */
+	200: LibraryFlow;
+};
+
+export type GetFlowResponse = GetFlowResponses[keyof GetFlowResponses];
+
+export type UpdateFlowData = {
+	body: UpdateFlowRequest;
+	path: {
+		name: string;
+	};
+	query?: never;
+	url: '/api/flows/{name}';
+};
+
+export type UpdateFlowErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type UpdateFlowResponses = {
+	/**
+	 * OK
+	 */
+	200: FlowSaved;
+};
+
+export type UpdateFlowResponse = UpdateFlowResponses[keyof UpdateFlowResponses];
+
+export type CopyFlowData = {
+	body: CopyFlowRequest;
+	path: {
+		name: string;
+	};
+	query?: never;
+	url: '/api/flows/{name}/copy';
+};
+
+export type CopyFlowErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type CopyFlowResponses = {
+	/**
+	 * Created
+	 */
+	201: LibraryFlow;
+};
+
+export type CopyFlowResponse = CopyFlowResponses[keyof CopyFlowResponses];
+
+export type ListFlowVersionsData = {
+	body?: never;
+	path: {
+		name: string;
+	};
+	query?: never;
+	url: '/api/flows/{name}/versions';
+};
+
+export type ListFlowVersionsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListFlowVersionsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<FlowVersion> | null;
+};
+
+export type ListFlowVersionsResponse = ListFlowVersionsResponses[keyof ListFlowVersionsResponses];
 
 export type GetFlowSchemaData = {
 	body?: never;
@@ -7933,6 +8256,373 @@ export type ClearFolderCacheResponses = {
 
 export type ClearFolderCacheResponse = ClearFolderCacheResponses[keyof ClearFolderCacheResponses];
 
+export type DeleteConfigurationDefaultData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: {
+		/**
+		 * ticket, merge_request or nothing
+		 */
+		kind?: 'ticket' | 'merge_request' | 'nothing';
+		/**
+		 * the type ("" or absent = any)
+		 */
+		type?: string;
+	};
+	url: '/api/projects/{id}/configuration-defaults';
+};
+
+export type DeleteConfigurationDefaultErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type DeleteConfigurationDefaultResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type DeleteConfigurationDefaultResponse =
+	DeleteConfigurationDefaultResponses[keyof DeleteConfigurationDefaultResponses];
+
+export type ListConfigurationDefaultsData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configuration-defaults';
+};
+
+export type ListConfigurationDefaultsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListConfigurationDefaultsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<ConfigurationDefaultView> | null;
+};
+
+export type ListConfigurationDefaultsResponse =
+	ListConfigurationDefaultsResponses[keyof ListConfigurationDefaultsResponses];
+
+export type SetConfigurationDefaultData = {
+	body: ConfigurationDefaultRequest;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configuration-defaults';
+};
+
+export type SetConfigurationDefaultErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type SetConfigurationDefaultResponses = {
+	/**
+	 * OK
+	 */
+	200: ConfigurationDefaultView;
+};
+
+export type SetConfigurationDefaultResponse =
+	SetConfigurationDefaultResponses[keyof SetConfigurationDefaultResponses];
+
+export type ListConfigurationsData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configurations';
+};
+
+export type ListConfigurationsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListConfigurationsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<ConfigurationView> | null;
+};
+
+export type ListConfigurationsResponse =
+	ListConfigurationsResponses[keyof ListConfigurationsResponses];
+
+export type CreateConfigurationData = {
+	body: ConfigurationRequest;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configurations';
+};
+
+export type CreateConfigurationErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type CreateConfigurationResponses = {
+	/**
+	 * Created
+	 */
+	201: ConfigurationView;
+};
+
+export type CreateConfigurationResponse =
+	CreateConfigurationResponses[keyof CreateConfigurationResponses];
+
+export type DeleteConfigurationData = {
+	body?: never;
+	path: {
+		id: string;
+		cid: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configurations/{cid}';
+};
+
+export type DeleteConfigurationErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type DeleteConfigurationResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type DeleteConfigurationResponse =
+	DeleteConfigurationResponses[keyof DeleteConfigurationResponses];
+
+export type GetConfigurationData = {
+	body?: never;
+	path: {
+		id: string;
+		cid: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configurations/{cid}';
+};
+
+export type GetConfigurationErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type GetConfigurationResponses = {
+	/**
+	 * OK
+	 */
+	200: ConfigurationView;
+};
+
+export type GetConfigurationResponse = GetConfigurationResponses[keyof GetConfigurationResponses];
+
+export type UpdateConfigurationData = {
+	body: ConfigurationRequest;
+	path: {
+		id: string;
+		cid: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/configurations/{cid}';
+};
+
+export type UpdateConfigurationErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type UpdateConfigurationResponses = {
+	/**
+	 * OK
+	 */
+	200: ConfigurationView;
+};
+
+export type UpdateConfigurationResponse =
+	UpdateConfigurationResponses[keyof UpdateConfigurationResponses];
+
 export type GetProjectEgressAuditData = {
 	body?: never;
 	path: {
@@ -8075,48 +8765,7 @@ export type StartEnvCheckResponses = {
 
 export type StartEnvCheckResponse = StartEnvCheckResponses[keyof StartEnvCheckResponses];
 
-export type ListFlowBindingsData = {
-	body?: never;
-	path: {
-		id: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flow-bindings';
-};
-
-export type ListFlowBindingsErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type ListFlowBindingsResponses = {
-	/**
-	 * OK
-	 */
-	200: Array<FlowBinding> | null;
-};
-
-export type ListFlowBindingsResponse = ListFlowBindingsResponses[keyof ListFlowBindingsResponses];
-
-export type GetFlowVersionData = {
+export type GetWorkshopFlowVersionData = {
 	body?: never;
 	path: {
 		id: string;
@@ -8126,7 +8775,7 @@ export type GetFlowVersionData = {
 	url: '/api/projects/{id}/flow-versions/{hash}';
 };
 
-export type GetFlowVersionErrors = {
+export type GetWorkshopFlowVersionErrors = {
 	/**
 	 * error
 	 */
@@ -8149,16 +8798,17 @@ export type GetFlowVersionErrors = {
 	503: unknown;
 };
 
-export type GetFlowVersionResponses = {
+export type GetWorkshopFlowVersionResponses = {
 	/**
 	 * OK
 	 */
 	200: FlowVersion;
 };
 
-export type GetFlowVersionResponse = GetFlowVersionResponses[keyof GetFlowVersionResponses];
+export type GetWorkshopFlowVersionResponse =
+	GetWorkshopFlowVersionResponses[keyof GetWorkshopFlowVersionResponses];
 
-export type ListFlowsData = {
+export type ListWorkshopFlowsData = {
 	body?: never;
 	path: {
 		id: string;
@@ -8167,7 +8817,7 @@ export type ListFlowsData = {
 	url: '/api/projects/{id}/flows';
 };
 
-export type ListFlowsErrors = {
+export type ListWorkshopFlowsErrors = {
 	/**
 	 * error
 	 */
@@ -8190,61 +8840,17 @@ export type ListFlowsErrors = {
 	503: unknown;
 };
 
-export type ListFlowsResponses = {
+export type ListWorkshopFlowsResponses = {
 	/**
 	 * OK
 	 */
-	200: Array<Flow> | null;
+	200: Array<LibraryFlow> | null;
 };
 
-export type ListFlowsResponse = ListFlowsResponses[keyof ListFlowsResponses];
+export type ListWorkshopFlowsResponse =
+	ListWorkshopFlowsResponses[keyof ListWorkshopFlowsResponses];
 
-export type CreateFlowData = {
-	body: CreateFlowRequest;
-	path: {
-		id: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows';
-};
-
-export type CreateFlowErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	409: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type CreateFlowResponses = {
-	/**
-	 * Created
-	 */
-	201: Flow;
-};
-
-export type CreateFlowResponse = CreateFlowResponses[keyof CreateFlowResponses];
-
-export type DeleteFlowData = {
+export type GetWorkshopFlowData = {
 	body?: never;
 	path: {
 		id: string;
@@ -8254,53 +8860,7 @@ export type DeleteFlowData = {
 	url: '/api/projects/{id}/flows/{name}';
 };
 
-export type DeleteFlowErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	409: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type DeleteFlowResponses = {
-	/**
-	 * No Content
-	 */
-	204: void;
-};
-
-export type DeleteFlowResponse = DeleteFlowResponses[keyof DeleteFlowResponses];
-
-export type GetFlowData = {
-	body?: never;
-	path: {
-		id: string;
-		name: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows/{name}';
-};
-
-export type GetFlowErrors = {
+export type GetWorkshopFlowErrors = {
 	/**
 	 * error
 	 */
@@ -8323,243 +8883,16 @@ export type GetFlowErrors = {
 	503: unknown;
 };
 
-export type GetFlowResponses = {
+export type GetWorkshopFlowResponses = {
 	/**
 	 * OK
 	 */
-	200: Flow;
+	200: LibraryFlow;
 };
 
-export type GetFlowResponse = GetFlowResponses[keyof GetFlowResponses];
+export type GetWorkshopFlowResponse = GetWorkshopFlowResponses[keyof GetWorkshopFlowResponses];
 
-export type UpdateFlowData = {
-	body: UpdateFlowRequest;
-	path: {
-		id: string;
-		name: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows/{name}';
-};
-
-export type UpdateFlowErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	409: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type UpdateFlowResponses = {
-	/**
-	 * OK
-	 */
-	200: Flow;
-};
-
-export type UpdateFlowResponse = UpdateFlowResponses[keyof UpdateFlowResponses];
-
-export type DeleteFlowBindingData = {
-	body?: never;
-	path: {
-		id: string;
-		name: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows/{name}/binding';
-};
-
-export type DeleteFlowBindingErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	409: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type DeleteFlowBindingResponses = {
-	/**
-	 * No Content
-	 */
-	204: void;
-};
-
-export type DeleteFlowBindingResponse =
-	DeleteFlowBindingResponses[keyof DeleteFlowBindingResponses];
-
-export type GetFlowBindingData = {
-	body?: never;
-	path: {
-		id: string;
-		name: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows/{name}/binding';
-};
-
-export type GetFlowBindingErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type GetFlowBindingResponses = {
-	/**
-	 * OK
-	 */
-	200: FlowBinding;
-};
-
-export type GetFlowBindingResponse = GetFlowBindingResponses[keyof GetFlowBindingResponses];
-
-export type PutFlowBindingData = {
-	body: FlowBindingRequest;
-	path: {
-		id: string;
-		name: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows/{name}/binding';
-};
-
-export type PutFlowBindingErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	409: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type PutFlowBindingResponses = {
-	/**
-	 * OK
-	 */
-	200: FlowBinding;
-};
-
-export type PutFlowBindingResponse = PutFlowBindingResponses[keyof PutFlowBindingResponses];
-
-export type CopyFlowData = {
-	body: CopyFlowRequest;
-	path: {
-		id: string;
-		name: string;
-	};
-	query?: never;
-	url: '/api/projects/{id}/flows/{name}/copy';
-};
-
-export type CopyFlowErrors = {
-	/**
-	 * error
-	 */
-	400: unknown;
-	/**
-	 * error
-	 */
-	401: unknown;
-	/**
-	 * error
-	 */
-	403: unknown;
-	/**
-	 * error
-	 */
-	404: unknown;
-	/**
-	 * error
-	 */
-	409: unknown;
-	/**
-	 * error
-	 */
-	503: unknown;
-};
-
-export type CopyFlowResponses = {
-	/**
-	 * Created
-	 */
-	201: Flow;
-};
-
-export type CopyFlowResponse = CopyFlowResponses[keyof CopyFlowResponses];
-
-export type ListFlowVersionsData = {
+export type ListWorkshopFlowVersionsData = {
 	body?: never;
 	path: {
 		id: string;
@@ -8569,7 +8902,7 @@ export type ListFlowVersionsData = {
 	url: '/api/projects/{id}/flows/{name}/versions';
 };
 
-export type ListFlowVersionsErrors = {
+export type ListWorkshopFlowVersionsErrors = {
 	/**
 	 * error
 	 */
@@ -8592,14 +8925,100 @@ export type ListFlowVersionsErrors = {
 	503: unknown;
 };
 
-export type ListFlowVersionsResponses = {
+export type ListWorkshopFlowVersionsResponses = {
 	/**
 	 * OK
 	 */
 	200: Array<FlowVersion> | null;
 };
 
-export type ListFlowVersionsResponse = ListFlowVersionsResponses[keyof ListFlowVersionsResponses];
+export type ListWorkshopFlowVersionsResponse =
+	ListWorkshopFlowVersionsResponses[keyof ListWorkshopFlowVersionsResponses];
+
+export type ListProjectHarnessesData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/harnesses';
+};
+
+export type ListProjectHarnessesErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListProjectHarnessesResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<ProjectHarness> | null;
+};
+
+export type ListProjectHarnessesResponse =
+	ListProjectHarnessesResponses[keyof ListProjectHarnessesResponses];
+
+export type ListProjectHarnessModelsData = {
+	body?: never;
+	path: {
+		id: string;
+		hid: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/harnesses/{hid}/models';
+};
+
+export type ListProjectHarnessModelsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListProjectHarnessModelsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<ModelInfo> | null;
+};
+
+export type ListProjectHarnessModelsResponse =
+	ListProjectHarnessModelsResponses[keyof ListProjectHarnessModelsResponses];
 
 export type ListMembersData = {
 	body?: never;
@@ -8968,7 +9387,12 @@ export type PreflightProjectData = {
 	path: {
 		id: string;
 	};
-	query?: never;
+	query?: {
+		/**
+		 * a configuration's id: check that one only
+		 */
+		configuration?: string;
+	};
 	url: '/api/projects/{id}/preflight';
 };
 
@@ -9228,6 +9652,48 @@ export type SetProjectSecretResponses = {
 };
 
 export type SetProjectSecretResponse = SetProjectSecretResponses[keyof SetProjectSecretResponses];
+
+export type ListProjectSkillsetsData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/projects/{id}/skillsets';
+};
+
+export type ListProjectSkillsetsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListProjectSkillsetsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<ProjectSkillset> | null;
+};
+
+export type ListProjectSkillsetsResponse =
+	ListProjectSkillsetsResponses[keyof ListProjectSkillsetsResponses];
 
 export type ListWorkshopTicketStatusesData = {
 	body?: never;

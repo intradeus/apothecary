@@ -403,16 +403,17 @@ func TestDisablingAnAccountStandsItDown(t *testing.T) {
 	waitFor(t, "the run to start", func() bool { return x.e.RunToken(active) != "" })
 
 	ctx := context.Background()
+	cfg := x.configure(t, testProject, "builder", "builder", builderParams())
 	a, err := x.srv.Conf.CreateAutomation(ctx, confstore.Automation{
 		ProjectID: testProject, Name: "nightly", Kind: confstore.AutomationCron, Schedule: "0 3 * * *",
-		TicketID: x.newTicket(t, "nightly", ""), Flow: "builder", Enabled: true,
+		TicketID: x.newTicket(t, "nightly", ""), ConfigurationID: cfg, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	off, err := x.srv.Conf.CreateAutomation(ctx, confstore.Automation{
 		ProjectID: testProject, Name: "off", Kind: confstore.AutomationCron, Schedule: "0 4 * * *",
-		TicketID: x.newTicket(t, "off", ""), Flow: "builder", Enabled: false,
+		TicketID: x.newTicket(t, "off", ""), ConfigurationID: cfg, Enabled: false,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -143,7 +143,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w.snapshot = sn.ID
 
-	if w.envcheck, err = x.srv.EnvCheck.Start(ctx, testProject, false); err != nil {
+	if w.envcheck, err = x.srv.EnvCheck.Start(ctx, testProject, "", false); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the envcheck to finish", func() bool {
@@ -719,7 +719,7 @@ func TestListsAreEachPersonsOwn(t *testing.T) {
 	w := newWorld(t)
 	for _, path := range []string{
 		"/api/runs", "/api/projects", "/api/integrations", "/api/credentials",
-		"/api/skills", "/api/skillsets", "/api/channels", "/api/flows", "/api/pings?status=all",
+		"/api/skills", "/api/skillsets", "/api/channels", "/api/pings?status=all",
 	} {
 		res, body := w.do(t, "GET", path, nil, w.other)
 		if res.StatusCode != http.StatusOK {
@@ -730,16 +730,25 @@ func TestListsAreEachPersonsOwn(t *testing.T) {
 		if err := json.Unmarshal(body, &list); err != nil || len(list) != 0 {
 			t.Errorf("%s as other = %s, want an empty list", path, body)
 		}
-		// The owner's holds something (flows aside: this fixture saved none),
-		// so the empty list above is a filter and not an empty server.
-		if strings.HasPrefix(path, "/api/flows") {
-			continue
-		}
+		// The owner's holds something, so the empty list above is a filter
+		// and not an empty server.
 		res, body = w.do(t, "GET", path, nil, nil)
 		if err := json.Unmarshal(body, &list); err != nil || len(list) == 0 {
 			t.Errorf("%s as the owner = %d %s", path, res.StatusCode, body)
 		}
 	}
+	// A library lists the built-ins to everyone, and one's own saved flows
+	// to oneself alone.
+	w.expect(t, "the owner's flow", nil, "POST", "/api/flows", CreateFlowRequest{Name: "loop", YAML: loopFlowDoc}, http.StatusCreated)
+	for _, f := range decode[[]LibraryFlow](t, w.expect(t, "other's library", w.other, "GET", "/api/flows", nil, 200)) {
+		if !f.Builtin {
+			t.Errorf("other's library holds %s", f.Name)
+		}
+	}
+	if f := decode[LibraryFlow](t, w.expect(t, "the owner's", nil, "GET", "/api/flows/loop", nil, 200)); f.Builtin {
+		t.Errorf("the owner's flow = %+v", f)
+	}
+	w.expect(t, "other's", w.other, "GET", "/api/flows/loop", nil, 404)
 }
 
 func secretsKey(t *testing.T) secrets.Key {

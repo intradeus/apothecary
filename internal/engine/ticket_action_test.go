@@ -229,8 +229,9 @@ main:
   - { id: kick, type: action, action: ticket_transition, with: { to: $in_progress_status } }
   - { id: build, type: agent, harness: $harness, model: $model, agent: builder }
 `
-	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Bindings = staticBindings{"in_progress_status": "in progress"} }, mustFlow(t, doc))
-	runID, err := h.e.CreateRun(context.Background(), linkedTicket, "tkp", testProject)
+	h := newHarness(t, mustFlow(t, doc))
+	h.confs.params(map[string]string{"in_progress_status": "in progress"})
+	runID, err := h.e.CreateRun(context.Background(), linkedTicket, "", testProject)
 	if err != nil {
 		t.Fatal(err)
 	}

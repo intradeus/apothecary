@@ -5,7 +5,7 @@ import { goto } from '$app/navigation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
-import { aProject, aTicketRow, aViewerProject } from '$test/fixtures';
+import { aConfiguration, aDefault, aProject, aTicketRow, aViewerProject } from '$test/fixtures';
 import { toasts } from '$lib/ui/toast.svelte';
 import { aFlow, anIntegration } from '$test/fixtures/app.svelte';
 import { anOpenMr, bound } from '$test/fixtures/run-components';
@@ -24,12 +24,13 @@ vi.mock('$lib/api', () => ({
 		projects: {
 			tickets: vi.fn(),
 			mergeRequests: vi.fn(),
-			get: vi.fn(),
 			branches: vi.fn(),
+			harnesses: vi.fn(),
 			startRunOnNothing: vi.fn()
 		},
-		flows: { list: vi.fn(), get: vi.fn(), binding: vi.fn() },
-		integrations: { list: vi.fn(), models: vi.fn() },
+		configurations: { list: vi.fn(), defaults: vi.fn() },
+		flows: { inWorkshop: vi.fn(), getInWorkshop: vi.fn() },
+		integrations: { list: vi.fn() },
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
@@ -335,22 +336,27 @@ describe('NewRunDialog', () => {
 	});
 	describe('on nothing', () => {
 		const sandbox = aFlow({ name: 'workspace-only', builtin: true, operatesOn: 'nothing' });
+		const poke = aConfiguration({
+			id: 'c-poke',
+			name: 'Poke around',
+			flowName: 'workspace-only',
+			operatesOn: 'nothing'
+		});
 		const nothingTab = () => screen.getByRole('tab', { name: 'Nothing' });
 		const startBtn = () => screen.getByRole('button', { name: 'Start run' });
 		const started = () => vi.mocked(api.projects.startRunOnNothing).mock.calls.at(-1)!;
+		const ready = () => waitFor(() => expect(startBtn()).toBeEnabled());
 
 		beforeEach(() => {
 			vi.useFakeTimers({ toFake: ['Date'] });
 			vi.setSystemTime(new Date(2026, 10, 17, 18, 40));
-			vi.mocked(api.flows.list).mockResolvedValue([sandbox, aFlow({ name: 'builder' })]);
-			vi.mocked(api.flows.get).mockResolvedValue(sandbox);
-			vi.mocked(api.flows.binding).mockResolvedValue({
-				projectId: 'p1',
-				flowName: 'workspace-only',
-				params: {},
-				updatedAt: ''
-			});
-			vi.mocked(api.projects.get).mockResolvedValue(aProject({ id: 'p1' }));
+			vi.mocked(api.configurations.list).mockResolvedValue([poke]);
+			vi.mocked(api.configurations.defaults).mockResolvedValue([
+				aDefault({ kind: 'nothing', configurationId: poke.id })
+			]);
+			vi.mocked(api.flows.inWorkshop).mockResolvedValue([sandbox, aFlow({ name: 'builder' })]);
+			vi.mocked(api.flows.getInWorkshop).mockResolvedValue(sandbox);
+			vi.mocked(api.projects.harnesses).mockResolvedValue([]);
 			vi.mocked(api.projects.branches).mockResolvedValue([
 				{ name: 'main', isDefault: true },
 				{ name: 'dev', isDefault: false }
@@ -388,31 +394,50 @@ describe('NewRunDialog', () => {
 			await waitFor(() => expect(screen.getByRole('button', { name: /Start run/ })).toBeDisabled());
 		});
 
-		it('starts one in a click: named for the time, on a fresh branch off the default', async () => {
+		it('starts one in a click on the default: named for the time, on a fresh branch off the default', async () => {
 			const props = open();
 			await userEvent.click(nothingTab());
 			await screen.findByRole('combobox', { name: 'Start from' });
 			await waitFor(() =>
-				expect(screen.getByRole('combobox', { name: 'Flow' })).toHaveTextContent('workspace-only')
+				expect(screen.getByRole('combobox', { name: 'Configuration' })).toHaveTextContent(
+					'Poke around'
+				)
 			);
+			await ready();
 			await userEvent.click(startBtn());
 
 			await waitFor(() => expect(goto).toHaveBeenCalledWith('/runs/01NEWRUN00000000000000ZZZZ'));
 			expect(started()).toEqual([
 				'p1',
 				{
-					flow: 'workspace-only',
+					configuration: 'c-poke',
 					title: 'manual run - 2026-11-17 18:40',
 					branch: 'main',
 					onBranch: false,
 					newBranch: 'apothecary/manual-run-2026-11-17-18-40-gxjj',
 					params: {},
-					skillsets: []
+					skillsets: undefined
 				}
 			]);
 			expect(props.open).toBe(false);
 			expect(fleet.refresh).toHaveBeenCalled();
 			expect(toasts.list.at(-1)?.text).toMatch(/^Run .* started$/);
+		});
+
+		it('sends the flow picked by hand with no configuration', async () => {
+			open({ projectId: 'p1' });
+			await userEvent.click(nothingTab());
+			await ready();
+			await userEvent.click(screen.getByRole('combobox', { name: 'Configuration' }));
+			await userEvent.click(screen.getByRole('option', { name: /No configuration/ }));
+			await waitFor(() =>
+				expect(screen.getByRole('combobox', { name: 'Flow' })).toHaveTextContent('workspace-only')
+			);
+			await userEvent.click(startBtn());
+
+			await waitFor(() => expect(api.projects.startRunOnNothing).toHaveBeenCalled());
+			expect(started()[1]).toMatchObject({ flow: 'workspace-only' });
+			expect(started()[1]).not.toHaveProperty('configuration');
 		});
 
 		it('sends the name, the branch and working on it itself, in the workshop picked', async () => {
@@ -498,6 +523,7 @@ describe('NewRunDialog', () => {
 			);
 			const props = open({ projectId: 'p1' });
 			await userEvent.click(nothingTab());
+			await ready();
 			await userEvent.click(startBtn());
 
 			expect(await screen.findByText('environment capacity reached')).toBeInTheDocument();

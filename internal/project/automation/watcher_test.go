@@ -124,12 +124,16 @@ func (c *fakeChannel) Send(_ context.Context, n notifyport.Notification) error {
 type harness struct {
 	w       *Watcher
 	conf    *confstore.Service
+	mem     *confstore.Mem
 	eng     *fakeEngine
 	src     *fake.TicketSource
 	ch      *fakeChannel
 	project confstore.Project
 	source  confstore.Integration
 	now     time.Time
+	// configs are the workshop's configurations by what their flow starts
+	// on: "ticket" (flow tk), "merge_request" (rev), "nothing" (sandbox).
+	configs map[string]string
 }
 
 // owner owns the harness's integrations and workshop.
@@ -141,7 +145,8 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf := confstore.New(confstore.NewMem(), key)
+	mem := confstore.NewMem()
+	conf := confstore.New(mem, key)
 	ctx := context.Background()
 	mk := func(port, name string) confstore.Integration {
 		var sec map[string]string
@@ -162,17 +167,28 @@ func newHarness(t *testing.T) *harness {
 		UserID: owner, Name: "p1", RepoAccountID: repoHost.ID, ProvisionerID: prov.ID, HarnessIDs: []string{hs.ID},
 		TicketSourceID: source.ID,
 		Repo:           confstore.RepoConfig{URL: "https://gitlab.com/g/p.git", Locator: "42"},
-		DefaultFlow:    "builder",
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	configs := map[string]string{}
+	for kind, doc := range map[string]string{"ticket": ticketFlow, "merge_request": reviewerYAML, "nothing": nothingFlow} {
+		name := strings.TrimPrefix(strings.SplitN(doc, "\n", 2)[0], "name: ")
+		if _, err := conf.SaveFlow(ctx, owner, name, doc, nil); err != nil {
+			t.Fatal(err)
+		}
+		c, err := conf.CreateConfiguration(ctx, confstore.Configuration{ProjectID: p.ID, Name: "on-" + kind, FlowName: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		configs[kind] = c.ID
 	}
 	src := &fake.TicketSource{Tickets: []trackerport.SourceTicket{
 		{Key: "DEV-1", RemoteID: "1001", Title: "First", Body: "do one", URL: "https://tracker.local/DEV-1"},
 		{Key: "DEV-2", RemoteID: "1002", Title: "Second", Body: "do two", URL: "https://tracker.local/DEV-2"},
 	}}
-	h := &harness{conf: conf, eng: &fakeEngine{}, src: src, ch: &fakeChannel{}, project: p, source: source,
-		now: time.Date(2026, 10, 23, 8, 0, 0, 0, time.UTC)}
+	h := &harness{conf: conf, mem: mem, eng: &fakeEngine{}, src: src, ch: &fakeChannel{}, project: p, source: source,
+		now: time.Date(2026, 10, 23, 8, 0, 0, 0, time.UTC), configs: configs}
 	sources := fakeSources{src}
 	h.w = &Watcher{
 		Runs:    h.eng,
@@ -210,11 +226,20 @@ func (h *harness) records(t *testing.T) map[string]confstore.Ticket {
 	return got
 }
 
+// automation saves a, naming the workshop's configuration whose flow fits
+// its kind when it names none.
 func (h *harness) automation(t *testing.T, a confstore.Automation) confstore.Automation {
 	t.Helper()
 	a.ProjectID = h.project.ID
-	if a.Flow == "" {
-		a.Flow = "builder"
+	if a.ConfigurationID == "" {
+		switch {
+		case a.Kind == confstore.AutomationMergeRequest:
+			a.ConfigurationID = h.configs["merge_request"]
+		case a.Kind == confstore.AutomationCron && a.TicketID == "":
+			a.ConfigurationID = h.configs["nothing"]
+		default:
+			a.ConfigurationID = h.configs["ticket"]
+		}
 	}
 	created, err := h.conf.CreateAutomation(context.Background(), a)
 	if err != nil {
@@ -251,19 +276,20 @@ func (h *harness) get(t *testing.T, id string) confstore.Automation {
 }
 
 // A tracker query records what it finds on the workshop's source, marked
-// with the automation, and starts one run of its flow per new record with
-// its params, by "automation". The next pass finds nothing new to do.
+// with the automation, and starts one run of its configuration per new
+// record — the configuration and nothing else: no flow, no params — by
+// "automation". The next pass finds nothing new to do.
 func TestTrackerQueryRecordsAndStartsOnce(t *testing.T) {
 	h := newHarness(t)
 	a := h.automation(t, confstore.Automation{Name: "inbox", Kind: confstore.AutomationTrackerQuery,
-		Query: "do", Params: map[string]string{"plan_gate": "false"}, Enabled: true})
+		Query: "do", Enabled: true})
 	h.pass(t)
 	if n := h.eng.count(); n != 2 {
 		t.Fatalf("runs created = %d, want 2 (last error %q)", n, h.get(t, a.ID).LastError)
 	}
 	call := h.eng.calls[0]
-	if call.Flow != "builder" || call.In.By != By || call.In.Params["plan_gate"] != "false" ||
-		call.Ticket.SourceKey != "DEV-1" || call.Ticket.Title != "First" || call.Ticket.TicketID == "" {
+	if call.Flow != "" || call.In.Flow != "" || call.In.Params != nil || call.In.Skillsets != nil || call.In.Configuration != h.configs["ticket"] ||
+		call.In.By != By || call.In.Automation != a.ID || call.Ticket.SourceKey != "DEV-1" || call.Ticket.Title != "First" || call.Ticket.TicketID == "" {
 		t.Errorf("first run = %+v", call)
 	}
 	recs := h.records(t)
@@ -439,7 +465,8 @@ func TestCronFiresOncePerSlot(t *testing.T) {
 	}
 	h.now = h.now.Add(90 * time.Minute) // 09:30
 	h.pass(t)
-	if n := h.eng.count(); n != 1 || h.eng.calls[0].Ticket.TicketID != tk.ID || h.eng.calls[0].In.By != By {
+	if n := h.eng.count(); n != 1 || h.eng.calls[0].Ticket.TicketID != tk.ID || h.eng.calls[0].In.By != By ||
+		h.eng.calls[0].Flow != "" || h.eng.calls[0].In.Configuration != h.configs["ticket"] || h.eng.calls[0].In.Params != nil {
 		t.Fatalf("runs at 09:30 = %d (%+v)", n, h.eng.calls)
 	}
 	if got := h.get(t, a.ID); got.LastFiredAt == nil || !got.LastFiredAt.Equal(h.now) {
@@ -604,22 +631,19 @@ outcomes:
 // ticket of its own keyed by the merge request.
 func TestMergeRequestAutomationStartsOnOthersMergeRequestsOnce(t *testing.T) {
 	h := newHarness(t)
-	ctx := context.Background()
-	if _, err := h.conf.SaveFlow(ctx, h.project.ID, "rev", reviewerYAML, nil); err != nil {
-		t.Fatal(err)
-	}
 	mr := func(iid int, author string, draft bool) repoport.MRInfo {
 		return repoport.MRInfo{Ref: repoport.MRRef{IID: iid, URL: fmt.Sprintf("https://gitlab.com/g/p/-/merge_requests/%d", iid)},
 			Title: fmt.Sprintf("change %d", iid), Author: author, State: repoport.MROpen, Draft: draft, Source: "feature", Target: "main"}
 	}
 	h.eng.MRs = []repoport.MRInfo{mr(5, "bob", true), mr(4, "alice", false), mr(3, "apothecary", false)}
-	a := h.automation(t, confstore.Automation{Name: "review others", Kind: confstore.AutomationMergeRequest, Flow: "rev", Enabled: true})
+	a := h.automation(t, confstore.Automation{Name: "review others", Kind: confstore.AutomationMergeRequest, Enabled: true})
 	h.pass(t)
 	if n := h.eng.count(); n != 1 {
 		t.Fatalf("runs = %d, want one (alice's)", n)
 	}
 	c := h.eng.calls[0]
-	if c.In.MR == nil || c.In.MR.IID != 4 || c.In.By != By || c.Flow != "rev" || !strings.Contains(c.Ticket.Title, "(!4 by alice)") ||
+	if c.In.MR == nil || c.In.MR.IID != 4 || c.In.By != By || c.Flow != "" || c.In.Configuration != h.configs["merge_request"] || c.In.Params != nil ||
+		!strings.Contains(c.Ticket.Title, "(!4 by alice)") ||
 		c.Ticket.TicketID != "" || !strings.Contains(c.Ticket.Goal, mr(4, "", false).Ref.URL) {
 		t.Errorf("call = %+v", c)
 	}
@@ -639,27 +663,85 @@ func TestMergeRequestAutomationStartsOnOthersMergeRequestsOnce(t *testing.T) {
 	}
 }
 
-// Each kind starts the flows whose runs are started on what it finds: a
-// merge request, or a ticket (operates_on).
-func TestAutomationOperatesOnKinds(t *testing.T) {
-	h := newHarness(t)
+// An automation starts nothing on a configuration a run could not start
+// on: one that is not (or no longer) the workshop's, one whose flow does not
+// resolve, one whose flow was edited onto something the automation does not
+// start. Each fails into last_error before anything is polled — no ticket
+// recorded, no run — and the next pass after a fix fires as usual.
+func TestABrokenConfigurationFailsIntoLastError(t *testing.T) {
 	ctx := context.Background()
-	if _, err := h.conf.SaveFlow(ctx, h.project.ID, "rev", reviewerYAML, nil); err != nil {
+	h := newHarness(t)
+	a := h.automation(t, confstore.Automation{Name: "inbox", Kind: confstore.AutomationTrackerQuery, Enabled: true})
+	assertRefused := func(name, want string) {
+		t.Helper()
+		h.pass(t)
+		got := h.get(t, a.ID)
+		if h.eng.count() != 0 || len(h.records(t)) != 0 || got.LastFiredAt != nil || !strings.Contains(got.LastError, want) {
+			t.Fatalf("%s: runs %d, records %d, marks %+v; want last_error with %q", name, h.eng.count(), len(h.records(t)), got, want)
+		}
+	}
+
+	// The flow no longer parses.
+	if err := h.mem.UpsertFlow(ctx, confstore.FlowRow{UserID: owner, Name: "tk", YAML: "name: [", Hash: "h-broken"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := h.conf.CreateAutomation(ctx, confstore.Automation{ProjectID: h.project.ID, Name: "x", Kind: confstore.AutomationMergeRequest, Flow: "builder"})
-	if err == nil || !strings.Contains(err.Error(), "starts its runs on a ticket") {
-		t.Errorf("merge_request on the builder flow: %v", err)
+	assertRefused("unparsable flow", `configuration "on-ticket": flow "tk"`)
+	// The flow now starts its runs on a merge request.
+	if _, err := h.conf.SaveFlow(ctx, owner, "tk", strings.Replace(ticketFlow, "version: 5\n", "version: 5\noperates_on: merge_request\n", 1), nil); err != nil {
+		t.Fatal(err)
 	}
-	_, err = h.conf.CreateAutomation(ctx, confstore.Automation{ProjectID: h.project.ID, Name: "y", Kind: confstore.AutomationTrackerQuery, Flow: "rev"})
-	if err == nil || !strings.Contains(err.Error(), "starts its runs on a merge request") {
-		t.Errorf("tracker_query on a reviewer flow: %v", err)
+	assertRefused("a flow that no longer fits", "starts its runs on a merge request")
+	// The configuration is another workshop's.
+	other, err := h.conf.CreateProject(ctx, confstore.Project{UserID: owner, Name: "p2", RepoAccountID: h.project.RepoAccountID,
+		ProvisionerID: h.project.ProvisionerID, HarnessIDs: h.project.HarnessIDs, Repo: confstore.RepoConfig{URL: "https://gitlab.com/g/q.git"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = h.conf.CreateAutomation(ctx, confstore.Automation{ProjectID: h.project.ID, Name: "z", Kind: confstore.AutomationMergeRequest, Flow: "rev", Repo: "ghost"})
-	if err == nil || !strings.Contains(err.Error(), `no repository "ghost"`) {
-		t.Errorf("unknown repo: %v", err)
+	if _, err := h.conf.SaveFlow(ctx, owner, "tk", ticketFlow, nil); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := h.conf.CreateConfiguration(ctx, confstore.Configuration{ProjectID: other.ID, Name: "theirs", FlowName: "tk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := h.get(t, a.ID)
+	stored.ConfigurationID = theirs.ID
+	if err := h.conf.DB().UpsertAutomation(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	assertRefused("another workshop's configuration", "configuration "+theirs.ID)
+	if len(h.ch.sent) != 1 {
+		t.Errorf("notifications = %+v, want one blocker for the streak", h.ch.sent)
+	}
+
+	// Its own configuration again: the tickets are found and started.
+	stored.ConfigurationID = h.configs["ticket"]
+	if err := h.conf.DB().UpsertAutomation(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	h.pass(t)
+	if got := h.get(t, a.ID); h.eng.count() != 2 || got.LastError != "" {
+		t.Errorf("fixed: runs %d, last_error %q", h.eng.count(), got.LastError)
 	}
 }
+
+// An automation naming no configuration is off: the store keeps it so, and
+// a pass handed one anyway starts and marks nothing.
+func TestAnAutomationWithNoConfigurationNeverFires(t *testing.T) {
+	h := newHarness(t)
+	a, err := h.conf.CreateAutomation(context.Background(), confstore.Automation{ProjectID: h.project.ID, Name: "unset", Kind: confstore.AutomationTrackerQuery})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Enabled = true
+	h.w.pass(context.Background(), a)
+	if got := h.get(t, a.ID); h.eng.count() != 0 || len(h.records(t)) != 0 || got.LastPolledAt != nil || got.LastError != "" {
+		t.Errorf("runs %d, records %d, marks %+v", h.eng.count(), len(h.records(t)), got)
+	}
+}
+
+// ticketFlow is a flow whose runs are started on a ticket.
+const ticketFlow = "name: tk\nversion: 5\nparameters: { harness: fake, model: fake/model }\nagents:\n  - { name: b, prompt: do b }\nmain:\n  - { id: build, type: agent, agent: b, harness: $harness, model: $model }\n"
 
 // nothingFlow is a flow whose runs are started on nothing.
 const nothingFlow = "name: sandbox\nversion: 5\noperates_on: nothing\nparameters: {}\nmain:\n  - { id: work, type: manual, question: \"yours\" }\n"
@@ -670,18 +752,14 @@ const nothingFlow = "name: sandbox\nversion: 5\noperates_on: nothing\nparameters
 // skipped — the run holds no work item to be busy on, so the automation is.
 func TestCronOnNothing(t *testing.T) {
 	h := newHarness(t)
-	ctx := context.Background()
-	if _, err := h.conf.SaveFlow(ctx, h.project.ID, "sandbox", nothingFlow, nil); err != nil {
-		t.Fatal(err)
-	}
-	a := h.automation(t, confstore.Automation{Name: "nightly", Kind: confstore.AutomationCron, Schedule: "0 9 * * *", Flow: "sandbox", Enabled: true})
+	a := h.automation(t, confstore.Automation{Name: "nightly", Kind: confstore.AutomationCron, Schedule: "0 9 * * *", Enabled: true})
 	h.now = h.now.Add(90 * time.Minute) // 09:30
 	h.pass(t)
 	if n := h.eng.count(); n != 1 {
 		t.Fatalf("runs at 09:30 = %d (%+v)", n, h.eng.calls)
 	}
 	c := h.eng.calls[0]
-	if c.Ticket.TicketID != "" || c.Ticket.Title != "nightly - 2026-10-23 09:30" || c.Flow != "sandbox" || c.In.By != By || c.In.Automation != a.ID {
+	if c.Ticket.TicketID != "" || c.Ticket.Title != "nightly - 2026-10-23 09:30" || c.Flow != "" || c.In.Configuration != h.configs["nothing"] || c.In.By != By || c.In.Automation != a.ID {
 		t.Errorf("started = %+v", c)
 	}
 	// The next slot, with that run still going: skipped, and said.
@@ -708,10 +786,7 @@ func TestCronOnNothing(t *testing.T) {
 // A refusal, or runs that cannot be read, spends the slot and is recorded.
 func TestCronOnNothingFailures(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.conf.SaveFlow(context.Background(), h.project.ID, "sandbox", nothingFlow, nil); err != nil {
-		t.Fatal(err)
-	}
-	a := h.automation(t, confstore.Automation{Name: "nightly", Kind: confstore.AutomationCron, Schedule: "0 9 * * *", Flow: "sandbox", Enabled: true})
+	a := h.automation(t, confstore.Automation{Name: "nightly", Kind: confstore.AutomationCron, Schedule: "0 9 * * *", Enabled: true})
 	h.eng.Fail = errors.New("environment capacity reached")
 	h.now = h.now.Add(90 * time.Minute)
 	h.pass(t)

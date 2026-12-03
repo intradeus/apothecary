@@ -18,6 +18,7 @@ export interface NavItem {
 		| 'tickets'
 		| 'mrs'
 		| 'skills'
+		| 'flows'
 		| 'analytics'
 		| 'system';
 	label: string;
@@ -118,6 +119,16 @@ export const NAV: readonly NavItem[] = [
 		href: () => to.skills(),
 		mobile: false,
 		match: (p) => p.startsWith(to.skills())
+	},
+	{
+		id: 'flows',
+		get label() {
+			return t('nav.flows');
+		},
+		icon: 'flows',
+		href: () => to.flows(),
+		mobile: false,
+		match: (p) => p.startsWith(to.flows())
 	},
 	{
 		id: 'analytics',

@@ -32,7 +32,7 @@ vi.mock('$lib/api', () => ({
 		egress: { denials: vi.fn() },
 		projects: { get: vi.fn() },
 		tickets: { get: vi.fn() },
-		flows: { version: vi.fn(), get: vi.fn() },
+		flows: { workshopVersion: vi.fn(), getInWorkshop: vi.fn() },
 		pings: { answer: vi.fn() }
 	}
 }));
@@ -115,8 +115,8 @@ beforeEach(() => {
 	vi.mocked(api.egress.denials).mockResolvedValue([]);
 	vi.mocked(api.projects.get).mockResolvedValue(aProject());
 	vi.mocked(api.tickets.get).mockResolvedValue(aRecord());
-	vi.mocked(api.flows.version).mockResolvedValue({ yaml: RECIPE } as never);
-	vi.mocked(api.flows.get).mockResolvedValue({ yaml: RECIPE } as never);
+	vi.mocked(api.flows.workshopVersion).mockResolvedValue({ yaml: RECIPE } as never);
+	vi.mocked(api.flows.getInWorkshop).mockResolvedValue({ yaml: RECIPE } as never);
 	vi.mocked(fleet.refresh).mockResolvedValue();
 });
 
@@ -484,7 +484,7 @@ describe('start', () => {
 		await settled();
 		expect(rs.loadError).toBe('no such run');
 		expect(api.projects.get).not.toHaveBeenCalled();
-		expect(api.flows.version).not.toHaveBeenCalled();
+		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
 		stop();
 	});
 
@@ -970,8 +970,8 @@ describe('loadRecipe', () => {
 	it('reads the stages of the flow version the run pinned', async () => {
 		const rs = store(run);
 		await rs.loadRecipe(run);
-		expect(api.flows.version).toHaveBeenCalledWith('proj', 'abc');
-		expect(api.flows.get).not.toHaveBeenCalled();
+		expect(api.flows.workshopVersion).toHaveBeenCalledWith('proj', 'abc');
+		expect(api.flows.getInWorkshop).not.toHaveBeenCalled();
 		expect(rs.stageDefs?.map((s) => s.id)).toEqual(['plan', 'check.lint', 'open']);
 		expect(rs.stageDefs?.[0]).toEqual({
 			id: 'plan',
@@ -988,7 +988,7 @@ describe('loadRecipe', () => {
 	});
 
 	it('sees that it does not', async () => {
-		vi.mocked(api.flows.version).mockResolvedValue({
+		vi.mocked(api.flows.workshopVersion).mockResolvedValue({
 			yaml: 'name: f\nversion: 5\nmain:\n  - { id: a, type: action, action: commit }\n'
 		} as never);
 		const rs = store(run);
@@ -997,10 +997,10 @@ describe('loadRecipe', () => {
 	});
 
 	it('falls back to the current document when the version is gone', async () => {
-		vi.mocked(api.flows.version).mockRejectedValue(new Error('not found'));
+		vi.mocked(api.flows.workshopVersion).mockRejectedValue(new Error('not found'));
 		const rs = store(run);
 		await rs.loadRecipe(run);
-		expect(api.flows.get).toHaveBeenCalledWith('proj', 'builder');
+		expect(api.flows.getInWorkshop).toHaveBeenCalledWith('proj', 'builder');
 		expect(rs.stageDefs).toHaveLength(3);
 	});
 
@@ -1008,16 +1008,16 @@ describe('loadRecipe', () => {
 		const unpinned = aRun({ projectId: 'proj', flowHash: '' });
 		const rs = store(unpinned);
 		await rs.loadRecipe(unpinned);
-		expect(api.flows.version).not.toHaveBeenCalled();
-		expect(api.flows.get).toHaveBeenCalledOnce();
+		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
+		expect(api.flows.getInWorkshop).toHaveBeenCalledOnce();
 	});
 
 	it.each([
 		['a document that will not parse', () => ({ yaml: 'main: [' })],
 		['a document with nothing in it', () => ({ yaml: '' })]
 	])('leaves the strip to the log for %s', async (_, doc) => {
-		vi.mocked(api.flows.version).mockResolvedValue(doc() as never);
-		vi.mocked(api.flows.get).mockResolvedValue(doc() as never);
+		vi.mocked(api.flows.workshopVersion).mockResolvedValue(doc() as never);
+		vi.mocked(api.flows.getInWorkshop).mockResolvedValue(doc() as never);
 		const rs = store(run);
 		rs.stageDefs = [{ id: 'stale', type: '' }];
 		await rs.loadRecipe(run);
@@ -1025,8 +1025,8 @@ describe('loadRecipe', () => {
 	});
 
 	it('leaves the strip to the log when no document reads', async () => {
-		vi.mocked(api.flows.version).mockRejectedValue(new Error('gone'));
-		vi.mocked(api.flows.get).mockRejectedValue(new Error('gone'));
+		vi.mocked(api.flows.workshopVersion).mockRejectedValue(new Error('gone'));
+		vi.mocked(api.flows.getInWorkshop).mockRejectedValue(new Error('gone'));
 		const rs = store(run);
 		await rs.loadRecipe(run);
 		expect(rs.stageDefs).toBeNull();
@@ -1035,8 +1035,8 @@ describe('loadRecipe', () => {
 	it('does nothing for a run outside a project', async () => {
 		const rs = store();
 		await rs.loadRecipe(aRun());
-		expect(api.flows.version).not.toHaveBeenCalled();
-		expect(api.flows.get).not.toHaveBeenCalled();
+		expect(api.flows.workshopVersion).not.toHaveBeenCalled();
+		expect(api.flows.getInWorkshop).not.toHaveBeenCalled();
 	});
 });
 

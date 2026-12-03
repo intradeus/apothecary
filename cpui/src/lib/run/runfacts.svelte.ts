@@ -43,7 +43,7 @@ const docsInflight = new Set<string>();
 
 async function loadDoc(key: string, projectId: string, hash: string) {
 	try {
-		const v = await api.flows.version(projectId, hash);
+		const v = await api.flows.workshopVersion(projectId, hash);
 		const doc = expandDoc(normalizeDoc(parse(v.yaml)));
 		docs.set(key, Object.fromEntries(doc.stages.map((s) => [s.id, s.type])));
 	} catch {
