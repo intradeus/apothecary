@@ -36,7 +36,12 @@ the thing that does: a **configuration**.
   ticket, its type's default (an empty change type is `feat`), else the
   ticket default for any; else the default for runs on nothing. A default
   whose flow stopped starting on its kind is skipped and shown with its
-  problem. None found refuses the start, naming the kind and the type.
+  problem; one whose flow is gone or no longer parses is not skipped: the
+  start is refused naming the configuration, never handed to another
+  default. The start form opens on a type's default, else the any-type one,
+  only while its flow starts on the item's kind; a broken one it does not
+  list, so it passes over it there, in plain sight of the person picking.
+  None found refuses the start, naming the kind and the type.
 - **A start** names a configuration, or a flow by hand, or nothing. The
   layers are the flow's defaults, the configuration's values, the request's
   values. A request's `skillsets` absent is the configuration's; `[]` is

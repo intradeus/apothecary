@@ -23,6 +23,12 @@ describe('defaultFor', () => {
 		expect(defaultFor(defaults, 'merge_request')).toBeUndefined();
 		expect(defaultFor([d('ticket', 'fix', 'fast')], 'ticket', 'feat')).toBeUndefined();
 	});
+	it('skips one that does not fit for the next', () => {
+		expect(defaultFor(defaults, 'ticket', 'fix', (id) => id !== 'fast')?.configurationId).toBe(
+			'any'
+		);
+		expect(defaultFor(defaults, 'ticket', 'fix', () => false)).toBeUndefined();
+	});
 });
 
 describe('typesOf', () => {

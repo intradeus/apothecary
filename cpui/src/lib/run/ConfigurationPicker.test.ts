@@ -117,6 +117,34 @@ describe('ConfigurationPicker', () => {
 			await ready();
 			expect(props.value).toBe('');
 		});
+
+		it('passes over a type default now on merge requests, though listed, to the any-type one', async () => {
+			vi.mocked(api.configurations.defaults).mockResolvedValue([
+				aDefault({ kind: 'ticket', type: '', configurationId: careful.id }),
+				aDefault({ kind: 'ticket', type: 'fix', configurationId: reviewer.id })
+			]);
+			const { props } = mount();
+			await ready();
+			expect(props.value).toBe(careful.id);
+			await userEvent.click(field());
+			expect(screen.getByRole('option', { name: /careful review/ })).toHaveTextContent(
+				'builder · Two reviewers, full verify · default'
+			);
+			expect(screen.getByRole('option', { name: /One-time reviewer/ })).not.toHaveTextContent(
+				'default'
+			);
+		});
+
+		it('passes over a type default not in the list, to the any-type one', async () => {
+			vi.mocked(api.configurations.defaults).mockResolvedValue([
+				aDefault({ kind: 'ticket', type: '', configurationId: careful.id }),
+				aDefault({ kind: 'ticket', type: 'fix', configurationId: nightly.id })
+			]);
+			const { props } = mount();
+			await ready();
+			expect(props.value).toBe(careful.id);
+			expect(props.chosen).toEqual(careful);
+		});
 	});
 
 	it('lists the default first, then the page’s kind, then the others, with none last', async () => {

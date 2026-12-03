@@ -996,6 +996,9 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 	defer res.Close()
 	fl, err := e.flows.Get(ctx, projectID, flowName)
 	if err != nil {
+		if conf != nil {
+			return "", fmt.Errorf("configuration %q: flow %q: %w", conf.Name, flowName, err)
+		}
 		return "", fmt.Errorf("flow %q: %w", flowName, err)
 	}
 	if err := e.items.StartsOn(fl.Name, fl.OperatesOn, items); err != nil {

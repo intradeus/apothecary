@@ -388,7 +388,19 @@ func TestConfigurationDefaults(t *testing.T) {
 	if !strings.Contains(list[2].Problem, `flow "fixer" starts its runs on merge_request, not on a ticket: this default is skipped`) {
 		t.Errorf("the skipped default = %+v", list[2])
 	}
-	// A flow gone is skipped the same way.
+	// A fix default whose flow is gone is not skipped for the kind's: the
+	// start that uses it is refused naming it.
+	gone := fix.Configuration
+	gone.FlowName = "no-such"
+	if err := mem.UpsertConfiguration(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	if got := lookup("ticket", "fix"); got != "fix" {
+		t.Errorf("a default whose flow is gone = %q, want it kept, not the kind's", got)
+	}
+	if err := mem.UpsertConfiguration(ctx, fix.Configuration); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.SaveFlow(ctx, "o1", "fixer", flowDoc("fixer", "harness: opencode, model: fake/model", agentBody), nil); err != nil {
 		t.Fatal(err)
 	}

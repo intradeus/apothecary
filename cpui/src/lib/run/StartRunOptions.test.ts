@@ -32,6 +32,7 @@ type Props = typeof defaults & {
 	askMR?: boolean;
 	under?: Record<string, string>;
 	layer?: 'configuration' | 'run' | 'flow';
+	layerId?: string;
 };
 
 function mount(over: Partial<Props> & Record<string, unknown> = {}) {
@@ -448,6 +449,22 @@ describe('StartRunOptions', () => {
 
 			await vi.waitFor(() => expect(props.skillsets).toBeUndefined());
 			expect(screen.getByRole('checkbox', { name: /docs/ })).toBeChecked();
+		});
+
+		it('starts untouched again on another configuration listing the same sets', async () => {
+			const props = mount({ baseSkillsets: base, layerId: 'cfg-a' });
+			await loaded();
+			await userEvent.click(screen.getByRole('checkbox', { name: /svelte-ui/ }));
+			expect(props.skillsets).toEqual([{ id: 'o1' }]);
+
+			flushSync(() => {
+				props.layerId = 'cfg-b';
+				props.baseSkillsets = [...base];
+			});
+
+			await vi.waitFor(() => expect(props.skillsets).toBeUndefined());
+			expect(screen.getByRole('checkbox', { name: /svelte-ui/ })).toBeChecked();
+			expect(screen.queryByText('1 change')).not.toBeInTheDocument();
 		});
 	});
 

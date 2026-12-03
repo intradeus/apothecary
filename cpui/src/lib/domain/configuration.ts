@@ -89,11 +89,16 @@ export const typesOf = (kind: DefaultKind): readonly string[] =>
 	kind === 'ticket' ? TICKET_CHANGE_TYPES : [];
 
 /** The default an item of the kind and type opens on: its type's own, else
- *  the kind's any-type one; undefined when neither is set. */
+ *  the kind's any-type one; undefined when neither is set. A default whose
+ *  configuration `fits` refuses (its flow now starts on another kind) is
+ *  skipped for the next, as a start skips it. */
 export const defaultFor = (
 	defaults: ConfigurationDefault[],
 	kind: DefaultKind,
-	type = ''
+	type = '',
+	fits: (configurationId: string) => boolean = () => true
 ): ConfigurationDefault | undefined =>
-	(type ? defaults.find((d) => d.kind === kind && d.type === type) : undefined) ??
-	defaults.find((d) => d.kind === kind && d.type === '');
+	(type
+		? defaults.find((d) => d.kind === kind && d.type === type && fits(d.configurationId))
+		: undefined) ??
+	defaults.find((d) => d.kind === kind && d.type === '' && fits(d.configurationId));

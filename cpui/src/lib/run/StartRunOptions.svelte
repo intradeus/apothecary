@@ -31,6 +31,7 @@
 		baseSkillsets = [],
 		under = {},
 		layer = 'configuration',
+		layerId = '',
 		open = false,
 		ready = $bindable(true),
 		idPrefix = 'sro',
@@ -57,6 +58,9 @@
 		/** What the layer is: a configuration, the run a rerun comes from, or
 		 *  only the flow's defaults (a flow picked by hand). */
 		layer?: 'configuration' | 'run' | 'flow';
+		/** Which one of its kind the layer is (a configuration's id): another
+		 *  starts untouched again, even with the same skillsets. */
+		layerId?: string;
 		/** Open Customize by itself (a configuration with a problem, a flow
 		 *  picked by hand). */
 		open?: boolean;
@@ -181,11 +185,14 @@
 	}
 
 	// Skillsets: the layer's still ticked, then the starter's own added. A
-	// new layer starts untouched again.
+	// new layer — another configuration, even one listing the same sets —
+	// starts untouched again.
 	let kept = $state<string[]>([]);
 	let added = $state<SkillsetRef[]>([]);
 	const baseKey = $derived(baseSkillsets.map((s) => s.id).join(' '));
 	$effect(() => {
+		void layer;
+		void layerId;
 		const ids = baseKey ? baseKey.split(' ') : [];
 		untrack(() => {
 			kept = ids;

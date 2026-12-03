@@ -176,6 +176,7 @@
 				{baseSkillsets}
 				under={chosen?.params ?? {}}
 				layer={chosen ? 'configuration' : 'flow'}
+				layerId={chosen?.id ?? ''}
 				open={byHand || !!chosen?.problem}
 				{idPrefix}
 			>

@@ -546,8 +546,10 @@ func (s *Service) DeleteConfigurationDefault(ctx context.Context, projectID, kin
 
 // DefaultConfiguration is the configuration a start on an item of kind,
 // of type typ, gets when it names none: the type's default, else the kind's
-// for any type. A default whose configuration's flow no longer starts on the
-// kind (or no longer resolves) is skipped. ok is false when none is left.
+// for any type. A default whose configuration's flow now starts on another
+// kind is skipped; one whose flow is gone or no longer parses is still the
+// default, so the start that uses it is refused naming it, rather than
+// falling through to another configuration. ok is false when none is left.
 func (s *Service) DefaultConfiguration(ctx context.Context, projectID, kind, typ string) (Configuration, bool, error) {
 	defs, err := s.db.ListConfigurationDefaults(ctx, projectID)
 	if err != nil {
@@ -575,7 +577,7 @@ func (s *Service) DefaultConfiguration(ctx context.Context, projectID, kind, typ
 		f, err := s.ParsedFlow(ctx, projectID, c.FlowName)
 		switch {
 		case errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalid):
-			continue // its flow is gone or broken: skipped, as one that no longer fits
+			// Its flow is gone or broken: the start refuses it by name.
 		case err != nil:
 			return Configuration{}, false, err
 		case f.OperatesOn != kind:

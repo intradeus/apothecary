@@ -148,11 +148,12 @@ func TestDefaultConfigurationLookup(t *testing.T) {
 	if _, err := start(runinput.Ticket{Title: "mr"}, mr); !errors.Is(err, ErrNoDefault) || !strings.Contains(err.Error(), "merge requests") {
 		t.Errorf("merge request: err = %v", err)
 	}
-	// A merge request's default is the merge request kind's.
+	// A merge request's default is the merge request kind's; one whose flow
+	// is gone is refused naming the configuration.
 	h.confs.set(Configuration{ID: "cfg-mr", Name: "mr", FlowName: "reviews"})
 	h.confs.defaults["merge_request/"] = "cfg-mr"
-	if _, err := start(runinput.Ticket{Title: "mr"}, mr); err == nil || !strings.Contains(err.Error(), `flow "reviews"`) {
-		t.Errorf("merge request with a default: err = %v, want its flow looked up", err)
+	if _, err := start(runinput.Ticket{Title: "mr"}, mr); err == nil || !strings.Contains(err.Error(), `configuration "mr": flow "reviews"`) {
+		t.Errorf("merge request with a default: err = %v, want its configuration and flow named", err)
 	}
 	h.confs.defaults = map[string]string{}
 	_, err := start(runinput.Ticket{TicketID: "tk-fix2", Title: "a fix", ChangeType: "fix"}, runinput.Input{})

@@ -159,6 +159,7 @@
 				{baseSkillsets}
 				under={chosen ? chosen.params : (run.params ?? {})}
 				layer={chosen ? 'configuration' : 'run'}
+				layerId={chosen?.id ?? ''}
 				open={byHand || !!chosen?.problem}
 				idPrefix="nr"
 			>

@@ -5,8 +5,9 @@
 	// with a problem dotted and its problem said under the field; "No
 	// configuration" last, for a flow picked by hand. Given the item it opens
 	// on (opensOn), it picks that item's default once the list is in: its
-	// type's own, else the kind's any-type one, else "No configuration" — a
-	// workshop that set no default has not said which configuration to use.
+	// type's own, else the kind's any-type one — each only while its flow
+	// starts on that kind — else "No configuration": a workshop that set no
+	// default has not said which configuration to use.
 	import { untrack } from 'svelte';
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
@@ -68,7 +69,11 @@
 			([cs, ds]) => {
 				if (!live) return;
 				list = cs;
-				fallback = opening ? defaultFor(ds, opening.kind, opening.type ?? '') : undefined;
+				fallback = opening
+					? defaultFor(ds, opening.kind, opening.type ?? '', (id) =>
+							cs.some((c) => c.id === id && c.operatesOn === opening.kind)
+						)
+					: undefined;
 				if (opening) value = openingPick();
 				loaded = true;
 			},
