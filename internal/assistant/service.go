@@ -1194,11 +1194,13 @@ func (svc *Service) freshRepos(ctx context.Context, person, workshop string, for
 }
 
 // fetch brings a workshop's repositories up to date in the person's pod and
-// records how each came out.
+// records how each came out. Its "fetching" frame always has an end: the
+// repositories, or the error that left them as they were.
 func (svc *Service) fetch(ctx context.Context, person, workshop string, items []assistantport.FetchItem) error {
 	svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Text: "fetching"})
 	states, err := svc.Pods.Fetch(ctx, person, items)
 	if err != nil {
+		svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Text: "failed", Error: err.Error()})
 		return err
 	}
 	views := make([]RepoView, 0, len(states))
@@ -1250,6 +1252,7 @@ type Frame struct {
 	Subject  string          `json:"subject,omitempty"`
 	Workshop string          `json:"workshop,omitempty"`
 	Repos    []RepoView      `json:"repos,omitempty"`
+	Error    string          `json:"error,omitempty"` // repos: why a fetch failed
 }
 
 // ringSize is how many frames a person's stream keeps for a reconnect.

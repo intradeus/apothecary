@@ -75,7 +75,10 @@ sits below it, where nothing parses arguments.
   workshop in the CPUI); after the pod is up it fetches unless fresh. A
   fetch is single-flight per person and workshop, on its own deadline: a
   turn arriving mid-fetch waits for it. On page mount was rejected: it
-  would start every visitor's pod.
+  would start every visitor's pod. Its "fetching" repos frame always has
+  an end, the repositories or a "failed" frame with the error, so a warm
+  that fails in the background does not leave the drawer fetching; a
+  conversation moved to another workshop stops showing the old one's fetch.
 - **The git tool's refusals point somewhere**: fetch and pull at the
   conversation start and Refresh, branch and tag at `for-each-ref`, push,
   commit, remote, reset and config at the clone being read-only with no
@@ -98,9 +101,11 @@ sits below it, where nothing parses arguments.
 - `internal/assistant`: `TestATurn`, `TestATurnSaysWhichRepositoriesItReads`,
   `TestRepositoriesChangedMoveTheLiveSession` (the live session's process,
   rules and git tool follow the repositories, turn after turn),
-  `TestAWarmFetchesAndATurnWaitsForIt`, `TestInstructionsClaimNoRepository`.
+  `TestAWarmFetchesAndATurnWaitsForIt`, `TestAWarmFetchThatFailsSaysSo`,
+  `TestInstructionsClaimNoRepository`.
 - `cmd/apothecaryd`: `TestAssistantAdapters` (a multi-repository
   workshop's branches; an extra named like the primary's URL).
   `internal/httpapi`: `TestAssistantWarm`.
-- CPUI: `conversation.svelte.test.ts` (warm per workshop),
+- CPUI: `conversation.svelte.test.ts` (warm per workshop; a failed fetch,
+  a move to another workshop mid-fetch),
   `AssistantPanel.test.ts` ("No workshop on screen"), `api/index.test.ts`.

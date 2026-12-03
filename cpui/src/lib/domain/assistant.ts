@@ -120,7 +120,16 @@ export type AssistantFrame =
 			sessionId: string;
 			message: AssistantMessage;
 	  }
-	| { kind: 'repos'; seq: number; workshop: string; text?: string; repos?: AssistantRepo[] }
+	| {
+			/** A fetch began ("fetching"), came (repos) or failed ("failed",
+			 *  error). */
+			kind: 'repos';
+			seq: number;
+			workshop: string;
+			text?: string;
+			repos?: AssistantRepo[];
+			error?: string;
+	  }
 	| { kind: 'gap' };
 
 // --- fills -------------------------------------------------------------------

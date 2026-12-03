@@ -3,6 +3,7 @@ import { api } from '$lib/api';
 import type {
 	AssistantFrame,
 	AssistantMessage,
+	AssistantRepo,
 	AssistantSession,
 	AssistantStatus
 } from '$lib/domain';
@@ -242,6 +243,32 @@ describe('Conversation.retarget', () => {
 		expect(c.session?.id).toBe('s2');
 		expect(c.messages).toEqual([]);
 	});
+
+	it('leaves a fetch of the workshop it left to that workshop', async () => {
+		const c = await loaded();
+		c.onFrame({ kind: 'repos', seq: 2, workshop: 'w1', text: 'fetching' } as AssistantFrame);
+		await c.retarget('w2');
+		expect(c.fetching).toBe(false);
+		// A refresh of w1 that ends after the move touches nothing of w2.
+		const before = c.status?.repos;
+		const fetched = Promise.withResolvers<AssistantRepo[]>();
+		vi.mocked(api.assistant.refresh).mockReturnValueOnce(fetched.promise);
+		await c.retarget('w1');
+		const refreshing = c.refresh();
+		await c.retarget('w2');
+		c.onFrame({ kind: 'repos', seq: 3, workshop: 'w2', text: 'fetching' } as AssistantFrame);
+		fetched.resolve([{ workshop: 'w1', name: 'web', ok: true, at: 'T' }]);
+		await refreshing;
+		expect([c.fetching, c.status?.repos]).toEqual([true, before]);
+		const failed = Promise.withResolvers<AssistantRepo[]>();
+		vi.mocked(api.assistant.refresh).mockReturnValueOnce(failed.promise);
+		await c.retarget('w1');
+		const failing = c.refresh();
+		await c.retarget('w2');
+		failed.reject(new Error('no token'));
+		await failing;
+		expect(c.error).toBe('');
+	});
 });
 
 describe('Conversation frames', () => {
@@ -302,6 +329,16 @@ describe('Conversation frames', () => {
 		c.onFrame({ kind: 'repos', seq: 4, workshop: 'w1', repos } as AssistantFrame);
 		expect(c.fetching).toBe(false);
 		expect(c.status?.repos).toEqual(repos);
+		// A fetch that fails ends too, and says why.
+		c.onFrame({ kind: 'repos', seq: 5, workshop: 'w1', text: 'fetching' } as AssistantFrame);
+		c.onFrame({
+			kind: 'repos',
+			seq: 6,
+			workshop: 'w1',
+			text: 'failed',
+			error: 'exec refused'
+		} as AssistantFrame);
+		expect([c.fetching, c.error, c.status?.repos]).toEqual([false, 'exec refused', repos]);
 	});
 
 	it('reads the record again after a gap', async () => {

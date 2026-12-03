@@ -675,7 +675,8 @@ export const assistant = {
 					text: str(w.text) || undefined,
 					repos: Array.isArray(w.repos)
 						? (w.repos as Wire.AssistantRepo[]).map(map.toAssistantRepo)
-						: undefined
+						: undefined,
+					error: str(w.error) || undefined
 				})
 			);
 			// Where the stream starts. A position past it is from before the

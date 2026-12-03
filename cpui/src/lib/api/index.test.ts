@@ -2787,12 +2787,13 @@ describe('the assistant stream', () => {
 			repos: [{ workshop: 'w1', name: 'a', ok: true, at: 'T' }]
 		});
 		es.send('repos', { seq: 9, workshop: 'w1', text: 'fetching' });
+		es.send('repos', { seq: 10, workshop: 'w1', text: 'failed', error: 'exec refused' });
 		es.send('message', {
-			seq: 10,
+			seq: 11,
 			session: 's1',
 			message: { session_id: 's1', seq: 1, role: 'assistant', text: 'x', at: 'T' }
 		});
-		es.send('message', { seq: 11 });
+		es.send('message', { seq: 12 });
 		es.send('gap', {});
 		expect(got).toEqual([
 			{ kind: 'state', seq: 4, sessionId: 's1', busy: true },
@@ -2807,14 +2808,22 @@ describe('the assistant stream', () => {
 				repos: [expect.objectContaining({ name: 'a' })]
 			},
 			{ kind: 'repos', seq: 9, workshop: 'w1', text: 'fetching', repos: undefined },
-			expect.objectContaining({ kind: 'message', seq: 10, sessionId: 's1' }),
+			{
+				kind: 'repos',
+				seq: 10,
+				workshop: 'w1',
+				text: 'failed',
+				repos: undefined,
+				error: 'exec refused'
+			},
+			expect.objectContaining({ kind: 'message', seq: 11, sessionId: 's1' }),
 			{ kind: 'gap' }
 		]);
 		// A stream the engine closed opens again, after the last frame.
 		es.readyState = FakeES.CLOSED;
 		es.onerror?.();
 		vi.advanceTimersByTime(3000);
-		expect(FakeES.last.url).toBe('/api/assistant/stream?after=11');
+		expect(FakeES.last.url).toBe('/api/assistant/stream?after=12');
 		// An error on a live stream is the browser's own retry.
 		FakeES.last.onerror?.();
 		expect(FakeES.all).toHaveLength(2);

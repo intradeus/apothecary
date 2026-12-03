@@ -203,8 +203,11 @@ export class Conversation {
 		}
 		if (f.kind === 'repos') {
 			if (f.workshop !== this.workshop || !this.status) return;
-			this.fetching = !f.repos;
+			// A fetch starts with "fetching" and ends with the repositories
+			// or the error that kept them as they were.
+			this.fetching = f.text === 'fetching';
 			if (f.repos) this.status = { ...this.status, repos: f.repos };
+			if (f.error) this.error = f.error;
 			return;
 		}
 		// Which session they are for is known once it is in.
@@ -359,17 +362,20 @@ export class Conversation {
 		}
 	}
 
-	/** Fetch the workshop's repositories into the pod now. */
+	/** Fetch the workshop's repositories into the pod now. What comes back
+	 *  after the person moved to another workshop is not that one's. */
 	async refresh(): Promise<void> {
-		if (!this.workshop || !this.status) return;
+		const workshop = this.workshop;
+		if (!workshop || !this.status) return;
 		this.fetching = true;
 		this.error = '';
 		try {
-			this.status = { ...this.status, repos: await api.assistant.refresh(this.workshop) };
+			const repos = await api.assistant.refresh(workshop);
+			if (workshop === this.workshop && this.status) this.status = { ...this.status, repos };
 		} catch (e) {
-			this.error = errorMessage(e);
+			if (workshop === this.workshop) this.error = errorMessage(e);
 		} finally {
-			this.fetching = false;
+			if (workshop === this.workshop) this.fetching = false;
 		}
 	}
 
@@ -430,6 +436,8 @@ export class Conversation {
 		this.session = null;
 		this.messages = [];
 		this.busy = false;
+		// A fetch of the workshop left ends there: its frames are not this one's.
+		this.fetching = false;
 		this.#idle();
 	}
 

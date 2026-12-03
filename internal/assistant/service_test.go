@@ -1222,6 +1222,33 @@ func TestAWarmFetchesAndATurnWaitsForIt(t *testing.T) {
 	}
 }
 
+// A warm whose fetch fails ends its "fetching" frame with the error: the
+// drawer is never left showing a fetch that is over.
+func TestAWarmFetchThatFailsSaysSo(t *testing.T) {
+	w := newWorld(t, "claude-code")
+	w.pods.fetchE = errors.New("exec refused")
+	_, _, frames, stop := w.svc.Watch("u1", -1)
+	defer stop()
+	if err := w.svc.Warm(context.Background(), "u1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	var got []Frame
+	timeout := time.After(5 * time.Second)
+	for len(got) < 2 {
+		select {
+		case f := <-frames:
+			if f.Kind == "repos" {
+				got = append(got, f)
+			}
+		case <-timeout:
+			t.Fatalf("repos frames = %+v", got)
+		}
+	}
+	if got[0].Text != "fetching" || got[1].Text != "failed" || got[1].Error != "exec refused" || got[1].Workshop != "w1" {
+		t.Errorf("repos frames = %+v", got)
+	}
+}
+
 // A request (phase 5): proposed in a turn by the session's own token,
 // kept with the answer, confirmed (its acts run in order until one fails)
 // or declined, and what came of it is in the next prompt, once.
