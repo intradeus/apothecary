@@ -312,14 +312,14 @@ func TestSetModel(t *testing.T) {
 func TestLiveSessionSwitches(t *testing.T) {
 	h := newAgentHost(newEventLog())
 	p, pr := newPeerProc(t, h, accepts("session/load", "session/set_mode", "session/set_model"))
-	if _, err := h.session(sessionReq{SessionID: "s1"}); err != nil {
-		t.Fatal(err)
+	if res, err := h.session(sessionReq{SessionID: "s1"}); err != nil || res.Proc != p.id {
+		t.Fatalf("load = %+v, %v; want it in %s", res, err, p.id)
 	}
 	h.mu.Lock()
 	h.sessions["s1"].costUSD = 2.5
 	h.mu.Unlock()
 	res, err := h.session(sessionReq{SessionID: "s1", Mode: "plan", Model: "fake/alpha", ReadOnly: true})
-	if err != nil || res.Loaded || res.CostUSD != 2.5 || res.Model != "fake/alpha" {
+	if err != nil || res.Loaded || res.Proc != p.id || res.CostUSD != 2.5 || res.Model != "fake/alpha" {
 		t.Errorf("live session = %+v, %v", res, err)
 	}
 	if got := strings.Join(pr.calls(), " "); got != "session/load session/set_mode session/set_model" {

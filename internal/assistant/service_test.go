@@ -23,17 +23,24 @@ import (
 )
 
 // fakeAgentHost is the shim sidecar's agent API in memory: start, session,
-// prompt, stop, and an event stream. A session already live in its process
-// is answered as it is, not loaded, and keeps the MCP servers it was opened
-// with, as the shim's; stopping the process forgets its sessions. A prompt
-// answers "answered: <its text's first line>" after onPrompt runs (a test
-// fills from there, as the agent would through the MCP face).
+// prompt, stop, and an event stream. A process is its command line and its
+// rules, as the shim's: another start request is another process (p1, p2,
+// … in the order first started). A session already live, in whichever
+// process, is answered as it is, not loaded, naming the process that holds
+// it, and keeps the MCP servers it was opened with, as the shim's; stopping
+// the process forgets its sessions. A prompt answers "answered: <its
+// text's first line>" after onPrompt runs (a test fills from there, as the
+// agent would through the MCP face).
 type fakeAgentHost struct {
 	srv *httptest.Server
 
 	mu       sync.Mutex
 	starts   []map[string]any
 	sessions []map[string]any
+	// procs are the processes' ids by launch key, and the start request
+	// each was started with, by id.
+	procs   map[string]string
+	started map[string]map[string]any
 	// live are the sessions open in each process, by proc then session
 	// id: the MCP servers each was opened with.
 	live     map[string]map[string]any
@@ -44,6 +51,17 @@ type fakeAgentHost struct {
 	onPrompt func(text string)
 	loadFail bool
 	said     string
+}
+
+// holding is the process a session is live in ("" for none) and the MCP
+// servers it holds. f.mu held.
+func (f *fakeAgentHost) holding(id string) (string, any) {
+	for proc, ss := range f.live {
+		if servers, ok := ss[id]; ok {
+			return proc, servers
+		}
+	}
+	return "", nil
 }
 
 func newFakeAgentHost(t *testing.T) *fakeAgentHost {
@@ -61,10 +79,20 @@ func newFakeAgentHost(t *testing.T) *fakeAgentHost {
 	mux.HandleFunc("POST /agent/start", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		json.NewDecoder(r.Body).Decode(&req)
+		key, _ := json.Marshal([]any{req["argv"], req["confine"]})
 		f.mu.Lock()
 		f.starts = append(f.starts, req)
+		if f.procs == nil {
+			f.procs, f.started = map[string]string{}, map[string]map[string]any{}
+		}
+		proc, ok := f.procs[string(key)]
+		if !ok {
+			proc = fmt.Sprintf("p%d", len(f.procs)+1)
+			f.procs[string(key)] = proc
+		}
+		f.started[proc] = req
 		f.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"boot": "b1", "proc": "p1"})
+		json.NewEncoder(w).Encode(map[string]any{"boot": "b1", "proc": proc})
 	}))
 	mux.HandleFunc("POST /agent/session", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
@@ -80,8 +108,8 @@ func newFakeAgentHost(t *testing.T) *fakeAgentHost {
 			f.live[proc] = map[string]any{}
 		}
 		if id, _ := req["session_id"].(string); id != "" {
-			if _, ok := f.live[proc][id]; ok {
-				json.NewEncoder(w).Encode(map[string]any{"session_id": id, "loaded": false})
+			if holder, _ := f.holding(id); holder != "" {
+				json.NewEncoder(w).Encode(map[string]any{"session_id": id, "proc": holder, "loaded": false})
 				return
 			}
 			if f.loadFail {
@@ -89,11 +117,11 @@ func newFakeAgentHost(t *testing.T) *fakeAgentHost {
 				return
 			}
 			f.live[proc][id] = req["mcp_servers"]
-			json.NewEncoder(w).Encode(map[string]any{"session_id": id, "loaded": true})
+			json.NewEncoder(w).Encode(map[string]any{"session_id": id, "proc": proc, "loaded": true})
 			return
 		}
 		f.live[proc]["h-1"] = req["mcp_servers"]
-		json.NewEncoder(w).Encode(map[string]any{"session_id": "h-1", "model": "acme/one"})
+		json.NewEncoder(w).Encode(map[string]any{"session_id": "h-1", "proc": proc, "model": "acme/one"})
 	}))
 	mux.HandleFunc("POST /agent/stop", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -192,6 +220,8 @@ type fakePods struct {
 	hold, fetchHold chan struct{}
 	// fetchE fails every fetch.
 	fetchE error
+	// mended: the broken repository clones.
+	mended bool
 	// writeFail refuses a write to a path holding it.
 	writeFail string
 }
@@ -225,14 +255,14 @@ func (p *fakePods) Folder(r assistantport.Repo) string {
 func (p *fakePods) Fetch(_ context.Context, _ string, items []assistantport.FetchItem) ([]assistantport.RepoState, error) {
 	p.mu.Lock()
 	p.fetches++
-	hold := p.fetchHold
+	hold, mended := p.fetchHold, p.mended
 	p.mu.Unlock()
 	if hold != nil {
 		<-hold
 	}
 	var out []assistantport.RepoState
 	for _, it := range items {
-		st := assistantport.RepoState{Workshop: it.Repo.Workshop, Name: it.Repo.Name, OK: it.Repo.Name != "broken" && it.Repo.Workshop != "w-down", Head: "abc", At: time.Now()}
+		st := assistantport.RepoState{Workshop: it.Repo.Workshop, Name: it.Repo.Name, OK: (it.Repo.Name != "broken" || mended) && it.Repo.Workshop != "w-down", Head: "abc", At: time.Now()}
 		if !st.OK {
 			st.Head, st.Error = "", "clone: repository not found"
 		}
@@ -1065,6 +1095,71 @@ func TestATurnSaysWhichRepositoriesItReads(t *testing.T) {
 		}
 		if strings.Contains(servers, "git-mcp") != tc.git || strings.Contains(servers, "broken") || fetches != tc.fetches {
 			t.Errorf("%s: servers %s, fetches %d", tc.name, servers, fetches)
+		}
+	}
+}
+
+// A conversation whose repositories change between turns (one's fetch
+// mended, then failing again) is not answered by the process its harness
+// session was opened in: that process stops, its git server with it, and
+// the session is loaded into the turn's, whose rules read the turn's
+// repositories and whose git tool serves them, its context kept.
+func TestRepositoriesChangedMoveTheLiveSession(t *testing.T) {
+	w := newWorld(t, "claude-code")
+	ctx := context.Background()
+	s, _, err := w.svc.Open(ctx, "u1", KindGeneral, "w1", "palette", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range []struct {
+		name   string
+		mended bool
+		// proc is the process holding the session after the turn.
+		proc  string
+		stops []string
+	}{
+		{"first turn", false, "p1", nil},
+		{"broken mended", true, "p2", []string{"p1"}},
+		{"broken failing again", false, "p1", []string{"p1", "p2"}},
+	} {
+		if i > 0 {
+			w.pods.mu.Lock()
+			w.pods.mended = step.mended
+			w.pods.mu.Unlock()
+			if _, err := w.svc.Refresh(ctx, "u1", "w1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := w.svc.Send(ctx, "u1", s.ID, "who last touched ci.yml?", nil); err != nil {
+			t.Fatal(err)
+		}
+		answered(t, w.svc, s.ID, 2*(i+1))
+		w.host.mu.Lock()
+		holder, servers := w.host.holding("h-1")
+		holders := 0
+		for _, ss := range w.host.live {
+			if _, ok := ss["h-1"]; ok {
+				holders++
+			}
+		}
+		read := fmt.Sprint(w.host.started[holder]["confine"].(map[string]any)["read"])
+		stops, prompt := slices.Clone(w.host.stops), w.host.prompts[i]
+		w.host.mu.Unlock()
+		if holder != step.proc || holders != 1 || !slices.Equal(stops, step.stops) {
+			t.Errorf("%s: the session is live in %s (%d processes), stops %v; want %s, stops %v", step.name, holder, holders, stops, step.proc, step.stops)
+		}
+		git := fmt.Sprint(servers)
+		if !strings.Contains(git, "api=/workshops/w1/api") || strings.Contains(git, "broken=/workshops/w1/broken") != step.mended {
+			t.Errorf("%s: the live session's git tool = %s", step.name, git)
+		}
+		if !strings.Contains(read, "/workshops/w1/api") || strings.Contains(read, "/workshops/w1/broken") != step.mended {
+			t.Errorf("%s: the live session's process reads %s", step.name, read)
+		}
+		if strings.Contains(prompt, "- broken [git: broken]") != step.mended {
+			t.Errorf("%s: the prompt = %q", step.name, prompt)
+		}
+		if i > 0 && strings.Contains(prompt, "You are the Apothecary assistant") {
+			t.Errorf("%s: the context is lost, the instructions given again: %q", step.name, prompt)
 		}
 	}
 }

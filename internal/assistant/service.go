@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -632,21 +633,31 @@ func (svc *Service) run(ctx context.Context, t *turn, s *Session, red *redactor,
 	}
 	req := sidecar.SessionRequest{SessionID: s.HarnessSession, Proc: st.Proc, Cwd: start.Cwd, Mode: prof.mode, Model: s.Model, MCPServers: servers}
 	sess, err := cl.Session(ctx, req)
-	if err == nil && fresh && req.SessionID != "" && sess.SessionID == req.SessionID && !sess.Loaded {
-		// The harness session is live in its process, which holds the MCP
-		// servers it was opened with: a token since replaced (this turn or
-		// a failed one before it). A session takes its servers only when
-		// opened, so the process starts again and the session is loaded
-		// with the new token, its context kept.
-		svc.status(person, s.ID, "restarting the harness")
-		if err := cl.StopProc(ctx, st.Proc); err != nil {
-			return "", 0, fmt.Errorf("restart the harness: %w", err)
+	if err == nil && req.SessionID != "" && sess.SessionID == req.SessionID && !sess.Loaded {
+		// The harness session is live in a process, which holds the MCP
+		// servers and the rules it was opened with. A session takes its
+		// servers only when opened, so it is opened again, its context
+		// kept, when they are not this turn's: a token since replaced (this
+		// turn or a failed one before it), or another process than this
+		// turn's (a process is its rules, which name the repositories: a
+		// repository since gone or come, and the git tool and the working
+		// directory with it). The process holding it stops, its git server
+		// with it, and the session is loaded into this turn's, started
+		// again when it was the one stopped.
+		holder := cmp.Or(sess.Proc, st.Proc)
+		if fresh || holder != st.Proc {
+			svc.status(person, s.ID, "restarting the harness")
+			if err := cl.StopProc(ctx, holder); err != nil {
+				return "", 0, fmt.Errorf("restart the harness: %w", err)
+			}
+			if holder == st.Proc {
+				if st, err = cl.Start(ctx, startReq); err != nil {
+					return "", 0, fmt.Errorf("start the harness: %w", err)
+				}
+				req.Proc = st.Proc
+			}
+			sess, err = cl.Session(ctx, req)
 		}
-		if st, err = cl.Start(ctx, startReq); err != nil {
-			return "", 0, fmt.Errorf("start the harness: %w", err)
-		}
-		req.Proc = st.Proc
-		sess, err = cl.Session(ctx, req)
 	}
 	if err != nil && req.SessionID != "" {
 		// The harness lost the session (its state went with a volume, or a

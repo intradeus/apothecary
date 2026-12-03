@@ -54,6 +54,16 @@ sits below it, where nothing parses arguments.
   those that failed and why; or no repository and why (no workshop on
   screen, none attached, none fetched). The shared instructions claim no
   repository. The git server is attached exactly when one came, as before.
+- **A conversation whose repositories changed moves to a process of its
+  turn's.** A harness session takes its MCP servers when opened, and the
+  shim answers a session already live as it is, in the process holding it.
+  A process is its command line and its rules, which name the
+  repositories: a repository gone or come (a fetch failing or mended) is
+  another process. The shim's session answer names the process holding
+  the session (`proc`); when it is not the turn's, the engine stops it (its
+  git server with it) and loads the session into the turn's, its context
+  kept, as a replaced token already did. A sidecar that names none is
+  taken as holding it in the turn's process.
 - **The fetch starts on warm.** Typing on a workshop's page warms with that
   workshop (`POST /api/assistant/warm {workshop_id}`, once a minute per
   workshop in the CPUI); after the pod is up it fetches unless fresh. A
@@ -67,8 +77,9 @@ sits below it, where nothing parses arguments.
 
 ## Tests
 
-- `workspace/shim`: `TestFetchClonesThenFollows` (no remote, every branch
-  and tag, upstream's additions and deletions followed),
+- `workspace/shim`: `TestLiveSessionSwitches` (the answer names the
+  process holding the session), `TestFetchClonesThenFollows` (no remote,
+  every branch and tag, upstream's additions and deletions followed),
   `TestFetchDropsAnOldRemote`, `TestFetchBranchDefaultsToRemoteHead`,
   `TestFetchCredentialIsAHeaderOnly` (kept), `TestGitToolOnAFetchedClone`
   (the last five commits, blame, branches and tags; each write refused
@@ -79,6 +90,8 @@ sits below it, where nothing parses arguments.
   (in the agent container: no remote, `push` and `push <url>` fail,
   `branch new` fails, every branch listed).
 - `internal/assistant`: `TestATurn`, `TestATurnSaysWhichRepositoriesItReads`,
+  `TestRepositoriesChangedMoveTheLiveSession` (the live session's process,
+  rules and git tool follow the repositories, turn after turn),
   `TestAWarmFetchesAndATurnWaitsForIt`, `TestInstructionsClaimNoRepository`.
 - `cmd/apothecaryd`: `TestAssistantAdapters` (a multi-repository
   workshop's branches). `internal/httpapi`: `TestAssistantWarm`.
