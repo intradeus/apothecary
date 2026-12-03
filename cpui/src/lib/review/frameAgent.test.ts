@@ -285,30 +285,96 @@ describe('frameAgent', () => {
 	describe('links', () => {
 		const click = (el: Element) =>
 			!el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+		let seen: Element[];
+		let scrollTo: Mock<typeof window.scrollTo>;
+		beforeEach(() => {
+			seen = [];
+			Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+				seen.push(this);
+			});
+			scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {}) as typeof scrollTo;
+		});
 
 		it('opens a link to elsewhere in a new tab, never in the frame', () => {
 			const open = vi.spyOn(window, 'open').mockImplementation(() => null);
 			start('<a href="https://example.test/a"><b>out</b></a>');
 			expect(click(document.querySelector('b')!)).toBe(true);
 			expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/a', '_blank', 'noopener');
+			expect(seen).toEqual([]);
 		});
 
-		it('opens no script or data link, and leaves an in-page one alone', () => {
+		it('opens no script or data link, and leaves a click on no link alone', () => {
 			const open = vi.spyOn(window, 'open').mockImplementation(() => null);
 			start(
-				'<a id="js" href="JavaScript:alert(1)">js</a><a id="data" href="data:text/html,x">d</a><a id="frag" href="#risks">f</a><p>plain</p>'
+				'<a id="js" href="JavaScript:alert(1)">js</a><a id="data" href="data:text/html,x">d</a><p>plain</p>'
 			);
 			expect(click(document.getElementById('js')!)).toBe(true);
 			expect(click(document.getElementById('data')!)).toBe(true);
-			expect(click(document.getElementById('frag')!)).toBe(false);
 			expect(click(document.querySelector('p')!)).toBe(false);
 			expect(open).not.toHaveBeenCalled();
+		});
+
+		it('scrolls to an in-page link’s target inside the frame, never navigating', () => {
+			const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+			start('<a href="#risks"><b>Risks</b></a><p>…</p><h2 id="risks">Risks</h2>');
+			expect(click(document.querySelector('b')!)).toBe(true);
+			expect(seen).toEqual([document.getElementById('risks')]);
+			expect(open).not.toHaveBeenCalled();
+			expect(scrollTo).not.toHaveBeenCalled();
+		});
+
+		it('takes "#" and a "#top" with no such element to the top of the page', () => {
+			start('<a id="hash" href="#">up</a><a id="top" href="#TOP">top</a>');
+			expect(click(document.getElementById('hash')!)).toBe(true);
+			expect(click(document.getElementById('top')!)).toBe(true);
+			expect(scrollTo.mock.calls).toEqual([
+				[0, 0],
+				[0, 0]
+			]);
+			expect(seen).toEqual([]);
+		});
+
+		it('scrolls to an element named "top" rather than the top of the page', () => {
+			start('<a href="#top">top</a><h2 id="top">Top</h2>');
+			expect(click(document.querySelector('a')!)).toBe(true);
+			expect(seen).toEqual([document.getElementById('top')]);
+			expect(scrollTo).not.toHaveBeenCalled();
+		});
+
+		it('finds an <a name> target, and one by its percent-decoded id', () => {
+			start(
+				'<a id="to-old" href="#old">old</a><a id="to-cafe" href="#caf%C3%A9">café</a><a name="old">x</a><h2 id="café">Café</h2>'
+			);
+			expect(click(document.getElementById('to-old')!)).toBe(true);
+			expect(click(document.getElementById('to-cafe')!)).toBe(true);
+			expect(seen).toEqual([
+				document.querySelector('a[name="old"]'),
+				document.getElementById('café')
+			]);
+		});
+
+		it('keeps the frame where it is for a fragment with no target, malformed or not', () => {
+			start('<a id="bad" href="#%E0%A4%A">bad</a><a id="none" href="#nowhere">none</a>');
+			expect(click(document.getElementById('bad')!)).toBe(true);
+			expect(click(document.getElementById('none')!)).toBe(true);
+			expect(seen).toEqual([]);
+			expect(scrollTo).not.toHaveBeenCalled();
+		});
+
+		it('leaves an in-page link the page handles itself to the page', () => {
+			start('<a href="#tab-2">Tab 2</a><section id="tab-2">two</section>');
+			const a = document.querySelector('a')!;
+			a.addEventListener('click', (e) => e.preventDefault());
+			expect(click(a)).toBe(true);
+			expect(seen).toEqual([]);
 		});
 	});
 
 	it('stops listening once stopped', () => {
 		const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-		start();
+		const scrolled = vi.fn();
+		Element.prototype.scrollIntoView = scrolled;
+		start(`${PAGE}<a href="#risks">r</a><b id="risks">x</b>`);
 		stop!();
 		stop = undefined;
 		post.mockClear();
@@ -317,16 +383,27 @@ describe('frameAgent', () => {
 		command({ apo: 'scrollTo', y: 5 });
 		window.dispatchEvent(new Event('scroll'));
 		document.body.insertAdjacentHTML('beforeend', '<h3>Later</h3>');
+		const clicked = new MouseEvent('click', { bubbles: true, cancelable: true });
+		document.querySelector('a')!.dispatchEvent(clicked);
+		expect(clicked.defaultPrevented).toBe(false);
 		vi.advanceTimersByTime(500);
 		expect(post).not.toHaveBeenCalled();
 		expect(scrollTo).not.toHaveBeenCalled();
+		expect(scrolled).not.toHaveBeenCalled();
 	});
 
 	// frameDoc writes these functions into the page as source text: each must
 	// stand alone, with nothing of this module around it.
 	it('runs as source text, every function standing alone', () => {
 		const alone = <T>(fn: T): T => new Function(`return (${String(fn)})`)() as T;
-		start(PAGE, [alone(frameAgent), alone(textOffset), alone(rangeAt), alone(locate)]);
+		const scrolled = vi.fn();
+		Element.prototype.scrollIntoView = scrolled;
+		start(`${PAGE}<a href="#risks">r</a><b id="risks">x</b>`, [
+			alone(frameAgent),
+			alone(textOffset),
+			alone(rangeAt),
+			alone(locate)
+		]);
 		const text = textOf('p', 1);
 		select(text, 12, text, 25);
 		release();
@@ -336,5 +413,7 @@ describe('frameAgent', () => {
 			apo: 'located',
 			comments: [{ id: 'a', anchor: at('webhook first'), under: 0 }]
 		});
+		document.querySelector('a')!.click();
+		expect(scrolled.mock.contexts).toEqual([document.getElementById('risks')]);
 	});
 });
