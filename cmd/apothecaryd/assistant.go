@@ -205,8 +205,7 @@ func (k kindHarness) SecretValues() []string {
 // workshopRepos are a workshop's repositories, when the person may read the
 // workshop: the primary and the extra ones, each on its default branch,
 // with the workshop's repository account's credential, which reaches only
-// the pod's git container, during a fetch (the clones keep no remote and
-// no credential).
+// the pod's git container, during a fetch (the clones keep no credential).
 type workshopRepos struct {
 	conf  *confstore.Service
 	r     *integrations.Resolver

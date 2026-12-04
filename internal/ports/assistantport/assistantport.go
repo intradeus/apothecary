@@ -50,7 +50,7 @@ type Credential struct {
 // FetchItem is one repository to bring up to date, with the credential its
 // host takes (zero: a public repository) and the branch to check out.
 // Each credential goes to its own repository's host only, during the fetch:
-// the clone keeps no remote and no credential.
+// the clone keeps no credential.
 type FetchItem struct {
 	Repo Repo
 	Cred Credential

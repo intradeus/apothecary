@@ -151,9 +151,9 @@ func TestGitToolOnAFetchedClone(t *testing.T) {
 		t.Errorf("branches and tags = %q, %v", out, err)
 	}
 	for args, hint := range map[string]string{
-		"push origin main":     "no remote",
-		"commit -m x":          "no remote",
-		"remote add o x":       "no remote",
+		"push origin main":     "read-only clones",
+		"commit -m x":          "read-only clones",
+		"remote add o x":       "read-only clones",
 		"fetch":                "Refresh",
 		"pull":                 "Refresh",
 		"branch new":           "for-each-ref",

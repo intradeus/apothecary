@@ -113,8 +113,8 @@ func TestLiveK8sAssistantPod(t *testing.T) {
 		t.Error("the repository host stayed reachable after the fetch")
 	}
 	// The agent container reads the clone and cannot write it, nor push
-	// from it: the clone names no remote, a URL leads nowhere (no route, no
-	// credential), every branch is there to read.
+	// from it: origin names the URL alone, which leads nowhere from there
+	// (no route, no credential); every branch is there to read.
 	agentGit := func(args ...string) (string, int) {
 		out, _, code, _ := host.Exec(ctx, person, agentContainer, append([]string{gitBin, "-C", Folder(repo)}, args...), nil)
 		return string(out), code
@@ -125,8 +125,8 @@ func TestLiveK8sAssistantPod(t *testing.T) {
 	if _, code := agentGit("commit", "--allow-empty", "-m", "x"); code == 0 {
 		t.Error("the agent container wrote the clone")
 	}
-	if out, code := agentGit("remote"); code != 0 || strings.TrimSpace(out) != "" {
-		t.Errorf("the clone's remotes = %q (exit %d), want none", out, code)
+	if out, code := agentGit("remote", "get-url", "origin"); code != 0 || strings.TrimSpace(out) != liveRepoURL {
+		t.Errorf("the clone's origin = %q (exit %d), want %s", out, code, liveRepoURL)
 	}
 	if _, code := agentGit("push"); code == 0 {
 		t.Error("a push from the agent container went through")

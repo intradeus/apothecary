@@ -45,15 +45,15 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// keepsNoRemote fails t when the clone at dir names a remote or a URL.
-func keepsNoRemote(t *testing.T, dir string) {
+// keepsOrigin fails t when the clone at dir has another remote than origin,
+// or origin names another URL than url.
+func keepsOrigin(t *testing.T, dir, url string) {
 	t.Helper()
-	if out := gitIn(t, dir, "remote"); out != "" {
-		t.Errorf("%s has remotes %q", dir, out)
+	if out := gitIn(t, dir, "remote"); out != "origin\n" {
+		t.Errorf("%s has remotes %q, want origin", dir, out)
 	}
-	cfg, _ := os.ReadFile(filepath.Join(dir, ".git", "config"))
-	if strings.Contains(string(cfg), "[remote") || strings.Contains(string(cfg), "url") || strings.Contains(string(cfg), "file://") {
-		t.Errorf("%s/.git/config names a remote:\n%s", dir, cfg)
+	if out := gitIn(t, dir, "remote", "get-url", "origin"); out != url+"\n" {
+		t.Errorf("%s origin = %q, want %s", dir, out, url)
 	}
 }
 
@@ -79,12 +79,12 @@ func TestFetchClonesThenFollows(t *testing.T) {
 	if res[0].Dir != a || res[1].Dir != b {
 		t.Errorf("answers out of order: %+v", res)
 	}
-	// The whole history came, on the default branch, with no remote.
+	// The whole history came, on the default branch, origin naming the URL.
 	out, _ := exec.Command(gitPath, "-C", a, "log", "--format=%s").Output()
 	if string(out) != "run task check\nadd the test job\n" {
 		t.Errorf("history = %q", out)
 	}
-	keepsNoRemote(t, a)
+	keepsOrigin(t, a, urlA)
 	if got := gitIn(t, a, "symbolic-ref", "--short", "HEAD"); got != "main\n" {
 		t.Errorf("checked out %q, want main", got)
 	}
@@ -118,7 +118,7 @@ func TestFetchClonesThenFollows(t *testing.T) {
 	if got := gitIn(t, a, "for-each-ref", "--format=%(refname)", "refs/remotes", "refs/tags"); got != "refs/remotes/origin/feature\nrefs/remotes/origin/main\nrefs/tags/v1\nrefs/tags/v2\n" {
 		t.Errorf("refs after upstream moved = %q", got)
 	}
-	keepsNoRemote(t, a)
+	keepsOrigin(t, a, urlA)
 	// A half-made clone is started over.
 	os.RemoveAll(filepath.Join(b, ".git"))
 	if res, _ := fetchAll(context.Background(), gitPath, []string{"file"}, req); !res[1].OK || !res[1].Cloned {
@@ -126,9 +126,10 @@ func TestFetchClonesThenFollows(t *testing.T) {
 	}
 }
 
-// A folder cloned the old way, with an origin remote, loses it on its next
-// fetch and still follows upstream.
-func TestFetchDropsAnOldRemote(t *testing.T) {
+// A folder cloned the old way, one branch and no tags, its origin since
+// pointed elsewhere, is brought back to the repository's URL on its next
+// fetch, and takes every branch.
+func TestFetchFollowsAnOldClone(t *testing.T) {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git")
@@ -140,14 +141,19 @@ func TestFetchDropsAnOldRemote(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("clone: %v %s", err, out)
 	}
+	gitIn(t, dir, "remote", "set-url", "origin", "file:///nowhere")
 	commit("upstream moved")
+	gitIn(t, strings.TrimPrefix(url, "file://"), "branch", "feature")
 	res, err := fetchAll(context.Background(), gitPath, []string{"file"}, fetchRequest{Repos: []fetchRepo{{Dir: dir, URL: url, Branch: "main"}}})
 	if err != nil || !res[0].OK || res[0].Cloned {
 		t.Fatalf("fetch of an old clone = %+v, %v", res, err)
 	}
-	keepsNoRemote(t, dir)
+	keepsOrigin(t, dir, url)
 	if got := gitIn(t, dir, "log", "-n", "1", "--format=%s"); got != "upstream moved\n" {
 		t.Errorf("head after the fetch = %q", got)
+	}
+	if got := gitIn(t, dir, "for-each-ref", "--format=%(refname)", "refs/remotes"); !strings.Contains(got, "refs/remotes/origin/feature\nrefs/remotes/origin/main\n") {
+		t.Errorf("branches after the fetch = %q", got)
 	}
 }
 

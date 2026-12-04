@@ -185,8 +185,7 @@ func (s *gitServer) toolDef() map[string]any {
 	return map[string]any{
 		"name": "git",
 		"description": "Run a read-only git command in one of your repositories: its history, blame, diffs and files at any commit. " +
-			"Each repository is a read-only clone with its default branch checked out, every branch as origin/<name> and every tag; " +
-			"it has no remote. " +
+			"Each repository is a read-only clone with its default branch checked out, every branch as origin/<name> and every tag. " +
 			"args are git's own arguments after `git`, one per element, starting with the subcommand " +
 			`(for example ["log", "--oneline", "-n", "20", "--", "ci.yml"], ["show", "HEAD~3:go.mod"] or ["for-each-ref", "refs/remotes/origin", "refs/tags"]). ` +
 			"Subcommands: " + strings.Join(gitReadCommands, ", ") + ". Nothing that writes, fetches or runs another program.",
@@ -324,7 +323,7 @@ var gitRefusedHints = map[string]string{
 const (
 	gitHintRefresh  = "The repositories are refreshed when the conversation starts, and by Refresh in the assistant's panel: this tool never fetches"
 	gitHintRefs     = `List branches and tags with for-each-ref: ["for-each-ref", "refs/remotes/origin", "refs/tags"]`
-	gitHintReadOnly = "The repositories are read-only clones with no remote: nothing here changes a repository or pushes to one"
+	gitHintReadOnly = "The repositories are read-only clones: nothing here changes a repository or pushes to one"
 )
 
 // gitExactOptions are real options that are prefixes of refused ones: git

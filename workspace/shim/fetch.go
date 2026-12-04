@@ -6,13 +6,14 @@ package main
 //	shim fetch [--protocols https]   < {"repos": [{dir, url, branch, user, pass}…]}
 //
 // once per Refresh or pod wake, while the person's gateway lets the
-// repository host through. Every repository at once, each by its URL and
-// never through a remote: a clone keeps no remote and no URL, so nothing in
-// it names where to push. Every branch lands under refs/remotes/origin/,
-// every tag under refs/tags/, pruned as upstream deletes them; the default
-// branch (branch, or the remote's HEAD when it is empty) is checked out and
-// reset hard to upstream — the `agent` container only ever reads them. A
-// folder cloned before this kept an origin remote: the next fetch drops it.
+// repository host through. Every repository at once, through its `origin`
+// remote, set to the repository's URL on each fetch (added to a folder that
+// has none). Every branch lands under refs/remotes/origin/, every tag under
+// refs/tags/, pruned as upstream deletes them; the default branch (branch,
+// or the remote's HEAD when it is empty) is checked out and reset hard to
+// upstream — the `agent` container only ever reads them. The remote names a
+// URL and nothing more: no credential, and no route from the `agent`
+// container, so nothing there can push through it.
 //
 // Each repository's credential arrives on stdin and goes to its git alone,
 // as an extra HTTP header scoped to its URL's scheme and host through git's
@@ -35,6 +36,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -209,24 +211,26 @@ func fetchOne(ctx context.Context, git string, protocols, env []string, r fetchR
 			return res
 		}
 		res.Cloned = true
-	} else {
-		// A folder cloned with a remote loses it: nothing may name a URL.
-		remotes, err := git1("-C", r.Dir, "remote")
-		if err != nil {
-			res.Error = "remote: " + err.Error()
-			return res
-		}
-		for _, name := range strings.Fields(remotes) {
-			if err := run("-C", r.Dir, "remote", "remove", name); err != nil {
-				res.Error = "remote: " + err.Error()
-				return res
-			}
-		}
+	}
+	// origin follows the repository's URL: set when the folder has it, added
+	// when not (a new folder, or one left without).
+	remotes, err := git1("-C", r.Dir, "remote")
+	if err != nil {
+		res.Error = "remote: " + err.Error()
+		return res
+	}
+	verb := "add"
+	if slices.Contains(strings.Fields(remotes), "origin") {
+		verb = "set-url"
+	}
+	if err := run("-C", r.Dir, "remote", verb, "--", "origin", r.URL); err != nil {
+		res.Error = "remote: " + err.Error()
+		return res
 	}
 	branch := r.Branch
 	if branch == "" {
 		// The remote's HEAD names its default branch.
-		out, err := git1("ls-remote", "--symref", "--", r.URL, "HEAD")
+		out, err := git1("-C", r.Dir, "ls-remote", "--symref", "origin", "HEAD")
 		if err != nil {
 			res.Error = "ls-remote: " + err.Error()
 			return res
@@ -246,7 +250,7 @@ func fetchOne(ctx context.Context, git string, protocols, env []string, r fetchR
 		res.Error = fmt.Sprintf("branch %q is not a branch name", branch)
 		return res
 	}
-	if err := run("-C", r.Dir, "fetch", "--quiet", "--prune", "--no-tags", "--force", "--", r.URL,
+	if err := run("-C", r.Dir, "fetch", "--quiet", "--prune", "--no-tags", "--force", "origin",
 		"refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/tags/*"); err != nil {
 		res.Error = "fetch: " + err.Error()
 		return res

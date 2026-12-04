@@ -1,4 +1,4 @@
-# The assistant's repositories have no remote
+# The assistant's repositories keep no credential
 
 Refines `2026-11-19-the-assistant-pod.md` (the clone, "a fetch"),
 `2026-11-19-the-assistant.md` (the prompt's repositories) and
@@ -34,12 +34,16 @@ sits below it, where nothing parses arguments.
   the fetch; the `agent` container never holds one. A token scoped
   read-only per integration remains possible later; it would narrow only
   what a container escape reaches.
-- **A clone keeps no remote.** `shim fetch` inits a new folder and fetches
-  by URL, never through a named remote, so `.git/config` names no URL:
-  `git push` has no destination, a URL given has no credential and no
-  route (the gateway opens the repository host to the `git` container's
-  fetch alone). A folder cloned before this (with `origin`) loses its
-  remotes on its next fetch.
+- **A clone keeps its `origin`, and no credential.** `shim fetch` sets
+  `origin` to the repository's URL on every fetch (adds it to a folder
+  that has none) and fetches through it, so a URL change is followed and
+  a folder cloned before this, single-branch, carries on. Removing the
+  remote was weighed and dropped (the task's owner's call): with no
+  credential in the `agent` container and no route from it (the gateway
+  opens the repository host to the `git` container's fetch alone), a
+  push through `origin` fails as one by URL would, so taking the remote
+  away would add a remove-and-restore around every fetch and close
+  nothing more.
 - **Every branch and tag.** The fetch takes `refs/heads/*` into
   `refs/remotes/origin/*` and every tag, pruned as upstream deletes them,
   then checks out the workshop's default branch (`FetchItem.Branch`; the
@@ -81,22 +85,22 @@ sits below it, where nothing parses arguments.
   conversation moved to another workshop stops showing the old one's fetch.
 - **The git tool's refusals point somewhere**: fetch and pull at the
   conversation start and Refresh, branch and tag at `for-each-ref`, push,
-  commit, remote, reset and config at the clone being read-only with no
-  remote.
+  commit, remote, reset and config at the clone being read-only.
 
 ## Tests
 
 - `workspace/shim`: `TestLiveSessionSwitches` (the answer names the
-  process holding the session), `TestFetchClonesThenFollows` (no remote,
-  every branch and tag, upstream's additions and deletions followed),
-  `TestFetchDropsAnOldRemote`, `TestFetchBranchDefaultsToRemoteHead`,
+  process holding the session), `TestFetchClonesThenFollows` (`origin`
+  naming the URL, every branch and tag, upstream's additions and deletions
+  followed), `TestFetchFollowsAnOldClone` (`origin` set back to the URL,
+  every branch), `TestFetchBranchDefaultsToRemoteHead`,
   `TestFetchCredentialIsAHeaderOnly` (kept), `TestGitToolOnAFetchedClone`
   (the last five commits, blame, branches and tags; each write refused
   with its alternative).
 - `internal/adapters/assistant`: `TestStartRequestRules` (the cwd is the
   first repository's, inside the rules), `TestFetchOpensTheHostsForItsLength`
   (each repository's branch sent); the live `TestLiveK8sAssistantPod`
-  (in the agent container: no remote, `push` and `push <url>` fail,
+  (in the agent container: `origin` names the URL, `push` and `push <url>` fail,
   `branch new` fails, every branch listed).
 - `internal/assistant`: `TestATurn`, `TestATurnSaysWhichRepositoriesItReads`,
   `TestRepositoriesChangedMoveTheLiveSession` (the live session's process,

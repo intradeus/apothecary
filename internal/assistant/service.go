@@ -871,7 +871,7 @@ func (svc *Service) writeRepos(b *strings.Builder, s *Session, set repoSet) {
 		return
 	}
 	if len(set.came) > 0 {
-		b.WriteString("The workshop's repositories (read-only clones: the default branch checked out, every branch as origin/<name>, every tag; no remote, nothing to push to):\n")
+		b.WriteString("The workshop's repositories (read-only clones: the default branch checked out, every branch as origin/<name>, every tag; nothing here pushes):\n")
 		for i, r := range set.came {
 			fmt.Fprintf(b, "- %s [git: %s] %s", r.Name, RepoName(r), svc.Pods.Folder(r))
 			if i == 0 {
