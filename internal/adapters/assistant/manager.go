@@ -335,7 +335,9 @@ var sessionDevices = []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/ura
 // StartRequest is the agent host's start request for a confined session:
 // its rules read its repositories (and nothing beside them), write its home
 // (which holds its temp folder), and run its harness, git, ripgrep, the
-// shim and the loader. No shell.
+// shim and the loader. No shell. Its working directory is its first
+// repository's checkout (the primary, when it came), which its rules read;
+// with none, its home.
 func (m *Manager) StartRequest(person string, s assistantport.Session) (assistantport.Start, error) {
 	if s.ID == "" || slug(s.ID) != s.ID {
 		return assistantport.Start{}, fmt.Errorf("session id %q is not a folder name", s.ID)
@@ -346,10 +348,10 @@ func (m *Manager) StartRequest(person string, s assistantport.Session) (assistan
 	home := Home(s.ID)
 	read := slices.Clone(systemRead)
 	cwd := home
-	for _, r := range s.Repos {
+	for i, r := range s.Repos {
 		read = append(read, Folder(r))
-		if cwd == home {
-			cwd = WorkshopFolder(r)
+		if i == 0 {
+			cwd = Folder(r)
 		}
 	}
 	exe := []string{s.Argv[0]}
@@ -413,10 +415,11 @@ func (m *Manager) Fetch(ctx context.Context, person string, items []assistantpor
 	m.mu.Unlock()
 	var hosts []string
 	type req struct {
-		Dir  string `json:"dir"`
-		URL  string `json:"url"`
-		User string `json:"user,omitempty"`
-		Pass string `json:"pass,omitempty"`
+		Dir    string `json:"dir"`
+		URL    string `json:"url"`
+		Branch string `json:"branch,omitempty"`
+		User   string `json:"user,omitempty"`
+		Pass   string `json:"pass,omitempty"`
 	}
 	body := struct {
 		Repos []req `json:"repos"`
@@ -430,7 +433,7 @@ func (m *Manager) Fetch(ctx context.Context, person string, items []assistantpor
 		}
 		hosts = append(hosts, u.Hostname())
 		repos = append(repos, r)
-		body.Repos = append(body.Repos, req{Dir: Folder(r), URL: r.URL, User: it.Cred.User, Pass: it.Cred.Pass})
+		body.Repos = append(body.Repos, req{Dir: Folder(r), URL: r.URL, Branch: it.Branch, User: it.Cred.User, Pass: it.Cred.Pass})
 	}
 	// Closed again whatever happened, on a context of its own, registered
 	// before the widening: a widening that took effect but answered an error

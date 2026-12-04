@@ -236,12 +236,16 @@ type SessionRequest struct {
 }
 
 type SessionResponse struct {
-	SessionID string   `json:"session_id"`
-	Loaded    bool     `json:"loaded"`
-	CostUSD   float64  `json:"cost_usd"`
-	Model     string   `json:"model,omitempty"`
-	Models    []string `json:"models,omitempty"`
-	Modes     []string `json:"modes,omitempty"`
+	SessionID string `json:"session_id"`
+	Loaded    bool   `json:"loaded"`
+	// Proc is the process the session is live in: the one asked for, or,
+	// for a session already live (Loaded false), the one that holds it.
+	// Empty from a sidecar that does not say.
+	Proc    string   `json:"proc,omitempty"`
+	CostUSD float64  `json:"cost_usd"`
+	Model   string   `json:"model,omitempty"`
+	Models  []string `json:"models,omitempty"`
+	Modes   []string `json:"modes,omitempty"`
 }
 
 func (c *Client) Session(ctx context.Context, req SessionRequest) (SessionResponse, error) {

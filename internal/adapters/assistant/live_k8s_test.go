@@ -112,12 +112,33 @@ func TestLiveK8sAssistantPod(t *testing.T) {
 	if _, _, code, _ := host.Exec(ctx, person, gitContainer, []string{gitBin, "ls-remote", liveRepoURL}, nil); code == 0 {
 		t.Error("the repository host stayed reachable after the fetch")
 	}
-	// The agent container reads the clone and cannot write it.
-	if _, _, code, _ := host.Exec(ctx, person, agentContainer, []string{gitBin, "-C", Folder(repo), "log", "-1"}, nil); code != 0 {
+	// The agent container reads the clone and cannot write it, nor push
+	// from it: origin names the URL alone, which leads nowhere from there
+	// (no route, no credential); every branch is there to read.
+	agentGit := func(args ...string) (string, int) {
+		out, _, code, _ := host.Exec(ctx, person, agentContainer, append([]string{gitBin, "-C", Folder(repo)}, args...), nil)
+		return string(out), code
+	}
+	if _, code := agentGit("log", "-1"); code != 0 {
 		t.Error("the agent container cannot read the clone")
 	}
-	if _, _, code, _ := host.Exec(ctx, person, agentContainer, []string{gitBin, "-C", Folder(repo), "commit", "--allow-empty", "-m", "x"}, nil); code == 0 {
+	if _, code := agentGit("commit", "--allow-empty", "-m", "x"); code == 0 {
 		t.Error("the agent container wrote the clone")
+	}
+	if out, code := agentGit("remote", "get-url", "origin"); code != 0 || strings.TrimSpace(out) != liveRepoURL {
+		t.Errorf("the clone's origin = %q (exit %d), want %s", out, code, liveRepoURL)
+	}
+	if _, code := agentGit("push"); code == 0 {
+		t.Error("a push from the agent container went through")
+	}
+	if _, code := agentGit("push", liveRepoURL, "HEAD"); code == 0 {
+		t.Error("a push by URL from the agent container went through")
+	}
+	if _, code := agentGit("branch", "new"); code == 0 {
+		t.Error("the agent container made a branch")
+	}
+	if out, code := agentGit("for-each-ref", "--format=%(refname)", "refs/remotes"); code != 0 || !strings.Contains(out, "refs/remotes/origin/master") || strings.Count(out, "\n") < 2 {
+		t.Errorf("the clone's branches = %q (exit %d), want every upstream branch", out, code)
 	}
 	if _, _, code, _ := host.Exec(ctx, person, agentContainer, []string{"/bin/sh", "-c", "true"}, nil); code == 0 {
 		t.Error("the agent container has a shell")

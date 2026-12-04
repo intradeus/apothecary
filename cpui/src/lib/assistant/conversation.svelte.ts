@@ -31,18 +31,21 @@ export interface FillHook {
  *  pod stays up for ten idle ones. */
 export const WARM_EVERY_MS = 60_000;
 
-/** When typing last asked for the pod: one clock for every conversation,
- *  the drawer's and the modal's. */
-let warmedAt = -Infinity;
+/** When typing last asked for the pod, by the workshop it fetches ('' for
+ *  none): one clock per workshop for every conversation, the drawer's and
+ *  the modal's, so moving to another workshop's pages warms its
+ *  repositories at once. */
+const warmedAt = new Map<string, number>();
 
-/** The person is typing a question: start their pod ahead of it, at most
- *  once a minute, never while the assistant is off. */
-export function typing(text: string, status: AssistantStatus | null): void {
+/** The person is typing a question: start their pod ahead of it, and fetch
+ *  the repositories of workshop ('' for none), at most once a minute per
+ *  workshop, never while the assistant is off. */
+export function typing(text: string, status: AssistantStatus | null, workshop = ''): void {
 	if (!text.trim() || !status?.enabled) return;
 	const now = Date.now();
-	if (now - warmedAt < WARM_EVERY_MS) return;
-	warmedAt = now;
-	api.assistant.warm().catch(() => {
+	if (now - (warmedAt.get(workshop) ?? -Infinity) < WARM_EVERY_MS) return;
+	warmedAt.set(workshop, now);
+	api.assistant.warm(workshop || undefined).catch(() => {
 		// A warm is a head start, never needed: the question starts the pod.
 	});
 }
@@ -200,8 +203,11 @@ export class Conversation {
 		}
 		if (f.kind === 'repos') {
 			if (f.workshop !== this.workshop || !this.status) return;
-			this.fetching = !f.repos;
+			// A fetch starts with "fetching" and ends with the repositories
+			// or the error that kept them as they were.
+			this.fetching = f.text === 'fetching';
 			if (f.repos) this.status = { ...this.status, repos: f.repos };
+			if (f.error) this.error = f.error;
 			return;
 		}
 		// Which session they are for is known once it is in.
@@ -312,9 +318,10 @@ export class Conversation {
 			this.status = { ...this.status, pod: { ...this.status.pod, error: undefined } };
 	}
 
-	/** The person is typing: see typing. */
+	/** The person is typing: see typing. A page that reads repositories
+	 *  warms its workshop's. */
 	typing(text: string): void {
-		typing(text, this.status);
+		typing(text, this.status, this.page?.repos ? this.workshop : '');
 	}
 
 	async cancel(): Promise<void> {
@@ -355,17 +362,20 @@ export class Conversation {
 		}
 	}
 
-	/** Fetch the workshop's repositories into the pod now. */
+	/** Fetch the workshop's repositories into the pod now. What comes back
+	 *  after the person moved to another workshop is not that one's. */
 	async refresh(): Promise<void> {
-		if (!this.workshop || !this.status) return;
+		const workshop = this.workshop;
+		if (!workshop || !this.status) return;
 		this.fetching = true;
 		this.error = '';
 		try {
-			this.status = { ...this.status, repos: await api.assistant.refresh(this.workshop) };
+			const repos = await api.assistant.refresh(workshop);
+			if (workshop === this.workshop && this.status) this.status = { ...this.status, repos };
 		} catch (e) {
-			this.error = errorMessage(e);
+			if (workshop === this.workshop) this.error = errorMessage(e);
 		} finally {
-			this.fetching = false;
+			if (workshop === this.workshop) this.fetching = false;
 		}
 	}
 
@@ -426,6 +436,8 @@ export class Conversation {
 		this.session = null;
 		this.messages = [];
 		this.busy = false;
+		// A fetch of the workshop left ends there: its frames are not this one's.
+		this.fetching = false;
 		this.#idle();
 	}
 

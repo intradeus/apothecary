@@ -203,9 +203,9 @@ func (k kindHarness) SecretValues() []string {
 }
 
 // workshopRepos are a workshop's repositories, when the person may read the
-// workshop: the primary and the extra ones, each with the workshop's
-// repository account's credential (which only the pod's git container
-// ever holds).
+// workshop: the primary and the extra ones, each on its default branch,
+// with the workshop's repository account's credential, which reaches only
+// the pod's git container, during a fetch (the clones keep no credential).
 type workshopRepos struct {
 	conf  *confstore.Service
 	r     *integrations.Resolver
@@ -232,12 +232,21 @@ func (w workshopRepos) Repos(ctx context.Context, person, workshop string) ([]as
 		return nil, err
 	}
 	cred := assistantport.Credential{User: res.GitUser, Pass: res.GitPass}
-	item := func(name, rawURL string) assistantport.FetchItem {
-		return assistantport.FetchItem{Repo: assistantport.Repo{Workshop: workshop, WorkshopName: res.ProjectName, Name: name, URL: rawURL}, Cred: cred}
+	item := func(name, rawURL, branch string) assistantport.FetchItem {
+		return assistantport.FetchItem{Repo: assistantport.Repo{Workshop: workshop, WorkshopName: res.ProjectName, Name: name, URL: rawURL}, Cred: cred, Branch: branch}
 	}
-	out := []assistantport.FetchItem{item(repoName(res.RepoRef.URL), res.RepoRef.URL)}
+	// The primary goes by its URL's name, unless an extra has that name for
+	// the git tool: then by the name runs give it, which no extra may take.
+	// One workshop's repositories never share a folder or a git tool name.
+	primary := repoName(res.RepoRef.URL)
 	for _, x := range res.ExtraRepos {
-		out = append(out, item(x.Name, x.URL))
+		if assistant.RepoName(assistantport.Repo{Name: x.Name}) == assistant.RepoName(assistantport.Repo{Name: primary}) {
+			primary = event.PrimaryCheckoutName
+		}
+	}
+	out := []assistantport.FetchItem{item(primary, res.RepoRef.URL, res.RepoRef.DefaultBranch)}
+	for _, x := range res.ExtraRepos {
+		out = append(out, item(x.Name, x.URL, x.DefaultBranch))
 	}
 	return out, nil
 }

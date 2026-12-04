@@ -856,10 +856,14 @@ type sessionReq struct {
 }
 
 type sessionResp struct {
-	SessionID string  `json:"session_id"`
-	Loaded    bool    `json:"loaded"` // false: it was already live in this process
-	CostUSD   float64 `json:"cost_usd"`
-	Model     string  `json:"model,omitempty"`
+	SessionID string `json:"session_id"`
+	Loaded    bool   `json:"loaded"` // false: it was already live in this process
+	// Proc is the process the session is live in: the one asked for, or,
+	// for a session already live, the one that holds it (its MCP servers
+	// and its rules were that process's when the session was opened).
+	Proc    string  `json:"proc"`
+	CostUSD float64 `json:"cost_usd"`
+	Model   string  `json:"model,omitempty"`
 	// Models / Modes are what the agent advertised for the session: the
 	// authoritative list of what it will accept (empty when not reported).
 	Models []string `json:"models,omitempty"`
@@ -904,7 +908,7 @@ func (h *agentHost) session(req sessionReq) (sessionResp, error) {
 			h.mu.Lock()
 			cost := st.costUSD
 			h.mu.Unlock()
-			return sessionResp{SessionID: sid, CostUSD: cost, Model: model}, nil
+			return sessionResp{SessionID: sid, Proc: lp.id, CostUSD: cost, Model: model}, nil
 		}
 	}
 	p, err := h.procFor(req.Proc)
@@ -970,7 +974,7 @@ func (h *agentHost) session(req sessionReq) (sessionResp, error) {
 		cost = st.costUSD
 	}
 	h.mu.Unlock()
-	return sessionResp{SessionID: sid, Loaded: loaded, CostUSD: cost, Model: model,
+	return sessionResp{SessionID: sid, Proc: p.id, Loaded: loaded, CostUSD: cost, Model: model,
 		Models: caps.models, Modes: caps.modes}, nil
 }
 

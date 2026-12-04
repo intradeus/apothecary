@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,6 +103,11 @@ const tokenTTL = time.Hour
 // repoFresh is how long a fetch is good for before a turn fetches again.
 const repoFresh = 10 * time.Minute
 
+// repoFetchTimeout bounds one fetch of a workshop's repositories, which runs
+// on the engine's deadline, not its caller's: the shim's bound per
+// repository, and some.
+const repoFetchTimeout = 15 * time.Minute
+
 // turnTimeout bounds one answer.
 const turnTimeout = 10 * time.Minute
 
@@ -140,6 +146,9 @@ type Service struct {
 	tokens  map[string]liveToken  // by session id
 	fetched map[string]time.Time  // by person + workshop
 	repos   map[string][]RepoView // by person + workshop: the last fetch
+	// fetching are the fetches in flight, by person + workshop: a second
+	// caller waits for the one running instead of fetching again.
+	fetching map[string]*repoFetch
 	// deciding are the requests a person's confirm is running, by session
 	// and seq: a second click waits its turn.
 	deciding map[string]bool
@@ -198,6 +207,7 @@ func (svc *Service) init() {
 		svc.tokens = map[string]liveToken{}
 		svc.fetched = map[string]time.Time{}
 		svc.repos = map[string][]RepoView{}
+		svc.fetching = map[string]*repoFetch{}
 		svc.deciding = map[string]bool{}
 		svc.warming = map[string]bool{}
 	}
@@ -569,12 +579,13 @@ func (svc *Service) run(ctx context.Context, t *turn, s *Session, red *redactor,
 	if err := svc.installSkills(ctx, s, prof.skills(env.home)); err != nil {
 		return "", 0, err
 	}
-	var repos []assistantport.Repo
+	var set repoSet
 	if page.Repos && s.Workshop != "" {
-		if repos, err = svc.freshRepos(ctx, person, s.Workshop, false); err != nil {
+		if set, err = svc.freshRepos(ctx, person, s.Workshop, false); err != nil {
 			return "", 0, err
 		}
 	}
+	repos := set.came
 	tok, fresh, err := svc.token(ctx, s)
 	if err != nil {
 		return "", 0, err
@@ -622,21 +633,31 @@ func (svc *Service) run(ctx context.Context, t *turn, s *Session, red *redactor,
 	}
 	req := sidecar.SessionRequest{SessionID: s.HarnessSession, Proc: st.Proc, Cwd: start.Cwd, Mode: prof.mode, Model: s.Model, MCPServers: servers}
 	sess, err := cl.Session(ctx, req)
-	if err == nil && fresh && req.SessionID != "" && sess.SessionID == req.SessionID && !sess.Loaded {
-		// The harness session is live in its process, which holds the MCP
-		// servers it was opened with: a token since replaced (this turn or
-		// a failed one before it). A session takes its servers only when
-		// opened, so the process starts again and the session is loaded
-		// with the new token, its context kept.
-		svc.status(person, s.ID, "restarting the harness")
-		if err := cl.StopProc(ctx, st.Proc); err != nil {
-			return "", 0, fmt.Errorf("restart the harness: %w", err)
+	if err == nil && req.SessionID != "" && sess.SessionID == req.SessionID && !sess.Loaded {
+		// The harness session is live in a process, which holds the MCP
+		// servers and the rules it was opened with. A session takes its
+		// servers only when opened, so it is opened again, its context
+		// kept, when they are not this turn's: a token since replaced (this
+		// turn or a failed one before it), or another process than this
+		// turn's (a process is its rules, which name the repositories: a
+		// repository since gone or come, and the git tool and the working
+		// directory with it). The process holding it stops, its git server
+		// with it, and the session is loaded into this turn's, started
+		// again when it was the one stopped.
+		holder := cmp.Or(sess.Proc, st.Proc)
+		if fresh || holder != st.Proc {
+			svc.status(person, s.ID, "restarting the harness")
+			if err := cl.StopProc(ctx, holder); err != nil {
+				return "", 0, fmt.Errorf("restart the harness: %w", err)
+			}
+			if holder == st.Proc {
+				if st, err = cl.Start(ctx, startReq); err != nil {
+					return "", 0, fmt.Errorf("start the harness: %w", err)
+				}
+				req.Proc = st.Proc
+			}
+			sess, err = cl.Session(ctx, req)
 		}
-		if st, err = cl.Start(ctx, startReq); err != nil {
-			return "", 0, fmt.Errorf("start the harness: %w", err)
-		}
-		req.Proc = st.Proc
-		sess, err = cl.Session(ctx, req)
 	}
 	if err != nil && req.SessionID != "" {
 		// The harness lost the session (its state went with a volume, or a
@@ -662,7 +683,7 @@ func (svc *Service) run(ctx context.Context, t *turn, s *Session, red *redactor,
 	if err != nil {
 		return "", 0, err
 	}
-	prompt := svc.prompt(page, s, repos, text, pageContext, configs, first, outcomes)
+	prompt := svc.prompt(page, s, set, text, pageContext, configs, first, outcomes)
 	evs, errs, err := cl.Events(ctx, "", 0)
 	if err != nil {
 		return "", 0, err
@@ -813,20 +834,17 @@ func RepoName(r assistantport.Repo) string {
 }
 
 // prompt is the turn's text: the page's instructions on a session's first
-// turn, the page as it stands, the repositories, the configurations a
-// flow's page runs in, the person's words.
-func (svc *Service) prompt(page Page, s *Session, repos []assistantport.Repo, text string, pageContext json.RawMessage, configs string, first bool, outcomes string) string {
+// turn, the page as it stands, the repositories this turn reads (or why it
+// reads none), the configurations a flow's page runs in, the person's
+// words.
+func (svc *Service) prompt(page Page, s *Session, set repoSet, text string, pageContext json.RawMessage, configs string, first bool, outcomes string) string {
 	var b strings.Builder
 	if first {
 		b.WriteString(page.Instructions)
 		b.WriteString("\n\n")
 	}
-	if len(repos) > 0 {
-		b.WriteString("The workshop's repositories, in your working directory (git tool names in brackets):")
-		for _, r := range repos {
-			fmt.Fprintf(&b, " %s [%s]", svc.Pods.Folder(r), RepoName(r))
-		}
-		b.WriteString("\n")
+	if page.Repos {
+		svc.writeRepos(&b, s, set)
 	}
 	if c := page.Context(pageContext); c != "" {
 		b.WriteString(c)
@@ -836,6 +854,40 @@ func (svc *Service) prompt(page Page, s *Session, repos []assistantport.Repo, te
 	b.WriteString("\nThe person asks:\n")
 	b.WriteString(text)
 	return b.String()
+}
+
+// writeRepos tells the turn what it reads: the repositories that came,
+// where they are and their git tool names, the first its working
+// directory; those that did not and why; or, with none, why there are none.
+// It says it every turn: what a turn reads changes with the page and the
+// fetch.
+func (svc *Service) writeRepos(b *strings.Builder, s *Session, set repoSet) {
+	switch {
+	case s.Workshop == "" && s.Kind == KindGeneral:
+		b.WriteString("No repositories this turn: no workshop is on screen, so you have no repository and no git tool. To read a workshop's repositories, the person opens one of its pages and asks again.\n")
+		return
+	case s.Workshop == "":
+		b.WriteString("No repositories this turn: no workshop is attached to this page, so you have no repository and no git tool.\n")
+		return
+	}
+	if len(set.came) > 0 {
+		b.WriteString("The workshop's repositories (read-only clones: the default branch checked out, every branch as origin/<name>, every tag; nothing here pushes):\n")
+		for i, r := range set.came {
+			fmt.Fprintf(b, "- %s [git: %s] %s", r.Name, RepoName(r), svc.Pods.Folder(r))
+			if i == 0 {
+				b.WriteString(" (your working directory)")
+			}
+			b.WriteString("\n")
+		}
+	} else {
+		b.WriteString("No repositories this turn: none of the workshop's could be fetched, so you have no repository and no git tool.\n")
+	}
+	for _, f := range set.failed {
+		fmt.Fprintf(b, "Failed to fetch: %s — %s\n", f.Name, f.Error)
+	}
+	if len(set.came) > 0 {
+		b.WriteString("Read their files with your read and search tools; their history, blame, diffs, branches and tags with the git tool (its repo: the name after git:).\n")
+	}
 }
 
 // flowConfigurations renders, for a flow's session, the configurations of
@@ -999,11 +1051,13 @@ func (svc *Service) Fill(ctx context.Context, tokenID, person, sessionID string,
 }
 
 // Warm starts the person's pod ahead of their first question (they began
-// typing one), with their harness's model hosts, and returns at once. One
-// warm runs at a time per person: another while it runs is nothing.
-// Ensure is idempotent, so a turn that starts meanwhile waits for the pod
-// rather than racing it.
-func (svc *Service) Warm(ctx context.Context, person string) error {
+// typing one), with their harness's model hosts, and returns at once; with
+// a workshop (one the person may read), it then fetches that workshop's
+// repositories when the last fetch is old, so the question finds them
+// fresh. One warm runs at a time per person and workshop: another while it
+// runs is nothing. Ensure is idempotent and a fetch single-flight, so a
+// turn that starts meanwhile waits for them rather than racing them.
+func (svc *Service) Warm(ctx context.Context, person, workshop string) error {
 	if svc.Pods == nil {
 		return ErrNotEnabled
 	}
@@ -1018,21 +1072,36 @@ func (svc *Service) Warm(ctx context.Context, person string) error {
 	if err != nil {
 		return fmt.Errorf("your harness integration: %w", err)
 	}
+	if workshop != "" {
+		// Reading the workshop is the person's to have, as Open checks.
+		if _, err := svc.Workshops.Repos(ctx, person, workshop); err != nil {
+			return err
+		}
+	}
 	hosts := h.EgressDomains()
+	key := person + "\x00" + workshop
 	svc.mu.Lock()
 	svc.init()
-	if svc.warming[person] {
+	if svc.warming[key] {
 		svc.mu.Unlock()
 		return nil
 	}
-	svc.warming[person] = true
+	svc.warming[key] = true
 	svc.mu.Unlock()
 	go func() {
+		defer func() {
+			svc.mu.Lock()
+			delete(svc.warming, key)
+			svc.mu.Unlock()
+		}()
 		// The pods bound a start and log one that fails.
-		_ = svc.Pods.Ensure(context.WithoutCancel(ctx), person, hosts)
-		svc.mu.Lock()
-		delete(svc.warming, person)
-		svc.mu.Unlock()
+		wctx := context.WithoutCancel(ctx)
+		if err := svc.Pods.Ensure(wctx, person, hosts); err != nil || workshop == "" {
+			return
+		}
+		if _, err := svc.freshRepos(wctx, person, workshop, false); err != nil {
+			svc.log().Warn("assistant: a warm's fetch failed", "person", person, "workshop", workshop, "err", err)
+		}
 	}()
 	return nil
 }
@@ -1063,44 +1132,105 @@ func (svc *Service) Refresh(ctx context.Context, person, workshop string) ([]Rep
 	return slices.Clone(svc.repos[person+"\x00"+workshop]), nil
 }
 
+// repoSet is what a workshop's last fetch left: the repositories that came,
+// for the session's rules, and those that did not, with why.
+type repoSet struct {
+	came   []assistantport.Repo
+	failed []RepoView
+}
+
+// repoFetch is a fetch in flight: done closes when it ends, err its error.
+type repoFetch struct {
+	done chan struct{}
+	err  error
+}
+
 // freshRepos are a workshop's repositories, fetched when the last fetch is
-// old (or force): the ones that came, for the session's rules.
-func (svc *Service) freshRepos(ctx context.Context, person, workshop string, force bool) ([]assistantport.Repo, error) {
+// old (or force). One fetch runs at a time per person and workshop: a
+// caller that finds one running waits for it and takes its result. The
+// fetch runs on its own deadline (repoFetchTimeout), not its caller's: a
+// turn stopped does not cut short the fetch another waits for, and each
+// waiter stops waiting on its own context.
+func (svc *Service) freshRepos(ctx context.Context, person, workshop string, force bool) (repoSet, error) {
 	items, err := svc.Workshops.Repos(ctx, person, workshop)
 	if err != nil {
-		return nil, err
+		return repoSet{}, err
+	}
+	key := person + "\x00" + workshop
+	for {
+		svc.mu.Lock()
+		svc.init()
+		if f := svc.fetching[key]; f != nil {
+			svc.mu.Unlock()
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return repoSet{}, ctx.Err()
+			}
+			if f.err != nil {
+				return repoSet{}, f.err
+			}
+			force = false // the fetch waited for is fresh
+			continue
+		}
+		if !force && time.Since(svc.fetched[key]) <= repoFresh {
+			views := svc.repos[key]
+			svc.mu.Unlock()
+			return repoSetOf(items, views), nil
+		}
+		f := &repoFetch{done: make(chan struct{})}
+		svc.fetching[key] = f
+		svc.mu.Unlock()
+		go func() {
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repoFetchTimeout)
+			defer cancel()
+			f.err = svc.fetch(fctx, person, workshop, items)
+			svc.mu.Lock()
+			delete(svc.fetching, key)
+			svc.mu.Unlock()
+			close(f.done)
+		}()
+	}
+}
+
+// fetch brings a workshop's repositories up to date in the person's pod and
+// records how each came out. Its "fetching" frame always has an end: the
+// repositories, or the error that left them as they were.
+func (svc *Service) fetch(ctx context.Context, person, workshop string, items []assistantport.FetchItem) error {
+	svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Text: "fetching"})
+	states, err := svc.Pods.Fetch(ctx, person, items)
+	if err != nil {
+		svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Text: "failed", Error: err.Error()})
+		return err
+	}
+	views := make([]RepoView, 0, len(states))
+	for _, st := range states {
+		views = append(views, RepoView{Workshop: workshop, Name: st.Name, OK: st.OK, Head: st.Head, Error: st.Error, At: st.At})
 	}
 	key := person + "\x00" + workshop
 	svc.mu.Lock()
-	svc.init()
-	at := svc.fetched[key]
+	svc.fetched[key] = time.Now()
+	svc.repos[key] = views
 	svc.mu.Unlock()
-	if force || time.Since(at) > repoFresh {
-		svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Text: "fetching"})
-		states, err := svc.Pods.Fetch(ctx, person, items)
-		if err != nil {
-			return nil, err
-		}
-		views := make([]RepoView, 0, len(states))
-		for _, st := range states {
-			views = append(views, RepoView{Workshop: workshop, Name: st.Name, OK: st.OK, Head: st.Head, Error: st.Error, At: st.At})
-		}
-		svc.mu.Lock()
-		svc.fetched[key] = time.Now()
-		svc.repos[key] = views
-		svc.mu.Unlock()
-		svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Repos: views})
-	}
-	svc.mu.Lock()
-	views := svc.repos[key]
-	svc.mu.Unlock()
-	var out []assistantport.Repo
+	svc.hub.publish(person, Frame{Kind: "repos", Workshop: workshop, Repos: views})
+	return nil
+}
+
+// repoSetOf sorts a workshop's repositories by how its last fetch left
+// them, in the workshop's order (the primary first).
+func repoSetOf(items []assistantport.FetchItem, views []RepoView) repoSet {
+	var set repoSet
 	for _, it := range items {
-		if slices.ContainsFunc(views, func(v RepoView) bool { return v.Name == it.Repo.Name && v.OK }) {
-			out = append(out, it.Repo)
+		i := slices.IndexFunc(views, func(v RepoView) bool { return v.Name == it.Repo.Name })
+		switch {
+		case i < 0:
+		case views[i].OK:
+			set.came = append(set.came, it.Repo)
+		default:
+			set.failed = append(set.failed, views[i])
 		}
 	}
-	return out, nil
+	return set
 }
 
 func (svc *Service) status(person, session, text string) {
@@ -1122,6 +1252,7 @@ type Frame struct {
 	Subject  string          `json:"subject,omitempty"`
 	Workshop string          `json:"workshop,omitempty"`
 	Repos    []RepoView      `json:"repos,omitempty"`
+	Error    string          `json:"error,omitempty"` // repos: why a fetch failed
 }
 
 // ringSize is how many frames a person's stream keeps for a reconnect.

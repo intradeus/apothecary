@@ -365,6 +365,7 @@ export type {
 	AssistantSession,
 	AssistantSessionView,
 	AssistantStatus,
+	AssistantWarmRequest,
 	Attachment,
 	AttachSnapshotsData,
 	AttachSnapshotsErrors,

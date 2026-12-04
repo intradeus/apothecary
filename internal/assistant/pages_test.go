@@ -137,3 +137,14 @@ func TestOnlyTheGeneralPageActs(t *testing.T) {
 		}
 	}
 }
+
+// No page's standing instructions place repositories in the working
+// directory: a session may have none (no workshop on screen, a fetch that
+// failed), and each turn says which it reads.
+func TestInstructionsClaimNoRepository(t *testing.T) {
+	for _, k := range Kinds {
+		if p := pages[k]; strings.Contains(p.Instructions, "working directory") {
+			t.Errorf("%s's instructions place repositories in the working directory", k)
+		}
+	}
+}

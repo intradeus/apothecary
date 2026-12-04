@@ -1836,7 +1836,7 @@ export const streamAssistant = <ThrowOnError extends boolean = false>(
 /**
  * Start one's assistant pod ahead of a question
  *
- * Called as the person starts typing a question, so its answer does not wait for the pod. Returns at once; one warm runs at a time. 409 when no harness is chosen.
+ * Called as the person starts typing a question, so its answer does not wait for the pod. With a workshop, its repositories are fetched once the pod is up (unless fetched in the last minutes), so the question finds them fresh; 404 for a workshop one cannot read. The body is optional. Returns at once; one warm runs at a time. 409 when no harness is chosen.
  */
 export const warmAssistant = <ThrowOnError extends boolean = false>(
 	options?: Options<WarmAssistantData, ThrowOnError>
@@ -1855,7 +1855,11 @@ export const warmAssistant = <ThrowOnError extends boolean = false>(
 			}
 		],
 		url: '/api/assistant/warm',
-		...options
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options?.headers
+		}
 	});
 
 /**

@@ -567,8 +567,12 @@ export const assistant = {
 	 *  another about the same subject. */
 	session: async (id: string): Promise<AssistantSessionView> =>
 		toSessionView(await unwrap(gen.getAssistantSession({ path: { id } }))),
-	/** Start one's pod ahead of a question being typed: answers at once. */
-	warm: () => unwrapVoid(gen.warmAssistant()),
+	/** Start one's pod ahead of a question being typed: answers at once.
+	 *  With the workshop on screen, its repositories are fetched too. */
+	warm: (workshop?: string) =>
+		unwrapVoid(
+			workshop ? gen.warmAssistant({ body: { workshop_id: workshop } }) : gen.warmAssistant()
+		),
 	messages: async (id: string, after = 0): Promise<AssistantMessage[]> =>
 		many(
 			await unwrap(gen.listAssistantMessages({ path: { id }, query: { after } })),
@@ -671,7 +675,8 @@ export const assistant = {
 					text: str(w.text) || undefined,
 					repos: Array.isArray(w.repos)
 						? (w.repos as Wire.AssistantRepo[]).map(map.toAssistantRepo)
-						: undefined
+						: undefined,
+					error: str(w.error) || undefined
 				})
 			);
 			// Where the stream starts. A position past it is from before the

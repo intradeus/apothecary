@@ -48,11 +48,15 @@ type Credential struct {
 }
 
 // FetchItem is one repository to bring up to date, with the credential its
-// host takes (zero: a public repository). Each credential goes to its own
-// repository's host only.
+// host takes (zero: a public repository) and the branch to check out.
+// Each credential goes to its own repository's host only, during the fetch:
+// the clone keeps no credential.
 type FetchItem struct {
 	Repo Repo
 	Cred Credential
+	// Branch is the repository's default branch as the workshop names it;
+	// empty: the remote's HEAD.
+	Branch string
 }
 
 // AgentHost is how the engine reaches a pod's agent host: a dialer, and the

@@ -3,12 +3,17 @@ package main
 // fetch: bring a person's repositories up to date in the assistant pod's
 // `git` container (docs/plans/assistant-plan.md, "A fetch"). The engine runs
 //
-//	shim fetch [--protocols https]   < {"repos": [{dir, url, user, pass}…]}
+//	shim fetch [--protocols https]   < {"repos": [{dir, url, branch, user, pass}…]}
 //
 // once per Refresh or pod wake, while the person's gateway lets the
-// repository host through. Every repository at once: a missing one is cloned
-// (the default branch, its whole history), a present one fetched and reset
-// hard to the remote head — the `agent` container only ever reads them.
+// repository host through. Every repository at once, through its `origin`
+// remote, set to the repository's URL on each fetch (added to a folder that
+// has none). Every branch lands under refs/remotes/origin/, every tag under
+// refs/tags/, pruned as upstream deletes them; the default branch (branch,
+// or the remote's HEAD when it is empty) is checked out and reset hard to
+// upstream — the `agent` container only ever reads them. The remote names a
+// URL and nothing more: no credential, and no route from the `agent`
+// container, so nothing there can push through it.
 //
 // Each repository's credential arrives on stdin and goes to its git alone,
 // as an extra HTTP header scoped to its URL's scheme and host through git's
@@ -31,6 +36,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,10 +48,11 @@ type fetchRequest struct {
 }
 
 type fetchRepo struct {
-	Dir  string `json:"dir"`
-	URL  string `json:"url"`
-	User string `json:"user,omitempty"`
-	Pass string `json:"pass,omitempty"`
+	Dir    string `json:"dir"`
+	URL    string `json:"url"`
+	Branch string `json:"branch,omitempty"`
+	User   string `json:"user,omitempty"`
+	Pass   string `json:"pass,omitempty"`
 }
 
 type fetchResult struct {
@@ -101,6 +108,9 @@ func fetchAll(ctx context.Context, git string, protocols []string, req fetchRequ
 		seen[r.Dir] = true
 		if r.URL == "" || strings.HasPrefix(r.URL, "-") {
 			return nil, fmt.Errorf("repository %s has no usable URL", r.Dir)
+		}
+		if strings.HasPrefix(r.Branch, "-") {
+			return nil, fmt.Errorf("repository %s has no usable branch", r.Dir)
 		}
 	}
 	out := make([]fetchResult, len(req.Repos))
@@ -172,51 +182,94 @@ func fetchOne(ctx context.Context, git string, protocols, env []string, r fetchR
 			safe = append(safe, "-c", "protocol."+p+".allow=always")
 		}
 	}
-	run := func(args ...string) error {
+	git1 := func(args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, git, append(append([]string{}, safe...), args...)...)
 		cmd.Env = env
-		var errb bytes.Buffer
-		cmd.Stdout, cmd.Stderr = io.Discard, &limitWriter{w: &errb, n: 8 << 10}
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &limitWriter{w: &out, n: 1 << 20}, &limitWriter{w: &errb, n: 8 << 10}
 		if err := cmd.Run(); err != nil {
 			if msg := strings.TrimSpace(errb.String()); msg != "" {
-				return errors.New(msg)
+				return "", errors.New(msg)
 			}
-			return err
+			return "", err
 		}
-		return nil
+		return out.String(), nil
+	}
+	run := func(args ...string) error {
+		_, err := git1(args...)
+		return err
 	}
 	if _, err := os.Stat(filepath.Join(r.Dir, ".git")); err != nil {
 		// A folder left half-made by an interrupted clone is cleared first.
 		_ = os.RemoveAll(r.Dir)
-		if err := os.MkdirAll(filepath.Dir(r.Dir), 0o755); err != nil {
+		if err := os.MkdirAll(r.Dir, 0o755); err != nil {
 			res.Error = err.Error()
 			return res
 		}
-		if err := run("clone", "--quiet", "--single-branch", "--no-tags", "--", r.URL, r.Dir); err != nil {
-			res.Error = "clone: " + err.Error()
+		if err := run("init", "--quiet", "--", r.Dir); err != nil {
+			res.Error = "init: " + err.Error()
 			return res
 		}
 		res.Cloned = true
-	} else {
-		if err := run("-C", r.Dir, "remote", "set-url", "origin", "--", r.URL); err != nil {
-			res.Error = "remote: " + err.Error()
+	}
+	// origin follows the repository's URL: set when the folder has it, added
+	// when not (a new folder, or one left without).
+	remotes, err := git1("-C", r.Dir, "remote")
+	if err != nil {
+		res.Error = "remote: " + err.Error()
+		return res
+	}
+	verb := "add"
+	if slices.Contains(strings.Fields(remotes), "origin") {
+		verb = "set-url"
+	}
+	if err := run("-C", r.Dir, "remote", verb, "--", "origin", r.URL); err != nil {
+		res.Error = "remote: " + err.Error()
+		return res
+	}
+	branch := r.Branch
+	if branch == "" {
+		// The remote's HEAD names its default branch.
+		out, err := git1("-C", r.Dir, "ls-remote", "--symref", "origin", "HEAD")
+		if err != nil {
+			res.Error = "ls-remote: " + err.Error()
 			return res
 		}
-		if err := run("-C", r.Dir, "fetch", "--quiet", "--prune", "--no-tags", "origin"); err != nil {
-			res.Error = "fetch: " + err.Error()
-			return res
+		for _, line := range strings.Split(out, "\n") {
+			if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
+				branch, _, _ = strings.Cut(ref, "\t")
+				break
+			}
 		}
-		if err := run("-C", r.Dir, "reset", "--quiet", "--hard", "FETCH_HEAD"); err != nil {
-			res.Error = "reset: " + err.Error()
+		if branch == "" {
+			res.Error = "the repository names no default branch"
 			return res
 		}
 	}
-	head, err := exec.CommandContext(ctx, git, "-c", "safe.directory=*", "-C", r.Dir, "rev-parse", "HEAD").Output()
+	if err := run("check-ref-format", "refs/heads/"+branch); err != nil {
+		res.Error = fmt.Sprintf("branch %q is not a branch name", branch)
+		return res
+	}
+	if err := run("-C", r.Dir, "fetch", "--quiet", "--prune", "--no-tags", "--force", "origin",
+		"refs/heads/*:refs/remotes/origin/*", "refs/tags/*:refs/tags/*"); err != nil {
+		res.Error = "fetch: " + err.Error()
+		return res
+	}
+	upstream := "refs/remotes/origin/" + branch
+	if err := run("-C", r.Dir, "rev-parse", "--quiet", "--verify", upstream+"^{commit}"); err != nil {
+		res.Error = fmt.Sprintf("the repository has no branch %q", branch)
+		return res
+	}
+	if err := run("-C", r.Dir, "checkout", "--quiet", "--force", "--no-track", "-B", branch, upstream); err != nil {
+		res.Error = "checkout: " + err.Error()
+		return res
+	}
+	head, err := git1("-C", r.Dir, "rev-parse", "HEAD")
 	if err != nil {
 		res.Error = "rev-parse: " + err.Error()
 		return res
 	}
-	res.OK, res.Head = true, strings.TrimSpace(string(head))
+	res.OK, res.Head = true, strings.TrimSpace(head)
 	return res
 }
 

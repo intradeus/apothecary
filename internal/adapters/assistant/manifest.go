@@ -123,7 +123,7 @@ func shortHash(s string) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-// WorkshopFolder is a workshop's folder: a session's working directory.
+// WorkshopFolder is a workshop's folder, its repositories' parent.
 func WorkshopFolder(r assistantport.Repo) string {
 	ws := slug(r.WorkshopName)
 	if ws == "" {

@@ -757,7 +757,9 @@ func TestStartRequestRules(t *testing.T) {
 	if env["HOME"] != "/state/s1" || env["TMPDIR"] != "/state/s1/tmp" || env["ANTHROPIC_API_KEY"] != "k" {
 		t.Errorf("env = %v", env)
 	}
-	if req.Cwd != WorkshopFolder(api) {
+	// The working directory is the first repository's checkout, which the
+	// rules read: the harness can list it.
+	if req.Cwd != Folder(api) || !slices.Contains(read, req.Cwd) {
 		t.Errorf("cwd = %v", req.Cwd)
 	}
 	// A skill's session with no repository works in its home.
@@ -792,7 +794,7 @@ func TestFetchOpensTheHostsForItsLength(t *testing.T) {
 	api := assistantport.Repo{Workshop: "w1abcdef", WorkshopName: "acme", Name: "api", URL: "https://GitHub.com/acme/api.git"}
 	web := assistantport.Repo{Workshop: "w1abcdef", WorkshopName: "acme", Name: "web", URL: "https://gitlab.example.com/acme/web.git"}
 	h.fetchOut = `{"dir":"` + Folder(api) + `","ok":true,"head":"abc"}` + "\n" + `{"dir":"` + Folder(web) + `","ok":false,"error":"clone: 404"}` + "\n"
-	states, err := m.Fetch(ctx, "usr1", []assistantport.FetchItem{{Repo: api, Cred: assistantport.Credential{User: "bot", Pass: "s3cret"}}, {Repo: web}})
+	states, err := m.Fetch(ctx, "usr1", []assistantport.FetchItem{{Repo: api, Cred: assistantport.Credential{User: "bot", Pass: "s3cret"}, Branch: "main"}, {Repo: web}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,12 +808,16 @@ func TestFetchOpensTheHostsForItsLength(t *testing.T) {
 	}
 	last := h.execs[len(h.execs)-1]
 	// The credential rides api's entry alone: web's host never sees it.
+	// Each entry names its branch, or none for the remote's HEAD.
 	var sent struct {
-		Repos []struct{ URL, Pass string } `json:"repos"`
+		Repos []struct{ URL, Pass, Branch string } `json:"repos"`
 	}
 	json.Unmarshal(h.stdin[len(h.stdin)-1], &sent)
 	if len(sent.Repos) != 2 || sent.Repos[0].Pass != "s3cret" || sent.Repos[1].Pass != "" {
 		t.Errorf("credentials per repository = %+v", sent.Repos)
+	}
+	if sent.Repos[0].Branch != "main" || sent.Repos[1].Branch != "" || strings.Contains(string(h.stdin[len(h.stdin)-1]), `"branch":""`) {
+		t.Errorf("branches = %s", h.stdin[len(h.stdin)-1])
 	}
 	if last[0] != gitContainer || slices.ContainsFunc(last, func(a string) bool { return strings.Contains(a, "s3cret") }) {
 		t.Errorf("fetch exec = %v, stdin %s", last, h.stdin[len(h.stdin)-1])

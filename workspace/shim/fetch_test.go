@@ -25,16 +25,36 @@ import (
 func remoteRepo(t *testing.T) (string, func(msg string)) {
 	t.Helper()
 	dir := gitRepo(t)
-	gitPath, _ := exec.LookPath("git")
 	commit := func(msg string) {
 		os.WriteFile(filepath.Join(dir, "ci.yml"), []byte(msg+"\n"), 0o644)
-		cmd := exec.Command(gitPath, "-C", dir, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qam", msg)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("commit: %v %s", err, out)
-		}
+		gitIn(t, dir, "commit", "-qam", msg)
 	}
 	return "file://" + dir, commit
+}
+
+// gitIn runs git in dir and answers its output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	gitPath, _ := exec.LookPath("git")
+	cmd := exec.Command(gitPath, append([]string{"-C", dir, "-c", "user.email=a@b", "-c", "user.name=a"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return string(out)
+}
+
+// keepsOrigin fails t when the clone at dir has another remote than origin,
+// or origin names another URL than url.
+func keepsOrigin(t *testing.T, dir, url string) {
+	t.Helper()
+	if out := gitIn(t, dir, "remote"); out != "origin\n" {
+		t.Errorf("%s has remotes %q, want origin", dir, out)
+	}
+	if out := gitIn(t, dir, "remote", "get-url", "origin"); out != url+"\n" {
+		t.Errorf("%s origin = %q, want %s", dir, out, url)
+	}
 }
 
 func TestFetchClonesThenFollows(t *testing.T) {
@@ -59,26 +79,129 @@ func TestFetchClonesThenFollows(t *testing.T) {
 	if res[0].Dir != a || res[1].Dir != b {
 		t.Errorf("answers out of order: %+v", res)
 	}
-	// The whole history came.
+	// The whole history came, on the default branch, origin naming the URL.
 	out, _ := exec.Command(gitPath, "-C", a, "log", "--format=%s").Output()
 	if string(out) != "run task check\nadd the test job\n" {
 		t.Errorf("history = %q", out)
 	}
-	// The remote moves on; the next fetch follows it, hard.
+	keepsOrigin(t, a, urlA)
+	if got := gitIn(t, a, "symbolic-ref", "--short", "HEAD"); got != "main\n" {
+		t.Errorf("checked out %q, want main", got)
+	}
+	remoteA := strings.TrimPrefix(urlA, "file://")
+	gitIn(t, remoteA, "branch", "old")
+	gitIn(t, remoteA, "tag", "v1")
+	res, _ = fetchAll(context.Background(), gitPath, []string{"file"}, req)
+	if !res[0].OK {
+		t.Fatalf("fetch of a branch and a tag = %+v", res[0])
+	}
+	if got := gitIn(t, a, "for-each-ref", "--format=%(refname)", "refs/remotes", "refs/tags"); got != "refs/remotes/origin/main\nrefs/remotes/origin/old\nrefs/tags/v1\n" {
+		t.Errorf("refs = %q", got)
+	}
+	// Upstream adds a commit, a branch and a tag and deletes a branch; the
+	// next fetch follows all four.
+	head := res[0].Head
 	commitA("a third commit")
+	gitIn(t, remoteA, "branch", "feature")
+	gitIn(t, remoteA, "tag", "v2")
+	gitIn(t, remoteA, "branch", "-D", "old")
+	// A local edit is thrown away: the checkout follows upstream, hard.
 	os.WriteFile(filepath.Join(a, "stray.txt"), []byte("x"), 0o644)
 	os.WriteFile(filepath.Join(a, "ci.yml"), []byte("edited locally\n"), 0o644)
 	res, err = fetchAll(context.Background(), gitPath, []string{"file"}, req)
-	if err != nil || !res[0].OK || res[0].Cloned {
+	if err != nil || !res[0].OK || res[0].Cloned || res[0].Head == head {
 		t.Fatalf("second fetch = %+v, %v", res, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(a, "ci.yml")); string(data) != "a third commit\n" {
 		t.Errorf("ci.yml after the fetch = %q", data)
 	}
+	if got := gitIn(t, a, "for-each-ref", "--format=%(refname)", "refs/remotes", "refs/tags"); got != "refs/remotes/origin/feature\nrefs/remotes/origin/main\nrefs/tags/v1\nrefs/tags/v2\n" {
+		t.Errorf("refs after upstream moved = %q", got)
+	}
+	keepsOrigin(t, a, urlA)
 	// A half-made clone is started over.
 	os.RemoveAll(filepath.Join(b, ".git"))
 	if res, _ := fetchAll(context.Background(), gitPath, []string{"file"}, req); !res[1].OK || !res[1].Cloned {
 		t.Errorf("refetch of a broken folder = %+v", res[1])
+	}
+}
+
+// A folder cloned the old way, one branch and no tags, its origin since
+// pointed elsewhere, is brought back to the repository's URL on its next
+// fetch, and takes every branch.
+func TestFetchFollowsAnOldClone(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	url, commit := remoteRepo(t)
+	dir := filepath.Join(t.TempDir(), "w", "r")
+	cmd := exec.Command(gitPath, "clone", "--quiet", "--single-branch", "--no-tags", "--", url, dir)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v %s", err, out)
+	}
+	gitIn(t, dir, "remote", "set-url", "origin", "file:///nowhere")
+	commit("upstream moved")
+	gitIn(t, strings.TrimPrefix(url, "file://"), "branch", "feature")
+	res, err := fetchAll(context.Background(), gitPath, []string{"file"}, fetchRequest{Repos: []fetchRepo{{Dir: dir, URL: url, Branch: "main"}}})
+	if err != nil || !res[0].OK || res[0].Cloned {
+		t.Fatalf("fetch of an old clone = %+v, %v", res, err)
+	}
+	keepsOrigin(t, dir, url)
+	if got := gitIn(t, dir, "log", "-n", "1", "--format=%s"); got != "upstream moved\n" {
+		t.Errorf("head after the fetch = %q", got)
+	}
+	if got := gitIn(t, dir, "for-each-ref", "--format=%(refname)", "refs/remotes"); !strings.Contains(got, "refs/remotes/origin/feature\nrefs/remotes/origin/main\n") {
+		t.Errorf("branches after the fetch = %q", got)
+	}
+}
+
+// With no branch named, the remote's HEAD is the one checked out; a branch
+// named is checked out whatever the remote's HEAD; a branch upstream lacks
+// is that repository's error.
+func TestFetchBranchDefaultsToRemoteHead(t *testing.T) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	url, _ := remoteRepo(t)
+	remote := strings.TrimPrefix(url, "file://")
+	gitIn(t, remote, "branch", "develop", "HEAD~1")
+	gitIn(t, remote, "symbolic-ref", "HEAD", "refs/heads/develop")
+	root := t.TempDir()
+	head, named, missing := filepath.Join(root, "w", "head"), filepath.Join(root, "w", "named"), filepath.Join(root, "w", "missing")
+	res, err := fetchAll(context.Background(), gitPath, []string{"file"}, fetchRequest{Repos: []fetchRepo{
+		{Dir: head, URL: url},
+		{Dir: named, URL: url, Branch: "main"},
+		{Dir: missing, URL: url, Branch: "nope"},
+	}})
+	if err != nil || !res[0].OK || !res[1].OK {
+		t.Fatalf("fetch = %+v, %v", res, err)
+	}
+	if got := gitIn(t, head, "symbolic-ref", "--short", "HEAD"); got != "develop\n" {
+		t.Errorf("with no branch, checked out %q, want the remote's HEAD", got)
+	}
+	if got := gitIn(t, named, "symbolic-ref", "--short", "HEAD"); got != "main\n" {
+		t.Errorf("with main named, checked out %q", got)
+	}
+	if res[2].OK || !strings.Contains(res[2].Error, `"nope"`) {
+		t.Errorf("a branch upstream lacks = %+v", res[2])
+	}
+	detached, _ := remoteRepo(t)
+	gitIn(t, strings.TrimPrefix(detached, "file://"), "checkout", "-q", "--detach")
+	res, _ = fetchAll(context.Background(), gitPath, []string{"file"}, fetchRequest{Repos: []fetchRepo{
+		{Dir: filepath.Join(root, "w", "detached"), URL: detached},
+		{Dir: filepath.Join(root, "w", "bad"), URL: url, Branch: "a..b"},
+	}})
+	if res[0].OK || !strings.Contains(res[0].Error, "no default branch") {
+		t.Errorf("a remote with a detached HEAD = %+v", res[0])
+	}
+	if res[1].OK || !strings.Contains(res[1].Error, "not a branch name") {
+		t.Errorf("a branch that is no ref name = %+v", res[1])
+	}
+	if _, err := fetchAll(context.Background(), gitPath, []string{"file"}, fetchRequest{Repos: []fetchRepo{{Dir: "/w/r", URL: url, Branch: "--upload-pack=x"}}}); err == nil {
+		t.Error("a branch that is an option was taken")
 	}
 }
 

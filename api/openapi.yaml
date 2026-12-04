@@ -668,6 +668,11 @@ components:
         - pod
         - repos
       type: object
+    AssistantWarmRequest:
+      properties:
+        workshop_id:
+          type: string
+      type: object
     Attachment:
       properties:
         chat:
@@ -8105,8 +8110,13 @@ paths:
       x-apothecary-action: assistant:read
   /api/assistant/warm:
     post:
-      description: Called as the person starts typing a question, so its answer does not wait for the pod. Returns at once; one warm runs at a time. 409 when no harness is chosen.
+      description: Called as the person starts typing a question, so its answer does not wait for the pod. With a workshop, its repositories are fetched once the pod is up (unless fetched in the last minutes), so the question finds them fresh; 404 for a workshop one cannot read. The body is optional. Returns at once; one warm runs at a time. 409 when no harness is chosen.
       operationId: warmAssistant
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssistantWarmRequest'
       responses:
         "202":
           description: Accepted

@@ -15,6 +15,7 @@ import (
 
 	"apothecary/internal/account/auth"
 	"apothecary/internal/account/authz"
+	assistantpod "apothecary/internal/adapters/assistant"
 	"apothecary/internal/adapters/pgstore/pgtest"
 	"apothecary/internal/analytics"
 	"apothecary/internal/assistant"
@@ -117,11 +118,40 @@ func TestAssistantAdapters(t *testing.T) {
 	}
 
 	// Repositories: the owner reads them, with the repository account's
-	// credential; a stranger and an unknown workshop find nothing.
+	// credential, each on its default branch, the primary and every extra;
+	// a stranger and an unknown workshop find nothing.
+	p, err = a.conf.GetProject(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Repos = []confstore.ExtraRepo{{Name: "docs", URL: "https://example.test/docs.git", DefaultBranch: "dev"}, {Name: "ctx", URL: "https://example.test/ctx.git", DefaultBranch: "trunk"}}
+	if _, err := a.conf.UpdateProject(ctx, p.ID, p); err != nil {
+		t.Fatal(err)
+	}
 	repos := workshopRepos{conf: a.conf, r: a.resolver, users: authsvc, az: az}
 	items, err := repos.Repos(ctx, owner.ID, p.ID)
-	if err != nil || len(items) == 0 || items[0].Repo.Workshop != p.ID || items[0].Repo.Name == "" {
+	if err != nil || len(items) != 3 || items[0].Repo.Workshop != p.ID || items[0].Repo.Name == "" {
 		t.Fatalf("owner's repos = %+v, %v", items, err)
+	}
+	if items[0].Branch != p.Repo.DefaultBranch || items[0].Branch == "" {
+		t.Errorf("the primary's branch = %q, want %q", items[0].Branch, p.Repo.DefaultBranch)
+	}
+	if items[1].Repo.Name != "docs" || items[1].Branch != "dev" || items[2].Repo.Name != "ctx" || items[2].Branch != "trunk" {
+		t.Errorf("the extras = %+v", items[1:])
+	}
+	// An extra may take the name the primary's URL gives it: the primary
+	// then goes by the name runs give it, and the two never share the folder
+	// the fetch clones into nor the git tool's name.
+	p.Repos = []confstore.ExtraRepo{{Name: repoName(p.Repo.URL), URL: "https://example.test/other.git", DefaultBranch: "dev"}}
+	if _, err := a.conf.UpdateProject(ctx, p.ID, p); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := repos.Repos(ctx, owner.ID, p.ID); err != nil || len(items) != 2 {
+		t.Errorf("a namesake extra = %+v, %v", items, err)
+	} else if items[0].Repo.Name != "repo" || items[1].Repo.Name != repoName(p.Repo.URL) ||
+		assistantpod.Folder(items[0].Repo) == assistantpod.Folder(items[1].Repo) ||
+		assistant.RepoName(items[0].Repo) == assistant.RepoName(items[1].Repo) {
+		t.Errorf("the primary and its namesake = %+v", items)
 	}
 	if _, err := repos.Repos(ctx, stranger.ID, p.ID); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("a stranger's repos = %v", err)
