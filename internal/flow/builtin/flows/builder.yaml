@@ -19,6 +19,7 @@ parameters:
   verify:          { type: string, default: verify, description: "the project command that runs the tests (project.commands)" }
   review_model:    { type: string, default: $model, description: "the reviewer's model — set a second vendor's for a real cross-check; unset, the review runs on $model" }
   plan_gate:       { type: bool, default: true, description: "stop for a human to approve the plan before building" }
+  review_rounds:   { type: int, default: 6, description: "how many times the review may send the work back to build before a person decides at the impasse" }
   conflicts_start: { type: string, default: confirm, enum: [auto, confirm, manual], description: "how a conflict fix begins: by itself, after asking, or by hand from the run page" }
   review_start:    { type: string, default: auto, enum: [auto, confirm, manual], description: "how a review-fix round begins" }
   reply_gate:      { type: bool, default: true, description: "a person reads each round's replies before they are posted: picks the ones to send, rewords them" }
@@ -79,8 +80,8 @@ parameters:
 # there, so no stage is ever skipped), every retry chain given its budget
 # back. A rejection is not a failure: the reviewer saying no is a verdict, so
 # when its rounds run out the run goes to the impasse instead (`then:
-# impasse`) — a person reads the last verdict and keeps going (five more
-# rounds), skips the review, or gives up. No chain ends without a person:
+# impasse`) — a person reads the last verdict and keeps going (as many
+# rounds again), skips the review, or gives up. No chain ends without a person:
 # once its retries are spent, every route reaches the debug leaf or the
 # impasse rather than abandoning the run unasked. The human decides when to
 # stop — giving up in the main chain abandons the run, in a watcher it ends
@@ -523,10 +524,10 @@ main:
     on_timeout: { to: test, max: 1, then: { to: build, max: 2, then: debug } }
 
   # The reviewer's verdict is what makes on_reject reachable here; a REJECT
-  # carries its comments back to the builder as edge.verdict. Five rejected
-  # rounds, and a person decides at the impasse rather than the run being
-  # dropped. Nothing downstream reads the verdict, so the review may be
-  # skipped there.
+  # carries its comments back to the builder as edge.verdict. After
+  # $review_rounds rejected rounds, a person decides at the impasse rather
+  # than the run being dropped. Nothing downstream reads the verdict, so the
+  # review may be skipped there.
   - id: review
     type: agent
     harness: $harness
@@ -544,7 +545,7 @@ main:
     output:
       verdict: { to: artifacts/verdict.yaml, type: verdict }
     on_success: app_up
-    on_reject: { to: build, max: 5, then: impasse }
+    on_reject: { to: build, max: $review_rounds, then: impasse }
     on_fail: { to: review, max: 1, then: debug }
 
   # Screenshots ($screenshots). An app that will not come up never holds the

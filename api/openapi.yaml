@@ -1553,8 +1553,7 @@ components:
         feed:
           type: string
         max:
-          nullable: true
-          type: integer
+          $ref: '#/components/schemas/DocInt'
         then:
           $ref: '#/components/schemas/DocEdge'
         to:

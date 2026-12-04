@@ -18,7 +18,7 @@ import RoutesSection from './RoutesSection.svelte';
 
 const successField = /^success:/;
 const remove = () => screen.getAllByRole('button', { name: 'Remove this link' });
-const maxes = () => screen.getAllByRole('spinbutton', { name: 'Max' });
+const maxes = () => screen.getAllByRole('combobox', { name: 'Max' });
 
 const setup = (
 	stage: DocStage,
@@ -218,11 +218,21 @@ describe('RoutesSection', () => {
 			expect(onchange).toHaveBeenCalled();
 		});
 
-		it.each([['0'], ['-2'], ['1.5']])('ignores %s, which is no limit', async (text) => {
-			const { stage: s } = setup(stage());
-			await fireEvent.input(maxes()[0], { target: { value: text } });
-			expect(s.on_fail?.max).toBe(3);
+		it('writes an int parameter', async () => {
+			const { stage: s, onchange } = setup(stage());
+			await fireEvent.input(maxes()[0], { target: { value: '$review_rounds' } });
+			expect(s.on_fail?.max).toBe('$review_rounds');
+			expect(onchange).toHaveBeenCalledOnce();
 		});
+
+		it.each([['0'], ['-2'], ['1.5'], ['many'], ['$Rounds']])(
+			'ignores %s, which is no limit',
+			async (text) => {
+				const { stage: s } = setup(stage());
+				await fireEvent.input(maxes()[0], { target: { value: text } });
+				expect(s.on_fail?.max).toBe(3);
+			}
+		);
 
 		it('ignores an emptied field', async () => {
 			const { stage: s, onchange } = setup(stage());
@@ -260,7 +270,19 @@ describe('RoutesSection', () => {
 			);
 			await userEvent.click(screen.getByTitle('No limit — click to give the link one again'));
 			expect(s.on_reject?.max).toBe(3);
-			expect(maxes()[0]).toHaveValue(3);
+			expect(maxes()[0]).toHaveValue('3');
+		});
+
+		it('toggles a link reading a parameter to ∞ and back', async () => {
+			const { stage: s } = setup(
+				aStage('gate', 'human_gate', { on_reject: { to: 'b', max: '$rounds' } }),
+				[aStage('b')]
+			);
+			expect(maxes()[0]).toHaveValue('$rounds');
+			await userEvent.click(screen.getByRole('button', { name: 'No limit (∞)' }));
+			expect(s.on_reject?.max).toBe(-1);
+			await userEvent.click(screen.getByTitle('No limit — click to give the link one again'));
+			expect(s.on_reject?.max).toBe(3);
 		});
 	});
 

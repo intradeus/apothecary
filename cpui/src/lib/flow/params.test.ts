@@ -55,6 +55,8 @@ main:
     max_turns: $turns
     run_if: not $gate
     input: { url: { from: run.service.$app }, plain: { from: run.service.app } }
+    on_reject: { to: top, max: $turns }
+    on_fail: { to: top, max: 2, then: { to: serve, max: $turns } }
   - id: serve
     type: service
     service: $app
@@ -217,7 +219,7 @@ describe('paramRefs', () => {
 		['h', ['top.model', 'top.harness', 'act.title', 'ask.harness', 'ref.default']],
 		['app', ['serve.service', 'top.url', 'inner.run_ref']],
 		['quiet', ['top.timeout', 'inner.timeout', 'w.quiet_for']],
-		['turns', ['top.max_turns', 'w.max']],
+		['turns', ['top.max_turns', 'w.max', 'top.on_reject.max', 'top.on_fail.then.max']],
 		['gate', ['top.run_if', 'serve.run_if']],
 		['labels', ['act.labels']],
 		['policy', ['w.start']],
@@ -291,6 +293,9 @@ describe('renameParam', () => {
 		expect(renamed('policy', 'how').phases?.[1].on.start).toBe('$how');
 		expect(renamed('turns', 'rounds').phases?.[1].on.max).toBe('$rounds');
 		expect(renamed('turns', 'rounds').stages[0].max_turns).toBe('$rounds');
+		expect(renamed('turns', 'rounds').stages[0].on_reject?.max).toBe('$rounds');
+		expect(renamed('turns', 'rounds').stages[0].on_fail?.then?.max).toBe('$rounds');
+		expect(renamed('turns', 'rounds').stages[0].on_fail?.max).toBe(2);
 		expect(renamed('labels', 'tags').stages[2].with?.labels).toBe('$tags');
 	});
 

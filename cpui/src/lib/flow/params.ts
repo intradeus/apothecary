@@ -3,10 +3,15 @@
 // may read, and where a parameter is read.
 import {
 	allStages,
+	chainLinks,
+	EDGE_KINDS,
+	edgeOf,
 	KNOWN_PARAMS,
 	serviceSource,
 	START_POLICIES,
+	type DocEdge,
 	type DocParam,
+	type DocStage,
 	type FlowDoc
 } from '$lib/domain/flowdoc';
 
@@ -25,6 +30,16 @@ const PARAM_FIELDS = [
 // longer name.
 const runIfReads = (runIf: string | undefined, ref: string) =>
 	runIf?.replace(/^not\s+/, '') === ref;
+
+// Every link of the stage's routes, with where its max is written:
+// "on_reject.max", "on_timeout.then.max".
+const edgeMaxSites = (s: DocStage): { link: DocEdge; field: string }[] =>
+	EDGE_KINDS.flatMap((kind) =>
+		chainLinks(edgeOf(s, kind)).map((link, depth) => ({
+			link,
+			field: `${kind}${'.then'.repeat(depth)}.max`
+		}))
+	);
 
 export type ParamType = 'bool' | 'int' | 'float' | 'string' | 'duration';
 export type ParamKind = ParamType | 'enum' | 'policy' | 'list';
@@ -125,7 +140,8 @@ export function enumParamsWithin(doc: FlowDoc, values: readonly string[]): strin
 export const policyParams = (doc: FlowDoc) => enumParamsWithin(doc, START_POLICIES);
 
 /** Where a parameter is read: "stage.field", "stage.setting", "stage.input"
- *  (a run.service.$name source), "phase.start", "ask.harness", "cache", and
+ *  (a run.service.$name source), "stage.on_reject.max" (a route link's max,
+ *  ".then" per fallback), "phase.start", "ask.harness", "cache", and
  *  "param.default" (another parameter's default reading it). */
 export function paramRefs(doc: FlowDoc, name: string): string[] {
 	const ref = '$' + name;
@@ -138,6 +154,8 @@ export function paramRefs(doc: FlowDoc, name: string): string[] {
 		for (const [k, v] of Object.entries(s.with ?? {})) if (v === ref) out.push(`${s.id}.${k}`);
 		for (const [k, p] of Object.entries(s.input ?? {}))
 			if (p.from === serviceSource(ref)) out.push(`${s.id}.${k}`);
+		for (const { link, field } of edgeMaxSites(s))
+			if (link.max === ref) out.push(`${s.id}.${field}`);
 	}
 	for (const ph of doc.phases ?? []) {
 		if (ph.on.start === ref) out.push(`${ph.id}.start`);
@@ -164,6 +182,7 @@ export function renameParam(doc: FlowDoc, from: string, to: string) {
 		for (const k of Object.keys(s.with ?? {})) if (s.with![k] === a) s.with![k] = b;
 		for (const p of Object.values(s.input ?? {}))
 			if (p.from === serviceSource(a)) p.from = serviceSource(b);
+		for (const { link } of edgeMaxSites(s)) if (link.max === a) link.max = b;
 	}
 	for (const ph of doc.phases ?? []) {
 		if (ph.on.start === a) ph.on.start = b;

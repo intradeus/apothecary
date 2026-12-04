@@ -756,7 +756,7 @@ var edgeKinds = map[string]edgeKindSpec{
 
 type DocEdge struct {
 	To   string   `yaml:"to" json:"to"`
-	Max  *int     `yaml:"max" json:"max,omitempty"`
+	Max  *DocInt  `yaml:"max" json:"max,omitempty"`
 	Feed string   `yaml:"feed" json:"feed,omitempty"`
 	Then *DocEdge `yaml:"then" json:"then,omitempty"`
 }
@@ -784,7 +784,7 @@ func (e *DocEdge) UnmarshalYAML(n *yaml.Node) error {
 			case "to":
 				err = v.Decode(&e.To)
 			case "max":
-				e.Max = new(int)
+				e.Max = new(DocInt)
 				err = v.Decode(e.Max)
 			case "feed":
 				err = v.Decode(&e.Feed)
@@ -2439,7 +2439,7 @@ func (p *parser) buildHarnessOptions(raw *DocStage, harness string) (map[string]
 }
 
 // paramFields names where a $parameter is read (FLOWLANG §1 Parameters).
-const paramFields = "a stage's model, harness, harness_options, max_turns, timeout, run_ref and run_if, an agent stage's start_held, an action's settings (with), a service stage's service, a run.service.$name source, and a watcher's or an outcome's start, quiet_for and max"
+const paramFields = "a stage's model, harness, harness_options, max_turns, timeout, run_ref and run_if, an agent stage's start_held, an action's settings (with), a service stage's service, a run.service.$name source, an edge's max, and a watcher's or an outcome's start, quiet_for and max"
 
 // notAParam refuses a $parameter in a field that reads none: written there,
 // $name would stay the text "$name" — never the parameter's value.
@@ -2539,21 +2539,44 @@ func (p *parser) buildEdgeLink(raw *DocEdge, kind string, s *Stage, line, depth 
 	if raw.Max == nil {
 		return fail("max is required")
 	}
-	if *raw.Max == UnlimitedMax {
+	field := edgeMaxField(kind, depth)
+	n, via, err := p.lookupInt(raw.Max, paramSite{stage: s.ID, field: field, typ: ParamInt})
+	if err != nil {
+		return fail("max: %v", err)
+	}
+	if n == UnlimitedMax {
 		// Unlimited links never exhaust, so a fallback after one is dead
 		// weight; the human_gate-target rule is cross-stage (validateFlow).
 		if raw.Then != nil {
-			return fail("then after an unlimited link (max -1) is unreachable — it never exhausts")
+			return fail("then after an unlimited link (max -1%s) is unreachable — it never exhausts", via)
 		}
-	} else if *raw.Max < 1 {
-		return fail("max must be >= 1 (or -1 for unlimited, with a person on the link), got %d", *raw.Max)
+	} else if n < 1 {
+		return fail("max must be >= 1 (or -1 for unlimited, with a person on the link), got %d%s", n, via)
 	}
-	e := &Edge{To: raw.To, Max: *raw.Max}
-	var err error
+	e := &Edge{To: raw.To, Max: n}
 	if e.Then, err = p.buildEdgeLink(raw.Then, kind, s, line, depth+1); err != nil {
 		return nil, err
 	}
 	return e, nil
+}
+
+// edgeMaxField names an edge link's max as a parameter site: the edge's
+// kind, one .then per fallback depth, then .max — on_reject.max,
+// on_timeout.then.max.
+func edgeMaxField(kind string, depth int) string {
+	return kind + strings.Repeat(".then", depth) + ".max"
+}
+
+// edgeMaxVia names the parameter an edge link's max was read from, for an
+// error found once the flow is built; "" for a literal.
+func (p *parser) edgeMaxVia(stage, kind string, depth int) string {
+	field := edgeMaxField(kind, depth)
+	for _, r := range p.refs {
+		if r.Stage == stage && r.Field == field {
+			return fmt.Sprintf(" (parameter %q)", r.Param)
+		}
+	}
+	return ""
 }
 
 // validateFlow holds the cross-stage rules (DESIGN3 §2.1: explicit graph).
@@ -2592,7 +2615,7 @@ func (p *parser) validateFlow(f *Flow, ids map[string]int) error {
 	for i := range f.Stages {
 		s := &f.Stages[i]
 		for kind, e := range s.Edges {
-			for link := e; link != nil; link = link.Then {
+			for link, depth := e, 0; link != nil; link, depth = link.Then, depth+1 {
 				if routeTerminal(link.To) {
 					continue
 				}
@@ -2604,8 +2627,8 @@ func (p *parser) validateFlow(f *Flow, ids map[string]int) error {
 					// firing parks on a decision) or gate source (the link
 					// only fires when a human rejects).
 					if tgt := &f.Stages[ids[link.To]]; tgt.Type != StageHumanGate && tgt.Type != StageManual && s.Type != StageHumanGate {
-						return p.errf(s.Line, "stage %q: %s: max -1 (unlimited) requires a human on the link: a human_gate source or target, or a manual target — every firing must cost a human decision; budgets cannot bound cost-free retries (use a finite max)",
-							s.ID, kind)
+						return p.errf(s.Line, "stage %q: %s: max -1%s (unlimited) requires a human on the link: a human_gate source or target, or a manual target — every firing must cost a human decision; budgets cannot bound cost-free retries (use a finite max)",
+							s.ID, kind, p.edgeMaxVia(s.ID, kind, depth))
 					}
 				}
 			}
