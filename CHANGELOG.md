@@ -2,6 +2,39 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v7.0.0 (2026-12-06)
+
+### BREAKING CHANGE
+
+- the API goes to 3.0.0. Flow bindings, a workshop's
+default flow and saved flows are dropped by the upgrade, not migrated;
+automations are switched off until given a configuration, and tokens
+limited to some workshops no longer write flows.
+
+### Features
+
+- **assistant**: read the workshop's repositories through read-only git
+- **flow**: let an edge's max read an int parameter
+- **BREAKING** **flow**: start runs from workshop configurations of library flows
+
+### Fixes
+
+- **assistant**: keep origin on the assistant's clones, never a credential
+- **assistant**: end a fetching repos frame when the fetch fails
+- **assistant**: name the primary repo when an extra takes its URL's name
+- **assistant**: move a live session when its repositories change
+- **flow**: read a run's pinned flow through the run, not its workshop
+- **httpapi**: reject trailing JSON on starts; scope library by token
+- **envcheck**: probe a configuration's flow with its values bound
+- **flow**: gate secrets on the references a flow's YAML decodes to
+- **engine**: preflight stored defaults, name a refused configuration
+- **cpui**: keep broken defaults, reset overrides per configuration
+- **cpui**: save a configuration without values its flow no longer declares
+- **engine**: refuse a default whose flow is gone, naming its configuration
+- **httpapi**: hold a bare rerun to the custom-start rule
+- **engine**: keep the original's skillsets on a rerun that edits them
+- **ui**: scroll an HTML page's in-page links inside its frame
+
 ## v6.3.0 (2026-12-03)
 
 ### Features
