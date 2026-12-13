@@ -51,6 +51,13 @@ starting over. `--help` lists the options.
      (bubblewrap, Chrome, rootless podman) need that lifted
      (`/etc/sysctl.d/60-apothecary-userns.conf`).
      `--keep-userns-restriction` leaves it in place.
+   - **Unconfined profile changes (Ubuntu 26.04):** with
+     `kernel.apparmor_restrict_unprivileged_unconfined=1`, every container
+     starts under a stacked AppArmor label that cannot be signalled, and
+     images that drop to another user with `gosu` (the Postgres image) hang
+     at start. The script lifts it
+     (`/etc/sysctl.d/60-apothecary-apparmor.conf`); see
+     [AppArmor on Ubuntu nodes](../../docs/kubernetes.md#cluster-requirements).
 3. **sysbox.** Installs the `sysbox-ce` package from sysbox's GitHub
    releases and checks the service runs. The version and each `.deb`'s
    sha256 are pinned in `deploy/sysbox/sysbox.env`, which CI's sysbox suite

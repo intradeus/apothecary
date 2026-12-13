@@ -157,6 +157,19 @@ if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || ec
   fi
 fi
 
+if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_unconfined 2>/dev/null || echo 0)" = 1 ]; then
+  # With it on, runc's switch to the container profile becomes a stack
+  # (cri-containerd.apparmor.d//&unconfined), which the profile forbids
+  # signalling: a Go program that changes user, gosu in the postgres image,
+  # spins forever as PID 1. docs/kubernetes.md, "AppArmor on Ubuntu nodes".
+  echo kernel.apparmor_restrict_unprivileged_unconfined=0 >/etc/sysctl.d/60-apothecary-apparmor.conf
+  sysctl --system >/dev/null
+  note "unconfined processes may change AppArmor profile again (containers get their profile, not a stack)"
+  if command -v k3s >/dev/null 2>&1 && systemctl is-active -q k3s; then
+    note "pods already running keep the stacked label: restart them (kubectl rollout restart)"
+  fi
+fi
+
 # --- 3. sysbox -------------------------------------------------------------------
 step "sysbox ${SYSBOX_VERSION}"
 # sysbox must never restart under running sandboxes: sysbox-fs forgets the

@@ -113,6 +113,28 @@ itself, in a namespace of its own:
     --system`), or ship a profile with a `userns,` rule for each such
     binary (it attaches by the binary's path, as the `wg` profile above
     does).
+  - **Unconfined profile changes (Ubuntu 26.04).**
+    `kernel.apparmor_restrict_unprivileged_unconfined=1` turns a profile
+    change by an unconfined process without `CAP_MAC_ADMIN` into a stack.
+    runc drops the container's capabilities before the profile applies at
+    `execve`, so every container's first process runs as
+    `cri-containerd.apparmor.d//&unconfined` instead of
+    `cri-containerd.apparmor.d` (`kubectl exec` processes still get the
+    plain label). The profile lets a container signal only the plain
+    label, so these processes cannot be signalled at all, not even by
+    their own threads. A Go binary that changes user, such as `gosu` in
+    the `postgres` image, waits forever on its own threads: the
+    Postgres pod stays Running and never Ready, with `gosu` at 100% CPU
+    as PID 1 and no logs, and the engine crash-loops on `connection
+    refused`. The kernel log has `apparmor="DENIED" operation="signal"
+    profile="cri-containerd.apparmor.d"
+    peer="cri-containerd.apparmor.d//&unconfined"`, and `cat
+    /proc/<pid>/attr/current` on the node shows the stacked label. Lift it
+    (`echo kernel.apparmor_restrict_unprivileged_unconfined=0 | sudo tee
+    /etc/sysctl.d/60-apothecary-apparmor.conf && sudo sysctl --system`),
+    then restart the pods started under it: a running container keeps the
+    label it started with. The user namespace restriction above stays in
+    force.
 - **sysbox (and containerd, k3s) must not restart while sandboxes run.**
   sysbox-fs loses track of the running containers, and every exec into
   them fails from then on: `OCI runtime exec failed: … unsafe procfs
