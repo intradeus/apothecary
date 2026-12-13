@@ -2,6 +2,12 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v7.0.1 (2026-12-13)
+
+### Fixes
+
+- **deploy**: lift AppArmor's unconfined restriction on Ubuntu nodes
+
 ## v7.0.0 (2026-12-06)
 
 ### BREAKING CHANGE
