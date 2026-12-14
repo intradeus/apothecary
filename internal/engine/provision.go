@@ -183,8 +183,11 @@ func (x *exec) ensureEnv() (err error) {
 	if err != nil {
 		// Refused (a runtime withdrawn, one the workshop's Docker cannot
 		// have): the run fails on the record like any provisioning, nothing
-		// made, instead of its loop ending with it stuck in provisioning.
-		return x.append(&event.EnvFailed{Error: err.Error()})
+		// made, instead of its loop ending with it stuck in provisioning. A
+		// capacity waiter's earlier try may have left a sandbox behind:
+		// recorded, partial, so archive still destroys it.
+		left := rs.CapacityLeft
+		return x.append(&event.EnvFailed{Error: err.Error(), EnvID: string(left), Partial: left != ""})
 	}
 	spec := envport.EnvSpec{
 		Runtime:    runtime,

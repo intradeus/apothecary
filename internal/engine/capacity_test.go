@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -468,6 +469,54 @@ func TestPausedWaiterAbortedLeavesNothing(t *testing.T) {
 			}
 			if v := h.view(t, b); !v.State.Terminal() || v.EnvID != string(left) || !v.ProvisionFailed {
 				t.Fatalf("b = %s, env %q (want %s, partial)", v.State, v.EnvID, left)
+			}
+			if err := h.e.Archive(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(h.envp.Destroyed, left) {
+				t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+			}
+		})
+	}
+}
+
+// A waiter whose sandbox runtime is withdrawn before it tries again — on
+// a boot, or on play after a pause — fails on the record with what its
+// last try left behind, partial, and archive destroys it.
+func TestWaiterRefusedItsRuntimeLeavesNothing(t *testing.T) {
+	for _, via := range []string{"recover", "play"} {
+		t.Run(via, func(t *testing.T) {
+			capacityRetry(t, time.Hour, time.Hour)
+			fl := mustFlow(t, loopFlowDoc)
+			h, release := fullCluster(t)
+			defer close(release)
+			h.envp.LeaveOnFailure = true
+			h.start(t, "a")
+			waitUntil(t, "a's agent", func() bool { return len(h.runner.SnapshotRunCalls()) == 1 })
+			b := h.start(t, "b")
+			waitUntil(t, "b's leftovers on the record", func() bool { return runcore.Replay(h.events(t, b), nil).CapacityLeft != "" })
+			left := runcore.Replay(h.events(t, b), nil).CapacityLeft
+			withdrawn := errors.New("sandbox runtime privileged is not approved on this instance")
+			if via == "recover" {
+				h = h.restart(t, fl)
+				h.res.WorkspaceRuntimeErr = withdrawn
+				if err := h.e.Recover(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := h.e.Pause(b); err != nil {
+					t.Fatal(err)
+				}
+				h.e.Wait(b)
+				h.res.WorkspaceRuntimeErr = withdrawn
+				if err := h.e.Play(context.Background(), b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitUntil(t, "b's failure", func() bool { return h.view(t, b).State.Terminal() })
+			h.e.Wait(b)
+			if v := h.view(t, b); v.State != run.Failed || v.EnvID != string(left) || !v.ProvisionFailed {
+				t.Fatalf("b = %s, env %q (want %s, partial): %v", v.State, v.EnvID, left, eventTypes(h.events(t, b)))
 			}
 			if err := h.e.Archive(context.Background(), b); err != nil {
 				t.Fatal(err)
