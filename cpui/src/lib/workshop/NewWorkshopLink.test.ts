@@ -16,7 +16,7 @@ afterEach(() => {
 describe('NewWorkshopLink', () => {
 	it.each(['admin', 'member'] as const)('leads a %s to the new-workshop page', (role) => {
 		signIn(role);
-		render(NewWorkshopLink, { label: '+ New workshop', class: 'btn btn-lg' });
+		render(NewWorkshopLink, { label: 'New workshop', class: 'btn btn-lg' });
 		const link = screen.getByRole('link', { name: '+ New workshop' });
 		expect(link).toHaveAttribute('href', '/w/new');
 		expect(link).toHaveClass('btn', 'btn-lg');
@@ -24,7 +24,7 @@ describe('NewWorkshopLink', () => {
 
 	it('offers a guest nothing: it creates no workshop', () => {
 		signIn('guest');
-		render(NewWorkshopLink, { label: '+ New workshop' });
+		render(NewWorkshopLink, { label: 'New workshop' });
 		expect(screen.queryByRole('link')).not.toBeInTheDocument();
 	});
 });

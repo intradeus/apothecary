@@ -73,6 +73,7 @@
 		bind:this={ta}
 		bind:value
 		rows="1"
+		enterkeyhint="send"
 		{placeholder}
 		onkeydown={onKey}
 		oninput={() => oninput?.(value)}
@@ -153,6 +154,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		min-width: 0;
+	}
+	/* A finger has no ↵ to press: the hint is for a keyboard. */
+	@media (hover: none) and (pointer: coarse) {
+		.keys {
+			display: none;
+		}
 	}
 	/* A narrow box (a drawer) keeps the send key only. */
 	@container (max-width: 420px) {

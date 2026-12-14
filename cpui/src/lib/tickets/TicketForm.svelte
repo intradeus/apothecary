@@ -172,6 +172,8 @@
 			id="t-title"
 			bind:value={title}
 			required
+			autocomplete="off"
+			enterkeyhint="next"
 			placeholder={t('form.ticket.titlePlaceholder')}
 		/>
 	</div>
@@ -220,8 +222,11 @@
 				title || 'Short description'
 			)}
 			class="mono"
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 		/>
-		<span class="help">{t('form.ticket.branchHelp')}</span>
+		<span class="help wide-only">{t('form.ticket.branchHelp')}</span>
 	</div>
 
 	<div class="field">
@@ -276,6 +281,9 @@
 		padding-top: 4px;
 	}
 	@media (max-width: 760px) {
+		.tf {
+			padding: 12px;
+		}
 		.trow {
 			grid-template-columns: minmax(0, 1fr);
 		}

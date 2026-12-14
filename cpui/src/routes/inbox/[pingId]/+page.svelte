@@ -91,8 +91,8 @@
 			{#if run}<a href={to.run(run.id)}>{run.title}</a>{:else}<a href={to.run(ping!.runId)}
 					>{shortId(ping!.runId)}</a
 				>{/if}
-			{#if ping!.stageId}<span class="mono">{ping!.stageId}</span>{/if}
-			<span title={fmtAbs(ping!.raisedAt)}
+			{#if ping!.stageId}<span class="mono wide-only">{ping!.stageId}</span>{/if}
+			<span class="wide-only" title={fmtAbs(ping!.raisedAt)}
 				>{t('page.ping.raised', { ago: ago(ping!.raisedAt) })}</span
 			>
 			{#if ping!.status === 'pending'}<span class="hue-attention">{t('page.ping.waiting')}</span
@@ -210,7 +210,7 @@
 	/* Above a submitted review: the verdict only, the review fills the rest. */
 	.withfiles {
 		flex: none;
-		max-height: 38vh;
+		max-height: 38dvh;
 		margin-bottom: 0;
 	}
 </style>

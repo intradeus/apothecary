@@ -15,6 +15,7 @@ import { t } from '$lib/i18n/index.svelte';
 import { ms } from '$lib/ui/motion';
 
 import {
+	PHONE_VIEWS,
 	PRESETS,
 	bumpIds,
 	isPreset,
@@ -168,7 +169,8 @@ export class DeskState {
 		this.motion = '';
 		if (on) {
 			this.#wide = { tree: this.tree, preset: this.preset };
-			const f = PRESETS.focus.make();
+			// The focus layout, its tabs in the phone's order.
+			const f = { ...PRESETS.focus.make(), tabs: [...PHONE_VIEWS] };
 			this.tree = front && f.tabs.includes(front) ? { ...f, act: front } : f;
 			this.preset = 'focus';
 			this.focus = (this.tree as { id: string }).id;

@@ -42,8 +42,19 @@
 		color: var(--text-faint);
 		white-space: nowrap;
 	}
+	/* A phone: one compact line — the path takes what the actions leave and
+	   truncates, rather than the actions wrapping under it. */
 	@media (max-width: 760px) {
-		.cap {
+		.dh {
+			padding: 6px 10px 6px 14px;
+			gap: 8px;
+		}
+		.dh > .mono {
+			flex: 1 1 8em;
+			min-width: 0;
+		}
+		.cap,
+		.dh > .spacer {
 			display: none;
 		}
 	}

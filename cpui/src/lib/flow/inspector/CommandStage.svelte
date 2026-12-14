@@ -26,6 +26,9 @@
 <div class="field">
 	<label for="st-runref">run_ref</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="st-runref"
 		class="mono"
 		list="flow-params"
@@ -48,6 +51,9 @@
 <div class="field">
 	<label for="st-cmd-timeout">{t('flow.insp.timeout')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="st-cmd-timeout"
 		class="mono"
 		list="flow-duration-params"

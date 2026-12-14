@@ -176,6 +176,8 @@
 			<form class="add" onsubmit={addLabel}>
 				<input
 					class="small"
+					enterkeyhint="done"
+					autocapitalize="off"
 					bind:value={newLabel}
 					placeholder={t('tickets.addLabel')}
 					aria-label={t('tickets.addLabel')}
@@ -199,13 +201,17 @@
 				)}
 				disabled={readonly || busy !== ''}
 				title={deny}
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
+				enterkeyhint="done"
 			/>
 			{#if branch.trim() !== ticket.baseBranch}
 				<button class="btn-sm" type="submit" aria-busy={busy === 'branch'} disabled={busy !== ''}
 					>{t('tickets.saveBranch')}</button
 				>
 			{/if}
-			<span class="help branch-help">{t('tickets.branchHelp')}</span>
+			<span class="help branch-help wide-only">{t('tickets.branchHelp')}</span>
 		</form>
 
 		{#if ticket.links.length}
@@ -261,6 +267,18 @@
 	.branch-help {
 		flex-basis: 100%;
 		padding-left: 72px;
+	}
+	/* A phone: each control takes the row's width after its label, and a
+	   field types at the size iOS doesn't zoom into. */
+	@media (max-width: 760px) {
+		.sel,
+		.add {
+			flex: 1 1 160px;
+		}
+		.add input {
+			width: 100%;
+			font-size: var(--fs-input);
+		}
 	}
 	.links {
 		list-style: none;

@@ -130,7 +130,7 @@
 				{/each}
 			</div>
 			{#if project.repos?.length}
-				<div class="pane-foot">
+				<div class="pane-foot wide-only">
 					<span>{@html th('workshop.overview.clonedTo')}</span>
 				</div>
 			{/if}
@@ -154,7 +154,7 @@
 						{/each}
 					</dl>
 				</div>
-				<div class="pane-foot">
+				<div class="pane-foot wide-only">
 					<span>{@html th('workshop.overview.commandsNote')}</span>
 				</div>
 			{:else}
@@ -189,7 +189,7 @@
 						{/each}
 					</dl>
 				</div>
-				<div class="pane-foot">
+				<div class="pane-foot wide-only">
 					<span>{t('workshop.overview.unlessPicked')}</span>
 				</div>
 			{:else}
@@ -216,7 +216,7 @@
 				<a class="small muted" href={settings('workspace')}>{t('workshop.overview.edit')}</a>
 			</div>
 			<div class="pane-body col">
-				<p class="lede">
+				<p class="lede wide-only">
 					{deny ? t('workshop.overview.denyLede') : t('workshop.overview.allowLede')}
 				</p>
 				{#if domains.length}
@@ -325,6 +325,26 @@
 	@media (max-width: 1180px) {
 		.ov {
 			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	/* A phone: a repository is its name and branch, its URL on the line
+	   under them (two columns, not three). */
+	@media (max-width: 760px) {
+		.repo {
+			grid-template-columns: minmax(0, 1fr) auto;
+			row-gap: 2px;
+		}
+		.url {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+	}
+	/* A finger: a pane's corner link is a target, not a word. */
+	@media (pointer: coarse) {
+		.pane-head > a {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit-sm);
 		}
 	}
 </style>

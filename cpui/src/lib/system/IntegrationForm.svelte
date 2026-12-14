@@ -238,6 +238,8 @@
 					<input
 						id="if-{uid}-{f.name}"
 						bind:value={values[f.name]}
+						autocapitalize="off"
+						spellcheck="false"
 						placeholder={f.placeholder ?? f.default ?? ''}
 						required={f.required && !f.default}
 					/>

@@ -80,7 +80,9 @@ describe('FlowView', () => {
 
 		it('names the flow and its pinned version on the recipe', () => {
 			show(TALL);
-			expect(screen.getByText('builder @e7c90c')).toBeInTheDocument();
+			expect(screen.getByText('@e7c90c').parentElement).toHaveTextContent('builder @e7c90c');
+			// A phone keeps the name: the Flow tab above already says what this is.
+			expect(screen.getByText('The formula')).toHaveClass('wide-only');
 		});
 
 		it('names the flow alone when no version was pinned', () => {

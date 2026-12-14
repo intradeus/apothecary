@@ -45,7 +45,7 @@
 	accent={t('page.newTicket.accent')}
 >
 	{#snippet meta()}
-		<span>{t('page.newTicket.meta')}</span>
+		<span class="wide-only">{t('page.newTicket.meta')}</span>
 	{/snippet}
 </PageHeader>
 
@@ -103,5 +103,11 @@
 	}
 	.ws {
 		max-width: 320px;
+	}
+	/* A phone: as wide as the form's fields under it. */
+	@media (max-width: 760px) {
+		.ws {
+			max-width: none;
+		}
 	}
 </style>

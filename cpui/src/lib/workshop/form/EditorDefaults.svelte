@@ -57,6 +57,7 @@
 			<input
 				id="p-font"
 				type="number"
+				inputmode="numeric"
 				min="0"
 				max="40"
 				bind:value={editor.fontSize}
@@ -68,6 +69,7 @@
 			<input
 				id="p-tab"
 				type="number"
+				inputmode="numeric"
 				min="0"
 				max="16"
 				bind:value={editor.tabSize}

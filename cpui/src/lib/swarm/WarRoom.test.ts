@@ -7,6 +7,7 @@ import type { Limits } from '$lib/domain';
 import { toasts } from '$lib/ui/toast.svelte';
 import { aProject } from '$test/fixtures';
 import { aSwarm, aUnit } from '$test/fixtures/swarm';
+import { asPhone } from '$test/helpers';
 import { swarmFeed } from './swarmFeed.svelte';
 import WarRoom from './WarRoom.svelte';
 
@@ -113,6 +114,27 @@ describe('WarRoom', () => {
 		swarmFeed.swarm = aSwarm(units);
 		flushSync();
 		expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+	});
+
+	describe('on a phone', () => {
+		it('lists the units as cards, then one’s dossier in the list’s place', async () => {
+			asPhone();
+			swarmFeed.swarm = aSwarm(units);
+			render(WarRoom);
+			const cards = within(board()).getByRole('list', { name: 'Sandboxes by workshop' });
+			expect(within(cards).getAllByRole('listitem')).toHaveLength(2);
+			expect(
+				screen.queryByRole('group', { name: 'Sandboxes by workshop' })
+			).not.toBeInTheDocument();
+
+			await userEvent.click(within(cards).getByRole('button', { name: /Fix the docs/ }));
+			const dossier = screen.getByRole('complementary', { name: 'Unit dossier' });
+			expect(within(dossier).getByRole('heading', { name: 'Fix the docs' })).toBeInTheDocument();
+			expect(screen.queryByRole('list', { name: 'Sandboxes by workshop' })).not.toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole('button', { name: 'Close dossier' }));
+			expect(screen.getByRole('list', { name: 'Sandboxes by workshop' })).toBeInTheDocument();
+		});
 	});
 
 	describe('fullscreen', () => {

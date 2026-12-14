@@ -166,6 +166,7 @@
 	import Segmented from '$lib/ui/Segmented.svelte';
 	import InfoTip from '$lib/ui/InfoTip.svelte';
 	import { I } from '$lib/design/icons';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	let {
 		rows = $bindable([]),
@@ -197,6 +198,9 @@
 		const r = blankService(rows.length === 0 ? 'default' : '');
 		rows = [...rows, r];
 		open = new Set([...open, r.key]);
+		// Not on a phone: focusing a field opens the keyboard over the new
+		// service before it has been seen.
+		if (viewport.phone) return;
 		requestAnimationFrame(() =>
 			document.getElementById(`svc-${r.key}-${rows.length === 1 ? 'start' : 'name'}`)?.focus()
 		);
@@ -251,7 +255,7 @@
 					>{r.name.trim() || t('form.services.unnamed')}</span
 				>
 				{#if !o}
-					<span class="sum truncate">
+					<span class="sum truncate wide-only">
 						<span class="mono">{r.start.split('\n')[0]}</span>
 						<span class="faint">· {probeSummary(r)}</span>
 						{#each r.ports.filter((p) => p.port !== '') as p, j (j)}
@@ -259,7 +263,7 @@
 						{/each}
 					</span>
 				{:else if r.description.trim()}
-					<span class="sum truncate faint">{r.description}</span>
+					<span class="sum truncate faint wide-only">{r.description}</span>
 				{/if}
 				<span class="spacer"></span>
 				{#if bad}<span class="pill sm tint-danger">{t('form.services.toFix')}</span>{/if}
@@ -384,6 +388,9 @@
 											class:invalid={has(r, 'http')}
 											bind:value={r.http}
 											placeholder="http://localhost:3000/health"
+											inputmode="url"
+											autocapitalize="off"
+											autocomplete="off"
 											spellcheck="false"
 										/>
 										<div class={has(r, 'http') ? 'error' : 'help'}>
@@ -396,6 +403,7 @@
 											class="mono"
 											class:invalid={has(r, 'tcp')}
 											type="number"
+											inputmode="numeric"
 											min="1"
 											max="65535"
 											bind:value={r.tcp}
@@ -482,6 +490,7 @@
 											class="mono"
 											class:invalid={has(r, `port${j}`) || has(r, `portdup${j}`)}
 											type="number"
+											inputmode="numeric"
 											min="1"
 											max="65535"
 											bind:value={p.port}
@@ -621,16 +630,49 @@
 		gap: 6px;
 		align-items: center;
 	}
+	@media (pointer: coarse) {
+		.sh,
+		.pr {
+			gap: 8px;
+		}
+		.pr select {
+			min-height: var(--hit);
+		}
+	}
+	/* A phone: a port is its number, label and remove button, its protocol
+	   and path under them. The native select types at the field size too. */
 	@media (max-width: 760px) {
 		.probe {
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.pr {
-			grid-template-columns: 90px minmax(0, 1fr) 28px;
+			grid-template-columns: minmax(0, 6em) minmax(0, 1fr) auto;
 		}
-		.pr > :nth-child(3),
+		.pr > :nth-child(1) {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.pr > :nth-child(2) {
+			grid-column: 2;
+			grid-row: 1;
+		}
+		.pr > :nth-child(5) {
+			grid-column: 3;
+			grid-row: 1;
+		}
+		.pr > :nth-child(3) {
+			grid-column: 1;
+			grid-row: 2;
+		}
 		.pr > :nth-child(4) {
-			grid-column: 1 / 3;
+			grid-column: 2 / -1;
+			grid-row: 2;
+		}
+		.pr select {
+			font-size: var(--fs-input);
+		}
+		.ports {
+			gap: 8px;
 		}
 	}
 </style>

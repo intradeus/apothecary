@@ -250,6 +250,16 @@
 
 	const filtered = $derived(toParams(query, { omit: ['sort', 'order'] }).toString() !== '');
 
+	// A phone shows the search and one Filters button; the rest opens under
+	// it. The button says when something past the search narrows the list.
+	let filtersOpen = $state(false);
+	const narrowed = $derived(toParams(query, { omit: ['q', 'sort', 'order'] }).toString() !== '');
+
+	/** A phone's second line under a file: what it was made for (the ticket's
+	 *  title, else its run's), the columns that say so being left out. */
+	const madeFor = (r: SnapshotRow) =>
+		r.ticketTitle || runs.find((x) => x.id === r.runId)?.title || r.ticketKey || shortId(r.runId);
+
 	// --- picking -------------------------------------------------------------
 
 	const pickedIds = $derived(new Set(picked.map((p) => p.id)));
@@ -300,148 +310,159 @@
 				}
 			}
 		/>
-		{#if !project}
-			<Select
-				inline
-				size="sm"
-				label={t('artifacts.filter.workshop')}
-				options={workshopOpts}
-				value={query.project ?? ''}
-				onchange={(v) => set({ project: v || undefined, run: undefined, ticket: undefined })}
-			/>
-		{/if}
-		<Select
-			inline
-			size="sm"
-			label={t('artifacts.filter.run')}
-			options={runOpts}
-			value={query.run ?? ''}
-			onchange={(v) => set({ run: v || undefined })}
-		/>
-		<Select
-			inline
-			size="sm"
-			label={t('artifacts.filter.ticket')}
-			options={ticketOpts}
-			value={query.ticket ?? ''}
-			onchange={(v) => set({ ticket: v || undefined })}
-		/>
-		<Select
-			inline
-			size="sm"
-			label={t('artifacts.filter.flow')}
-			options={flowOpts}
-			value={query.flow ?? ''}
-			onchange={(v) => set({ flow: v || undefined })}
-		/>
-		<input
-			class="txt"
-			type="text"
-			aria-label={t('artifacts.filter.stage')}
-			placeholder={t('artifacts.filter.stage')}
-			bind:value={
-				() => stageText,
-				(v) => {
-					stageText = v;
-					settle({ stage: v.trim() || undefined });
-				}
-			}
-		/>
 		<button
-			bind:this={typeAnchor}
 			type="button"
-			class="btn-sm"
-			class:btn-sel={types.length > 0}
-			aria-haspopup="dialog"
-			aria-expanded={typeOpen}
-			onclick={() => (typeOpen = !typeOpen)}
-			><span class="muted">{t('artifacts.filter.type')}:</span>
-			{types.length
-				? types.map((v) => typeOpts.find((o) => o.value === v)?.label ?? v).join(', ')
-				: t('artifacts.filter.anyType')}</button
+			class="btn-sm phone-only"
+			class:btn-sel={narrowed}
+			aria-expanded={filtersOpen}
+			aria-controls="ab-filters"
+			onclick={() => (filtersOpen = !filtersOpen)}>{t('artifacts.filter.more')}</button
 		>
-		<Popover
-			anchor={typeAnchor}
-			bind:open={typeOpen}
-			placement="below-start"
-			width={240}
-			title={t('artifacts.filter.type')}
-			portal
-			flip
-		>
-			<div class="types">
-				<CheckboxGroup
-					label={t('artifacts.filter.type')}
-					options={typeOpts}
-					value={types}
-					onchange={(v) => set({ type: v.length ? v : undefined })}
-				/>
-				{#if types.length}
-					<button type="button" class="btn-ghost btn-sm" onclick={() => set({ type: undefined })}
-						>{t('artifacts.filter.anyType')}</button
-					>
-				{/if}
-			</div>
-		</Popover>
-		<input
-			class="txt mono"
-			type="text"
-			aria-label={t('artifacts.filter.ext')}
-			placeholder={t('artifacts.filter.extPlaceholder')}
-			bind:value={
-				() => extText,
-				(v) => {
-					extText = v;
-					const ext = parseExt(v);
-					settle({ ext: ext.length ? ext : undefined });
-				}
-			}
-		/>
-		<input
-			class="txt mono"
-			type="text"
-			aria-label={t('artifacts.filter.mime')}
-			placeholder={t('artifacts.filter.mimePlaceholder')}
-			bind:value={
-				() => mimeText,
-				(v) => {
-					mimeText = v;
-					settle({ mime: v.trim() || undefined });
-				}
-			}
-		/>
-		{@render bound('from')}
-		{@render bound('to')}
-		<div class="kinds" role="group" aria-label={t('artifacts.filter.kind')}>
-			{#each SNAPSHOT_KINDS as k (k)}
-				<!-- The last kind ticked stays ticked: no kind would be the
-				     server's default, outputs, under nothing ticked. -->
-				<Checkbox
+		<!-- display: contents on a larger screen: these sit in the bar's row. -->
+		<div id="ab-filters" class="adv" class:open={filtersOpen}>
+			{#if !project}
+				<Select
+					inline
 					size="sm"
-					label={t(`artifacts.kind.${k}`)}
-					checked={kinds.includes(k)}
-					disabled={kinds.length === 1 && kinds[0] === k}
-					onchange={(on) => setKind(k, on)}
+					label={t('artifacts.filter.workshop')}
+					options={workshopOpts}
+					value={query.project ?? ''}
+					onchange={(v) => set({ project: v || undefined, run: undefined, ticket: undefined })}
 				/>
-			{/each}
-		</div>
-		<span class="sort">
+			{/if}
 			<Select
 				inline
 				size="sm"
-				label={t('artifacts.sort.label')}
-				options={sortOpts}
-				value={sort}
-				onchange={(v) => set({ sort: v, order: undefined })}
+				label={t('artifacts.filter.run')}
+				options={runOpts}
+				value={query.run ?? ''}
+				onchange={(v) => set({ run: v || undefined })}
+			/>
+			<Select
+				inline
+				size="sm"
+				label={t('artifacts.filter.ticket')}
+				options={ticketOpts}
+				value={query.ticket ?? ''}
+				onchange={(v) => set({ ticket: v || undefined })}
+			/>
+			<Select
+				inline
+				size="sm"
+				label={t('artifacts.filter.flow')}
+				options={flowOpts}
+				value={query.flow ?? ''}
+				onchange={(v) => set({ flow: v || undefined })}
+			/>
+			<input
+				class="txt"
+				type="text"
+				aria-label={t('artifacts.filter.stage')}
+				placeholder={t('artifacts.filter.stage')}
+				bind:value={
+					() => stageText,
+					(v) => {
+						stageText = v;
+						settle({ stage: v.trim() || undefined });
+					}
+				}
 			/>
 			<button
-				class="btn-icon btn-sm"
-				aria-label={t(`artifacts.sort.${order}`)}
-				title={t(`artifacts.sort.${order}`)}
-				onclick={() => set({ order: order === 'asc' ? 'desc' : 'asc' })}
-				>{order === 'asc' ? I.up : I.down}</button
+				bind:this={typeAnchor}
+				type="button"
+				class="btn-sm"
+				class:btn-sel={types.length > 0}
+				aria-haspopup="dialog"
+				aria-expanded={typeOpen}
+				onclick={() => (typeOpen = !typeOpen)}
+				><span class="muted">{t('artifacts.filter.type')}:</span>
+				{types.length
+					? types.map((v) => typeOpts.find((o) => o.value === v)?.label ?? v).join(', ')
+					: t('artifacts.filter.anyType')}</button
 			>
-		</span>
+			<Popover
+				anchor={typeAnchor}
+				bind:open={typeOpen}
+				placement="below-start"
+				width={240}
+				title={t('artifacts.filter.type')}
+				portal
+				flip
+			>
+				<div class="types">
+					<CheckboxGroup
+						label={t('artifacts.filter.type')}
+						options={typeOpts}
+						value={types}
+						onchange={(v) => set({ type: v.length ? v : undefined })}
+					/>
+					{#if types.length}
+						<button type="button" class="btn-ghost btn-sm" onclick={() => set({ type: undefined })}
+							>{t('artifacts.filter.anyType')}</button
+						>
+					{/if}
+				</div>
+			</Popover>
+			<input
+				class="txt mono"
+				type="text"
+				aria-label={t('artifacts.filter.ext')}
+				placeholder={t('artifacts.filter.extPlaceholder')}
+				bind:value={
+					() => extText,
+					(v) => {
+						extText = v;
+						const ext = parseExt(v);
+						settle({ ext: ext.length ? ext : undefined });
+					}
+				}
+			/>
+			<input
+				class="txt mono"
+				type="text"
+				aria-label={t('artifacts.filter.mime')}
+				placeholder={t('artifacts.filter.mimePlaceholder')}
+				bind:value={
+					() => mimeText,
+					(v) => {
+						mimeText = v;
+						settle({ mime: v.trim() || undefined });
+					}
+				}
+			/>
+			{@render bound('from')}
+			{@render bound('to')}
+			<div class="kinds" role="group" aria-label={t('artifacts.filter.kind')}>
+				{#each SNAPSHOT_KINDS as k (k)}
+					<!-- The last kind ticked stays ticked: no kind would be the
+				     server's default, outputs, under nothing ticked. -->
+					<Checkbox
+						size="sm"
+						label={t(`artifacts.kind.${k}`)}
+						checked={kinds.includes(k)}
+						disabled={kinds.length === 1 && kinds[0] === k}
+						onchange={(on) => setKind(k, on)}
+					/>
+				{/each}
+			</div>
+			<span class="sort">
+				<Select
+					inline
+					size="sm"
+					label={t('artifacts.sort.label')}
+					options={sortOpts}
+					value={sort}
+					onchange={(v) => set({ sort: v, order: undefined })}
+				/>
+				<button
+					class="btn-icon btn-sm"
+					aria-label={t(`artifacts.sort.${order}`)}
+					title={t(`artifacts.sort.${order}`)}
+					onclick={() => set({ order: order === 'asc' ? 'desc' : 'asc' })}
+					>{order === 'asc' ? I.up : I.down}</button
+				>
+			</span>
+		</div>
 	</div>
 
 	{#if pages.loading}
@@ -470,13 +491,13 @@
 				<thead>
 					<tr>
 						<th>{t('artifacts.col.filename')}</th>
-						<th>{t('artifacts.col.type')}</th>
-						<th>{t('artifacts.col.name')}</th>
-						<th>{t('artifacts.col.stage')}</th>
-						<th>{t('artifacts.col.run')}</th>
-						<th>{t('artifacts.col.ticket')}</th>
-						{#if !project}<th>{t('artifacts.col.workshop')}</th>{/if}
-						<th class="num">{t('artifacts.col.size')}</th>
+						<th class="wide-only">{t('artifacts.col.type')}</th>
+						<th class="wide-only">{t('artifacts.col.name')}</th>
+						<th class="wide-only">{t('artifacts.col.stage')}</th>
+						<th class="wide-only">{t('artifacts.col.run')}</th>
+						<th class="wide-only">{t('artifacts.col.ticket')}</th>
+						{#if !project}<th class="wide-only">{t('artifacts.col.workshop')}</th>{/if}
+						<th class="num wide-only">{t('artifacts.col.size')}</th>
 						<th>{t('artifacts.col.date')}</th>
 					</tr>
 				</thead>
@@ -501,17 +522,24 @@
 											>{t('artifacts.gone')}</span
 										>{/if}</span
 								>
+								<span class="for phone-only">{madeFor(r)}</span>
 							</td>
-							<td class="type">
+							<td class="type wide-only">
 								{#if r.ext}<span class="tag">{r.ext}</span>{/if}
 								<span class="pill sm">{r.type || t('artifacts.type.unknown')}</span>
 							</td>
-							<td class="mono">{r.name}</td>
-							<td class="mono">{r.attempt ? attemptRef(r.stageId, r.attempt) : r.stageId}</td>
-							<td><a class="mono" href={to.run(r.runId)} title={r.runId}>{shortId(r.runId)}</a></td>
-							<td class="truncate" title={r.ticketTitle}>{r.ticketKey || r.ticketTitle}</td>
-							{#if !project}<td><WorkshopName projectId={r.projectId} /></td>{/if}
-							<td class="num">{fmtBytes(r.size)}</td>
+							<td class="mono wide-only">{r.name}</td>
+							<td class="mono wide-only"
+								>{r.attempt ? attemptRef(r.stageId, r.attempt) : r.stageId}</td
+							>
+							<td class="wide-only"
+								><a class="mono" href={to.run(r.runId)} title={r.runId}>{shortId(r.runId)}</a></td
+							>
+							<td class="truncate wide-only" title={r.ticketTitle}
+								>{r.ticketKey || r.ticketTitle}</td
+							>
+							{#if !project}<td class="wide-only"><WorkshopName projectId={r.projectId} /></td>{/if}
+							<td class="num wide-only">{fmtBytes(r.size)}</td>
 							<td class="muted" title={fmtAbs(r.createdAt)}>{ago(r.createdAt)}</td>
 						</tr>
 					{/each}
@@ -598,5 +626,72 @@
 	.more {
 		display: flex;
 		justify-content: center;
+	}
+	.adv {
+		display: contents;
+	}
+	/* The bar's own rule (.filters > button) as if the wrapper weren't there. */
+	.adv > button {
+		box-sizing: border-box;
+		height: var(--filter-h);
+	}
+	@media (pointer: coarse) {
+		.kinds {
+			gap: 14px;
+		}
+	}
+	/* A phone: the search and the Filters button share the first row; what
+	   else narrows the list opens under them, a field to a line or two. The
+	   table keeps the file and its date. */
+	@media (max-width: 760px) {
+		.filters > :global(.fieldbox) {
+			flex: 1 1 0;
+			min-width: 0;
+		}
+		.adv {
+			display: none;
+		}
+		.adv.open {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			flex: 1 1 100%;
+			min-width: 0;
+		}
+		.adv > :global(*) {
+			flex: 1 1 140px;
+			min-width: 0;
+		}
+		.txt,
+		.date {
+			width: auto;
+			font-size: var(--fs-input);
+		}
+		.kinds {
+			flex: 1 1 100%;
+			flex-wrap: wrap;
+		}
+		.sort {
+			flex: 1 1 100%;
+			gap: 8px;
+		}
+		td:first-child {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		.file {
+			flex-wrap: wrap;
+		}
+		/* Two lines at most: a long title wraps, never widens the table. */
+		.for {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			overflow: hidden;
+			margin-top: 2px;
+			color: var(--text-muted);
+			font-size: var(--fs-meta);
+		}
 	}
 </style>

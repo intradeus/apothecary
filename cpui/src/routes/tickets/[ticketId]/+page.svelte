@@ -47,7 +47,7 @@
 	{@const tk = record.ticket}
 	<PageHeader {crumbs} title={tk.title}>
 		{#snippet meta()}
-			<span class="tag">{record!.key}</span>
+			<span class="tag wide-only">{record!.key}</span>
 			{#if tk.sourceUrl}
 				<a href={tk.sourceUrl} target="_blank" rel="noreferrer"
 					>{record!.source?.name ?? tk.sourceKind} {I.external}</a

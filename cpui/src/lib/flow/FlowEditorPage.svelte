@@ -16,15 +16,19 @@
 	import FlowGraph from '$lib/flow/FlowGraph.svelte';
 	import FlowHeader from '$lib/flow/FlowHeader.svelte';
 	import FlowInspector from '$lib/flow/FlowInspector.svelte';
+	import FlowStageList from '$lib/flow/FlowStageList.svelte';
 	import FlowVersions from '$lib/flow/FlowVersions.svelte';
 	import NameFlowDialog from '$lib/flow/NameFlowDialog.svelte';
 	import SequencePane from '$lib/flow/SequencePane.svelte';
 	import { FlowEditor } from '$lib/flow/flowEditor.svelte';
+	import type { Selection } from '$lib/flow/graph/selection';
 	import { t, th } from '$lib/i18n/index.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
+	import Sheet from '$lib/ui/Sheet.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import { slide } from '$lib/ui/motion';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import { to } from '$lib/core/urls';
 
 	let {
@@ -111,6 +115,21 @@
 
 	beforeNavigate(ed.beforeLeave);
 
+	// A phone has no canvas to wire (frontend-standards "Desktop-only
+	// tools"): the graph is the flow's list of stages, and what one picks
+	// opens in the inspector, in a sheet. Another tab closes it (an agent
+	// opened from it shows in Agents).
+	const phone = $derived(viewport.phone);
+	let sheetOpen = $state(false);
+	$effect(() => {
+		void ed.tab;
+		untrack(() => (sheetOpen = false));
+	});
+	const pick = (sel: Selection) => {
+		panels.select(sel);
+		sheetOpen = true;
+	};
+
 	function keydown(e: KeyboardEvent) {
 		const mod = e.metaKey || e.ctrlKey;
 		if (mod && e.key.toLowerCase() === 's') {
@@ -145,7 +164,7 @@
 		<Callout glyph={I.info}>{t('page.flow.readOnly')}</Callout>
 	</div>
 {:else if ed.flow?.builtin}
-	<div class="strip glass">
+	<div class="strip glass wide-only">
 		<Callout glyph={I.workshop}>
 			{@html th('page.flow.builtinCallout')}
 		</Callout>
@@ -189,7 +208,12 @@
 	{#if !ed.flow && !ed.error}
 		<div class="canvas glass"><Skeleton pane lines={6} /></div>
 	{:else if ed.flow}
-		<div class="canvas glass" class:yaml={ed.tab === 'yaml'} class:agents={ed.tab === 'agents'}>
+		<div
+			class="canvas glass"
+			class:yaml={ed.tab === 'yaml'}
+			class:agents={ed.tab === 'agents'}
+			hidden={phone && ed.showVersions}
+		>
 			{#if ed.tab === 'agents' && ed.doc}
 				<AgentsPage
 					doc={ed.doc}
@@ -204,6 +228,8 @@
 						panels.select({ kind: 'mcp', name });
 					}}
 				/>
+			{:else if ed.tab === 'graph' && ed.doc && phone}
+				<FlowStageList doc={ed.doc} onselect={pick} />
 			{:else if ed.tab === 'graph' && ed.doc}
 				<div class="split">
 					<div class="half">
@@ -255,7 +281,7 @@
 			<!-- What the assistant's last fill did floats bottom-left, beside
 			     the graph's controls: the top right is the assistant's. -->
 			{#if flowGuard.changed.length || flowGuard.pending}
-				<div class="fill-at island" class:graph={ed.tab === 'graph'}>
+				<div class="fill-at island" class:graph={ed.tab === 'graph' && !phone}>
 					<FillMark guard={flowGuard} />
 				</div>
 			{/if}
@@ -270,6 +296,31 @@
 					onclose={() => (ed.showVersions = false)}
 				/>
 			</aside>
+		{:else if ed.tab === 'graph' && ed.doc && phone}
+			<Sheet bind:open={sheetOpen} side="bottom" label={t('flow.list.sheet')}>
+				<div class="sheet-body island" bind:this={side}>
+					<div class="sheet-head">
+						<button
+							class="btn-icon"
+							aria-label={t('flow.list.close')}
+							onclick={() => (sheetOpen = false)}>{I.close}</button
+						>
+					</div>
+					<FlowInspector
+						doc={ed.doc}
+						selection={panels.selection}
+						agents={ed.doc?.agents ?? []}
+						actions={ed.actions}
+						signals={ed.signals}
+						harnessSpecs={ed.harnessSpecs}
+						onchange={ed.markChanged}
+						onselect={panels.replace}
+						onopen={panels.openPanel}
+						back={panels.trail.length ? panels.trail[panels.trail.length - 1] : undefined}
+						onback={panels.goBack}
+					/>
+				</div>
+			</Sheet>
 		{:else if ed.tab === 'graph' && ed.doc}
 			<aside class="side glass" bind:this={side} in:slide={{ from: 'right', distance: 24 }}>
 				<FlowInspector
@@ -366,6 +417,12 @@
 		font-size: var(--fs-meta);
 		pointer-events: none;
 	}
+	/* Keys mean nothing to a finger. */
+	@media (pointer: coarse) {
+		.hint {
+			display: none;
+		}
+	}
 	.fill-at {
 		position: absolute;
 		left: 14px;
@@ -388,6 +445,18 @@
 		border-radius: var(--r-pane);
 		overflow: auto;
 	}
+	.sheet-body {
+		flex: 1;
+		min-width: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 8px 14px 16px;
+		border-radius: var(--r-pane) var(--r-pane) 0 0;
+	}
+	.sheet-head {
+		display: flex;
+		justify-content: flex-end;
+	}
 	@media (max-width: 1000px) {
 		.fe {
 			flex-direction: column;
@@ -405,6 +474,20 @@
 			flex-basis: 50%;
 			border-left: none;
 			border-top: 1px solid var(--glass-line);
+		}
+	}
+	/* A phone: the list (or the YAML, the agents) fills the page and scrolls
+	 * in itself; versions take its place, one at a time. */
+	@media (max-width: 760px) {
+		.canvas {
+			min-height: 0;
+		}
+		.canvas[hidden] {
+			display: none;
+		}
+		.side {
+			flex: 1;
+			min-height: 0;
 		}
 	}
 </style>

@@ -15,6 +15,7 @@ import { assistant, type PageAssist } from './assistant.svelte';
 import AssistantDock from './AssistantDock.svelte';
 import { FillGuard } from './fillGuard.svelte';
 import ShellWithDock from '$test/fixtures/ShellWithDock.svelte';
+import { asPhone } from '$test/helpers';
 
 vi.mock('$lib/api', () => ({
 	api: {
@@ -346,6 +347,46 @@ describe('AssistantDock', () => {
 		await waitFor(() => expect(screen.queryByText('first answer')).not.toBeInTheDocument());
 	});
 
+	it('opens with the box focused, to write at once', async () => {
+		render(AssistantDock);
+		await userEvent.click(button());
+		const box = await screen.findByRole('textbox', { name: 'Ask the assistant…' });
+		await waitFor(() => expect(box).toHaveFocus());
+	});
+
+	it('on a phone, waits for a tap on the box: the keyboard would cover the answer', async () => {
+		asPhone();
+		render(AssistantDock);
+		await userEvent.click(button());
+		const box = await screen.findByRole('textbox', { name: 'Ask the assistant…' });
+		await new Promise((r) => setTimeout(r, 0));
+		expect(box).not.toHaveFocus();
+		// The settings and the scope line are a wider screen's.
+		expect(screen.getByRole('button', { name: 'Assistant settings' })).toHaveClass('wide-only');
+	});
+
+	it('on a phone, opens (from the drawer) as the whole screen, the whole conversation', async () => {
+		asPhone();
+		vi.mocked(api.assistant.open).mockResolvedValue({
+			session: session(),
+			messages: [{ ...message(1, 'first question'), role: 'person' }, message(2, 'first answer')],
+			busy: false
+		});
+		render(AssistantDock);
+		// The corner button is a wider screen's; the drawer calls show().
+		assistant.show();
+		expect(await screen.findByText('first question')).toBeVisible();
+		expect(sheet()).toHaveClass('expanded');
+		expect(screen.getByRole('button', { name: 'Show the whole conversation' })).toHaveClass(
+			'wide-only'
+		);
+		// Closing leaves the focus alone: there is no button to give it back to.
+		await userEvent.click(screen.getByRole('button', { name: 'Close the assistant' }));
+		expect(assistant.open).toBe(false);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(button()).not.toHaveFocus();
+	});
+
 	describe('with a page on screen', () => {
 		let form: TicketFields;
 		let withdraw = () => {};
@@ -405,6 +446,15 @@ describe('AssistantDock', () => {
 			expect(
 				vi.mocked(api.assistant.open).mock.calls.filter((c) => c[0] === 'ticket')
 			).toHaveLength(1);
+		});
+
+		it('names only the kind of page on a phone’s mode tab', async () => {
+			asPhone();
+			offer();
+			render(AssistantDock);
+			await userEvent.click(button());
+			expect(tab(/This ticket/)).toBeChecked();
+			expect(screen.queryByRole('radio', { name: /T-1/ })).not.toBeInTheDocument();
 		});
 
 		it('wears the page mode’s colour while the page can be filled, and toggles the card', async () => {

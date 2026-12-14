@@ -437,5 +437,13 @@
 		.pe {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		.line {
+			flex-wrap: wrap;
+		}
+	}
+	@media (pointer: coarse) {
+		.line {
+			gap: 8px;
+		}
 	}
 </style>

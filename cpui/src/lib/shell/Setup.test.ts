@@ -91,6 +91,18 @@ describe('Setup', () => {
 	});
 
 	// jsdom does not enforce minlength, so this states the rule the browser gets.
+	it('tells a phone what each field takes, the last one going', () => {
+		render(Setup);
+		expect(screen.getByLabelText('Handle')).toHaveAttribute('autocapitalize', 'none');
+		expect(screen.getByLabelText('Email')).toHaveAttribute('autocomplete', 'email');
+		expect(screen.getByLabelText('Email')).toHaveAttribute('enterkeyhint', 'next');
+		expect(screen.getByLabelText('Password, again')).toHaveAttribute(
+			'autocomplete',
+			'new-password'
+		);
+		expect(screen.getByLabelText('Password, again')).toHaveAttribute('enterkeyhint', 'go');
+	});
+
 	it('asks the browser for at least eight characters', () => {
 		render(Setup);
 		expect(screen.getByLabelText('Password')).toHaveAttribute('minlength', '8');

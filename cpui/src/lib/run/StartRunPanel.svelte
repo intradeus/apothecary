@@ -220,7 +220,7 @@
 			<details class="card-in adv">
 				<summary>
 					{t('run.start.thisRun')}
-					<span class="faint">{t('run.start.thisRunWhat')}</span>
+					<span class="faint wide-only">{t('run.start.thisRunWhat')}</span>
 					{#if thisRunCount}<span class="pill sm tint-brand"
 							>{t('run.start.files', { count: thisRunCount })}</span
 						>{/if}

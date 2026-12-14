@@ -315,6 +315,14 @@
 		padding: 4px 9px;
 		color: var(--brand-light);
 	}
+	/* A phone keeps the merge request itself: no label beside it, and no
+	 * "none yet" slot (the run's state says where it is). */
+	@media (max-width: 760px) {
+		.pill-mr.none,
+		.lb {
+			display: none;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
 		.mr-panel,
 		.mr-panel.closing,

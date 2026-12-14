@@ -158,6 +158,9 @@
 	<div class="ih">
 		<span class="pill sm flat sq mono tint-{STAGE_HUE.agent}">{t('flow.insp.kind.agent')}</span>
 		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 			id={id('name')}
 			class="mono name-in"
 			value={a.name}
@@ -166,7 +169,7 @@
 			onchange={(e) => rename(e.currentTarget)}
 		/>
 		<span class="spacer"></span>
-		<span class="faint tiny">{t('flow.insp.runByCount', { count: used.length })}</span>
+		<span class="faint tiny wide-only">{t('flow.insp.runByCount', { count: used.length })}</span>
 		<button class="btn-danger btn-sm" onclick={remove} title={t('flow.insp.deleteAgent')}
 			>{t('flow.insp.delete')}</button
 		>
@@ -210,7 +213,7 @@
 	<div class="field prompt-field">
 		<div class="row nowrap">
 			<label for={id('prompt')} class="grow">{t('flow.insp.prompt')}</label>
-			<span class="faint tiny"
+			<span class="faint tiny wide-only"
 				>{t('flow.agents.promptStats', {
 					lines: promptStats.lines,
 					words: promptStats.words
@@ -227,7 +230,8 @@
 			placeholder={t('flow.insp.promptPlaceholder')}></textarea>
 		<div class="help">{t('flow.insp.promptHelp')}</div>
 	</div>
-	<div class="field">
+	<!-- What a stage appends: reading for a larger screen. -->
+	<div class="field wide-only">
 		<div class="caption">{t('flow.agents.addsTitle')}</div>
 		<div class="help">{t('flow.agents.addsHelp')}</div>
 		<pre class="adds mono card-in">{appended.join('\n')}</pre>
@@ -243,6 +247,9 @@
 		<div class="io-bind card-in port">
 			<div class="row nowrap">
 				<input
+					autocapitalize="off"
+					autocomplete="off"
+					spellcheck="false"
 					class="mono grow"
 					value={d.name}
 					aria-label={t('flow.insp.portName')}
@@ -325,6 +332,9 @@
 		<div class="io-bind card-in port">
 			<div class="row nowrap">
 				<input
+					autocapitalize="off"
+					autocomplete="off"
+					spellcheck="false"
 					class="mono grow"
 					value={d.name}
 					aria-label={t('flow.insp.portName')}
@@ -496,9 +506,9 @@
 	}
 	.prompt {
 		resize: vertical;
-		min-height: 52vh;
+		min-height: 52dvh;
 		line-height: 1.6;
-		font-size: var(--fs-body);
+		font-size: var(--fs-input);
 	}
 	/* The Agents tab: the prompt where the eye starts, the contract beside it. */
 	.wide {
@@ -529,7 +539,7 @@
 		color: var(--text-muted);
 		font-size: var(--fs-label);
 	}
-	@media (max-width: 900px) {
+	@media (max-width: 1000px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

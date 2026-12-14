@@ -262,8 +262,8 @@
 	<div class="card-in pc-done" class:withdrawn={status === 'withdrawn'}>
 		<span class="hue-{verdict.hue} glyph">{verdict.glyph}</span>
 		<span class="ty">{meta.label}</span>
-		{#if stageId}<span class="mono faint">{stageId}</span>{/if}
-		{#if ping.ref}<RefChip ref={ping.ref} />{/if}
+		{#if stageId}<span class="mono faint wide-only">{stageId}</span>{/if}
+		{#if ping.ref}<span class="wide-only"><RefChip ref={ping.ref} /></span>{/if}
 		<span class="truncate grow what">
 			{#if status === 'withdrawn'}
 				{t('ping.withdrawn')}
@@ -283,10 +283,10 @@
 		<div class="head">
 			<span class="count hot mark" aria-hidden="true">?</span>
 			<span class="ty">{meta.label}</span>
-			{#if aside}<span class="aside">{aside}</span>{/if}
+			{#if aside}<span class="aside wide-only">{aside}</span>{/if}
 			<span class="spacer"></span>
-			{#if ping.ref}<RefChip ref={ping.ref} />{/if}
-			<span class="when">
+			{#if ping.ref}<span class="wide-only"><RefChip ref={ping.ref} /></span>{/if}
+			<span class="when wide-only">
 				{#if stageId}<span class="mono">{stageId}</span
 					>{/if}{#if stageId && ping.raisedAt}{' · '}{/if}{#if ping.raisedAt}<span
 						title={fmtAbs(ping.raisedAt)}>{t('ping.raised', { ago: ago(ping.raisedAt) })}</span
@@ -300,10 +300,12 @@
 					{#if runLink}<a href={runLink}>{runTitle}</a>{:else}<span>{runTitle}</span>{/if}
 				{/if}
 				{#if ticketKey || (ticketTitle && ticketTitle !== runTitle)}
-					<span class="faint">·</span>
-					{#if ticketKey}<span class="tag">{ticketKey}</span>{/if}
-					{#if ticketTitle && ticketTitle !== runTitle}<span class="truncate">{ticketTitle}</span
-						>{/if}
+					<span class="tk wide-only">
+						<span class="faint">·</span>
+						{#if ticketKey}<span class="tag">{ticketKey}</span>{/if}
+						{#if ticketTitle && ticketTitle !== runTitle}<span class="truncate">{ticketTitle}</span
+							>{/if}
+					</span>
 				{/if}
 			</div>
 		{/if}
@@ -507,7 +509,7 @@
 						aria-busy={busyOn('accept')}
 						onclick={accept}>{t('ping.sendAnswer')}</button
 					>
-					<span class="help"><span class="kbd">⌘↵</span> {t('ping.sendHint')}</span>
+					<span class="help wide-only"><span class="kbd">⌘↵</span> {t('ping.sendHint')}</span>
 					{@render declineBtn()}
 					{@render attachBtn()}
 				</div>
@@ -624,6 +626,9 @@
 		min-width: 0;
 		white-space: nowrap;
 	}
+	.tk {
+		display: contents;
+	}
 	.ctx a {
 		color: var(--text);
 		font-weight: 500;
@@ -648,6 +653,7 @@
 	.out {
 		max-height: 240px;
 		word-break: break-word;
+		overscroll-behavior: contain;
 	}
 	.ref {
 		display: inline-flex;
@@ -720,6 +726,16 @@
 		.body,
 		.ctx {
 			padding-left: 14px;
+		}
+		/* The answers are the thumb's: they share each row, edge to edge. */
+		.acts {
+			gap: 8px;
+		}
+		.acts > button {
+			flex: 1 1 auto;
+		}
+		.acts > .spacer {
+			display: none;
 		}
 	}
 </style>

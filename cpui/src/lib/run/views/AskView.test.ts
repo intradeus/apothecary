@@ -92,6 +92,11 @@ describe('AskView', () => {
 	});
 
 	describe('states', () => {
+		it('leaves its title to the Ask tab on a phone', async () => {
+			await open();
+			expect(screen.getByText('Ask', { selector: '.ttl' })).toHaveClass('wide-only');
+		});
+
 		it('says it is opening until the pane has answered', async () => {
 			const state = deferred<AskState>();
 			vi.mocked(api.ask.state).mockReturnValue(state.promise);

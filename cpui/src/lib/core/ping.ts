@@ -354,6 +354,14 @@ export function pingHeadline(question: string): string {
 	);
 }
 
+/** Whether a ping row's question already says its run's title (any case),
+ *  so the title under it would only repeat it: a phone leaves that line out.
+ *  No title, nothing repeated. */
+export function repeatsTitle(question: string, title: string | undefined): boolean {
+	const want = title?.trim().toLowerCase();
+	return !!want && question.toLowerCase().includes(want);
+}
+
 /** How an answered (or withdrawn) ping reads: the verdict's glyph, word and
  *  hue. One table for the inbox history, the card's answered line and the
  *  review page's banner. */

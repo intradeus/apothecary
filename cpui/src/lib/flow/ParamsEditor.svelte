@@ -128,6 +128,9 @@
 				>{/if}</label
 		>
 		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 			id="kp-{name}"
 			class="mono"
 			value={p == null ? '' : defaultText(p)}
@@ -146,6 +149,9 @@
 					onchange={(e) => setField(name, { description: e.currentTarget.value || undefined })}
 				/>
 				<input
+					autocapitalize="off"
+					autocomplete="off"
+					spellcheck="false"
 					class="mono"
 					value={(p.enum ?? []).join(', ')}
 					aria-label={t('flow.insp.paramEnum')}
@@ -170,6 +176,9 @@
 	<div class="card-in param">
 		<div class="row">
 			<input
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
 				class="mono name"
 				value={name}
 				aria-label={t('flow.insp.paramName')}
@@ -214,6 +223,9 @@
 				/>
 			{:else}
 				<input
+					autocapitalize="off"
+					autocomplete="off"
+					spellcheck="false"
 					id="pd-{name}"
 					class="mono"
 					value={defaultText(p)}
@@ -235,6 +247,9 @@
 			<div class="field">
 				<label for="pe-{name}">{t('flow.insp.paramEnum')}</label>
 				<input
+					autocapitalize="off"
+					autocomplete="off"
+					spellcheck="false"
 					id="pe-{name}"
 					class="mono"
 					value={(p.enum ?? []).join(', ')}

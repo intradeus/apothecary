@@ -182,7 +182,7 @@
 	{onclose}
 >
 	<form id="configuration-sheet" class="cs" onsubmit={save}>
-		<p>{t('workshop.configurations.sheet.intro')}</p>
+		<p class="wide-only">{t('workshop.configurations.sheet.intro')}</p>
 		<div class="grid2">
 			<div class="field">
 				<label for="cs-name">{t('workshop.configurations.sheet.name')}</label>
@@ -191,7 +191,7 @@
 			<div class="field">
 				<label for="cs-desc">{t('workshop.configurations.sheet.description')}</label>
 				<input id="cs-desc" bind:value={description} autocomplete="off" />
-				<span class="help">{t('workshop.configurations.sheet.descriptionHelp')}</span>
+				<span class="help wide-only">{t('workshop.configurations.sheet.descriptionHelp')}</span>
 			</div>
 		</div>
 		{#if loading}
@@ -232,7 +232,7 @@
 			{/if}
 			<h3>
 				{t('workshop.configurations.sheet.skillsets')}
-				<span class="faint">· {t('workshop.configurations.sheet.skillsetsNote')}</span>
+				<span class="faint wide-only">· {t('workshop.configurations.sheet.skillsetsNote')}</span>
 			</h3>
 			<SkillsetPicker bind:value={skillsets} workshop={project.id} {names} idPrefix="cs" />
 			{#if secrets.length}

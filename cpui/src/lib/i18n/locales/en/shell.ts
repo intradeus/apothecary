@@ -31,6 +31,7 @@ export default {
 	'shell.sidebar.search': 'Search',
 	'shell.sidebar.searchTitle': 'Search  ⌘K',
 	'shell.sidebar.searchPlaceholder': 'Search, jump, do…',
+	'shell.sidebar.assistant': 'Assistant',
 	'shell.sidebar.primary': 'Primary',
 	'shell.sidebar.themeTitle': 'Theme: {name}',
 	'shell.sidebar.changeTheme': 'Change theme',
@@ -66,6 +67,7 @@ export default {
 	'shell.palette.aria': 'Command palette',
 	'shell.palette.placeholder': 'Search runs, tickets, merge requests, workshops, actions…',
 	'shell.palette.search': 'Search',
+	'shell.palette.close': 'Close the search',
 	'shell.palette.none': 'Nothing matches “{query}”.',
 
 	// Sign-in, setup, the account.

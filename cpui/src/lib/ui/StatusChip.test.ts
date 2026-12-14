@@ -21,12 +21,19 @@ describe('StatusChip', () => {
 
 	it.each<[RunState, string]>([
 		['completed', '✓'],
-		['failed', '✕'],
-		['paused', '❚❚']
+		['failed', '✕']
 	])('marks %s with a glyph instead of a dot', (state, glyph) => {
 		const { container } = render(StatusChip, { state });
 		expect(screen.getByText(glyph)).toBeInTheDocument();
 		expect(container.querySelector('.live-dot')).toBeNull();
+	});
+
+	it('marks paused with two small drawn bars, the size of the dot, not a glyph', () => {
+		const { container } = render(StatusChip, { state: 'paused' });
+		expect(container.querySelector('.pz')).toHaveAttribute('aria-hidden', 'true');
+		expect(container.querySelector('.live-dot')).toBeNull();
+		expect(screen.getByText('Paused')).toBeInTheDocument();
+		expect(screen.queryByText('❚❚')).toBeNull();
 	});
 
 	it('keeps the outcome of an archived run and marks it archived beside it', () => {

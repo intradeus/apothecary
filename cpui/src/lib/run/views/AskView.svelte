@@ -213,7 +213,8 @@
 		</div>
 	{:else if pane}
 		<div class="head">
-			<span class="display ttl">{t('runview.ask.title')}</span>
+			<!-- On a phone the Ask tab above says it. -->
+			<span class="display ttl wide-only">{t('runview.ask.title')}</span>
 			{#if pane.harness}<span class="mono faint">{pane.harness}</span>{/if}
 			<span class="spacer"></span>
 			{#if sessions.length}
@@ -334,6 +335,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: 6px 14px 10px;
 		display: flex;
 		flex-direction: column;
@@ -378,5 +380,22 @@
 	.error {
 		color: var(--danger-text);
 		font-size: var(--fs-meta);
+	}
+	@media (max-width: 760px) {
+		.head {
+			flex-wrap: wrap;
+			padding: 8px 12px 6px;
+		}
+		.model {
+			flex: 1 1 100%;
+			width: auto;
+			font-size: var(--fs-input);
+		}
+		.scroll {
+			padding: 6px 12px 10px;
+		}
+		.q {
+			max-width: 88%;
+		}
 	}
 </style>

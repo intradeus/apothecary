@@ -25,6 +25,12 @@
 	// Each mode keeps its own conversation and its own draft: switching
 	// carries nothing across but what the person carries (Ask in Everywhere).
 	// ⌘J opens it, switches modes, and closes it with one mode; Esc closes it.
+	//
+	// A phone has no button in the corner (it would sit on every page, over
+	// what the thumb reaches for): the drawer's Assistant opens it, the whole
+	// screen at once, with nothing to expand; the mode's tab drops the page's
+	// name, and the box waits for a tap (focusing it would raise the keyboard
+	// over the answer).
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -32,6 +38,7 @@
 	import { I, SPARKLE_PATH } from '$lib/design/icons';
 	import { t } from '$lib/i18n/index.svelte';
 	import Segmented, { type SegOption } from '$lib/ui/Segmented.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import AssistantPanel from './AssistantPanel.svelte';
 	import { assistant, pageKey, type AssistantMode, type PageAssist } from './assistant.svelte';
 	import { Conversation } from './conversation.svelte';
@@ -104,7 +111,7 @@
 			? [
 					{
 						value: 'page' as const,
-						label: `${I.thisPage} ${t('assistant.mode.page', { page: pageWord })}${assistant.page.name ? ` · ${short(assistant.page.name)}` : ''}`,
+						label: `${I.thisPage} ${t('assistant.mode.page', { page: pageWord })}${assistant.page.name && !viewport.phone ? ` · ${short(assistant.page.name)}` : ''}`,
 						title: t('assistant.mode.pageTip', { page: pageWord }),
 						tone: 'accent' as const
 					}
@@ -204,18 +211,23 @@
 		untrack(() => void general.retarget(w));
 	});
 
-	// Opened, or switched: the person writes at once.
+	// Opened, or switched: the person writes at once (a phone's keyboard
+	// waits for a tap on the box).
 	$effect(() => {
-		if (!assistant.open) return;
+		if (!assistant.open || viewport.phone) return;
 		void assistant.mode;
 		void tick().then(() =>
 			dock?.querySelector<HTMLTextAreaElement>('.mode-on textarea:not([disabled])')?.focus()
 		);
 	});
 
+	/** The whole conversation: expanded, or a phone's screen. */
+	const full = $derived(assistant.expanded || viewport.phone);
+
 	function close() {
 		assistant.close();
-		void tick().then(() => button?.focus());
+		// A phone's button is not there to take the focus back.
+		if (!viewport.phone) void tick().then(() => button?.focus());
 	}
 
 	function settings() {
@@ -255,7 +267,7 @@
 	<aside
 		class="dock island col"
 		class:paged={assistant.mode === 'page'}
-		class:expanded={assistant.expanded}
+		class:expanded={full}
 		aria-label={t('assistant.title')}
 		hidden={!assistant.open}
 		bind:this={dock}
@@ -272,7 +284,7 @@
 			<span class="grow"></span>
 			<button
 				type="button"
-				class="btn-icon"
+				class="btn-icon wide-only"
 				aria-label={assistant.expanded ? t('assistant.restore') : t('assistant.expand')}
 				title={assistant.expanded ? t('assistant.restore') : t('assistant.expand')}
 				aria-pressed={assistant.expanded}
@@ -290,9 +302,10 @@
 				disabled={convo.busy || convo.switching}
 				aria-busy={convo.switching}>{I.add}</button
 			>
+			<!-- An admin's errand: a phone keeps the header to what the talk needs. -->
 			<button
 				type="button"
-				class="btn-icon"
+				class="btn-icon wide-only"
 				aria-label={t('assistant.settings')}
 				title={t('assistant.settings')}
 				onclick={settings}>{I.system}</button
@@ -305,7 +318,7 @@
 				onclick={close}>{I.close}</button
 			>
 		</div>
-		<p class="scope small">
+		<p class="scope small wide-only">
 			{assistant.mode === 'page'
 				? t('assistant.mode.pageScope', { page: pageWord })
 				: t('assistant.mode.generalScope')}
@@ -324,7 +337,7 @@
 				<AssistantPanel
 					convo={paged.convo}
 					target={assistant.page ?? paged.target}
-					compact={!assistant.expanded}
+					compact={!full}
 					onexpand={() => (assistant.expanded = true)}
 				/>
 			</div>
@@ -336,7 +349,7 @@
 		>
 			<AssistantPanel
 				convo={general}
-				compact={!assistant.expanded}
+				compact={!full}
 				onexpand={() => (assistant.expanded = true)}
 			/>
 		</div>
@@ -442,7 +455,7 @@
 		right: var(--fab-inset);
 		bottom: calc(var(--fab-inset) + var(--fab-size) + var(--fab-gap));
 		width: min(420px, calc(100vw - 2 * var(--fab-inset)));
-		max-height: min(70vh, 640px);
+		max-height: min(70dvh, 640px);
 		padding: 12px;
 		gap: 8px;
 		border-radius: var(--r-pane);
@@ -497,14 +510,25 @@
 	.mode[hidden] {
 		display: none;
 	}
-	/* Narrow screens: open, it is the screen above the button, which stays
-	   in reach above the tab bar. */
+	/* A phone: the card spans the width above the button, which stays in
+	   reach above the tab bar; expanded, it is the whole screen, over the tab
+	   bar, clear of the notch and the home indicator (close and restore are
+	   in its head). */
 	@media (max-width: 760px) {
-		.dock,
+		/* The drawer's Assistant opens it instead (Sidebar). */
+		.ga {
+			display: none;
+		}
 		.dock.expanded {
-			inset: 8px 8px calc(76px + var(--fab-size) + var(--fab-gap)) 8px;
+			inset: 0;
 			width: auto;
 			max-height: none;
+			padding: calc(var(--safe-top) + 10px) calc(var(--safe-right) + 12px)
+				calc(var(--safe-bottom) + 10px) calc(var(--safe-left) + 12px);
+			border-radius: 0;
+		}
+		.head {
+			gap: 8px;
 		}
 	}
 </style>

@@ -97,7 +97,7 @@
 		<section class="glass pane form-dense">
 			<div class="pane-head">
 				<h2>{t('assistant.settingsTitle')}</h2>
-				<span class="muted small">{t('assistant.settingsSub')}</span>
+				<span class="muted small wide-only">{t('assistant.settingsSub')}</span>
 			</div>
 			<form
 				class="pane-body col"
@@ -124,7 +124,7 @@
 					<span class="field-label">{t('run.start.skillsets')}</span>
 					<SkillsetPicker bind:value={skillsets} idPrefix="as" />
 				</div>
-				<p class="help">{t('assistant.settingsApply')}</p>
+				<p class="help wide-only">{t('assistant.settingsApply')}</p>
 				{#if error}<p class="help hue-warning" role="alert">{error}</p>{/if}
 				<div class="form-actions">
 					<button class="btn-primary" type="submit" disabled={busy} aria-busy={busy}

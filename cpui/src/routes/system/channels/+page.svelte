@@ -144,8 +144,14 @@
 	</div>
 {:else}
 	<HeaderAction>
-		<button class="btn-primary btn-lg" aria-pressed={adding} onclick={() => (adding = !adding)}
-			>{adding ? t('page.channels.close') : `${I.add} ${t('page.channels.add')}`}</button
+		<button
+			class="btn-primary btn-lg page-action"
+			aria-pressed={adding}
+			onclick={() => (adding = !adding)}
+			>{adding ? I.close : I.add}
+			<span class="page-action-label"
+				>{adding ? t('page.channels.close') : t('page.channels.add')}</span
+			></button
 		>
 	</HeaderAction>
 	<SectionHeader title={t('page.system.channels.title')} count={entries.length} />
@@ -172,13 +178,23 @@
 					<div class="grid2">
 						<div class="field">
 							<label for="c-hs">{t('page.channels.homeserver')}</label>
-							<input id="c-hs" bind:value={homeserver} required placeholder="https://matrix.org" />
+							<input
+								id="c-hs"
+								inputmode="url"
+								autocapitalize="off"
+								spellcheck="false"
+								bind:value={homeserver}
+								required
+								placeholder="https://matrix.org"
+							/>
 						</div>
 						<div class="field">
 							<label for="c-room">{t('page.channels.roomId')}</label>
 							<input
 								id="c-room"
 								class="mono"
+								autocapitalize="off"
+								spellcheck="false"
 								bind:value={roomId}
 								required
 								placeholder="!room:matrix.org"
@@ -245,7 +261,7 @@
 						{#snippet status()}<span class="pill sm tint-accent-2">{t('page.channels.oneWay')}</span
 							>{/snippet}
 						{#snippet actions()}
-							<span class="faint tiny">{t('page.channels.changeHint')}</span>
+							<span class="faint tiny wide-only">{t('page.channels.changeHint')}</span>
 							<span class="spacer"></span>
 							<button
 								class="btn-danger btn-sm"

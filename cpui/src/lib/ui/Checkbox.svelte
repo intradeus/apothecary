@@ -80,6 +80,13 @@
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 	}
+	/* A finger: the whole row is the target, the box centred on it. */
+	@media (pointer: coarse) {
+		.ck {
+			min-height: var(--hit);
+			align-items: center;
+		}
+	}
 	.sm {
 		font-size: var(--fs-help);
 		color: var(--text-muted);

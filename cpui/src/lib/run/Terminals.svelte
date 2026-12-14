@@ -254,4 +254,10 @@
 		flex: 1;
 		min-width: 0;
 	}
+	/* Close enough to tell apart under a fingertip. */
+	@media (pointer: coarse) {
+		.strip {
+			gap: 8px;
+		}
+	}
 </style>

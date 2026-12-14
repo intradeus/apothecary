@@ -8,6 +8,10 @@
 	// the `review` container); narrowest, the comments stack below. Without
 	// a side (a file only looked at), there is no comment column at all.
 	//
+	// On a phone the person came to read the file: the frame is one scroll,
+	// the file first at its full height (no scroller of its own), the review
+	// after it, the panes edge to edge (frontend-standards, "Mobile").
+	//
 	// With onstep, j/k (and ] [) move between files while the focus is not
 	// in a text field.
 	import type { Snippet } from 'svelte';
@@ -73,7 +77,7 @@
 	}
 	.embedded .wb {
 		flex: none;
-		height: min(72vh, 680px);
+		height: min(72dvh, 680px);
 		padding: 0;
 	}
 	.nav,
@@ -102,6 +106,7 @@
 			grid-auto-rows: max-content;
 			align-content: start;
 			overflow: auto;
+			overscroll-behavior: contain;
 			padding: 2px 16px 16px;
 		}
 		.embedded .wb {
@@ -111,6 +116,38 @@
 		}
 		.main,
 		.side {
+			overflow: visible;
+		}
+	}
+	/* A phone: one scroll, each pane at its natural height — the file's own
+	   scroller and the review's let go, so the frame is the only one. */
+	@media (max-width: 760px) {
+		.wb,
+		.embedded .wb {
+			display: flex;
+			flex-direction: column;
+			gap: 0;
+			height: auto;
+			overflow: auto;
+			overscroll-behavior: contain;
+			padding: 0;
+		}
+		.embedded .wb {
+			overflow: visible;
+		}
+		.nav {
+			display: none;
+		}
+		.main,
+		.side {
+			flex: none;
+			overflow: visible;
+			border-radius: 0;
+			border-width: 0 0 1px;
+		}
+		.main > :global(.doc-scroll),
+		.side > :global(.side-scroll) {
+			flex: none;
 			overflow: visible;
 		}
 	}

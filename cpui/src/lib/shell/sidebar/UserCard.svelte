@@ -83,8 +83,8 @@
 		background: var(--line);
 	}
 	.ruser {
-		width: 40px;
-		height: 38px;
+		min-width: 40px;
+		min-height: 38px;
 		padding: 0;
 		background: none;
 		border: 0;

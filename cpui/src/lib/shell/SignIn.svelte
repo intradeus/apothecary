@@ -38,7 +38,17 @@
 >
 	<div class="field">
 		<label for="si-login">{t('auth.signIn.login')}</label>
-		<input id="si-login" bind:value={login} required autocomplete="username" />
+		<!-- A handle or an email: the email keyboard has both, and no capitals. -->
+		<input
+			id="si-login"
+			bind:value={login}
+			required
+			autocomplete="username"
+			inputmode="email"
+			autocapitalize="none"
+			spellcheck="false"
+			enterkeyhint="next"
+		/>
 	</div>
 	<div class="field">
 		<label for="si-pw">{t('auth.password')}</label>
@@ -48,6 +58,7 @@
 			bind:value={password}
 			required
 			autocomplete="current-password"
+			enterkeyhint="go"
 		/>
 	</div>
 

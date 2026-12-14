@@ -59,10 +59,10 @@
 
 <button
 	bind:this={anchor}
-	class="btn-primary btn-lg"
+	class="btn-primary btn-lg page-action"
 	aria-haspopup="menu"
 	aria-expanded={open}
-	onclick={toggle}>{I.add} {label}</button
+	onclick={toggle}>{I.add} <span class="page-action-label">{label}</span></button
 >
 
 <Popover {anchor} bind:open id={menuId} placement="below-end" width={260} role="menu" portal flip>

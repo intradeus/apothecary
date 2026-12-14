@@ -260,7 +260,7 @@
 				onchange={(v) => (mr = Number(v))}
 				placeholder={t('run.start.mrPick')}
 			/>
-			<span class="help">{t('run.start.mrHelp')}</span>
+			<span class="help wide-only">{t('run.start.mrHelp')}</span>
 		{:else}
 			<span class="help hue-warning">{mrError || t('run.start.mrNone')}</span>
 		{/if}
@@ -269,14 +269,14 @@
 <details class="card-in adv" bind:open={expanded}>
 	<summary>
 		{t('run.start.customize')}
-		<span class="faint">{t('run.start.customizeWhat')}</span>
+		<span class="faint wide-only">{t('run.start.customizeWhat')}</span>
 		{#if changes}<span class="pill sm tint-brand">{t('run.start.changes', { count: changes })}</span
 			>{/if}
 	</summary>
 	<div class="body">
 		{@render top?.()}
 		{#if flow}
-			<p class="help">{t(`run.start.help.${layer}`)}</p>
+			<p class="help wide-only">{t(`run.start.help.${layer}`)}</p>
 			<div class="field">
 				<span class="field-label">{t('run.start.skillsets')}</span>
 				{#if baseOptions.length}

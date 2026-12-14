@@ -188,4 +188,18 @@
 		font-size: var(--fs-label);
 		font-weight: 500;
 	}
+	/* A phone: the pill and the question; how it was answered under it. */
+	@media (max-width: 760px) {
+		.pv {
+			padding: 10px 8px;
+		}
+		.row {
+			grid-template-columns: auto minmax(0, 1fr);
+			row-gap: 2px;
+		}
+		.st {
+			grid-column: 2;
+			white-space: normal;
+		}
+	}
 </style>

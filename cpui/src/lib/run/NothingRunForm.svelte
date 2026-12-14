@@ -133,7 +133,7 @@
 <div class="field">
 	<label for="nothing-name">{t('page.runs.nothingName')}</label>
 	<input id="nothing-name" bind:value={title} placeholder={namePlaceholder} maxlength="200" />
-	<span class="help">{t('page.runs.nothingNameHelp')}</span>
+	<span class="help wide-only">{t('page.runs.nothingNameHelp')}</span>
 </div>
 <div class="field">
 	<label for="nothing-branch">{t('page.runs.nothingBranch')}</label>
@@ -170,6 +170,9 @@
 		<input
 			id="nothing-new-branch"
 			class="mono"
+			autocomplete="off"
+			autocapitalize="off"
+			spellcheck="false"
 			bind:value={newBranch}
 			oninput={() => (own = true)}
 			placeholder={t('page.runs.nothingNewBranchPlaceholder')}
@@ -179,7 +182,7 @@
 		{#if taken}
 			<div class="error">{t('page.runs.nothingNewBranchExists', { branch: taken })}</div>
 		{:else}
-			<span class="help">{t('page.runs.nothingNewBranchHelp')}</span>
+			<span class="help wide-only">{t('page.runs.nothingNewBranchHelp')}</span>
 		{/if}
 	</div>
 {/if}

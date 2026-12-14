@@ -26,4 +26,16 @@ describe('SidebarHead', () => {
 		await userEvent.click(screen.getByRole('button', { name: /Search, jump, do/ }));
 		expect(onsearch).toHaveBeenCalledOnce();
 	});
+
+	it('opens the assistant when given the way to (a phone has no corner button)', async () => {
+		const onassistant = vi.fn();
+		render(SidebarHead, { drawer: true, onsearch: vi.fn(), onassistant });
+		await userEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+		expect(onassistant).toHaveBeenCalledOnce();
+	});
+
+	it('has no assistant entry otherwise', () => {
+		render(SidebarHead, { drawer: false, onsearch: vi.fn() });
+		expect(screen.queryByRole('button', { name: 'Assistant' })).not.toBeInTheDocument();
+	});
 });

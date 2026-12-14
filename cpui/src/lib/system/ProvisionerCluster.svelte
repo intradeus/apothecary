@@ -38,7 +38,7 @@
 <section class="glass pane" aria-labelledby="prov-cluster">
 	<div class="pane-head">
 		<h2 id="prov-cluster">{t('page.provisioner.clusterHead')}</h2>
-		<span class="muted small">{t('page.provisioner.clusterSub')}</span>
+		<span class="muted small wide-only">{t('page.provisioner.clusterSub')}</span>
 	</div>
 	<div class="pane-body">
 		{#if phase === 'loading'}

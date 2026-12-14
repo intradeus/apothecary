@@ -32,6 +32,7 @@
 <div class="field">
 	<label for={id}>{label ?? t('flow.name.label')}</label>
 	<input
+		autocapitalize="off"
 		{id}
 		class="mono"
 		bind:value

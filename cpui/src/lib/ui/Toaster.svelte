@@ -111,7 +111,7 @@
 		.toaster {
 			left: 8px;
 			right: calc(8px + var(--fab-corner-w, var(--fab-size)) + var(--fab-gap));
-			bottom: 76px;
+			bottom: calc(var(--tabbar-h) + var(--fab-inset));
 			align-items: stretch;
 		}
 	}

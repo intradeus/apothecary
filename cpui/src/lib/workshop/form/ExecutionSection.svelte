@@ -111,4 +111,9 @@
 		font-weight: 500;
 		font-size: var(--fs-ui);
 	}
+	@media (pointer: coarse) {
+		.hs {
+			gap: 8px;
+		}
+	}
 </style>

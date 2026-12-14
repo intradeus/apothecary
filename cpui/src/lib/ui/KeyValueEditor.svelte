@@ -98,7 +98,7 @@
 	}
 	.r {
 		display: grid;
-		grid-template-columns: var(--kw) minmax(0, 1fr) 24px;
+		grid-template-columns: var(--kw) minmax(0, 1fr) auto;
 		gap: 6px;
 		align-items: start;
 	}
@@ -107,5 +107,22 @@
 	}
 	textarea {
 		min-height: 36px;
+	}
+	/* A phone: the key and its remove button on one line, the value under
+	   them at the full width; rows set apart so each reads as one. */
+	@media (max-width: 760px) {
+		.kve {
+			gap: 12px;
+		}
+		.r {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.r > :nth-child(2) {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+		.r .btn-icon {
+			margin-top: 0;
+		}
 	}
 </style>

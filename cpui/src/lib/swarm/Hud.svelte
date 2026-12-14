@@ -59,11 +59,11 @@
 			<dt>{t('swarm.hud.online')}</dt>
 			<dd>{stats.online}<span class="of">/{stats.units}</span></dd>
 		</div>
-		<div class="counter tone-running">
+		<div class="counter opt tone-running">
 			<dt>{t('swarm.hud.cores')}</dt>
 			<dd>{unknown ? t('swarm.hud.unknown') : stats.cores.toFixed(1)}</dd>
 		</div>
-		<div class="counter tone-warning">
+		<div class="counter opt tone-warning">
 			<dt>{t('swarm.hud.ram')}</dt>
 			<dd>{unknown ? t('swarm.hud.unknown') : ram}</dd>
 		</div>
@@ -71,7 +71,7 @@
 			<dt>{t('swarm.hud.agents')}</dt>
 			<dd>{stats.agents}</dd>
 		</div>
-		<div class="counter tone-accent">
+		<div class="counter opt tone-accent">
 			<dt>{t('swarm.hud.drones')}</dt>
 			<dd>{stats.drones}</dd>
 		</div>
@@ -179,5 +179,24 @@
 		font-family: var(--font-code);
 		font-size: var(--fs-help);
 		font-variant-numeric: tabular-nums;
+	}
+	/* A phone: what is up, who is on it, what needs you; the machine's
+	 * figures and the slots are for a larger screen. */
+	@media (max-width: 760px) {
+		.counters {
+			flex: 1;
+			flex-wrap: nowrap;
+		}
+		.counter {
+			flex: 1;
+			min-width: 0;
+		}
+		.counter.opt,
+		.meters {
+			display: none;
+		}
+		dt {
+			white-space: normal;
+		}
 	}
 </style>

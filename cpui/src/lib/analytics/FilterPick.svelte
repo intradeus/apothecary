@@ -105,5 +105,6 @@
 		gap: 8px;
 		max-height: 320px;
 		overflow: auto;
+		overscroll-behavior: contain;
 	}
 </style>

@@ -91,6 +91,9 @@
 <div class="field">
 	<label for="mc-name">{t('flow.insp.schemaName')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="mc-name"
 		class="mono"
 		value={m.name}
@@ -156,6 +159,9 @@
 	<div class="field">
 		<label for="mc-url">{t('flow.insp.mcpUrl')}</label>
 		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 			id="mc-url"
 			class="mono"
 			type="url"

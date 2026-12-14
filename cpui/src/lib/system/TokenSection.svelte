@@ -128,7 +128,7 @@
 <section class="glass pane form-dense">
 	<div class="pane-head">
 		<h2>{t('page.account.tokens')}</h2>
-		<span class="muted small">{t('page.account.tokensSub')}</span>
+		<span class="muted small wide-only">{t('page.account.tokensSub')}</span>
 	</div>
 	<div class="pane-body col">
 		<TokenGrantForm oncreated={created} />
@@ -201,7 +201,7 @@
 						</span>
 						<span class="row nowrap">
 							<button
-								class="btn-sm"
+								class="btn-sm wide-only"
 								aria-expanded={open === tk.id}
 								title={t('page.account.callsTitle')}
 								onclick={() => (open = open === tk.id ? null : tk.id)}

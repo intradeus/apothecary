@@ -30,7 +30,7 @@
 	import RunMrs from './header/RunMrs.svelte';
 	import RunTitle from './header/RunTitle.svelte';
 	import WorkspaceControls from './header/WorkspaceControls.svelte';
-	import type { HeaderAct, HeaderActions } from './header/actions.svelte';
+	import type { HeaderAct, HeaderActions, MenuEntry } from './header/actions.svelte';
 
 	let {
 		rs,
@@ -56,6 +56,8 @@
 	let envOpen = $state(false);
 	let rebuildOpen = $state(false);
 	let rerunOpen = $state(false);
+	/** On a phone, the run's controls past its first: the workspace's menu holds them. */
+	let runItems = $state<MenuEntry[]>([]);
 	const act: HeaderAct = (which, fn) => actions.run(which, () => rs.act(fn));
 
 	// The assistant's page mode on a run: a change to the run's flow is a
@@ -116,8 +118,23 @@
 <header class="rh glass">
 	<RunTitle {rs} />
 	<div class="groups">
-		<RunControls {rs} {actions} {act} onrerun={() => (rerunOpen = true)} {onretried} />
-		<WorkspaceControls {rs} {actions} bind:envBtn bind:rebuildBtn bind:envOpen bind:rebuildOpen />
+		<RunControls
+			{rs}
+			{actions}
+			{act}
+			onrerun={() => (rerunOpen = true)}
+			{onretried}
+			bind:items={runItems}
+		/>
+		<WorkspaceControls
+			{rs}
+			{actions}
+			{runItems}
+			bind:envBtn
+			bind:rebuildBtn
+			bind:envOpen
+			bind:rebuildOpen
+		/>
 		<RunMrs {rs} />
 	</div>
 </header>
@@ -240,6 +257,38 @@
 			margin-left: auto;
 			flex-wrap: wrap;
 			justify-content: flex-end;
+		}
+	}
+	/* A phone: no row of controls under the title. The run's one control
+	 * (play, pause or retry) and the menu holding the rest sit at the title's
+	 * top right, glyphs alone (RunControls and WorkspaceControls render them
+	 * so there); the merge requests under them. The title takes what is left. */
+	@media (max-width: 760px) {
+		.rh {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto auto;
+			grid-template-areas:
+				'title prim menu'
+				'title mr mr';
+			align-items: start;
+			gap: 6px 8px;
+			padding: 8px 10px;
+		}
+		.rh > :global(.title) {
+			grid-area: title;
+		}
+		.groups {
+			display: contents;
+		}
+		.groups > :global(.ctl) {
+			grid-area: prim;
+		}
+		.groups > :global(.wsbtn) {
+			grid-area: menu;
+		}
+		.groups > :global(.pill-mr) {
+			grid-area: mr;
+			justify-self: end;
 		}
 	}
 </style>

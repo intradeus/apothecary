@@ -68,7 +68,40 @@ describe('NeedsYou', () => {
 	it('falls back for a ping with no wording, and a run it does not know', () => {
 		render(NeedsYou, { pings: [aPing({ runId: 'gone', raisedAt: at(1), question: '' })] });
 		expect(screen.getByRole('link', { name: 'A question for you' })).toBeInTheDocument();
-		expect(screen.getByText(/· run/)).toBeInTheDocument();
+		expect(screen.getByText('run')).toBeInTheDocument();
+	});
+
+	it('leaves the run id, the stage and the age to a wider screen', () => {
+		render(NeedsYou, {
+			pings: [aPing({ runId: '01RUNAAAA', stageId: 'build', raisedAt: at(29) })]
+		});
+		expect(screen.getByText('r_aaaa').closest('.wide-only')).not.toBeNull();
+		expect(screen.getByText('build').closest('.wide-only')).not.toBeNull();
+		expect(screen.getByText('2d')).toHaveClass('wide-only');
+		// The run's title stays: the question does not say it.
+		expect(screen.getByText('Fix the invoice').closest('.wide-only')).toBeNull();
+	});
+
+	it("leaves the run's title to a wider screen when the question already says it", () => {
+		render(NeedsYou, {
+			pings: [aPing({ runId: '01RUNAAAA', question: 'Approve the plan? — fix the INVOICE' })]
+		});
+		expect(screen.getByRole('link', { name: /fix the INVOICE/ })).toBeInTheDocument();
+		// Nothing else on its line: the whole line goes on a phone.
+		expect(screen.getByText('Fix the invoice').closest('.sub')).toHaveClass('wide-only');
+	});
+
+	it('keeps what queues behind on a phone when the title goes', () => {
+		render(NeedsYou, {
+			pings: [
+				aPing({ id: 'a', runId: '01RUNAAAA', raisedAt: at(1), question: 'Fix the invoice?' }),
+				aPing({ id: 'b', runId: '01RUNAAAA', raisedAt: at(2), question: 'Fix the invoice now?' })
+			]
+		});
+		const title = screen.getByText('Fix the invoice');
+		expect(title).toHaveClass('wide-only');
+		expect(title.closest('.sub')).not.toHaveClass('wide-only');
+		expect(screen.getByText(/1 more queued/).closest('.wide-only')).toBeNull();
 	});
 
 	it('calls the row to the action its ping takes', () => {

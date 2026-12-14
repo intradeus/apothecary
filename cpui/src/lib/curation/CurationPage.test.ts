@@ -6,7 +6,7 @@ import { fleet } from '$lib/app/fleet.svelte';
 import { aProject, aRun, aViewerProject } from '$test/fixtures';
 import { pickArtifact } from '$test/fixtures/artifacts';
 import type { Attachment, CurationDocument, CurationView, Ping, PingFile } from '$lib/domain';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import {
 	REPLIES_PATH,
 	REVIEW_PATH,
@@ -856,6 +856,34 @@ describe('CurationPage', () => {
 
 			expect(screen.getByDisplayValue('Charges twice.')).toBeInTheDocument();
 			expect(approve()).toHaveTextContent('Approve — post 2');
+		});
+	});
+
+	describe('on a phone', () => {
+		beforeEach(asPhone);
+		const foot = () => screen.getByRole('group', { name: 'Your answer' });
+
+		it('puts the answer in a foot under it all, once', async () => {
+			await setup(review());
+			expect(within(foot()).getByRole('button', { name: /^Approve/ })).toBeEnabled();
+			expect(screen.getAllByRole('button', { name: /^Approve/ })).toHaveLength(1);
+		});
+
+		it('says in the foot why Request changes is held, until there is a word', async () => {
+			await setup(review());
+			const why = 'Say what should change — the agent reads it, and keeps off what you dropped.';
+			expect(foot()).toHaveTextContent(why);
+
+			await userEvent.type(feedbackBox(), 'Softer.');
+			expect(foot()).not.toHaveTextContent(why);
+			await userEvent.click(within(foot()).getByRole('button', { name: 'Request changes' }));
+			expect(sent()).toMatchObject({ answer: 'reject', feedback: 'Softer.' });
+		});
+
+		it('says in the foot why Approve is held', async () => {
+			await setup(review());
+			await userEvent.clear(screen.getByDisplayValue('Charges twice.'));
+			expect(foot()).toHaveTextContent('A kept item has no text: write something, or drop it.');
 		});
 	});
 

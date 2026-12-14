@@ -35,5 +35,5 @@
 		<Segmented mono glass={false} size="sm" label={t('run.repo.aria')} {options} bind:value />
 	{/if}
 	{#if children}{@render children()}{/if}
-	{#if hint}<span class="hint">{hint}</span>{/if}
+	{#if hint}<span class="hint wide-only">{hint}</span>{/if}
 </div>

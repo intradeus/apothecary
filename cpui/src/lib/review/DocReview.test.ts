@@ -8,7 +8,7 @@ import type { Ping, PingField } from '$lib/domain';
 import { confirmState } from '$lib/ui/confirm.svelte';
 import { aPing, aProject, aRun, aViewerProject } from '$test/fixtures';
 import { aComment, aPingFile, select, serveSnapshots, stubGeometry } from '$test/fixtures/review';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import { pickArtifact } from '$test/fixtures/artifacts';
 import DocReview from './DocReview.svelte';
 
@@ -1160,6 +1160,83 @@ describe('DocReview', () => {
 
 			expect(stored().comments).toHaveLength(1);
 			expect(stored().summary).toBe('Half done');
+		});
+	});
+
+	describe('on a phone', () => {
+		beforeEach(asPhone);
+		const foot = () => screen.getByRole('group', { name: 'Your answer' });
+
+		it('puts the answer in a foot under the file, once', async () => {
+			await mount();
+			expect(within(foot()).getByRole('button', { name: 'Approve' })).toBeEnabled();
+			expect(screen.getAllByRole('button', { name: /^Approve/ })).toHaveLength(1);
+		});
+
+		it('says in the foot why Request changes is held, until something is said', async () => {
+			await mount();
+			expect(within(foot()).getByRole('button', { name: 'Request changes' })).toBeDisabled();
+			expect(foot()).toHaveTextContent('Say what should change: a comment, or the summary.');
+
+			await userEvent.type(summary(), 'Tighten it');
+			expect(foot()).not.toHaveTextContent('Say what should change');
+			await userEvent.click(within(foot()).getByRole('button', { name: 'Request changes' }));
+			await waitFor(() =>
+				expect(sent()).toMatchObject({ answer: 'reject', feedback: 'Tighten it' })
+			);
+		});
+
+		it('says in the foot which fields are still to answer', async () => {
+			await mount(
+				aQuestion(textField({ id: 'name', title: 'Name' }), textField({ id: 'n2', title: 'Age' }))
+			);
+			expect(foot()).toHaveTextContent('Still to answer: Name, Age');
+			await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Ada');
+			await userEvent.type(screen.getByRole('textbox', { name: 'Age' }), '36');
+			expect(foot()).not.toHaveTextContent('Still to answer');
+			expect(within(foot()).getByRole('button', { name: 'Send review' })).toBeEnabled();
+		});
+
+		it('says in the foot why the answer did not go', async () => {
+			vi.mocked(api.pings.answer).mockRejectedValue(new Error('already answered'));
+			await mount();
+			await userEvent.click(within(foot()).getByRole('button', { name: 'Approve' }));
+			expect(await within(foot()).findByText('already answered')).toBeInTheDocument();
+		});
+
+		it('says how to comment with a finger', async () => {
+			await mount();
+			expect(screen.getByText(/text in the file to comment on it/)).toBeInTheDocument();
+		});
+
+		it('opens the composer once a touch selection rests, without the keyboard', async () => {
+			await mount();
+			vi.useFakeTimers();
+			select(words(RETRY), 8, words(RETRY), 11);
+			document.dispatchEvent(new Event('selectionchange'));
+			vi.advanceTimersByTime(300);
+			document.dispatchEvent(new Event('selectionchange'));
+			vi.advanceTimersByTime(300);
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+			vi.advanceTimersByTime(300);
+			vi.useRealTimers();
+
+			const dialog = await composer();
+			expect(within(dialog).getByText('may')).toBeInTheDocument();
+			expect(await commentBox()).not.toHaveFocus();
+		});
+	});
+
+	describe('with a mouse', () => {
+		it('pays no heed to a resting selection', async () => {
+			await mount();
+			vi.useFakeTimers();
+			select(words(RETRY), 8, words(RETRY), 11);
+			document.dispatchEvent(new Event('selectionchange'));
+			vi.advanceTimersByTime(2000);
+			vi.useRealTimers();
+			await tick();
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 		});
 	});
 });

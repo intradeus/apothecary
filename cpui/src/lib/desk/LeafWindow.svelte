@@ -284,10 +284,12 @@
 		color: var(--text);
 		font-weight: 600;
 	}
-	/* A finger swipes the row and taps a tab; there is no drag to start. */
+	/* A finger swipes the row and taps a tab; there is no drag to start.
+	 * The tab is the strip's full height: the target a thumb gets. */
 	.compact .tab {
 		touch-action: pan-x;
 		padding: 5px 12px;
+		align-self: stretch;
 	}
 	.compact .strip {
 		padding: 0 4px;

@@ -10,7 +10,8 @@
 	// The frame is the review workbench's: the files on the left (the other
 	// shown files — the threads beside the review — open read-only in the
 	// middle), the items in the middle, the summary and the answer on the
-	// right.
+	// right. On a phone the answer's buttons sit in a foot under it all
+	// (ReviewFoot), saying why one is held.
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount, untrack } from 'svelte';
 	import { api } from '$lib/api';
@@ -20,6 +21,8 @@
 	import { curatable } from '$lib/core/ping';
 	import { ReviewFiles } from '$lib/review/files.svelte';
 	import ReviewLayout from '$lib/review/ReviewLayout.svelte';
+	import ReviewFoot from '$lib/review/ReviewFoot.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import FileList from '$lib/review/FileList.svelte';
 	import FileLayoutSwitch from '$lib/app/FileLayoutSwitch.svelte';
 	import FileView from '$lib/review/FileView.svelte';
@@ -303,7 +306,7 @@
 						rows="4"
 						disabled={busy}
 						placeholder={t('cur.summaryHelp')}></textarea>
-					<span class="help">{t('cur.summaryHelp')}</span>
+					<span class="help wide-only">{t('cur.summaryHelp')}</span>
 				</div>
 			{/if}
 
@@ -334,27 +337,12 @@
 					placeholder={t('cur.feedbackPlaceholder')}></textarea>
 			</label>
 			<AttachFiles bind:files label={t('doc.attachReview')} compact workshop={projectId} />
-			{#if blanks.length}<div class="error">{t('cur.blanksWarn')}</div>{/if}
-			{#if error}<div class="error">{error}</div>{/if}
-			{#if !canAnswer}<p class="help">{t('common.needsPermission')}</p>{/if}
-			<div class="acts">
-				<button
-					class="btn-primary"
-					disabled={busy || !canAnswer || !loaded || blanks.length > 0}
-					aria-busy={busy && sending === 'approve'}
-					onclick={() => submit('approve')}>{approveLabel}</button
-				>
-				<button
-					class="btn-sel"
-					disabled={busy || !canAnswer || !loaded || !feedback}
-					aria-busy={busy && sending === 'reject'}
-					title={feedback ? '' : t('cur.rejectNeeds')}
-					onclick={() => submit('reject')}>{t('cur.requestChanges')}</button
-				>
-			</div>
-			<p class="help faint cap">
+			{#if !viewport.phone}{@render answer()}{/if}
+			<p class="help faint cap" class:wide-only={!savedAt}>
 				{#if savedAt}
-					<span class="hue-success">{I.ok} {t('cur.draftSaved')}</span>{t('cur.draftKept')}
+					<span class="hue-success">{I.ok} {t('cur.draftSaved')}</span><span class="wide-only"
+						>{t('cur.draftKept')}</span
+					>
 				{:else}
 					{t('cur.draftsKept')}
 				{/if}
@@ -362,6 +350,35 @@
 		</footer>
 	{/snippet}
 </ReviewLayout>
+
+{#if viewport.phone}
+	<ReviewFoot label={t('doc.yourAnswer')}>
+		{#if loaded && !feedback}<p class="help">{t('cur.rejectNeeds')}</p>{/if}
+		{@render answer()}
+	</ReviewFoot>
+{/if}
+
+<!-- The answer: what holds it, and its buttons. -->
+{#snippet answer()}
+	{#if blanks.length}<div class="error">{t('cur.blanksWarn')}</div>{/if}
+	{#if error}<div class="error">{error}</div>{/if}
+	{#if !canAnswer}<p class="help">{t('common.needsPermission')}</p>{/if}
+	<div class="acts">
+		<button
+			class="btn-primary"
+			disabled={busy || !canAnswer || !loaded || blanks.length > 0}
+			aria-busy={busy && sending === 'approve'}
+			onclick={() => submit('approve')}>{approveLabel}</button
+		>
+		<button
+			class="btn-sel"
+			disabled={busy || !canAnswer || !loaded || !feedback}
+			aria-busy={busy && sending === 'reject'}
+			title={feedback ? '' : t('cur.rejectNeeds')}
+			onclick={() => submit('reject')}>{t('cur.requestChanges')}</button
+		>
+	</div>
+{/snippet}
 
 <style>
 	.items {
@@ -443,5 +460,14 @@
 	.cap,
 	.error {
 		margin: 0;
+	}
+	@media (max-width: 760px) {
+		.bar {
+			flex-wrap: wrap;
+			gap: 8px;
+		}
+		.items {
+			padding: 10px 12px 24px;
+		}
 	}
 </style>

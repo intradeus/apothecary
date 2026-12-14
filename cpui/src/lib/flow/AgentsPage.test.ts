@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { aDoc, anAgent, answer, aStage, fill, retype } from '$test/fixtures/flow.svelte';
 import type { FlowDoc } from '$lib/domain/flowdoc';
+import { asPhone } from '$test/helpers';
 import AgentsPage from './AgentsPage.svelte';
 
 const setup = (over: Partial<FlowDoc> = {}, selected?: string) => {
@@ -162,5 +163,29 @@ describe('AgentsPage', () => {
 		expect(onopenstage).toHaveBeenCalledExactlyOnceWith({ label: 'plan', id: 'plan' });
 		await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
 		expect(onopenmcp).toHaveBeenCalledExactlyOnceWith('tools');
+	});
+
+	describe('on a phone', () => {
+		it('shows the list, then the agent picked with the way back', async () => {
+			asPhone();
+			setup();
+			expect(item(/^planner/)).not.toHaveAttribute('aria-current');
+			expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+
+			await userEvent.click(item(/^reviewer/));
+			expect(open()).toHaveValue('reviewer');
+			expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole('button', { name: /All agents/ }));
+			expect(item(/^reviewer/)).toBeInTheDocument();
+			expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+		});
+
+		it('opens straight on the agent asked for', () => {
+			asPhone();
+			setup({}, 'reviewer');
+			expect(open()).toHaveValue('reviewer');
+			expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+		});
 	});
 });

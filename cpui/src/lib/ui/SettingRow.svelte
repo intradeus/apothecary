@@ -61,7 +61,7 @@
 		align-items: flex-end;
 		gap: 4px;
 	}
-	@media (max-width: 720px) {
+	@media (max-width: 760px) {
 		.sr {
 			grid-template-columns: minmax(0, 1fr);
 		}

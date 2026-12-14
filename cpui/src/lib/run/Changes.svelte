@@ -3,6 +3,9 @@
 	// where its branch forked off the source branch — committed and not — and
 	// the selected file's diff, the files as a list or a tree (prefs). Refreshes
 	// every 5s while the run works and the window is on screen.
+	//
+	// On a phone the list and the diff take turns: the list, then the file
+	// tapped, with a way back.
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
 	import type { ChangedFile, FileDiff, WorkspaceChanges } from '$lib/domain';
@@ -17,6 +20,7 @@
 	import CodeView from '$lib/ui/CodeView.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Loading from '$lib/ui/Loading.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	let {
 		runId,
@@ -41,6 +45,8 @@
 	let showCommits = $state(false);
 	/** Folded folders in the tree, by path. */
 	let closed = $state<Record<string, boolean>>({});
+	/** A phone shows the selected file's diff (else the list). */
+	let reading = $state(false);
 
 	async function refresh() {
 		try {
@@ -142,7 +148,7 @@
 				<span class="mono text-primary">{(changes.base || 'HEAD').replace(/^origin\//, '')}</span
 				></span
 			>
-			{#if changes.mergeBase}<span class="mono faint"
+			{#if changes.mergeBase}<span class="mono faint wide-only"
 					>{t('run.changes.fork', { sha: changes.mergeBase.slice(0, 7) })}</span
 				>{/if}
 			<span class="text-primary">{t('run.changes.files', { count: changes.files.length })}</span>
@@ -179,61 +185,66 @@
 			<div class="empty-line">{t('run.changes.none')}</div>
 		{:else}
 			<div class="split">
-				<div class="files">
-					{#if prefs.fileLayout === 'tree'}
-						{#each rows as r ((r.dir ? 'd:' : 'f:') + r.path)}
-							{#if r.dir}
-								<button
-									class="rowbtn dir"
-									aria-expanded={r.open}
-									title={r.path}
-									onclick={() => (closed = { ...closed, [r.path]: r.open })}
-								>
-									<span class="name mono" style:padding-left="{r.depth * 12}px"
-										>{r.open ? I.menu : I.caret}&nbsp;{r.name}/</span
+				{#if viewport.phone && reading}
+					<button class="btn btn-ghost btn-sm back" onclick={() => (reading = false)}
+						>{I.back} {t('run.changes.allFiles')}</button
+					>
+				{/if}
+				{#if !viewport.phone || !reading}<div class="files">
+						{#if prefs.fileLayout === 'tree'}
+							{#each rows as r ((r.dir ? 'd:' : 'f:') + r.path)}
+								{#if r.dir}
+									<button
+										class="rowbtn dir"
+										aria-expanded={r.open}
+										title={r.path}
+										onclick={() => (closed = { ...closed, [r.path]: r.open })}
 									>
-								</button>
-							{:else}
-								{@const f = byPath.get(r.path)}
-								{#if f}{@render fileRow(f, r)}{/if}
-							{/if}
-						{/each}
-					{:else}
-						{#each changes.files as f (f.path)}
-							{@render fileRow(f)}
-						{/each}
-					{/if}
-				</div>
-				<div class="dv">
-					{#if file}
-						<div class="dh mono">
-							{file.oldPath ? `${file.oldPath} → ` : ''}{file.path}
-							<span class="faint"
-								>· {file.status === '?' ? 'U' : file.status}{file.binary
-									? ''
-									: ` · +${file.additions} −${file.deletions}`}{file.committed
-									? ''
-									: ` · ${t('run.changes.uncommitted')}`}</span
-							>
-						</div>
-					{/if}
-					{#if diffError}
-						<ErrorCard
-							cause={t('run.changes.diffError')}
-							detail={diffError}
-							onretry={() => loadDiff(selected)}
-						/>
-					{:else if loadingDiff && !diff}
-						<Loading text={t('run.changes.loadingDiff')} />
-					{:else if diff}
-						<CodeView
-							{lines}
-							gutters={2}
-							binary={file?.binary ? t('run.changes.binaryFile') : undefined}
-							truncated={diff.truncated ? t('run.changes.truncated') : undefined}
-						/>
-					{/if}
-				</div>
+										<span class="name mono" style:padding-left="{r.depth * 12}px"
+											>{r.open ? I.menu : I.caret}&nbsp;{r.name}/</span
+										>
+									</button>
+								{:else}
+									{@const f = byPath.get(r.path)}
+									{#if f}{@render fileRow(f, r)}{/if}
+								{/if}
+							{/each}
+						{:else}
+							{#each changes.files as f (f.path)}
+								{@render fileRow(f)}
+							{/each}
+						{/if}
+					</div>{/if}
+				{#if !viewport.phone || reading}<div class="dv">
+						{#if file}
+							<div class="dh mono">
+								{file.oldPath ? `${file.oldPath} → ` : ''}{file.path}
+								<span class="faint"
+									>· {file.status === '?' ? 'U' : file.status}{file.binary
+										? ''
+										: ` · +${file.additions} −${file.deletions}`}{file.committed
+										? ''
+										: ` · ${t('run.changes.uncommitted')}`}</span
+								>
+							</div>
+						{/if}
+						{#if diffError}
+							<ErrorCard
+								cause={t('run.changes.diffError')}
+								detail={diffError}
+								onretry={() => loadDiff(selected)}
+							/>
+						{:else if loadingDiff && !diff}
+							<Loading text={t('run.changes.loadingDiff')} />
+						{:else if diff}
+							<CodeView
+								{lines}
+								gutters={2}
+								binary={file?.binary ? t('run.changes.binaryFile') : undefined}
+								truncated={diff.truncated ? t('run.changes.truncated') : undefined}
+							/>
+						{/if}
+					</div>{/if}
 			</div>
 		{/if}
 	</div>
@@ -242,7 +253,14 @@
 <!-- A changed file: in the list by its path, in the tree by its name where
      the tree puts it. -->
 {#snippet fileRow(f: ChangedFile, at?: { name: string; depth: number })}
-	<button class="rowbtn file" class:on={f.path === selected} onclick={() => select(f.path)}>
+	<button
+		class="rowbtn file"
+		class:on={f.path === selected}
+		onclick={() => {
+			select(f.path);
+			reading = true;
+		}}
+	>
 		<span class="st mono hue-{hueOf(GIT_HUE, f.status)}" title={statusLabel(f.status)}
 			>{f.status === '?' ? 'U' : f.status}</span
 		>
@@ -340,6 +358,9 @@
 	}
 	.dh .faint {
 		font-weight: 400;
+	}
+	.back {
+		align-self: flex-start;
 	}
 	/* Side by side once the window is wide enough for a file list beside a
 	 * readable diff: a container query on the window, not the viewport, so

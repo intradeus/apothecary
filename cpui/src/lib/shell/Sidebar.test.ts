@@ -97,6 +97,13 @@ describe('Sidebar, full', () => {
 		await userEvent.click(screen.getByRole('button', { name: /Search, jump, do/ }));
 		expect(onsearch).toHaveBeenCalledOnce();
 	});
+
+	it('opens the assistant from the drawer', async () => {
+		const onassistant = vi.fn();
+		render(Sidebar, { onsearch: vi.fn(), drawer: true, onassistant });
+		await userEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+		expect(onassistant).toHaveBeenCalledOnce();
+	});
 });
 
 describe('Sidebar, collapsing', () => {
@@ -128,6 +135,13 @@ describe('Sidebar, collapsing', () => {
 		expect(screen.getByRole('button', { name: /Search, jump, do/ })).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Expand sidebar' })).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Collapse sidebar' })).not.toBeInTheDocument();
+	});
+
+	it('leaves the tab bar’s destinations to the tab bar in the drawer', () => {
+		render(Sidebar, { onsearch: vi.fn(), drawer: true });
+		expect(nav().queryByRole('link', { name: /Inbox/ })).not.toBeInTheDocument();
+		expect(nav().getByRole('link', { name: /System/ })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: /billing/ })).toBeInTheDocument();
 	});
 });
 

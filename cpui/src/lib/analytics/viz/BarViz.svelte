@@ -5,6 +5,7 @@
 	// click drills too; the bar's own click covers a chart drawn without them.
 	import { BarChart } from 'layerchart';
 	import type { AnalyticsResult, AnalyticsRow } from '$lib/domain';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import { fmtValue } from '../format';
 	import { rowLabel, seriesColor, valueFields, valuesOf } from './shape';
 
@@ -34,9 +35,11 @@
 	const series = $derived(
 		fields.map((f, i) => ({ key: `m${i}`, label: f.label, color: seriesColor(i) }))
 	);
+	// A phone's panel is a third as wide: the labels give the bars room.
+	const label = $derived(viewport.phone ? { chars: 12, px: 88 } : { chars: 18, px: 120 });
 	const short = (s: unknown) => {
 		const v = String(s);
-		return v.length > 18 ? `${v.slice(0, 17)}…` : v;
+		return v.length > label.chars ? `${v.slice(0, label.chars - 1)}…` : v;
 	};
 </script>
 
@@ -49,7 +52,7 @@
 		orientation="horizontal"
 		{width}
 		height={HEIGHT}
-		padding={{ left: 120, bottom: 24, top: 4, right: 12 }}
+		padding={{ left: label.px, bottom: 24, top: 4, right: 12 }}
 		props={{
 			bars: { strokeWidth: 0 },
 			xAxis: { format: (v: number) => fmtValue(fields[0].type, v) },

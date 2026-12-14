@@ -80,7 +80,7 @@
 	title={current.title}
 	accent={current.accent}
 >
-	{#snippet meta()}<span>{port?.sub ?? current.sub}</span>{/snippet}
+	{#snippet meta()}<span class="wide-only">{port?.sub ?? current.sub}</span>{/snippet}
 	{#snippet actions()}{@render slot.action?.()}{/snippet}
 </PageHeader>
 
@@ -101,7 +101,7 @@
 					: undefined
 		}))}
 	/>
-	<div class="body glass">
+	<div class="body glass bleed">
 		<div class="inner readable">{@render children()}</div>
 	</div>
 </div>
@@ -131,6 +131,20 @@
 	@media (max-width: 1000px) {
 		.sys {
 			flex-direction: column;
+		}
+	}
+	/* A phone: the sections and the body reach the screen's edges (.bleed). */
+	@media (max-width: 760px) {
+		.sys {
+			padding: 0;
+			gap: 0;
+		}
+		.sys > :global(.sn) {
+			border-radius: 0;
+			border-width: 0 0 1px;
+		}
+		.body {
+			padding: 12px;
 		}
 	}
 </style>

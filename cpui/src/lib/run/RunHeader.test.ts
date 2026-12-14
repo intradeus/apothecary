@@ -7,12 +7,13 @@ import { fleet } from '$lib/app/fleet.svelte';
 import { session } from '$lib/app/session.svelte';
 import { DeskState } from '$lib/desk/deskState.svelte';
 import type { Me, Run } from '$lib/domain';
+import { confirmWithCheck } from '$lib/ui/confirm.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
 import { takeFlowFill } from '$lib/assistant/handoff';
 import { aProject, aRun, aViewerProject } from '$test/fixtures';
 import { aFlow, settled } from '$test/fixtures/run-components';
 import { aLiveRun, aViewStore } from '$test/fixtures/run-views';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import { HeaderActions } from './header/actions.svelte';
 import RunHeader from './RunHeader.svelte';
 import AssistantStub from '$test/fixtures/AssistantStub.svelte';
@@ -35,7 +36,8 @@ vi.mock('$lib/api', () => ({
 			ports: vi.fn(),
 			services: vi.fn(),
 			mrStatus: vi.fn(),
-			rerun: vi.fn()
+			rerun: vi.fn(),
+			wake: vi.fn()
 		},
 		files: { upload: vi.fn(), limits: vi.fn() },
 		configurations: { list: vi.fn() },
@@ -44,6 +46,7 @@ vi.mock('$lib/api', () => ({
 		skillsets: { list: vi.fn(), versions: vi.fn() }
 	}
 }));
+vi.mock('$lib/ui/confirm.svelte', () => ({ confirmDialog: vi.fn(), confirmWithCheck: vi.fn() }));
 
 function setup(run: Run = aLiveRun({ state: 'paused' })) {
 	vi.mocked(api.runs.get).mockResolvedValue({ run, events: [] });
@@ -161,6 +164,126 @@ describe('RunHeader', () => {
 			await userEvent.click(btn(/^rebuild workspace/i));
 			toasts.list[0].action?.run();
 			expect(reveal).toHaveBeenCalledWith('logs');
+		});
+	});
+
+	describe('on a phone', () => {
+		const menu = () => btn(/^workspace/i);
+		const item = (name: RegExp) => screen.getByRole('menuitem', { name });
+
+		it('keeps the run’s buttons and folds the workspace’s into one menu', async () => {
+			asPhone();
+			setup();
+			expect(btn(/^play/i)).toBeEnabled();
+			expect(screen.queryByRole('button', { name: /^env/i })).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: /^editor/i })).not.toBeInTheDocument();
+
+			await userEvent.click(menu());
+			expect(menu()).toHaveAttribute('aria-expanded', 'true');
+			expect(item(/^environment links/i)).toBeEnabled();
+			expect(item(/^editor/i)).toBeEnabled();
+			expect(item(/^rebuild/i)).toBeEnabled();
+		});
+
+		it('opens the Env and rebuild menus from it', async () => {
+			asPhone();
+			setup();
+			await userEvent.click(menu());
+			await userEvent.click(item(/^environment links/i));
+			expect(screen.getByText('Environment')).toBeInTheDocument();
+			await waitFor(() => expect(screen.queryByRole('menuitem')).not.toBeInTheDocument());
+
+			await userEvent.click(menu());
+			await waitFor(() => expect(screen.queryByText('Environment')).not.toBeInTheDocument());
+			expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+
+			await userEvent.click(menu());
+			await userEvent.click(item(/^rebuild/i));
+			expect(screen.getByRole('button', { name: /^rebuild without cache/i })).toBeInTheDocument();
+		});
+
+		it('says why an item is held, where a tooltip would have', async () => {
+			asPhone();
+			setup(aLiveRun({ state: 'running' }));
+			await userEvent.click(menu());
+			expect(item(/^rebuild/i)).toBeDisabled();
+			expect(item(/^rebuild/i)).toHaveTextContent('Pause or stop the run first');
+		});
+
+		it('leaves no row of controls: the run’s first is its glyph, the rest in the menu', async () => {
+			asPhone();
+			setup(aLiveRun({ state: 'running' }));
+			const pause = btn('Pause');
+			expect(pause).toHaveAttribute('title', 'Pause');
+			expect(pause).toHaveTextContent(/^\s*$/);
+			expect(screen.queryByRole('button', { name: /abort/i })).not.toBeInTheDocument();
+			// No inset group around them: they sit beside the title.
+			expect(screen.queryByText('Run', { selector: '.caption' })).not.toBeInTheDocument();
+
+			await userEvent.click(menu());
+			const items = screen.getAllByRole('menuitem').map((m) => m.textContent?.trim());
+			expect(items).toEqual([
+				'Environment links',
+				expect.stringMatching(/^Editor/),
+				expect.stringMatching(/^Rebuild/),
+				'Abort…'
+			]);
+			// The button shows the workspace's state as a dot; the menu says it.
+			expect(screen.getByRole('menu')).toHaveTextContent(/Workspace\s*live\s*env-1/);
+		});
+
+		it('aborts from the menu, asking first', async () => {
+			asPhone();
+			vi.mocked(confirmWithCheck).mockResolvedValue({ ok: true, checked: false });
+			vi.mocked(api.runs.abort).mockResolvedValue(undefined as never);
+			const { run } = setup(aLiveRun({ state: 'running' }));
+			await userEvent.click(menu());
+			await userEvent.click(item(/^abort/i));
+			expect(confirmWithCheck).toHaveBeenCalledOnce();
+			await waitFor(() => expect(api.runs.abort).toHaveBeenCalledWith(run.id, { archive: false }));
+			await waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0));
+		});
+
+		it('retries an ended run from its glyph, and starts a new one or archives from the menu', async () => {
+			asPhone();
+			vi.mocked(api.runs.retry).mockResolvedValue(undefined as never);
+			fleet.projects = [aProject({ id: 'p1' })];
+			const { onretried } = setup(aLiveRun({ state: 'failed', projectId: 'p1' }));
+			await userEvent.click(btn(/^retry/i));
+			await waitFor(() => expect(onretried).toHaveBeenCalledOnce());
+
+			await userEvent.click(menu());
+			expect(item(/^archive/i)).toBeEnabled();
+			await userEvent.click(item(/^new run from this/i));
+			expect(screen.getByRole('dialog', { name: 'New run from r_abcd' })).toBeInTheDocument();
+		});
+
+		it('says why a viewer cannot use the run’s entries', async () => {
+			asPhone();
+			fleet.projects = [aViewerProject({ id: 'p1' })];
+			setup(aLiveRun({ state: 'running', projectId: 'p1' }));
+			expect(btn('Pause')).toBeDisabled();
+			expect(btn('Pause')).toHaveAttribute(
+				'title',
+				'Your role in this workshop does not allow this'
+			);
+			await userEvent.click(menu());
+			expect(item(/^abort/i)).toBeDisabled();
+			expect(item(/^abort/i)).toHaveTextContent('Your role in this workshop does not allow this');
+		});
+
+		it('opens the editor and wakes a sleeping workspace from it', async () => {
+			asPhone();
+			vi.mocked(api.runs.openEditor).mockResolvedValue('https://editor.test');
+			vi.spyOn(window, 'open').mockReturnValue(null);
+			const { run } = setup(aLiveRun({ state: 'paused', envStatus: 'asleep' }));
+			await userEvent.click(menu());
+			await userEvent.click(item(/^editor/i));
+			expect(api.runs.openEditor).toHaveBeenCalledWith(run.id);
+
+			await userEvent.click(menu());
+			await userEvent.click(item(/^wake/i));
+			expect(api.runs.wake).toHaveBeenCalledWith(run.id);
 		});
 	});
 

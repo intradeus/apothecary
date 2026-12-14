@@ -6,6 +6,7 @@ import { page } from '$app/state';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import { aProject } from '$test/fixtures';
+import { asPhone } from '$test/helpers';
 import type { Skill, SkillDetail } from '$lib/domain';
 import { encodeText } from '$lib/skills/files';
 import Page from './+page.svelte';
@@ -159,5 +160,53 @@ describe('the skill page’s assistant', () => {
 		expect(
 			screen.queryByRole('combobox', { name: 'Read a workshop’s repositories' })
 		).not.toBeInTheDocument();
+	});
+});
+
+describe('the skill page on a phone', () => {
+	const withFiles = () => {
+		page.params.skillId = 'sk1';
+		vi.mocked(api.skills.get).mockResolvedValue({
+			skill: aSkill(),
+			contents: [
+				{ path: 'SKILL.md', bytes: encodeText(md('notes')) },
+				{ path: 'ref.md', bytes: encodeText('Ref.') }
+			]
+		} as SkillDetail);
+	};
+
+	it('shows the files, then the file picked with the way back: never both', async () => {
+		asPhone();
+		withFiles();
+		render(Page);
+		expect(await screen.findByRole('button', { name: 'ref.md' })).toBeInTheDocument();
+		expect(screen.queryByRole('textbox', { name: /SKILL\.md/ })).not.toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole('button', { name: 'ref.md' }));
+		expect(screen.getByRole('textbox', { name: /ref\.md/ })).toHaveValue('Ref.');
+		expect(screen.queryByRole('button', { name: 'SKILL.md' })).not.toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole('button', { name: '← Files' }));
+		expect(screen.getByRole('button', { name: 'SKILL.md' })).toBeInTheDocument();
+		expect(screen.queryByRole('textbox', { name: /ref\.md/ })).not.toBeInTheDocument();
+	});
+
+	it('opens a file it adds', async () => {
+		asPhone();
+		withFiles();
+		render(Page);
+		await userEvent.type(await screen.findByRole('textbox', { name: 'Add file' }), 'more.md');
+		await userEvent.click(screen.getByRole('button', { name: /Add file/ }));
+		expect(screen.getByRole('textbox', { name: /more\.md/ })).toHaveValue('');
+		expect(screen.queryByRole('textbox', { name: 'Add file' })).not.toBeInTheDocument();
+	});
+
+	it('keeps the list beside the file on a larger screen', async () => {
+		withFiles();
+		render(Page);
+		await userEvent.click(await screen.findByRole('button', { name: 'ref.md' }));
+		expect(screen.getByRole('textbox', { name: /ref\.md/ })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'SKILL.md' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: '← Files' })).not.toBeInTheDocument();
 	});
 });

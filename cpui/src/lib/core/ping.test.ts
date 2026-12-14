@@ -22,6 +22,7 @@ import {
 	pingCta,
 	pingHeadline,
 	primaryFile,
+	repeatsTitle,
 	toCuratedMap,
 	toCuration,
 	toFormContent,
@@ -530,6 +531,29 @@ describe('pingHeadline', () => {
 		['an unclosed ` tick', 'an unclosed  tick']
 	])('still takes underscore emphasis and stray marks off: %j', (question, line) => {
 		expect(pingHeadline(question)).toBe(line);
+	});
+});
+
+describe('repeatsTitle', () => {
+	it.each<[string, string | undefined, boolean]>([
+		[
+			'Approve the plan? — Add OAuth sign-in for the admin panel',
+			'Add OAuth sign-in for the admin panel',
+			true
+		],
+		[
+			'Approve the plan? — add oauth SIGN-IN for the admin panel',
+			'Add OAuth sign-in for the admin panel',
+			true
+		],
+		['Approve the plan?', 'Add OAuth sign-in for the admin panel', false],
+		['Approve the plan? — Add OAuth sign-in', 'Add OAuth sign-in for the admin panel', false],
+		['Ship  it', '  ship  ', true],
+		['Approve the plan?', undefined, false],
+		['Approve the plan?', '', false],
+		['Approve the plan?', '   ', false]
+	])('%j under %j repeats it: %s', (question, title, repeats) => {
+		expect(repeatsTitle(question, title)).toBe(repeats);
 	});
 });
 

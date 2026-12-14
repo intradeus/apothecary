@@ -157,6 +157,9 @@
 	<div class="field">
 		<label for="ph-id">{t('flow.insp.id')}</label>
 		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 			id="ph-id"
 			class="mono"
 			value={ph.id}
@@ -263,6 +266,9 @@
 		<div class="field">
 			<label for="ph-max">{t('flow.insp.phaseMax')}</label>
 			<input
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
 				id="ph-max"
 				class="mono"
 				list="flow-int-params"

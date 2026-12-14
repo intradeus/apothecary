@@ -44,9 +44,10 @@
 		pointer-events: auto;
 	}
 	@media (max-width: 760px) {
+		/* Above the tab bar, clear of the home indicator. */
 		.corner {
-			right: 8px;
-			bottom: 76px;
+			right: calc(var(--fab-inset) + var(--safe-right));
+			bottom: calc(var(--tabbar-h) + var(--fab-inset));
 		}
 	}
 </style>

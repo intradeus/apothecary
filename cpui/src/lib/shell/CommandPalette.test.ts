@@ -11,6 +11,7 @@ import { session } from '$lib/app/session.svelte';
 import type { Me } from '$lib/domain';
 import { aPing, aProject, aRun, aTicketRow } from '$test/fixtures';
 import { bindable } from '$test/fixtures/app.svelte';
+import { asPhone } from '$test/helpers';
 import { aHold, anOpenMr } from '$test/fixtures/run-components';
 import { assistant } from '$lib/assistant/assistant.svelte';
 import CommandPalette from './CommandPalette.svelte';
@@ -400,5 +401,40 @@ describe('CommandPalette, doing things', () => {
 		const { props, container } = setup();
 		await userEvent.pointer({ keys: '[MouseLeft>]', target: container.querySelector('.cp-wrap')! });
 		expect(props.open).toBe(false);
+	});
+});
+
+describe('CommandPalette, on a phone', () => {
+	it('opens on the search, with a search keyboard: it was opened to search', async () => {
+		asPhone();
+		setup();
+		await waitFor(() => expect(search()).toHaveFocus());
+		expect(search()).toHaveAttribute('enterkeyhint', 'go');
+		expect(search()).toHaveAttribute('inputmode', 'search');
+	});
+
+	it('closes from its own button: there is no Escape key', async () => {
+		asPhone();
+		const { props } = setup();
+		await userEvent.click(screen.getByRole('button', { name: 'Close the search' }));
+		expect(props.open).toBe(false);
+	});
+
+	it('offers nothing to collapse: the sidebar is a drawer there', async () => {
+		asPhone();
+		setup();
+		await userEvent.type(search(), 'sidebar');
+		expect(screen.queryByRole('option', { name: /Collapse sidebar/ })).not.toBeInTheDocument();
+	});
+
+	it('marks the chords as keyboard hints, the inbox count not', () => {
+		setup();
+		expect(screen.getByText('G R')).toHaveClass('keys');
+		expect(screen.getByText('0 pending')).not.toHaveClass('keys');
+	});
+
+	it('shows no close button beside the field on a wide screen', () => {
+		setup();
+		expect(screen.queryByRole('button', { name: 'Close the search' })).not.toBeInTheDocument();
 	});
 });

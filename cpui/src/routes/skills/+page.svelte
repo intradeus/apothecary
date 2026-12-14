@@ -4,12 +4,14 @@
 	// picks skillsets when it starts.
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import type { Skill, SkillImportResult, Skillset } from '$lib/domain';
 	import { ago } from '$lib/core/format';
 	import { t } from '$lib/i18n/index.svelte';
 	import { to } from '$lib/core/urls';
 	import AddCard from '$lib/system/AddCard.svelte';
+	import ActionMenu from '$lib/ui/ActionMenu.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
@@ -79,7 +81,7 @@
 	</section>
 {:else}
 	<HeaderAction>
-		<div class="row nowrap">
+		<div class="row nowrap wide-only">
 			<button
 				class="btn-lg"
 				class:btn-sel={importing}
@@ -89,6 +91,21 @@
 			<a class="btn btn-lg" href={to.newSkillset()}>{I.add} {t('skills.newSet')}</a>
 			<a class="btn btn-primary btn-lg" href={to.newSkill()}>{I.add} {t('skills.new')}</a>
 		</div>
+		<!-- A phone: one button, the three ways to add under it. -->
+		<span class="phone-only">
+			<ActionMenu
+				label={t('skills.add')}
+				groups={[
+					{
+						items: [
+							{ label: t('skills.new'), run: () => goto(to.newSkill()) },
+							{ label: t('skills.newSet'), run: () => goto(to.newSkillset()) },
+							{ label: t('skills.import'), run: () => (importing = true) }
+						]
+					}
+				]}
+			/>
+		</span>
 	</HeaderAction>
 
 	{#if importing}
@@ -99,6 +116,11 @@
 					<input
 						id="imp-url"
 						class="mono"
+						type="url"
+						inputmode="url"
+						autocapitalize="off"
+						spellcheck="false"
+						enterkeyhint="go"
 						bind:value={url}
 						placeholder={t('skills.importUrlPh')}
 						onkeydown={(e) => e.key === 'Enter' && doImport()}
@@ -165,7 +187,9 @@
 					<div class="r head sk">
 						<span>{t('skills.colSkill')}</span><span></span><span class="opt"
 							>{t('skills.colFiles')}</span
-						><span class="opt">{t('skills.colSets')}</span><span>{t('skills.colUpdated')}</span>
+						><span class="opt">{t('skills.colSets')}</span><span class="opt"
+							>{t('skills.colUpdated')}</span
+						>
 					</div>
 					{#each skills as s (s.id)}
 						<div class="r sk">
@@ -178,7 +202,7 @@
 							</span>
 							<span class="faint opt">{s.files.length}</span>
 							<span class="faint opt">{inSets(s.id) || '—'}</span>
-							<span class="faint">{ago(s.updatedAt)}</span>
+							<span class="faint opt">{ago(s.updatedAt)}</span>
 						</div>
 					{/each}
 				</div>
@@ -198,7 +222,9 @@
 					<div class="r head set">
 						<span>{t('skills.colSet')}</span><span></span><span class="opt"
 							>{t('skills.colVersion')}</span
-						><span class="opt">{t('skills.colSkills')}</span><span>{t('skills.colUpdated')}</span>
+						><span class="opt">{t('skills.colSkills')}</span><span class="opt"
+							>{t('skills.colUpdated')}</span
+						>
 					</div>
 					{#each sets as s (s.id)}
 						<div class="r set">
@@ -214,7 +240,7 @@
 								></span
 							>
 							<span class="faint opt">{s.skillIds.length}</span>
-							<span class="faint">{ago(s.updatedAt)}</span>
+							<span class="faint opt">{ago(s.updatedAt)}</span>
 						</div>
 					{/each}
 				</div>
@@ -266,10 +292,10 @@
 		color: var(--text-muted);
 		font-size: var(--fs-label);
 	}
-	@media (max-width: 700px) {
+	@media (max-width: 760px) {
 		.sk,
 		.set {
-			grid-template-columns: minmax(0, 1fr) auto auto;
+			grid-template-columns: minmax(0, 1fr) auto;
 		}
 		.opt {
 			display: none;

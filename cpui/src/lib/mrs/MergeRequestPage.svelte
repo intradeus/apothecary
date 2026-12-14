@@ -118,8 +118,8 @@
 					>{I.external}</a
 				>
 			</span>
-			<WorkshopName {projectId} link />
-			<span class="mono">{I.branch} {row!.mr.source} → {row!.mr.target}</span>
+			<span class="wide-only"><WorkshopName {projectId} link /></span>
+			<span class="mono wide-only">{I.branch} {row!.mr.source} → {row!.mr.target}</span>
 			<MrMeta row={row!} />
 		{/snippet}
 	</PageHeader>
@@ -131,7 +131,7 @@
 				<section class="glass pane">
 					<div class="pane-head">
 						<h2>{t('page.mr.description')}</h2>
-						<span class="help">{t('page.mr.descriptionHelp')}</span>
+						<span class="help wide-only">{t('page.mr.descriptionHelp')}</span>
 					</div>
 					<div class="pane-body body">
 						{#if row.mr.body.trim()}
@@ -230,6 +230,15 @@
 	@media (max-width: 1000px) {
 		.grid {
 			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	/* A phone: what it is, then starting a run on it, then the runs. */
+	@media (max-width: 760px) {
+		.work {
+			display: contents;
+		}
+		.runs {
+			order: 1;
 		}
 	}
 </style>

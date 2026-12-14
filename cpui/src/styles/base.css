@@ -13,6 +13,16 @@ html,
 body {
 	height: 100%;
 }
+/* Touch: a tap is a click at once (no double-tap zoom wait), iOS keeps our
+ * type sizes in landscape, and no grey flash on what a finger presses (each
+ * control has its own :active). The shell never scrolls, its windows do. */
+html {
+	touch-action: manipulation;
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+	-webkit-tap-highlight-color: transparent;
+	overscroll-behavior: none;
+}
 
 body {
 	margin: 0;

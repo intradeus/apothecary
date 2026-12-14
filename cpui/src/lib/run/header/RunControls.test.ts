@@ -9,7 +9,7 @@ import { toast } from '$lib/ui/toast.svelte';
 import type { RunEvent } from '$lib/domain';
 import type { RunStore } from '$lib/run/store.svelte';
 import { aProject, aRun, aRunStore, aViewerProject } from '$test/fixtures';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import { HeaderActions, type HeaderAct } from './actions.svelte';
 import RunControls from './RunControls.svelte';
 
@@ -273,5 +273,36 @@ describe('RunControls: a viewer', () => {
 			expect(b).toBeDisabled();
 			expect(b).toHaveAttribute('title', 'Your role in this workshop does not allow this');
 		}
+	});
+});
+
+// A phone: the first control is its glyph beside the title, named by its
+// label; the rest leave for the header's menu.
+describe('RunControls: on a phone', () => {
+	it.each([
+		[{ state: 'running' as const }, 'Pause'],
+		[{ state: 'paused' as const }, 'Play'],
+		[{ state: 'failed' as const, provisionFailed: true }, 'Retry provisioning']
+	])('shows only the glyph of a run of %o', (state, label) => {
+		asPhone();
+		setup(state);
+		const b = screen.getByRole('button');
+		expect(b).toHaveAccessibleName(label);
+		expect(b).toHaveAttribute('title', label);
+		expect(b).toHaveTextContent(/^[\s↻]*$/);
+		expect(screen.queryByText('Run')).not.toBeInTheDocument();
+	});
+
+	it('shows nothing for a run with no control to lead with', () => {
+		asPhone();
+		setup({ state: 'completed' });
+		expect(screen.queryByRole('button')).not.toBeInTheDocument();
+	});
+
+	it('still plays a paused run', async () => {
+		asPhone();
+		setup({ state: 'paused' });
+		await userEvent.click(screen.getByRole('button', { name: 'Play' }));
+		expect(api.runs.play).toHaveBeenCalledOnce();
 	});
 });

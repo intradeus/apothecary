@@ -163,6 +163,9 @@
 				bind:value={login}
 				placeholder={t('workshop.members.loginPlaceholder')}
 				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+				enterkeyhint="done"
 				required
 			/>
 		</div>
@@ -187,8 +190,9 @@
 				<li class="r">
 					<span class="mono">@{ownerHandle}</span>
 					<span class="nm"
-						>{ownerName}{#if !project.ownerHandle}
-							<span class="faint">({t('workshop.members.you')})</span>{/if}</span
+						>{ownerName}{#if !project.ownerHandle}{' '}<span class="faint"
+								>({t('workshop.members.you')})</span
+							>{/if}</span
 					>
 					<span class="role">{roleLabel('owner')}</span>
 					<span></span>
@@ -268,5 +272,38 @@
 	}
 	.acts {
 		justify-self: end;
+	}
+	/* A phone: who (the login over the name) and their role, the remove
+	   button under it: two columns, not four. */
+	@media (max-width: 760px) {
+		.add > button {
+			flex: 1 1 100%;
+		}
+		.r {
+			grid-template-columns: minmax(0, 1fr) auto;
+			row-gap: 2px;
+			padding: 10px 4px;
+		}
+		.r > span:empty {
+			display: none;
+		}
+		.r > .mono {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.nm {
+			grid-column: 1;
+			grid-row: 2;
+			min-width: 0;
+		}
+		.role {
+			grid-column: 2;
+			grid-row: 1;
+			justify-self: end;
+		}
+		.acts {
+			grid-column: 2;
+			grid-row: 2;
+		}
 	}
 </style>

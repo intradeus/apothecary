@@ -63,6 +63,7 @@
 							aria-invalid={issues[i] === 'name' || issues[i] === 'duplicate'}
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="off"
 						/></td
 					>
 					<td class="sep" aria-hidden="true">:</td>
@@ -75,6 +76,7 @@
 							aria-invalid={issues[i] === 'path'}
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="off"
 						/></td
 					>
 					<td class="size"
@@ -86,6 +88,7 @@
 							aria-invalid={issues[i] === 'size'}
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="off"
 						/></td
 					>
 					<td
@@ -137,5 +140,55 @@
 	}
 	.cf tr.issue td {
 		padding-top: 0;
+	}
+	@media (pointer: coarse) {
+		.presets {
+			gap: 8px;
+		}
+	}
+	/* A phone: the name, its size and the remove button, the path under
+	   them; the colon between name and path goes. */
+	@media (max-width: 760px) {
+		.cf,
+		.cf tbody {
+			display: block;
+		}
+		.cf tr {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 32%) auto;
+			align-items: center;
+		}
+		.cf tr:not(.issue) + tr:not(.issue) {
+			margin-top: 6px;
+		}
+		.cf td {
+			width: auto;
+		}
+		.cf td.sep {
+			display: none;
+		}
+		.cf td:first-child {
+			grid-column: 1;
+			grid-row: 1;
+			width: auto;
+		}
+		.cf td.size {
+			grid-column: 2;
+			grid-row: 1;
+			width: auto;
+		}
+		.cf td:last-child {
+			grid-column: 3;
+			grid-row: 1;
+			width: auto;
+		}
+		.cf td:nth-child(3) {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+		.cf tr.issue td {
+			grid-column: 1 / -1;
+			grid-row: auto;
+		}
 	}
 </style>

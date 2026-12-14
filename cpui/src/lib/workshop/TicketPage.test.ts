@@ -9,7 +9,7 @@ import { confirmState } from '$lib/ui/confirm.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
 import { aConfiguration, aDefault, aRun, aTicketDetail, aViewerProject } from '$test/fixtures';
 import { aFlow, aWorkshop, confirmed } from '$test/fixtures/app.svelte';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import { pickArtifact } from '$test/fixtures/artifacts';
 import { aFile } from '$test/fixtures/run.svelte';
 import TicketPage from './TicketPage.svelte';
@@ -132,6 +132,38 @@ describe('TicketPage, reading the ticket', () => {
 		expect(await screen.findByRole('combobox', { name: 'Source branch' })).toHaveTextContent(
 			'main'
 		);
+	});
+
+	it('keeps starting a run in its side column, after the work, on a wide screen', async () => {
+		setup();
+		const start = await startBtn();
+		const thread = screen.getByRole('region', { name: 'Discussion' });
+		expect(thread.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('on a phone, puts starting a run right under the goal, before the discussion', async () => {
+		asPhone();
+		setup();
+		const start = await startBtn();
+		const thread = screen.getByRole('region', { name: 'Discussion' });
+		expect(thread.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+	});
+
+	it('on a phone, puts its runs first, before the goal; with none, the end', async () => {
+		asPhone();
+		fleet.runs = [aRun({ projectId: 'p1', ticketId: TICKET_ID })];
+		setup(aTicketDetail({ ticketId: TICKET_ID }));
+		const goal = await screen.findByRole('heading', { name: 'The goal' });
+		const runs = screen.getByRole('heading', { name: /Runs/ });
+		expect(goal.compareDocumentPosition(runs) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+	});
+
+	it('on a phone with no runs, leaves the runs at the end', async () => {
+		asPhone();
+		setup(aTicketDetail({ ticketId: TICKET_ID }));
+		const goal = await screen.findByRole('heading', { name: 'The goal' });
+		const runs = screen.getByRole('heading', { name: /Runs/ });
+		expect(goal.compareDocumentPosition(runs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it('says when the source does not have it', async () => {

@@ -297,6 +297,14 @@
 	pre.log {
 		max-height: 260px;
 		font-size: var(--fs-meta);
+		overscroll-behavior: contain;
+	}
+	/* A phone: the folded group says how many calls and what failed; the
+	 * tally by kind is for a wider screen. */
+	@media (max-width: 760px) {
+		.fold .chips {
+			display: none;
+		}
 	}
 	.path-link {
 		display: inline;

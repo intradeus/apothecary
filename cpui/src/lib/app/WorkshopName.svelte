@@ -41,4 +41,10 @@
 		color: var(--text);
 		text-decoration: none;
 	}
+	/* A finger presses the name, not the row behind it. */
+	@media (pointer: coarse) {
+		a.wn {
+			min-height: var(--hit);
+		}
+	}
 </style>

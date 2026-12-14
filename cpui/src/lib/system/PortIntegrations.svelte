@@ -96,8 +96,9 @@
 	<!-- The page's main action sits in its header, as on every System page. -->
 	<HeaderAction>
 		{#if kinds.length === 1}
-			<button class="btn-primary btn-lg" onclick={() => (adding = kinds[0].kind)}
-				>{I.add} {t('page.integrations.add', { kind: one })}</button
+			<button class="btn-primary btn-lg page-action" onclick={() => (adding = kinds[0].kind)}
+				>{I.add}
+				<span class="page-action-label">{t('page.integrations.add', { kind: one })}</span></button
 			>
 		{:else}
 			<ActionMenu

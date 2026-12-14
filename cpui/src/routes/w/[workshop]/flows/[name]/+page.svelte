@@ -22,7 +22,7 @@
 </script>
 
 {#if !known || owner}
-	<div class="wait glass"><Skeleton pane lines={6} /></div>
+	<div class="wait glass bleed"><Skeleton pane lines={6} /></div>
 {:else}
 	<FlowEditorPage {name} {workshop} />
 {/if}

@@ -157,7 +157,7 @@
 <section class="glass pane" aria-label={t('tickets.history.title')}>
 	<div class="pane-head">
 		<h2>{t('tickets.history.title')}</h2>
-		<span class="help">{t('tickets.history.help')}</span>
+		<span class="help wide-only">{t('tickets.history.help')}</span>
 	</div>
 	<div class="pane-body hist">
 		{#if loadErr}
@@ -203,10 +203,12 @@
 									>{t('tickets.history.restoredFrom', { seq: v.restoredFrom })}</span
 								>
 							{/if}
-							{#if v.oldest}<span class="faint small">{t('tickets.history.firstKept')}</span>{/if}
+							{#if v.oldest}<span class="faint small wide-only"
+									>{t('tickets.history.firstKept')}</span
+								>{/if}
 						</button>
 						{#if v.author.kind === 'run'}
-							<a class="mono small" href={to.run(v.author.id)}>{shortId(v.author.id)}</a>
+							<a class="mono small wide-only" href={to.run(v.author.id)}>{shortId(v.author.id)}</a>
 						{/if}
 					</li>
 				{/each}
@@ -325,5 +327,20 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+	}
+	/* A phone: a field's before and after stack, the restore takes the row. */
+	@media (max-width: 760px) {
+		.rows {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.rows dd + dt {
+			margin-top: 6px;
+		}
+		.acts {
+			flex-wrap: wrap;
+		}
+		.acts button {
+			flex: 1 1 100%;
+		}
 	}
 </style>

@@ -23,6 +23,7 @@
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	let { project }: { project: Project } = $props();
 
@@ -104,7 +105,7 @@
 		{/if}
 	</div>
 	<div class="pane-body col">
-		<p class="lede">{@html th('workshop.health.foldersLede')}</p>
+		<p class="lede wide-only">{@html th('workshop.health.foldersLede')}</p>
 		{#if error}<ErrorCard
 				cause={t('workshop.health.foldersFailed')}
 				detail={error}
@@ -129,9 +130,9 @@
 				<thead>
 					<tr>
 						<th>{t('workshop.health.folderName')}</th>
-						<th>{t('workshop.health.folderSize')}</th>
-						<th>{t('workshop.health.folderSaved')}</th>
-						<th>{t('workshop.health.folderHits')}</th>
+						<th class="wide-only">{t('workshop.health.folderSize')}</th>
+						<th class="wide-only">{t('workshop.health.folderSaved')}</th>
+						<th class="wide-only">{t('workshop.health.folderHits')}</th>
 						<th><span class="sr-only">{t('workshop.health.folderActions')}</span></th>
 					</tr>
 				</thead>
@@ -143,8 +144,16 @@
 								<div class="mono faint small">
 									{c.path || t('workshop.health.folderNoLongerNamed')}
 								</div>
+								<!-- A phone has two columns: the folder (and its size) and Clear. -->
+								{#if viewport.phone}
+									<div class="small">
+										{#if c.saved}<span class="mono">{fmtBytes(c.bytes)}</span>{:else}<span
+												class="faint">{t('workshop.health.folderNotSaved')}</span
+											>{/if}
+									</div>
+								{/if}
 							</td>
-							<td>
+							<td class="wide-only">
 								{#if c.saved}
 									<div class="mono">{fmtBytes(c.bytes)}</div>
 									<div class="faint small">
@@ -157,7 +166,7 @@
 									<span class="faint">{t('workshop.health.folderNotSaved')}</span>
 								{/if}
 							</td>
-							<td>
+							<td class="wide-only">
 								{#if c.saved && c.savedAt}
 									<div title={fmtAbs(c.savedAt)}>{ago(c.savedAt)}</div>
 									<div class="faint small">
@@ -169,7 +178,7 @@
 									<span class="faint">—</span>
 								{/if}
 							</td>
-							<td>
+							<td class="wide-only">
 								<div>{rate(c)}</div>
 								{#if c.usedAt}<div class="faint small" title={fmtAbs(c.usedAt)}>
 										{t('workshop.health.folderUsed', { ago: ago(c.usedAt) })}

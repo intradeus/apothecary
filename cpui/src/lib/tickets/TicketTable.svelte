@@ -36,9 +36,10 @@
 		run: '150px',
 		updated: '74px'
 	};
-	/** Left out on a phone: the title needs the room. Every fixed column
-	 *  kept beside it there took it all, leaving the title none. */
-	const WIDE: TicketCol[] = ['key', 'branch', 'type', 'run'];
+	/** Left out on a phone (.hide-sm): the title and its status are what
+	 *  a phone keeps. Every fixed column kept beside them took the title's
+	 *  room, leaving it none. */
+	const WIDE: TicketCol[] = ['key', 'branch', 'type', 'run', 'updated'];
 	const tpl = $derived(cols.map((c) => WIDTH[c]).join(' '));
 	const tplSm = $derived(
 		cols
@@ -99,8 +100,10 @@
 					</span>
 				{:else if c === 'updated'}
 					{#if tk.updatedAt}
-						<span class="mono muted num" title={fmtAbs(tk.updatedAt)}>{ago(tk.updatedAt)}</span>
-					{:else}<span class="faint num">—</span>{/if}
+						<span class="mono muted num hide-sm" title={fmtAbs(tk.updatedAt)}
+							>{ago(tk.updatedAt)}</span
+						>
+					{:else}<span class="faint num hide-sm">—</span>{/if}
 				{/if}
 			{/each}
 		</div>
@@ -134,8 +137,17 @@
 			padding-left: 14px;
 			padding-right: 14px;
 		}
+		/* Not the shared .wide-only: a cell's own display (.st) outranks it. */
 		.hide-sm {
 			display: none;
+		}
+		/* The title gets two lines before it ends in an ellipsis. */
+		.title {
+			white-space: normal;
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
 		}
 	}
 </style>

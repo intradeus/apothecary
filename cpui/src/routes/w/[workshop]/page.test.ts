@@ -7,6 +7,7 @@ import type { Project } from '$lib/domain';
 import { aConfiguration, aSnapshotRow, PROJECT_ACTIONS } from '$test/fixtures';
 import { aWorkshop, choose } from '$test/fixtures/app.svelte';
 import { settled } from '$test/fixtures/run-components';
+import { asPhone } from '$test/helpers';
 import Page from './+page.svelte';
 
 // The route's params and URL as SvelteKit's page state holds them: reactive,
@@ -163,5 +164,16 @@ describe('the workshop page', () => {
 		expect(artifactsTab()).toHaveAttribute('aria-current', 'page');
 		expect(tabs().map((a) => a.textContent)).not.toContain('Settings');
 		expect(snapshots).toHaveBeenLastCalledWith({ project: 'p1' });
+	});
+
+	it('shows the workshop’s vial tile beside its name', async () => {
+		await visit('/w/p1');
+		expect(screen.getByText('Workshop', { exact: true })).toBeInTheDocument();
+	});
+
+	it('gives a phone’s header to the name, without the vial tile', async () => {
+		asPhone();
+		await visit('/w/p1');
+		expect(screen.queryByText('Workshop', { exact: true })).not.toBeInTheDocument();
 	});
 });

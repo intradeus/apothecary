@@ -57,6 +57,9 @@
 				bind:value={handle}
 				required
 				autocomplete="username"
+				autocapitalize="none"
+				spellcheck="false"
+				enterkeyhint="next"
 				placeholder="lu"
 				pattern="[a-z0-9][a-z0-9\-]{'{'}1,31{'}'}"
 			/>
@@ -64,12 +67,19 @@
 		</div>
 		<div class="field">
 			<label for="su-name">{t('auth.name')}</label>
-			<input id="su-name" bind:value={name} autocomplete="name" />
+			<input id="su-name" bind:value={name} autocomplete="name" enterkeyhint="next" />
 		</div>
 	</div>
 	<div class="field">
 		<label for="su-email">{t('auth.email')}</label>
-		<input id="su-email" type="email" bind:value={email} required autocomplete="email" />
+		<input
+			id="su-email"
+			type="email"
+			bind:value={email}
+			required
+			autocomplete="email"
+			enterkeyhint="next"
+		/>
 	</div>
 	<div class="grid2">
 		<div class="field">
@@ -81,12 +91,20 @@
 				required
 				minlength="8"
 				autocomplete="new-password"
+				enterkeyhint="next"
 			/>
 			<div class="help">{t('auth.passwordHelp')}</div>
 		</div>
 		<div class="field">
 			<label for="su-pw2">{t('auth.passwordAgain')}</label>
-			<input id="su-pw2" type="password" bind:value={again} required autocomplete="new-password" />
+			<input
+				id="su-pw2"
+				type="password"
+				bind:value={again}
+				required
+				autocomplete="new-password"
+				enterkeyhint="go"
+			/>
 		</div>
 	</div>
 </AuthGate>

@@ -20,9 +20,13 @@
 	// and "open" in the browser: a link once the port has one, else a button
 	// that exposes it first when the caller can. The link is a web proxy, so
 	// it only serves web apps; the caller says so under the table, once.
+	//
+	// A phone keeps the port (its name under it) and the browser's link: the
+	// status, the name's column and the forward line are for a wider screen.
 	import { t } from '$lib/i18n/index.svelte';
 	import { I } from '$lib/design/icons';
 	import CopyButton from '$lib/ui/CopyButton.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	let {
 		rows,
@@ -49,25 +53,27 @@
 <table class="port-table">
 	<thead>
 		<tr>
-			{#if nameHeader}<th>{nameHeader}</th>{/if}
+			{#if nameHeader}<th class="wide-only">{nameHeader}</th>{/if}
 			<th>{t('runview.ports.col_port')}</th>
-			<th>{t('runview.ports.col_status')}</th>
-			{#if forward}<th>{t('runview.ports.col_forward')}</th>{/if}
+			<th class="wide-only">{t('runview.ports.col_status')}</th>
+			{#if forward}<th class="wide-only">{t('runview.ports.col_forward')}</th>{/if}
 			{#if links}<th>{t('runview.ports.col_browser')}</th>{/if}
 		</tr>
 	</thead>
 	<tbody>
 		{#each rows as r (r.port)}
 			<tr>
-				{#if nameHeader}<td class:none={!r.name}>{r.name ?? '—'}</td>{/if}
-				<td class="mono pn" title={r.portTitle}>:{r.port}</td>
-				<td>
+				{#if nameHeader}<td class="wide-only" class:none={!r.name}>{r.name ?? '—'}</td>{/if}
+				<td class="mono pn" title={r.portTitle}
+					>:{r.port}{#if viewport.phone && r.name}<span class="nm">{r.name}</span>{/if}</td
+				>
+				<td class="wide-only">
 					<span class="pill sm" class:tint-success={r.exposed} title={r.statusTitle}
 						>{r.status}</span
 					>
 				</td>
 				{#if forward}
-					<td class="act">
+					<td class="act wide-only">
 						<CopyButton command={forward(r.port)} label={t('runview.ports.forward_btn')} />
 					</td>
 				{/if}
@@ -112,5 +118,12 @@
 	}
 	.pn {
 		color: var(--accent-2-text);
+	}
+	/* A phone folds the service's name under its port. */
+	.nm {
+		display: block;
+		font-family: var(--font-body);
+		font-size: var(--fs-meta);
+		color: var(--text-muted);
 	}
 </style>

@@ -94,14 +94,15 @@
 	accent={tab === 'active' ? t('page.runs.accentActive') : t('page.runs.accentFinished')}
 >
 	{#snippet meta()}
-		<span
+		<!-- On a phone the tabs carry the counts. -->
+		<span class="wide-only"
 			>{t('page.runs.meta', { active: fleet.active.length, finished: fleet.finished.length })}</span
 		>
-		<Updated at={fleet.updatedAt} paused={fleet.paused} />
+		<span class="wide-only"><Updated at={fleet.updatedAt} paused={fleet.paused} /></span>
 	{/snippet}
 	{#snippet actions()}
-		<button class="btn-primary btn-lg" onclick={() => (newRun = true)}
-			>{I.add} {t('page.runs.new')}</button
+		<button class="btn-primary btn-lg page-action" onclick={() => (newRun = true)}
+			>{I.add} <span class="page-action-label">{t('page.runs.new')}</span></button
 		>
 	{/snippet}
 </PageHeader>

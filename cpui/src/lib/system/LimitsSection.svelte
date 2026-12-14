@@ -104,6 +104,7 @@
 				aria-label={label}
 				class="mono"
 				type="number"
+				inputmode="numeric"
 				min="1"
 				step="1"
 				disabled={draft[key] === null}
@@ -128,7 +129,7 @@
 	<section class="glass pane">
 		<div class="pane-head">
 			<h2>{t('page.limits.head')}</h2>
-			<span class="muted small">{t('page.limits.headSub')}</span>
+			<span class="muted small wide-only">{t('page.limits.headSub')}</span>
 		</div>
 		<SettingRow
 			label={t('page.limits.concLabel')}
@@ -162,7 +163,7 @@
 	<section class="glass pane">
 		<div class="pane-head">
 			<h2>{t('page.limits.sizeHead')}</h2>
-			<span class="muted small">{t('page.limits.sizeSub')}</span>
+			<span class="muted small wide-only">{t('page.limits.sizeSub')}</span>
 		</div>
 		<SettingRow label={t('page.limits.sizeDefault')} help={t('page.limits.sizeDefaultHelp')}>
 			{#if session.admin && draft?.sandbox}
@@ -195,6 +196,7 @@
 					aria-label={t('page.limits.idle')}
 					class="mono"
 					type="number"
+					inputmode="numeric"
 					min="0"
 					step="1"
 					placeholder={t('page.limits.idleNever')}

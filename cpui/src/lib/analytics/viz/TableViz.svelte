@@ -121,6 +121,7 @@
 <style>
 	.tv {
 		overflow: auto;
+		overscroll-behavior: contain;
 		max-height: 420px;
 	}
 	table {

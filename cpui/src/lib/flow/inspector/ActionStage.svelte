@@ -138,6 +138,9 @@
 				/>
 				{#if typeof items !== 'string'}
 					<input
+						autocapitalize="off"
+						autocomplete="off"
+						spellcheck="false"
 						class="mono"
 						aria-label={d.name}
 						value={(items ?? []).join(', ')}

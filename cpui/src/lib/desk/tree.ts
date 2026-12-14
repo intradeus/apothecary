@@ -24,6 +24,27 @@ export const VIEWS = [
 ] as const;
 export type ViewId = (typeof VIEWS)[number];
 
+/** Every view, in the order a phone's one window lists its tabs: what
+ *  someone on the go reads or answers first (the session, the pings, the
+ *  changes, the flow), the workspace's machinery last. */
+export const PHONE_VIEWS: readonly ViewId[] = [
+	'session',
+	'pings',
+	'changes',
+	'flow',
+	'ask',
+	'files',
+	'timeline',
+	'logs',
+	'record',
+	'phases',
+	'terminal',
+	'services',
+	'egress',
+	'ports',
+	'vitals'
+];
+
 export const VIEW_LABEL: Record<ViewId, string> = {
 	get flow() {
 		return t('desk.view.flow');

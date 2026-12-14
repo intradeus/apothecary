@@ -61,6 +61,7 @@
 	<input
 		class="mono"
 		type="number"
+		inputmode="numeric"
 		min="1"
 		step="1"
 		aria-label={t('form.project.idleMinutes')}

@@ -7,6 +7,7 @@ import { confirmState } from '$lib/ui/confirm.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
 import { aWorkshop, confirmed } from '$test/fixtures/app.svelte';
 import { aViewerProject } from '$test/fixtures';
+import { asPhone } from '$test/helpers';
 import FolderCachesCard from './FolderCachesCard.svelte';
 
 vi.mock('$lib/api', () => ({
@@ -47,6 +48,16 @@ beforeEach(() => {
 });
 
 describe('FolderCachesCard', () => {
+	it('folds each folder’s size under its name on a phone, beside Clear', async () => {
+		asPhone();
+		vi.mocked(api.projects.folderCaches).mockResolvedValue(answer());
+		render(FolderCachesCard, { project });
+		const [npmName] = within((await screen.findByText('npm')).closest('tr')!).getAllByRole('cell');
+		expect(within(npmName).getByText('2 KB')).toBeInTheDocument();
+		const [turboName] = within(screen.getByText('turbo').closest('tr')!).getAllByRole('cell');
+		expect(within(turboName).getByText('not saved yet')).toBeInTheDocument();
+	});
+
 	it('lists each named folder with what the gateway keeps of it', async () => {
 		vi.mocked(api.projects.folderCaches).mockResolvedValue(answer());
 		render(FolderCachesCard, { project });

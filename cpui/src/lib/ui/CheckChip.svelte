@@ -52,7 +52,9 @@
 	>
 		{#if tone === 'live'}<span class="dot pulse"></span>{:else if GLYPH[tone]}<span class="g"
 				>{GLYPH[tone]}</span
-			>{/if}<span class="truncate">{label}</span>{#if when}<span class="when">· {when}</span>{/if}
+			>{/if}<span class="truncate">{label}</span>{#if when}<span class="when wide-only"
+				>· {when}</span
+			>{/if}
 	</span>
 {/key}
 

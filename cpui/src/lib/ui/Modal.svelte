@@ -27,7 +27,7 @@
 		icon?: string;
 		tone?: 'neutral' | 'danger' | 'warn';
 		width?: number;
-		/** large: near the full viewport (min(90vw, 1200px) × 85vh); width is ignored. */
+		/** large: near the full viewport (min(90vw, 1200px) × 85dvh); width is ignored. */
 		size?: 'large';
 		children: Snippet;
 		footer?: Snippet;
@@ -59,7 +59,7 @@
 			role="dialog"
 			aria-modal="true"
 			aria-label={title}
-			style:width={size === 'large' ? undefined : `min(${width}px, calc(100vw - 32px))`}
+			style:--w={size === 'large' ? undefined : `min(${width}px, calc(100vw - 32px))`}
 		>
 			<div class="head">
 				{#if icon}<span class="ic {tone}">{icon}</span>{/if}
@@ -80,19 +80,20 @@
 		padding: 16px;
 	}
 	.dlg {
+		width: var(--w);
 		border-radius: var(--r-modal);
 		box-shadow: var(--specular), var(--shadow-modal);
 		padding: 20px 22px 18px;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
-		max-height: calc(100vh - 32px);
+		max-height: calc(100dvh - 32px);
 		overflow: auto;
 	}
 	/* Head and foot stay put; the body scrolls. */
 	.dlg.large {
 		width: min(1200px, 90vw);
-		height: 85vh;
+		height: 85dvh;
 		overflow: hidden;
 	}
 	.large .head,
@@ -149,5 +150,33 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: 8px;
+	}
+	/* A phone: a sheet risen from the bottom edge, full width, under the
+	   thumb; its buttons share the foot. A large one takes the screen. */
+	@media (max-width: 760px) {
+		.scrim {
+			align-items: flex-end;
+			padding: var(--safe-top) 0 0;
+		}
+		.dlg,
+		.dlg.large {
+			width: 100%;
+			max-width: none;
+			max-height: calc(100dvh - var(--safe-top) - 24px);
+			border-bottom-left-radius: 0;
+			border-bottom-right-radius: 0;
+			padding: 18px 16px calc(16px + var(--safe-bottom));
+			overscroll-behavior: contain;
+		}
+		.dlg.large {
+			height: calc(100dvh - var(--safe-top) - 24px);
+		}
+		.foot {
+			flex-wrap: wrap;
+		}
+		.foot > :global(button),
+		.foot > :global(.btn) {
+			flex: 1 1 auto;
+		}
 	}
 </style>

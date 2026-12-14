@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeskState } from './deskState.svelte';
-import { leaf, leavesOf, PRESETS, split, type LeafRect, type Tree, type ViewId } from './tree';
+import {
+	leaf,
+	leavesOf,
+	PHONE_VIEWS,
+	PRESETS,
+	split,
+	type LeafRect,
+	type Tree,
+	type ViewId
+} from './tree';
 
 const KEY = 'apothecary.desk.v1';
 
@@ -464,8 +473,15 @@ describe('a narrow screen', () => {
 		expect(d.compact).toBe(true);
 		expect(d.preset).toBe('focus');
 		expect(tabs(d)).toHaveLength(1);
-		expect(tabs(d)[0]).toEqual(PRESETS.focus.make().tabs);
+		expect(tabs(d)[0]).toEqual([...PHONE_VIEWS]);
 		expect(d.focus).toBe(leavesOf(d.tree)[0].id);
+	});
+
+	it('lists what a phone needs first: the session, the pings, the changes, the flow', () => {
+		const d = deskOf();
+		d.setCompact(true);
+		expect(tabs(d)[0].slice(0, 4)).toEqual(['session', 'pings', 'changes', 'flow']);
+		expect([...tabs(d)[0]].sort()).toEqual([...PRESETS.focus.make().tabs].sort());
 	});
 
 	it('opens on the session with nothing focused', () => {

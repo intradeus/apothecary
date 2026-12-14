@@ -65,6 +65,9 @@
 <div class="field">
 	<label for="sc-name">{t('flow.insp.schemaName')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="sc-name"
 		class="mono"
 		value={q.name}

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { aComment, aShownFile, select, stubGeometry } from '$test/fixtures/review';
-import { rect, text } from '$test/helpers';
+import { asPhone, rect, text } from '$test/helpers';
 import { readDoc, type CommentAnchor } from './reviewDoc';
 import FileView from './FileView.svelte';
 
@@ -304,6 +304,17 @@ describe('FileView', () => {
 			component.reveal(whole);
 
 			expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'smooth' });
+			expect(scroll.mock.contexts[0]).toBe(container.querySelector('.doc-scroll'));
+		});
+
+		it('brings the head of the file into view on a phone, where the page scrolls', () => {
+			asPhone();
+			const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+			const { component, container } = render(FileView, base);
+
+			component.reveal(whole);
+
+			expect(scroll).toHaveBeenCalledExactlyOnceWith({ behavior: 'smooth', block: 'start' });
 			expect(scroll.mock.contexts[0]).toBe(container.querySelector('.doc-scroll'));
 		});
 

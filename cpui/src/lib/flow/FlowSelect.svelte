@@ -89,7 +89,15 @@
 
 {#if failed}
 	<div class="fs">
-		<input {id} bind:value placeholder={fallbackLabel} class="mono" />
+		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
+			{id}
+			bind:value
+			placeholder={fallbackLabel}
+			class="mono"
+		/>
 		<span class="help">{t('flowselect.failed')}</span>
 	</div>
 {:else}

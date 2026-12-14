@@ -15,6 +15,7 @@
 	import WorkshopName from '$lib/app/WorkshopName.svelte';
 	import NewTicketLink from '$lib/tickets/NewTicketLink.svelte';
 	import { runFacts, stageType } from '$lib/run/runfacts.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	let {
 		project,
@@ -41,6 +42,10 @@
 			: r.state === 'pending'
 				? t('deskhome.card.queued')
 				: (r.currentStage ?? '—');
+	// The attempt is a desk's extra: a phone says the state and the stage.
+	const detail = (r: Run, attempt: number | undefined) =>
+		stageLine(r) +
+		(attempt && !viewport.phone ? ` · ${t('deskhome.card.attempt', { n: attempt })}` : '');
 	const move = { duration: ms('--dur-spring', 450), easing: spring };
 </script>
 
@@ -60,13 +65,10 @@
 		{@const f = runFacts(r)}
 		{@const st = stageType(r)}
 		<div animate:flip={move}>
-			<RunRow
-				run={r}
-				detail={stageLine(r) +
-					(f.attempt ? ` · ${t('deskhome.card.attempt', { n: f.attempt })}` : '')}
-			>
+			<RunRow run={r} detail={detail(r, f.attempt)}>
 				{#snippet trailing()}
-					<span class="tr">
+					<!-- The stage's kind, elapsed and cost: the state says enough on a phone. -->
+					<span class="tr wide-only">
 						{#if st}<StageChip type={st} />{/if}
 						<span class="nums">
 							<span>{fmtDuration(now - new Date(r.createdAt).getTime())}</span>
@@ -86,7 +88,7 @@
 	{/if}
 
 	<footer class="pane-foot">
-		<a href={to.tickets({ project: project.id })}>{t('deskhome.card.tickets')}</a>
+		<a class="tk" href={to.tickets({ project: project.id })}>{t('deskhome.card.tickets')}</a>
 		<span class="spacer"></span>
 		<NewTicketLink {project} label={t('deskhome.card.newTicket')} cls="btn-sm" />
 	</footer>
@@ -143,5 +145,12 @@
 	}
 	.pane-foot > a:first-child {
 		color: var(--text-muted);
+	}
+	@media (pointer: coarse) {
+		.tk {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit);
+		}
 	}
 </style>

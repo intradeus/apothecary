@@ -21,6 +21,7 @@
 		projectId,
 		cols,
 		filters,
+		action,
 		empty
 	}: {
 		projectId: string;
@@ -29,6 +30,9 @@
 		filters?: Snippet;
 		/** What to do about an empty source (write a ticket, open the tracker). */
 		empty?: Snippet;
+		/** The page's main action, at the row's end beside Refresh where the
+		 * header leaves it out (a phone: mark it .phone-only). */
+		action?: Snippet;
 	} = $props();
 
 	let tickets = $state<TicketRow[] | null>(null);
@@ -95,13 +99,18 @@
 		<Select label={t('tickets.list.filterDone')} options={doneOptions} bind:value={done} />
 	</span>
 	<span class="spacer"></span>
+	<!-- A phone: its glyph alone, a square at the row's height. -->
 	<button
-		class="btn-sm"
+		class="btn-sm refresh"
+		aria-label={t('tickets.refresh')}
 		title={t('tickets.refreshHelp')}
 		disabled={busy !== ''}
 		aria-busy={busy === 'load' && tickets !== null}
-		onclick={() => load(false, true)}>{I.retry} {t('tickets.refresh')}</button
+		onclick={() => load(false, true)}
+		><span aria-hidden="true">{I.retry}</span>
+		<span class="refresh-label">{t('tickets.refresh')}</span></button
 	>
+	{@render action?.()}
 </div>
 
 {#if error && !tickets}
@@ -141,10 +150,34 @@
 		display: flex;
 		justify-content: center;
 	}
+	/* A phone: two rows. The search alone first, then the selects sharing the
+	   width (the page's workshop picker too, a .sel of its own), Refresh as
+	   its glyph and the page's action at the end. */
 	@media (max-width: 760px) {
-		.sel {
-			display: block;
-			width: 100%;
+		.filters > :global(.si) {
+			order: -1;
+		}
+		.filters > :global(.sel) {
+			flex: 1 1 0;
+			min-width: 0;
+		}
+		.spacer {
+			display: none;
+		}
+		.refresh {
+			flex: none;
+			width: var(--filter-h);
+			padding: 0;
+			font-size: var(--fs-title);
+		}
+		.refresh-label {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			margin: -1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
 	}
 </style>

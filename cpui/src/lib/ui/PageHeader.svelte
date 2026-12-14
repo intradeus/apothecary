@@ -39,7 +39,7 @@
 	} = $props();
 </script>
 
-<header class="ph glass">
+<header class="ph glass bleed">
 	{#if lead}<div class="lead">{@render lead()}</div>{/if}
 	<div class="mid">
 		{#if crumbs.length || crumbsEnd}
@@ -114,13 +114,40 @@
 		flex-wrap: wrap;
 		justify-content: flex-end;
 	}
-	@media (max-width: 900px) {
+	@media (max-width: 1000px) {
 		.ph,
 		.ph:not(:has(.lead)) {
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.acts {
 			justify-content: flex-start;
+		}
+	}
+	/* A phone: the header is a title and what to do, a strip not a banner.
+	   The trail is one link up (Breadcrumbs), or nothing. The actions stay
+	   top right, beside the title: the main one is its glyph alone (.page-action). */
+	@media (max-width: 760px) {
+		.ph {
+			gap: 10px;
+			padding: 10px 12px;
+		}
+		.ph:has(.acts) {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.ph:has(.lead):has(.acts) {
+			grid-template-columns: auto minmax(0, 1fr) auto;
+		}
+		.crow:not(:has(.bc, .ce)) {
+			display: none;
+		}
+		.trow {
+			gap: 8px;
+		}
+		.acts {
+			gap: 8px;
+			align-self: start;
+			flex-wrap: nowrap;
+			justify-content: flex-end;
 		}
 	}
 </style>

@@ -50,7 +50,6 @@ const UNTESTED_ROUTES = [
 	'+error.svelte',
 	'+layout.svelte',
 	'+layout.ts',
-	'+page.svelte',
 	'analytics/+page.svelte',
 	'analytics/[id]/+page.svelte',
 	'analytics/scorecards/+page.svelte',

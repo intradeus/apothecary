@@ -14,7 +14,7 @@
 	title={t('page.artifacts.title')}
 	accent={t('page.artifacts.accent')}
 >
-	{#snippet meta()}<span>{t('page.artifacts.sub')}</span>{/snippet}
+	{#snippet meta()}<span class="wide-only">{t('page.artifacts.sub')}</span>{/snippet}
 </PageHeader>
 
 <div class="page glass">

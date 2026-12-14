@@ -88,7 +88,8 @@
 				<header class="meta">
 					<b>{c.author || t('tickets.comments.you')}</b>
 					<span class="pill sm flat {ORIGIN_TINT[c.origin]}">{originLabel(c.origin)}</span>
-					{#if c.runId}<a class="mono small" href={to.run(c.runId)}>{shortId(c.runId)}</a>{/if}
+					{#if c.runId}<a class="mono small wide-only" href={to.run(c.runId)}>{shortId(c.runId)}</a
+						>{/if}
 					<span class="muted small" title={fmtAbs(c.createdAt)}>{ago(c.createdAt)}</span>
 				</header>
 				<Markdown src={c.bodyMd} />
@@ -151,5 +152,17 @@
 	}
 	p {
 		margin: 0;
+	}
+	/* A phone: the send button spans the row, under the error if any. */
+	@media (max-width: 760px) {
+		.acts {
+			flex-wrap: wrap;
+		}
+		.acts .spacer {
+			display: none;
+		}
+		.acts button {
+			flex: 1 1 100%;
+		}
 	}
 </style>

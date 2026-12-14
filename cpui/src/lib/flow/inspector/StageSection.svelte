@@ -115,6 +115,9 @@
 <div class="field">
 	<label for="st-id">{t('flow.insp.id')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="st-id"
 		class="mono"
 		value={s.id}

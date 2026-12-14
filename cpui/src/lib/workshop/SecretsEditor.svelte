@@ -117,6 +117,7 @@
 								bind:value={replacement}
 								placeholder={t('form.secrets.newValue')}
 								aria-label={t('form.secrets.newValueFor', { name: s.name })}
+								enterkeyhint="done"
 								onkeydown={onEnter(() => set(s.name, replacement, true))}
 							/>
 							<button
@@ -132,7 +133,7 @@
 								onclick={() => ((replacing = ''), (replacement = ''))}>{t('common.cancel')}</button
 							>
 						{:else}
-							<span class="faint when" title={fmtAbs(s.updatedAt)}
+							<span class="faint when wide-only" title={fmtAbs(s.updatedAt)}
 								>{t('form.secrets.setAgo', { ago: ago(s.updatedAt) })}</span
 							>
 							<span class="spacer"></span>
@@ -167,7 +168,9 @@
 				placeholder="github_token"
 				aria-label={t('form.secrets.name')}
 				autocomplete="off"
+				autocapitalize="off"
 				spellcheck="false"
+				enterkeyhint="next"
 				onkeydown={onEnter(addOne)}
 			/>
 			<input
@@ -177,6 +180,7 @@
 				bind:value
 				placeholder={t('form.secrets.value')}
 				aria-label={t('form.secrets.value')}
+				enterkeyhint="done"
 				onkeydown={onEnter(addOne)}
 			/>
 			<button
@@ -239,9 +243,22 @@
 		gap: 6px;
 		align-items: center;
 	}
+	@media (pointer: coarse) {
+		.add {
+			gap: 8px;
+		}
+	}
+	/* A phone: one column; a secret being replaced takes its value's field
+	   on a row of its own, the buttons under it. */
 	@media (max-width: 760px) {
 		.add {
 			grid-template-columns: minmax(0, 1fr);
+		}
+		.r {
+			flex-wrap: wrap;
+		}
+		.r input {
+			flex: 1 1 100%;
 		}
 	}
 </style>

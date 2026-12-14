@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { aProject, aRun, aSnapshotRow } from '$test/fixtures';
 import { choose } from '$test/fixtures/app.svelte';
 import { bound, settled } from '$test/fixtures/run-components';
 import { deferred } from '$test/helpers';
+import { shortId } from '$lib/core/format';
 import ArtifactsBrowser from './ArtifactsBrowser.svelte';
 import { fromLocalInput, toLocalInput } from './query';
 
@@ -130,6 +131,30 @@ describe('ArtifactsBrowser', () => {
 			expect(screen.getByText('gone')).toBeInTheDocument();
 			expect(screen.queryByRole('link', { name: 'plan.md' })).not.toBeInTheDocument();
 			expect(screen.getAllByRole('row')[1]).toHaveClass('gone');
+		});
+
+		it('says under each file what it was made for, for a phone that leaves the columns out', async () => {
+			snapshots.mockResolvedValue(
+				page([
+					aSnapshotRow(),
+					aSnapshotRow({ id: 's2', runId: 'r1', ticketTitle: '', ticketKey: '' }),
+					aSnapshotRow({ id: 's3', runId: 'r2', ticketTitle: '', ticketKey: 'PROJ-2' }),
+					aSnapshotRow({ id: 's4', runId: '01RUNGONE', ticketTitle: '', ticketKey: '' })
+				])
+			);
+			await setup();
+			await waitFor(() => expect(runsList).toHaveBeenCalled());
+			const lines = () =>
+				screen
+					.getAllByRole('row')
+					.slice(1)
+					.map((r) => r.querySelector('td .for'));
+			// The ticket's title, else the run's, else the ticket's key, else the run.
+			await waitFor(() => expect(lines()[1]).toHaveTextContent('Fix the bug'));
+			expect(lines()[0]).toHaveTextContent('Write the plan');
+			expect(lines()[2]).toHaveTextContent('PROJ-2');
+			expect(lines()[3]).toHaveTextContent(shortId('01RUNGONE'));
+			for (const l of lines()) expect(l).toHaveClass('phone-only');
 		});
 
 		it('links no row without an href', async () => {
@@ -584,6 +609,28 @@ describe('ArtifactsBrowser', () => {
 			expect(screen.getByRole('combobox', { name: 'Workshop' })).toHaveTextContent('billing');
 			await choose('Workshop', 'All workshops');
 			expect(props.query?.project).toBeUndefined();
+		});
+	});
+
+	describe('the Filters button (a phone’s: the rest of the bar opens under it)', () => {
+		const button = () => screen.getByRole('button', { name: 'Filters' });
+
+		it('opens and closes what narrows the list past the search', async () => {
+			await setup();
+			expect(button()).toHaveAttribute('aria-expanded', 'false');
+			expect(document.getElementById('ab-filters')).not.toHaveClass('open');
+			await userEvent.click(button());
+			expect(button()).toHaveAttribute('aria-expanded', 'true');
+			expect(document.getElementById('ab-filters')).toHaveClass('open');
+			await userEvent.click(button());
+			expect(button()).toHaveAttribute('aria-expanded', 'false');
+		});
+
+		it('says when something past the search narrows the list', async () => {
+			await setup({ query: { q: 'plan' } });
+			expect(button()).not.toHaveClass('btn-sel');
+			await setup({ query: { flow: 'build' } });
+			expect(screen.getAllByRole('button', { name: 'Filters' })[1]).toHaveClass('btn-sel');
 		});
 	});
 });

@@ -48,10 +48,11 @@
 
 <HeaderAction>
 	<button
-		class="btn-primary btn-lg"
+		class="btn-primary btn-lg page-action"
 		disabled={!canOperate}
 		title={canOperate ? undefined : t('common.needsPermission')}
-		onclick={() => (newRun = true)}>{I.add} {t('page.runs.new')}</button
+		onclick={() => (newRun = true)}
+		>{I.add} <span class="page-action-label">{t('page.runs.new')}</span></button
 	>
 </HeaderAction>
 
@@ -70,7 +71,7 @@
 		<FinishedFilters value={filter} onchange={(f) => (filter = f)} />
 	{/if}
 	<span class="spacer"></span>
-	<Updated at={fleet.updatedAt} paused={fleet.paused} />
+	<span class="wide-only"><Updated at={fleet.updatedAt} paused={fleet.paused} /></span>
 	<a
 		class="btn btn-sm"
 		href={to.runs({

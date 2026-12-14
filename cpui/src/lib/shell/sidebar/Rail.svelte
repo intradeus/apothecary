@@ -114,7 +114,7 @@
 	.rnav {
 		position: relative;
 		width: 40px;
-		height: 36px;
+		min-height: 36px;
 		border-radius: var(--r-row);
 		display: flex;
 		align-items: center;
@@ -124,7 +124,15 @@
 		flex: none;
 	}
 	.rnav.ws {
-		height: 34px;
+		min-height: 34px;
+	}
+	/* A touch screen wide enough for the rail: a finger's targets. */
+	@media (pointer: coarse) {
+		.rnav,
+		.rnav.ws {
+			width: var(--hit);
+			min-height: var(--hit);
+		}
 	}
 	.rnav:hover {
 		background: var(--fill-1);

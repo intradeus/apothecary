@@ -28,8 +28,12 @@
 
 <div class="wh">
 	<span class="whl">{t('shell.sidebar.workshops')}</span>
-	{#if !session.guest}<a class="plus" href={to.newWorkshop()} title={t('shell.sidebar.newWorkshop')}
-			>{I.add}</a
+	{#if !session.guest}<a
+			class="plus"
+			href={to.newWorkshop()}
+			title={t('shell.sidebar.newWorkshop')}
+			aria-label={t('shell.sidebar.newWorkshop')}
+			onclick={onnavigate}>{I.add}</a
 		>{/if}
 </div>
 <div class="wl on-rail" use:indicator={{ selector: '.wi.on' }}>
@@ -60,7 +64,7 @@
 				>
 					<StatusChip state={r.state} archived={!!r.archivedAt} compact />
 					<span class="grow truncate">{r.title}</span>
-					<span class="rid mono">{shortId(r.id)}</span>
+					<span class="rid mono wide-only">{shortId(r.id)}</span>
 				</a>
 			{/each}
 		{/if}
@@ -124,10 +128,9 @@
 		color: var(--text);
 		text-decoration: none;
 	}
+	/* The sidebar scrolls it with the rest (Sidebar's .scroll). */
 	.wl {
-		flex: 1;
-		min-height: 0;
-		overflow: auto;
+		flex: none;
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
@@ -160,5 +163,25 @@
 	.rid {
 		font-size: var(--fs-id);
 		color: var(--text-faint);
+	}
+	/* A finger: every row and the + a full target. */
+	@media (pointer: coarse) {
+		.wi,
+		.ri {
+			min-height: var(--hit);
+		}
+		.plus {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: var(--hit);
+			min-height: var(--hit);
+			margin: -10px -12px -10px 0;
+		}
+	}
+	/* The drawer is one scroller: the list grows with its workshops. */
+	:global(.drawer) .wl {
+		flex: none;
+		overflow: visible;
 	}
 </style>

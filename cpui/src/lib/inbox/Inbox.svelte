@@ -8,16 +8,20 @@
 	// Pending pings come from the shared fleet poll; the answered history is
 	// fetched here. Selection mirrors ?ping= (shallow, no navigation) so a
 	// selected ping is a deep link.
+	//
+	// On a phone the list and the ping take turns (frontend-standards,
+	// "Mobile"): the list first, a picked ping alone with a way back. A pick
+	// there is its own history entry, so the phone's Back returns to the list.
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount } from 'svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import { flip } from 'svelte/animate';
-	import { goto, replaceState } from '$app/navigation';
+	import { goto, pushState, replaceState } from '$app/navigation';
 	import { to } from '$lib/core/urls';
 	import { api } from '$lib/api';
 	import { fleet } from '$lib/app/fleet.svelte';
 	import { ago, age, fmtAbs, fmtCost, shortId } from '$lib/core/format';
-	import { answerMeta, answerSummary, pingHeadline } from '$lib/core/ping';
+	import { answerMeta, answerSummary, pingHeadline, repeatsTitle } from '$lib/core/ping';
 	import { attemptRef, type FormContent, type Ping } from '$lib/domain';
 	import PingCard from '$lib/pings/PingCard.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
@@ -37,6 +41,7 @@
 	import WorkshopName from '$lib/app/WorkshopName.svelte';
 	import MrLink from '$lib/run/MrLink.svelte';
 	import { runFacts, stageStatus } from '$lib/run/runfacts.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	let {
 		initial = '',
@@ -49,6 +54,11 @@
 	// svelte-ignore state_referenced_locally
 	let selected = $state(initial);
 	let busy = $state<Record<string, boolean>>({});
+	// A phone shows the ping alone once one is open (a deep link opens it).
+	// svelte-ignore state_referenced_locally
+	let open = $state(!!initial);
+	/** The open ping is a history entry of its own, over the list's. */
+	let pushed = false;
 	let error = $state('');
 
 	let answered = $state<Ping[]>([]);
@@ -137,12 +147,39 @@
 	function pick(p: Ping) {
 		selected = p.id;
 		lastRun = p.runId;
+		const phone = viewport.phone;
+		open = true;
 		try {
-			replaceState(`${to.inbox()}?ping=${p.id}`, {});
+			if (phone) pushState(`${to.inbox()}?ping=${p.id}`, {});
+			else replaceState(`${to.inbox()}?ping=${p.id}`, {});
+			pushed = phone;
 		} catch {
 			/* router not ready — the selection still holds */
 		}
 	}
+
+	/** A phone's way back from the ping to the list. */
+	function back() {
+		open = false;
+		if (pushed) {
+			pushed = false;
+			history.back();
+			return;
+		}
+		try {
+			replaceState(to.inbox(), {});
+		} catch {
+			/* router not ready — the list still shows */
+		}
+	}
+	// The phone's own Back (or Forward) moves between the list and a ping.
+	function onpopstate() {
+		const id = new URLSearchParams(location.search).get('ping');
+		open = !!id;
+		pushed = open;
+		if (id) selected = id;
+	}
+	const alone = $derived(viewport.phone && open && tab === 'pending' && !!current);
 
 	async function answer(
 		p: Ping,
@@ -170,6 +207,8 @@
 			}
 			await fleet.refresh();
 			const runId = p.runId;
+			// On a phone, a run with nothing left to ask goes back to the list.
+			if (viewport.phone && !groups.some((g) => g[0].runId === runId)) back();
 			toast(t('inbox.answerSent'), {
 				action: { label: t('inbox.openRunAction'), run: () => void goto(to.run(runId)) }
 			});
@@ -195,45 +234,47 @@
 	);
 </script>
 
+<svelte:window {onpopstate} />
+
 <PageHeader
 	crumbs={[{ label: t('nav.desk'), href: to.desk() }, { label: t('inbox.crumb') }]}
 	title={t('inbox.title')}
 	accent={t('inbox.accent')}
 >
 	{#snippet meta()}
-		<span>{summary}</span>
+		<span class="wide-only">{summary}</span>
 	{/snippet}
 </PageHeader>
 
 <div class="page glass">
-	<div class="filters">
-		<Segmented
-			bind:value={tab}
-			label={t('inbox.crumb')}
-			options={[
-				{ value: 'pending', label: t('inbox.tab.pending'), count: fleet.inboxCount },
-				{
-					value: 'answered',
-					label: t('inbox.tab.answered'),
-					count: answeredLoaded ? answered.length : undefined
-				}
-			]}
-		/>
-		{#if tab === 'pending' && types.length > 1}
-			<Segmented bind:value={typeFilter} options={typeOptions} label={t('inbox.filterLabel')} />
-		{/if}
-	</div>
+	{#if !alone}<div class="filters">
+			<Segmented
+				bind:value={tab}
+				label={t('inbox.crumb')}
+				options={[
+					{ value: 'pending', label: t('inbox.tab.pending'), count: fleet.inboxCount },
+					{
+						value: 'answered',
+						label: t('inbox.tab.answered'),
+						count: answeredLoaded ? answered.length : undefined
+					}
+				]}
+			/>
+			{#if tab === 'pending' && types.length > 1}
+				<Segmented bind:value={typeFilter} options={typeOptions} label={t('inbox.filterLabel')} />
+			{/if}
+		</div>{/if}
 
 	{#if tab === 'pending'}
-		{#if fleet.held.length}
+		{#if fleet.held.length && !alone}
 			<section class="held glass pane" aria-labelledby="inbox-held">
 				<div class="caption" id="inbox-held">{t('inbox.held.title')}</div>
-				<div class="help">{t('inbox.held.help')}</div>
+				<div class="help wide-only">{t('inbox.held.help')}</div>
 				{#each fleet.held as r (r.id)}
 					<a class="hrow rowbtn" href={to.run(r.id)}>
-						<span class="mono st">{r.hold!.stageId}</span>
+						<span class="mono st wide-only">{r.hold!.stageId}</span>
 						<span class="rt truncate">{r.title}</span>
-						{#if r.ticketKey}<span class="tag">{r.ticketKey}</span>{/if}
+						{#if r.ticketKey}<span class="tag wide-only">{r.ticketKey}</span>{/if}
 						<span class="spacer"></span>
 						<span class="mono muted age" title={fmtAbs(r.hold!.since)}
 							>{t('inbox.held.since', { ago: ago(r.hold!.since) })}</span
@@ -265,99 +306,114 @@
 					</div>
 				{/if}
 			{:else}
-				<aside class="list glass pane">
-					<div class="scroll" use:indicator>
-						{#each shownGroups as g, i (g[0].runId)}
-							{@const p = g[0]}
-							{@const r = fleet.runById.get(p.runId)}
-							<button
-								class="rowbtn card"
-								class:on={current?.id === p.id}
-								aria-current={current?.id === p.id ? 'true' : undefined}
-								onclick={() => {
-									lastIdx = i;
-									pick(p);
-								}}
-								animate:flip={move}
-								out:slide={{ from: 'left' }}
-							>
-								<span class="l1">
-									<PingPill type={p.type} />
-									{#if p.stageId}<span class="mono muted st truncate">{p.stageId}</span>{/if}
-									{#if p.ref}<RefChip ref={p.ref} plain />{/if}
-									<span class="spacer"></span>
-									<span class="mono muted age" title={fmtAbs(p.raisedAt)}>{age(p.raisedAt)}</span>
-								</span>
-								<span class="q truncate">{pingHeadline(p.question)}</span>
-								<span class="l3">
-									<span class="rt truncate">{r?.title ?? shortId(p.runId)}</span>
-									{#if r?.ticketKey}<span class="tag">{r.ticketKey}</span>{/if}
-									{#if r?.projectId}<span class="wsn"><WorkshopName projectId={r.projectId} /></span
-										>{/if}
-								</span>
-								{#if g.length > 1}
-									<span class="queued">{t('inbox.queued', { count: g.length - 1 })}</span>
-								{/if}
-							</button>
-						{:else}
-							<div class="empty-line">
-								{t('inbox.noneOfType', { type: pingMeta(typeFilter).label.toLowerCase() })}
-							</div>
-						{/each}
-					</div>
-				</aside>
-
-				<section class="detail glass pane">
-					{#if current}
-						{#if run}
-							<div class="strip glass">
-								<StatusChip state={run.state} archived={!!run.archivedAt} size="sm" />
-								{#if run.currentStage}
-									<span class="stg">
-										<StageFlask status={stageStatus(run.state)} size="sm" />
-										<span class="mono">{run.currentStage}</span>
-										{#if facts?.attempt}<span class="faint"
-												>{t('inbox.attempt', { n: facts.attempt })}</span
-											><RefChip ref={attemptRef(run.currentStage, facts.attempt)} />{/if}
-									</span>
-								{/if}
-								{#if facts?.cost}<span class="mono muted">{fmtCost(facts.cost)}</span>{/if}
-								<span class="wsx"
-									><WorkspaceStatus
-										state={run.state}
-										envId={run.envId}
-										envStatus={run.envStatus}
-									/></span
+				{#if !alone}<aside class="list glass pane">
+						<div class="scroll" use:indicator>
+							{#each shownGroups as g, i (g[0].runId)}
+								{@const p = g[0]}
+								{@const r = fleet.runById.get(p.runId)}
+								{@const q = pingHeadline(p.question)}
+								<button
+									class="rowbtn card"
+									class:on={current?.id === p.id}
+									aria-current={current?.id === p.id ? 'true' : undefined}
+									onclick={() => {
+										lastIdx = i;
+										pick(p);
+									}}
+									animate:flip={move}
+									out:slide={{ from: 'left' }}
 								>
-								<span class="spacer"></span>
-								{#if run.mrs.length || run.mrUrl}<MrLink {run} />{/if}
-								<a class="btn btn-sm" href={to.run(run.id)}>{t('inbox.openRun')} {I.forward}</a>
-							</div>
+									<span class="l1">
+										<PingPill type={p.type} />
+										{#if p.stageId}<span class="mono muted st truncate wide-only">{p.stageId}</span
+											>{/if}
+										{#if p.ref}<span class="wide-only"><RefChip ref={p.ref} plain /></span>{/if}
+										<span class="spacer"></span>
+										<span class="mono muted age" title={fmtAbs(p.raisedAt)}>{age(p.raisedAt)}</span>
+									</span>
+									<span class="q truncate">{q}</span>
+									<!-- A phone leaves the run's title out when the question
+									     already says it (the rest of the line is wide-only). -->
+									<span class="l3" class:wide-only={repeatsTitle(q, r?.title)}>
+										<span class="rt truncate">{r?.title ?? shortId(p.runId)}</span>
+										{#if r?.ticketKey}<span class="tag wide-only">{r.ticketKey}</span>{/if}
+										{#if r?.projectId}<span class="wsn wide-only"
+												><WorkshopName projectId={r.projectId} /></span
+											>{/if}
+									</span>
+									{#if g.length > 1}
+										<span class="queued">{t('inbox.queued', { count: g.length - 1 })}</span>
+									{/if}
+								</button>
+							{:else}
+								<div class="empty-line">
+									{t('inbox.noneOfType', { type: pingMeta(typeFilter).label.toLowerCase() })}
+								</div>
+							{/each}
+						</div>
+					</aside>{/if}
+
+				{#if !viewport.phone || alone}<section class="detail glass pane">
+						{#if current}
+							{#if alone}
+								<button class="btn-ghost back" onclick={back}
+									>{I.back} {t('inbox.backToList')}</button
+								>
+							{/if}
+							{#if run}
+								<div class="strip glass">
+									<StatusChip state={run.state} archived={!!run.archivedAt} size="sm" />
+									{#if run.currentStage}
+										<span class="stg">
+											<StageFlask status={stageStatus(run.state)} size="sm" />
+											<span class="mono">{run.currentStage}</span>
+											{#if facts?.attempt}<span class="wide-only"
+													><span class="faint">{t('inbox.attempt', { n: facts.attempt })}</span
+													><RefChip ref={attemptRef(run.currentStage, facts.attempt)} /></span
+												>{/if}
+										</span>
+									{/if}
+									{#if facts?.cost}<span class="mono muted wide-only">{fmtCost(facts.cost)}</span
+										>{/if}
+									<span class="wsx wide-only"
+										><WorkspaceStatus
+											state={run.state}
+											envId={run.envId}
+											envStatus={run.envStatus}
+										/></span
+									>
+									<span class="spacer"></span>
+									{#if run.mrs.length || run.mrUrl}<span class="wide-only"><MrLink {run} /></span
+										>{/if}
+									<a class="btn btn-sm" href={to.run(run.id)}>{t('inbox.openRun')} {I.forward}</a>
+								</div>
+							{/if}
+							{#if error}<ErrorCard cause={t('inbox.answerFailed')} detail={error} />{/if}
+							{#key current.id}
+								<PingCard
+									ping={current}
+									busy={busy[current.id] ?? false}
+									onanswer={(a, n, ids, content) => answer(current, a, n, ids, content)}
+									runTitle={run?.title}
+									ticketKey={run?.ticketKey}
+								/>
+							{/key}
+							{#if currentGroup.length > 1}
+								<div class="note later">
+									<div class="caption">{t('inbox.queuedBehind')}</div>
+									{#each currentGroup.slice(1) as q (q.id)}
+										<div class="lr">
+											<PingPill type={q.type} />
+											<span class="truncate">{pingHeadline(q.question)}</span>
+											<span class="mono faint wide-only" title={fmtAbs(q.raisedAt)}
+												>{ago(q.raisedAt)}</span
+											>
+										</div>
+									{/each}
+								</div>
+							{/if}
 						{/if}
-						{#if error}<ErrorCard cause={t('inbox.answerFailed')} detail={error} />{/if}
-						{#key current.id}
-							<PingCard
-								ping={current}
-								busy={busy[current.id] ?? false}
-								onanswer={(a, n, ids, content) => answer(current, a, n, ids, content)}
-								runTitle={run?.title}
-								ticketKey={run?.ticketKey}
-							/>
-						{/key}
-						{#if currentGroup.length > 1}
-							<div class="note later">
-								<div class="caption">{t('inbox.queuedBehind')}</div>
-								{#each currentGroup.slice(1) as q (q.id)}
-									<div class="lr">
-										<PingPill type={q.type} />
-										<span class="truncate">{pingHeadline(q.question)}</span>
-										<span class="mono faint" title={fmtAbs(q.raisedAt)}>{ago(q.raisedAt)}</span>
-									</div>
-								{/each}
-							</div>
-						{/if}
-					{/if}
-				</section>
+					</section>{/if}
 			{/if}
 		</div>
 	{:else}
@@ -371,16 +427,16 @@
 			<div class="pane">
 				<div class="rows">
 					<div class="r head ah">
-						<span>{t('inbox.col.type')}</span><span>{t('inbox.col.question')}</span><span
-							class="hide-sm">{t('inbox.col.run')}</span
-						><span class="hide-sm">{t('inbox.col.answer')}</span><span class="num"
-							>{t('inbox.col.answered')}</span
-						>
+						<span class="wide-only">{t('inbox.col.type')}</span><span
+							>{t('inbox.col.question')}</span
+						><span class="hide-sm">{t('inbox.col.run')}</span><span class="hide-sm"
+							>{t('inbox.col.answer')}</span
+						><span class="num">{t('inbox.col.answered')}</span>
 					</div>
 					{#each answered as p (p.id)}
 						{@const v = answerMeta(p)}
 						<div class="r ah">
-							<span><PingPill type={p.type} /></span>
+							<span class="wide-only"><PingPill type={p.type} /></span>
 							<a class="q truncate stretch" href={to.ping(p.id)}>{pingHeadline(p.question)}</a>
 							<span class="truncate muted hide-sm"
 								>{fleet.runById.get(p.runId)?.title ?? shortId(p.runId)}{#if p.stageId}<span
@@ -452,6 +508,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
+		overscroll-behavior: contain;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
@@ -507,10 +564,16 @@
 	.detail {
 		min-height: 0;
 		overflow: auto;
+		overscroll-behavior: contain;
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
 		padding: var(--shell-gap);
+	}
+	/* A phone's way back from the ping to the list. */
+	.back {
+		align-self: flex-start;
+		flex: none;
 	}
 	.strip {
 		display: flex;
@@ -578,7 +641,7 @@
 			overflow: auto;
 		}
 		.list {
-			max-height: 45vh;
+			max-height: 45dvh;
 		}
 		.strip {
 			flex-wrap: wrap;
@@ -591,6 +654,31 @@
 		}
 		.ah .hide-sm {
 			display: none;
+		}
+	}
+	/* A phone: the list or the ping, each the whole height (one at a time). */
+	@media (max-width: 760px) {
+		.ib {
+			grid-template-rows: minmax(0, 1fr);
+			overflow: visible;
+		}
+		.list {
+			max-height: none;
+		}
+		.detail {
+			overflow: auto;
+		}
+		.ah {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		/* The question wraps to two lines rather than cutting its useful end. */
+		.q {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			white-space: normal;
+			overflow-wrap: anywhere;
 		}
 	}
 </style>

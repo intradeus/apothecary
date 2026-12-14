@@ -29,6 +29,7 @@
 	import Sidebar from '$lib/shell/Sidebar.svelte';
 	import CommandPalette from '$lib/shell/CommandPalette.svelte';
 	import AssistantDock from '$lib/assistant/AssistantDock.svelte';
+	import { assistant } from '$lib/assistant/assistant.svelte';
 	import FabCorner from '$lib/ui/FabCorner.svelte';
 	import LayoutButton from '$lib/desk/LayoutButton.svelte';
 	import SignIn from '$lib/shell/SignIn.svelte';
@@ -137,27 +138,37 @@
 		</div>
 
 		<nav class="mtabs island" aria-label={t('page.layout.primary')} use:indicator>
+			<!-- First, on the side the drawer comes out from. -->
+			<button aria-expanded={drawerOpen} onclick={() => (drawerOpen = true)}
+				><span class="ti"><Glyph name="more" size="22px" /></span>{t('page.layout.more')}</button
+			>
 			{#each tabs as tab (tab.id)}
 				{@const on = tab.match(page.url.pathname)}
 				{@const n = tab.id === 'inbox' ? fleet.inboxCount : 0}
 				<a class:on href={tab.href()} aria-current={on ? 'page' : undefined}
-					><span class="ti"><Glyph name={tab.icon} size="18px" /></span
-					>{tab.label}{#if tab.id === 'inbox'}<span
-							class="count hot sm"
-							class:gone={!n}
-							use:bump={n}>{n}</span
-						>{/if}</a
+					><span class="ti"
+						><Glyph name={tab.icon} size="22px" />{#if tab.id === 'inbox'}<span
+								class="count hot sm"
+								class:gone={!n}
+								use:bump={n}>{n}</span
+							>{/if}</span
+					>{tab.label}</a
 				>
 			{/each}
-			<button onclick={() => (drawerOpen = true)}
-				><span class="ti"><Glyph name="more" size="18px" /></span>{t('page.layout.more')}</button
-			>
 		</nav>
 		<Sheet bind:open={drawerOpen} side="left" label={t('page.layout.navigation')}>
+			<!-- The search takes the drawer's place: one layer at a time. -->
 			<Sidebar
 				drawer
-				onsearch={() => (paletteOpen = true)}
+				onsearch={() => {
+					drawerOpen = false;
+					paletteOpen = true;
+				}}
 				onnavigate={() => (drawerOpen = false)}
+				onassistant={() => {
+					drawerOpen = false;
+					assistant.show();
+				}}
 			/>
 		</Sheet>
 
@@ -189,6 +200,9 @@
 		flex-direction: column;
 		overflow: hidden;
 		color: var(--text);
+		/* The notch and the rounded corners (viewport-fit=cover): the tab
+		   bar takes the bottom inset itself. */
+		padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
 	}
 	.shell {
 		position: relative;
@@ -222,15 +236,16 @@
 			display: none;
 		}
 		.main {
-			padding-bottom: 64px;
+			padding-bottom: var(--tabbar-h);
 		}
 		.mtabs {
 			display: flex;
 			position: fixed;
 			z-index: var(--z-float);
-			left: 8px;
-			right: 8px;
-			bottom: 8px;
+			left: calc(8px + var(--safe-left));
+			right: calc(8px + var(--safe-right));
+			bottom: calc(8px + var(--safe-bottom));
+			height: 56px;
 			border-radius: var(--r-group);
 			padding: 4px;
 			justify-content: space-around;
@@ -242,14 +257,15 @@
 		.mtabs > button {
 			all: unset;
 			cursor: pointer;
-			min-height: 44px;
+			min-height: var(--hit);
 			flex: 1;
 			display: flex;
 			flex-direction: column;
 			align-items: center;
 			justify-content: center;
-			gap: 1px;
+			gap: 2px;
 			font-size: var(--fs-id);
+			line-height: 1.1;
 			color: var(--text-muted);
 			border-radius: var(--r-card);
 			position: relative;
@@ -263,13 +279,19 @@
 			color: var(--text);
 			font-weight: 600;
 		}
+		/* Every tab's icon in the same box, the count on its corner: the
+		 * icons line up whatever the labels' widths. */
 		.ti {
-			font-size: var(--fs-title);
+			position: relative;
+			display: grid;
+			place-items: center;
+			width: 28px;
+			height: 26px;
 		}
 		.mtabs .count {
 			position: absolute;
-			top: 3px;
-			right: 18%;
+			top: -3px;
+			left: calc(100% - 10px);
 		}
 	}
 </style>

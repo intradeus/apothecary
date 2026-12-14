@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
+import { asPhone } from '$test/helpers';
 import Breadcrumbs, { type Crumb } from './Breadcrumbs.svelte';
 
 const crumbs: Crumb[] = [
@@ -46,5 +47,36 @@ describe('Breadcrumbs', () => {
 		expect(screen.getByRole('link', { name: 'PROJ-12' })).toHaveClass('mono');
 		expect(screen.getByText('01ABCD')).toHaveClass('mono');
 		expect(screen.getByRole('link', { name: 'Desk' })).not.toHaveClass('mono');
+	});
+
+	describe('on a phone', () => {
+		it('is one link up, to the nearest crumb that links', () => {
+			asPhone();
+			render(Breadcrumbs, { crumbs });
+			const nav = screen.getByRole('navigation', { name: 'Breadcrumb' });
+			expect(screen.getAllByRole('link')).toHaveLength(1);
+			expect(screen.getByRole('link', { name: /PROJ-12/ })).toHaveAttribute('href', '/tickets/12');
+			expect(nav).not.toHaveTextContent('Desk');
+			expect(nav).not.toHaveTextContent('01ABCD');
+		});
+
+		it('skips a crumb that does not link', () => {
+			asPhone();
+			render(Breadcrumbs, {
+				crumbs: [
+					{ label: 'Desk', href: '/' },
+					{ label: 'Runs', href: '/runs' },
+					{ label: 'Workshop' },
+					{ label: 'r_1' }
+				]
+			});
+			expect(screen.getByRole('link', { name: /Runs/ })).toHaveAttribute('href', '/runs');
+		});
+
+		it('says nothing on a page right under the root', () => {
+			asPhone();
+			render(Breadcrumbs, { crumbs: [{ label: 'Desk', href: '/' }, { label: 'Runs' }] });
+			expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+		});
 	});
 });

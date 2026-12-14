@@ -77,6 +77,7 @@ export default {
 	'analytics.dashboard.saveError': 'Couldn’t save the dashboard',
 	'analytics.dashboard.range': 'Time range',
 	'analytics.dashboard.empty': 'No panels yet',
+	'analytics.dashboard.editElsewhere': 'Dashboards are edited on a larger screen.',
 	'analytics.dashboard.emptyText': 'Add a panel to chart what your runs cost, take and need.',
 	'analytics.dashboard.moveUp': 'Move {title} up',
 	'analytics.dashboard.moveDown': 'Move {title} down',

@@ -30,7 +30,7 @@
 
 <svelte:head><title>{t('page.tickets.title')}</title></svelte:head>
 
-{#snippet action(cls: string)}
+{#snippet newTicket(cls: string)}
 	{#if project}
 		<NewTicketLink {project} label={t('page.desk.newTicket')} cls="btn-primary {cls}" />
 	{/if}
@@ -47,9 +47,10 @@
 >
 	{#snippet meta()}
 		{#if source}<span>{t('page.tickets.from', { name: source.name })}</span>{/if}
-		<span>{t('page.tickets.meta')}</span>
+		<span class="wide-only">{t('page.tickets.meta')}</span>
 	{/snippet}
-	{#snippet actions()}{@render action('btn-lg')}{/snippet}
+	<!-- A phone has it at the list's filter row, beside Refresh. -->
+	{#snippet actions()}{@render newTicket('btn-lg wide-only')}{/snippet}
 </PageHeader>
 
 <div class="page glass">
@@ -77,20 +78,16 @@
 					/>
 				</span>
 			{/snippet}
-			{#snippet empty()}{@render action('')}{/snippet}
+			{#snippet empty()}{@render newTicket('')}{/snippet}
+			{#snippet action()}{@render newTicket('page-action phone-only')}{/snippet}
 		</TicketList>
 	{/if}
 </div>
 
 <style>
+	/* A phone: TicketList shares its filter row between this and its own. */
 	.sel {
 		display: inline-block;
 		min-width: 160px;
-	}
-	@media (max-width: 760px) {
-		.sel {
-			display: block;
-			width: 100%;
-		}
 	}
 </style>

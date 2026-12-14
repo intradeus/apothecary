@@ -51,6 +51,9 @@
 <div class="field">
 	<label for="st-service">{t('flow.insp.service')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="st-service"
 		class="mono"
 		list="flow-services"
@@ -76,6 +79,9 @@
 	<div class="field">
 		<label for="st-svc-timeout">{t('flow.insp.timeout')}</label>
 		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 			id="st-svc-timeout"
 			class="mono"
 			list="flow-duration-params"

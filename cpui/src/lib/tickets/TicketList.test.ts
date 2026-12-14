@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { createRawSnippet } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import type { TicketPage } from '$lib/domain';
@@ -81,6 +82,27 @@ describe('TicketList', () => {
 		expect(list()).toHaveBeenLastCalledWith('p1', expect.objectContaining({ refresh: true }));
 	});
 
+	it('names Refresh for a screen reader, its glyph aside (a phone shows the glyph alone)', async () => {
+		setup();
+		await screen.findByText('Title A-1');
+		const refresh = screen.getByRole('button', { name: 'Refresh' });
+		expect(refresh).toHaveAttribute('title', expect.stringMatching(/./));
+		expect(refresh.querySelector('[aria-hidden="true"]')).toHaveTextContent('↻');
+		expect(refresh.querySelector('.refresh-label')).toHaveTextContent('Refresh');
+	});
+
+	it('shares the filter row: the page’s own select, the search, the done filter, Refresh', async () => {
+		const filters = createRawSnippet(() => ({
+			render: () => '<span class="sel"><button>Workshop</button></span>'
+		}));
+		const { container } = setup({ filters });
+		await screen.findByText('Title A-1');
+		const row = container.querySelector('.filters')!;
+		// A phone lifts the search to a row of its own; the selects share the next.
+		expect(row.querySelector(':scope > .si')).toBeInTheDocument();
+		expect(row.querySelectorAll(':scope > .sel')).toHaveLength(2);
+	});
+
 	it('shows a skeleton, then a failure with a retry', async () => {
 		list().mockRejectedValueOnce(new Error('rate limited'));
 		setup();
@@ -127,5 +149,14 @@ describe('TicketList', () => {
 		await screen.findByText('No open tickets');
 		await choose('Show', 'All');
 		expect(await screen.findByText('No tickets match')).toBeInTheDocument();
+	});
+
+	it("puts the page's action at the filter row's end, after Refresh", async () => {
+		const action = createRawSnippet(() => ({ render: () => '<a href="/new">New ticket</a>' }));
+		const { container } = setup({ action });
+		await screen.findByRole('link', { name: 'Title A-1' });
+		const row = container.querySelector('.filters')!;
+		expect(row.lastElementChild).toHaveAccessibleName('New ticket');
+		expect(row.lastElementChild?.previousElementSibling).toHaveAccessibleName(/Refresh/);
 	});
 });

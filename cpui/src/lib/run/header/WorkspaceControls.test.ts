@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import { aRun, aRunStore, aViewerProject } from '$test/fixtures';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import { HeaderActions } from './actions.svelte';
 import WorkspaceControls from './WorkspaceControls.svelte';
 
@@ -121,5 +121,37 @@ describe('WorkspaceControls', () => {
 
 		expect(tab.close).toHaveBeenCalled();
 		expect(rs.error).toBe('no code-server');
+	});
+});
+
+describe('WorkspaceControls: on a phone', () => {
+	it('is one button, named for the workspace alone when it holds nothing else', () => {
+		asPhone();
+		render(WorkspaceControls, { rs: paused(), actions: new HeaderActions(), ...props });
+		expect(screen.getAllByRole('button')).toHaveLength(1);
+		expect(screen.getByRole('button', { name: 'Workspace' })).toHaveAttribute(
+			'aria-haspopup',
+			'menu'
+		);
+	});
+
+	it('holds the run’s entries after its own, saying why a held one is held', async () => {
+		asPhone();
+		const rerun = vi.fn();
+		const runItems = [
+			{ key: 'rerun', label: 'New run from this…', off: false, act: rerun },
+			{ key: 'archive', label: 'Archive…', off: true, why: 'Not yours', act: vi.fn(), danger: true }
+		];
+		render(WorkspaceControls, { rs: paused(), actions: new HeaderActions(), runItems, ...props });
+		await userEvent.click(screen.getByRole('button', { name: 'Workspace and run' }));
+		const names = screen
+			.getAllByRole('menuitem')
+			.map((m) => m.textContent?.replace(/\s+/g, ' ').trim());
+		expect(names.slice(-2)).toEqual(['New run from this…', 'Archive… Not yours']);
+		expect(screen.getByRole('separator')).toBeInTheDocument();
+		expect(screen.getByRole('menuitem', { name: /^archive/i })).toBeDisabled();
+
+		await userEvent.click(screen.getByRole('menuitem', { name: /^new run/i }));
+		expect(rerun).toHaveBeenCalledOnce();
 	});
 });

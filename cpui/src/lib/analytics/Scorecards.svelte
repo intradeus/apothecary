@@ -166,10 +166,10 @@
 	title={t('page.analytics.scorecards.title')}
 	accent={t('page.analytics.scorecards.accent')}
 >
-	{#snippet meta()}<span>{t('page.analytics.scorecards.meta')}</span>{/snippet}
+	{#snippet meta()}<span class="wide-only">{t('page.analytics.scorecards.meta')}</span>{/snippet}
 	{#snippet actions()}
-		<button class="btn-primary btn-lg" onclick={() => edit(null)}
-			>{I.add} {t('page.analytics.scorecards.new')}</button
+		<button class="btn-primary btn-lg page-action" onclick={() => edit(null)}
+			>{I.add} <span class="page-action-label">{t('page.analytics.scorecards.new')}</span></button
 		>
 	{/snippet}
 </PageHeader>
@@ -277,6 +277,7 @@
 						<input
 							class="weight"
 							type="number"
+							inputmode="decimal"
 							min="0"
 							step="0.1"
 							aria-label={`${t('page.analytics.scorecards.weight')} ${i + 1}`}
@@ -344,6 +345,12 @@
 		display: flex;
 		gap: 6px;
 	}
+	@media (pointer: coarse) {
+		.acts {
+			flex-wrap: wrap;
+			gap: 8px;
+		}
+	}
 	.form {
 		display: flex;
 		flex-direction: column;
@@ -367,5 +374,16 @@
 	}
 	.weight {
 		width: 72px;
+	}
+	/* A phone: the measure takes its own line, how it counts goes under it. */
+	@media (max-width: 760px) {
+		.term {
+			flex-wrap: wrap;
+			padding-bottom: 8px;
+			border-bottom: 1px solid var(--line);
+		}
+		.measure {
+			flex: 1 1 100%;
+		}
 	}
 </style>

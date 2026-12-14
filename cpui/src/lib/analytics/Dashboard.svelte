@@ -190,9 +190,14 @@
 		{#if dash?.builtin}<span class="pill sm flat tint-muted">{t('analytics.builtin')}</span>{/if}
 	{/snippet}
 	{#snippet actions()}
+		<!-- Editing is a larger screen's: a phone reads the dashboard (the note
+		     under the panels says so), unless an edit is already open. -->
 		{#if dash?.builtin}
-			<button class="btn-primary btn-lg" onclick={duplicate} disabled={busy} aria-busy={busy}
-				>{`${I.copy} ${t('analytics.dashboard.duplicateToEdit')}`}</button
+			<button
+				class="btn-primary btn-lg wide-only"
+				onclick={duplicate}
+				disabled={busy}
+				aria-busy={busy}>{`${I.copy} ${t('analytics.dashboard.duplicateToEdit')}`}</button
 			>
 		{:else if dash && editing}
 			<button class="btn-lg" onclick={() => openEditor(-1)}
@@ -204,11 +209,11 @@
 				>{t('analytics.dashboard.save')}</button
 			>
 		{:else if dash}
-			<button class="btn-lg" onclick={edit}>{t('analytics.edit')}</button>
+			<button class="btn-lg wide-only" onclick={edit}>{t('analytics.edit')}</button>
 		{/if}
 		{#if dash && !dash.builtin}
 			<button
-				class="btn-lg"
+				class="btn-lg wide-only"
 				class:btn-sel={showHistory && !editing}
 				aria-pressed={showHistory && !editing}
 				disabled={editing}
@@ -264,7 +269,7 @@
 						>{`${I.add} ${t('analytics.dashboard.addPanel')}`}</button
 					>
 				{:else if !dash.builtin}
-					<button class="btn-primary" onclick={edit}>{t('analytics.edit')}</button>
+					<button class="btn-primary wide-only" onclick={edit}>{t('analytics.edit')}</button>
 				{/if}
 			</EmptyState>
 		{:else}
@@ -307,6 +312,9 @@
 				{/each}
 			</div>
 		{/if}
+		{#if !editing}
+			<p class="help phone-only">{t('analytics.dashboard.editElsewhere')}</p>
+		{/if}
 	{/if}
 </div>
 
@@ -327,7 +335,7 @@
 		grid-column: span var(--span);
 		min-width: 0;
 	}
-	@media (max-width: 900px) {
+	@media (max-width: 1000px) {
 		.cell {
 			grid-column: 1 / -1;
 		}

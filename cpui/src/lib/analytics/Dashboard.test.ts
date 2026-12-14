@@ -233,6 +233,14 @@ describe('Dashboard', () => {
 			expect(panelTitles()).toEqual(['Spend by stage']);
 		});
 
+		it('says, while it is not open, that editing is a larger screen’s', async () => {
+			await editing();
+			const note = 'Dashboards are edited on a larger screen.';
+			expect(screen.queryByText(note)).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+			expect(screen.getByText(note)).toBeInTheDocument();
+		});
+
 		it('discards the changes on cancel', async () => {
 			await editing();
 			await userEvent.click(screen.getByRole('button', { name: 'Remove Cost by version' }));

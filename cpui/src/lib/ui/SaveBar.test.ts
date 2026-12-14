@@ -63,6 +63,36 @@ describe('SaveBar', () => {
 		expect(screen.getByText('Run envcheck after')).toBeInTheDocument();
 	});
 
+	it('offers Cancel when the page can leave, pressable on a clean form', async () => {
+		const oncancel = vi.fn();
+		render(SaveBar, { dirty: false, oncancel });
+		const cancel = screen.getByRole('button', { name: 'Cancel' });
+		expect(cancel).toBeEnabled();
+		await userEvent.click(cancel);
+		expect(oncancel).toHaveBeenCalledOnce();
+	});
+
+	it('keeps the extra controls apart from the buttons, Save last', () => {
+		const { container } = render(SaveBar, {
+			dirty: true,
+			oncancel: vi.fn(),
+			extra: text('Run envcheck after')
+		});
+		const bar = container.querySelector('.sb')!;
+		// A phone gives the extra controls a row and the buttons the next.
+		expect(bar).toHaveClass('has-extra');
+		expect(bar.querySelector('.extra')).toHaveTextContent('Run envcheck after');
+		const btns = bar.querySelector('.btns')!;
+		expect(btns.firstElementChild).toHaveAccessibleName('Cancel');
+		expect(btns.lastElementChild).toBe(save());
+	});
+
+	it('stays one row without extra controls', () => {
+		const { container } = render(SaveBar, { dirty: true, ondiscard: vi.fn() });
+		expect(container.querySelector('.sb')).not.toHaveClass('has-extra');
+		expect(container.querySelector('.extra')).toBeNull();
+	});
+
 	it('is a plain button by default, so it cannot submit a form around it', () => {
 		render(SaveBar, { dirty: true });
 		expect(save()).toHaveAttribute('type', 'button');
