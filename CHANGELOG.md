@@ -2,6 +2,12 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v7.1.0 (2026-12-14)
+
+### Features
+
+- **cpui**: make the phone a first-class screen
+
 ## v7.0.1 (2026-12-13)
 
 ### Fixes
