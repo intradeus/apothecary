@@ -1099,9 +1099,13 @@ type EnvWoke struct {
 
 // EnvCapacityWait: no machine had room for the run's sandbox (Message is
 // the scheduler's words); the run waits for capacity until env_ready,
-// env_failed, a pause or its end.
+// env_failed, a pause or its end. EnvID is what the try left behind (a
+// cluster keeps the sandbox's claim, secret and network policy for the
+// next try): a run that ends before it gets in records it, partial, on
+// its env_failed, so archive and the reaper destroy it.
 type EnvCapacityWait struct {
 	Message string `json:"message"`
+	EnvID   string `json:"env_id,omitempty"`
 }
 
 func (*EnvSlept) EventType() Type        { return TypeEnvSlept }

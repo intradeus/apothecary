@@ -57,9 +57,9 @@ type EnvProvisioner struct {
 	// order (nil entries succeed) — for testing the 1-retry rule.
 	ProvisionErrs []error
 	provisions    int
-	// LeaveOnFailure makes a failing Provision leave a half-built workspace
-	// behind and return its id with the error, as a real provisioner does
-	// once it created a sandbox.
+	// LeaveOnFailure makes a failing Provision — a no room included —
+	// leave a half-built workspace behind and return its id with the
+	// error, as a real provisioner does once it created a sandbox.
 	LeaveOnFailure bool
 	// Capacity, when set, is how many workspaces may run at once: past it,
 	// Provision finds no room (envport.ErrNoCapacity), until one is
@@ -217,13 +217,7 @@ func (p *EnvProvisioner) Provision(_ context.Context, spec envport.EnvSpec) (env
 			if !p.LeaveOnFailure {
 				return "", err
 			}
-			// A half-built workspace, as a real provisioner leaves one:
-			// one per spec name, reused by the next attempt.
-			id := envport.EnvID("left-" + spec.Name)
-			if p.envs[id] == nil {
-				p.envs[id] = &Env{ID: id, Spec: spec, Status: envport.EnvStopped, Files: map[string][]byte{}}
-			}
-			return id, err
+			return p.leaveLocked(spec), err
 		}
 	} else {
 		p.provisions++
@@ -251,13 +245,28 @@ func (p *EnvProvisioner) Provision(_ context.Context, spec envport.EnvSpec) (env
 			}
 		}
 		if running >= p.Capacity {
-			return "", &envport.ErrNoCapacity{Message: fmt.Sprintf("0/1 nodes are available: 1 Insufficient cpu (%d sandboxes up).", running)}
+			err := &envport.ErrNoCapacity{Message: fmt.Sprintf("0/1 nodes are available: 1 Insufficient cpu (%d sandboxes up).", running)}
+			if p.LeaveOnFailure {
+				return p.leaveLocked(spec), err
+			}
+			return "", err
 		}
 	}
 	p.nextID++
 	id := envport.EnvID(fmt.Sprintf("env-%d", p.nextID))
 	p.envs[id] = &Env{ID: id, Spec: spec, Status: envport.EnvRunning, Files: map[string][]byte{}}
 	return id, nil
+}
+
+// leaveLocked is the half-built workspace a failing Provision leaves, as a
+// real provisioner leaves one: one per spec name, reused by the next
+// attempt.
+func (p *EnvProvisioner) leaveLocked(spec envport.EnvSpec) envport.EnvID {
+	id := envport.EnvID("left-" + spec.Name)
+	if p.envs[id] == nil {
+		p.envs[id] = &Env{ID: id, Spec: spec, Status: envport.EnvStopped, Files: map[string][]byte{}}
+	}
+	return id
 }
 
 // SetCapacity changes Capacity while runs provision.

@@ -153,10 +153,18 @@ func (x *exec) ensureEnv() (err error) {
 			// Exposures also died with the previous process; re-create them
 			// (fresh ports — the live registry, not the old env_ready event,
 			// is what the UI trusts).
-			x.e.runPorts.AutoExpose(x.ctx, rs.RunID, x.res.Envp, rs.EnvID)
+			links := x.e.runPorts.AutoExpose(x.ctx, rs.RunID, x.res.Envp, rs.EnvID)
 			// Re-materialize goal + answer artifacts into the recovered
 			// workspace (idempotent; the associations are durable).
 			x.deliverRunAttachments()
+			if rs.View.CapacityWait != "" {
+				// Its sandbox came up while it waited for capacity, the
+				// restart falling before its env_ready: Recover put it back
+				// on the line, which it leaves now (or no queued run would
+				// start until it ends), and the log records it is in.
+				x.e.leaveCapacityLine(x.bg, rs.RunID)
+				return x.append(&event.EnvReady{EnvID: string(rs.EnvID), Links: links})
+			}
 			return nil
 		}
 		x.e.log.WarnContext(x.bg, "environment not running; re-provisioning — whatever was changed by hand in the old container is gone with it",

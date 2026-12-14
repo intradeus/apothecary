@@ -53,12 +53,20 @@ not the default.
   outside the chart), the check is skipped and the provisioning log says
   why.
 - **A run with no room waits for capacity** (`internal/engine/capacity.go`).
-  It joins the capacity line, stays `provisioning`, records
-  `env_capacity_wait {message}` (again only when the message changes) and
-  holds no concurrency slot (`busyLocked`, as for idle runs). The run's
-  view carries `capacity_wait` and `capacity_wait_since`; `env_ready`,
-  `env_failed`, `run_paused` and the run's end clear them. There is no new
-  run state: the owner chose a flag on `provisioning`.
+  It joins the capacity line, records `env_capacity_wait {message, env_id}`
+  (again only when the message or what the try left behind changes) and
+  holds no concurrency slot (`busyLocked`, as for idle runs). The event
+  makes the run `provisioning` whatever it read before (a run played after
+  a pause reads `running` until it waits again). The run's view carries
+  `capacity_wait` and `capacity_wait_since`; `env_ready`, `env_failed`,
+  `run_paused` and the run's end clear them. There is no new run state:
+  the owner chose a flag on `provisioning`.
+- **What a try left behind is the run's to destroy.** A cluster keeps the
+  sandbox's claim, secret and network policy for the next try; `env_id`
+  carries their id (`runcore.State.CapacityLeft`). A run aborted while it
+  waits, before another try (a waiter a boot put back behind the head),
+  records it on a partial `env_failed`, so archive and the reaper destroy
+  it.
 - **First come, first served, strictly** (the owner's choice). While anyone
   is on the line, no queued run starts (`scheduleLocked`) and a run that
   begins provisioning goes behind it. Only the head tries again: after a
@@ -71,7 +79,9 @@ not the default.
 - **A restart keeps the line**: `Recover` puts the views with
   `capacity_wait` back on it in `capacity_wait_since` order, and the head
   tries at once. A run that leaves its loop while on the line leaves the
-  line (`finish`).
+  line (`finish`). One whose sandbox a boot finds up (it came up before
+  the restart, its `env_ready` not yet on the log) leaves the line as it
+  re-enters the sandbox and records `env_ready`.
 - **Metrics**: `apothecary.engine.runs.waiting_capacity` is the line's
   length; `queued` stays the runs waiting for a slot.
 - **Out of scope**: a rebuild or a sleeping sandbox's wake on a full
@@ -88,9 +98,11 @@ not the default.
 - `kube` `TestPodStatusUnschedulable`; `workspace` `TestParseQuantities`,
   `TestK8sNoRoomEndsTheWaitEarly`, `TestK8sBrieflyUnschedulableComesUp`,
   `TestK8sImagePullIsNotNoRoom`, `TestK8sNeverFits`, `TestPodRequests`.
-- `run` `TestCapacityWait`; `engine/capacity_test.go` (no slot, wake on a
-  destroy, backoff, FIFO, never fits, abort, recovery, one event per
-  message); `metrics_test.go` `TestSchedulerGauges`.
+- `run` `TestCapacityWait` (a played run waits as provisioning again);
+  `engine/capacity_test.go` (no slot, wake on a destroy, backoff, FIFO,
+  never fits, abort, recovery, one event per message, pause and play, a
+  recovered waiter aborted before its turn, a recovered waiter whose
+  sandbox is up); `metrics_test.go` `TestSchedulerGauges`.
 - Live: `TestLiveSandboxNoRoom` (`task sandbox:test:privileged`): a size
   above the largest node fails before a pod; one the largest node holds
   only empty comes back as no room in seconds, its pod gone.

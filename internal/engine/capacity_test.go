@@ -290,3 +290,138 @@ func TestCapacityWaitRecordsAChangeOnly(t *testing.T) {
 		t.Errorf("%d capacity waits recorded", n)
 	}
 }
+
+// A run paused while it waits for capacity and played while the cluster is
+// still full waits again as it did: provisioning, saying why, holding no
+// slot.
+func TestPlayedWaiterWaitsForCapacityAgain(t *testing.T) {
+	capacityRetry(t, time.Hour, time.Hour)
+	h, release := fullCluster(t)
+	defer close(release)
+	h.start(t, "a")
+	waitUntil(t, "a's agent", func() bool { return len(h.runner.SnapshotRunCalls()) == 1 })
+	b := h.start(t, "b")
+	h.waitingForCapacity(t, b)
+	if err := h.e.Pause(b); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(b)
+	if v := h.view(t, b); v.State != run.Paused || v.CapacityWait != "" {
+		t.Fatalf("paused b = %s, %q", v.State, v.CapacityWait)
+	}
+	if err := h.e.Play(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	v := h.waitingForCapacity(t, b)
+	if v.State != run.Provisioning || !strings.Contains(v.CapacityWait, "Insufficient cpu") {
+		t.Errorf("played b = %s, %q", v.State, v.CapacityWait)
+	}
+	h.e.mu.Lock()
+	busy := h.e.busyLocked()
+	h.e.mu.Unlock()
+	if busy != 1 || !slices.Equal(h.line(), []string{b}) {
+		t.Errorf("busy = %d (want a alone), line %v", busy, h.line())
+	}
+}
+
+// What a try that found no room left behind (a cluster keeps the sandbox's
+// claim, secret and network policy) is the run's to destroy: a waiter put
+// back on the line by a boot and aborted before its turn records it, and
+// archive destroys it.
+func TestRecoveredWaiterAbortedBeforeItsTurnLeavesNothing(t *testing.T) {
+	capacityRetry(t, time.Hour, time.Hour)
+	fl := mustFlow(t, loopFlowDoc)
+	h := newHarness(t, fl)
+	ctx := context.Background()
+	h.envp.Capacity = 1
+	h.envp.LeaveOnFailure = true
+	if _, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	left, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "r-second", Name: "apo-r-second"})
+	if left == "" || err == nil {
+		t.Fatalf("seeding the leftovers: %q, %v", left, err)
+	}
+	const full = "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up)."
+	for _, w := range []struct{ id, left string }{{"r-first", ""}, {"r-second", string(left)}} {
+		for _, p := range []event.Payload{
+			&event.RunCreated{TicketTitle: w.id, FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: w.id},
+			&event.EnvRequested{},
+			&event.EnvCapacityWait{Message: full, EnvID: w.left},
+		} {
+			if _, err := h.store.Append(ctx, w.id, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := h.e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Abort("r-second", false); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait("r-second")
+	if asked := h.envp.Asked(); slices.Contains(asked[2:], "r-second") { // [other r-second] seeded the cluster
+		t.Fatalf("asked %v: the second tried before its turn", asked)
+	}
+	if v := h.view(t, "r-second"); !v.State.Terminal() || v.EnvID != string(left) || v.CapacityWait != "" {
+		t.Fatalf("r-second = %s, env %q (want %s), waiting %q", v.State, v.EnvID, left, v.CapacityWait)
+	}
+	if err := h.e.Archive(ctx, "r-second"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(h.envp.Destroyed, left) {
+		t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+	}
+}
+
+// A boot that finds a waiter's sandbox up (it came up after the run's last
+// env_capacity_wait, the restart before its env_ready) re-enters it and
+// takes the run off the line: the queue moves while the run works.
+func TestRecoveredWaiterWhoseSandboxIsUpLeavesTheLine(t *testing.T) {
+	capacityRetry(t, time.Hour, time.Hour)
+	fl := mustFlow(t, loopFlowDoc)
+	h := newHarness(t, fl)
+	release := make(chan struct{})
+	defer close(release)
+	h.runner.RunFunc = func(ctx context.Context, _ fake.RunCall) (agentport.AgentResult, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return agentport.AgentResult{}, ctx.Err()
+		}
+		return agentport.AgentResult{TurnsUsed: 1}, nil
+	}
+	ctx := context.Background()
+	live, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "r-live"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []event.Payload{
+		&event.RunCreated{TicketTitle: "live", FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: "r-live"},
+		&event.EnvRequested{},
+		&event.EnvReady{EnvID: string(live)},
+		&event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu."},
+	} {
+		if _, err := h.store.Append(ctx, "r-live", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.store.Append(ctx, "r-queued", &event.RunCreated{TicketTitle: "queued", FlowName: "loop",
+		ProjectID: testProject, FlowHash: fl.Hash, Branch: "r-queued"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "both agents", func() bool { return len(h.runner.SnapshotRunCalls()) == 2 })
+	if v := h.view(t, "r-live"); v.State != run.Running || v.CapacityWait != "" || v.EnvID != string(live) {
+		t.Errorf("r-live = %s, %q, env %q", v.State, v.CapacityWait, v.EnvID)
+	}
+	h.e.mu.Lock()
+	busy := h.e.busyLocked()
+	h.e.mu.Unlock()
+	if busy != 2 || len(h.line()) != 0 {
+		t.Errorf("busy = %d (want both), line %v", busy, h.line())
+	}
+}

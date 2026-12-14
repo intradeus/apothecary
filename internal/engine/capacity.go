@@ -123,8 +123,10 @@ func (e *Engine) awaitCapacity(ctx context.Context, runID string, backoff time.D
 // provisionInLine provisions the run's sandbox, waiting for capacity when
 // no machine has room: on the line, in its turn, until it is in, another
 // error ends it, or the run's context does. It returns what the last try
-// left behind, as Provision does. A sandbox no node could ever hold fails
-// at once. An error other than no room gets one more try (§2).
+// left behind, as Provision does — or, ended before a try left anything,
+// what an earlier one did (the run's env_capacity_wait). A sandbox no node
+// could ever hold fails at once. An error other than no room gets one
+// more try (§2).
 func (x *exec) provisionInLine(ctx context.Context, spec envport.EnvSpec) (envport.EnvID, error) {
 	e, runID := x.e, x.rs.RunID
 	try := func() (envport.EnvID, error) {
@@ -147,12 +149,15 @@ func (x *exec) provisionInLine(ctx context.Context, spec envport.EnvSpec) (envpo
 		joined = true
 		e.joinCapacityLine(x.bg, runID)
 		if err := e.awaitCapacity(x.ctx, runID, 0); err != nil {
-			return "", err
+			return x.rs.CapacityLeft, err
 		}
 	}
 	backoff := capacityRetryMin
 	for {
 		id, err := try()
+		if err != nil && id == "" {
+			id = x.rs.CapacityLeft
+		}
 		var full *envport.ErrNoCapacity
 		if err == nil || !errors.As(err, &full) || full.Never || x.ctx.Err() != nil {
 			return id, err
@@ -161,8 +166,8 @@ func (x *exec) provisionInLine(ctx context.Context, spec envport.EnvSpec) (envpo
 			joined = true
 			e.joinCapacityLine(x.bg, runID)
 		}
-		if full.Message != x.rs.View.CapacityWait {
-			if aerr := x.append(&event.EnvCapacityWait{Message: full.Message}); aerr != nil {
+		if full.Message != x.rs.View.CapacityWait || id != x.rs.CapacityLeft {
+			if aerr := x.append(&event.EnvCapacityWait{Message: full.Message, EnvID: string(id)}); aerr != nil {
 				return id, aerr
 			}
 		}

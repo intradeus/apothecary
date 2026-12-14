@@ -365,6 +365,12 @@ func (x *exec) exit(cause error) {
 	case errors.As(cause, &budget):
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseBudget, Note: budget.reason})
 	case errors.Is(cause, errAborted):
+		// What a try that found no room left behind is recorded, when the
+		// abort came before provisioning took it up again (provisionStopped
+		// records it then): a waiter put back on the line by a boot.
+		if left := x.rs.CapacityLeft; left != "" && !x.rs.View.State.Terminal() {
+			_ = x.provisionStopped(left)
+		}
 		// A deliberate stop is abandonment, not failure (PLAN5 M24) — the
 		// same terminal the flow's own `abort` edge reaches. Already ended
 		// when the abort reached an end of the loop's own (commitEnd).

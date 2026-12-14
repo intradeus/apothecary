@@ -223,4 +223,11 @@ func TestCapacityWait(t *testing.T) {
 			t.Errorf("after %s: still waiting (%q)", end.EventType(), v.CapacityWait)
 		}
 	}
+	// Played after a pause, a run reads running until it waits again: then
+	// it is provisioning once more.
+	played := appendAll(t, append(waiting, &event.RunPaused{}, &event.RunUnpaused{},
+		&event.EnvCapacityWait{Message: "0/3 nodes are available: 3 Insufficient cpu."})...)
+	if v := Reduce(played); v.State != Provisioning || v.CapacityWait == "" || v.CapacityWaitSince == nil || !v.CapacityWaitSince.Equal(played[len(played)-1].TS) {
+		t.Errorf("played and waiting again: state %s, wait %q since %v", v.State, v.CapacityWait, v.CapacityWaitSince)
+	}
 }

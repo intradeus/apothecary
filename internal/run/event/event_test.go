@@ -125,6 +125,7 @@ func TestJSONKeysMatchSpec(t *testing.T) {
 		{&EnvWoke{EnvID: "e", By: "terminal"}, `{"env_id":"e","by":"terminal"}`},
 		{&EnvWoke{EnvID: "e", By: "stage", Error: "no node"}, `{"env_id":"e","by":"stage","error":"no node"}`},
 		{&EnvCapacityWait{Message: "0/3 nodes are available"}, `{"message":"0/3 nodes are available"}`},
+		{&EnvCapacityWait{Message: "0/3 nodes are available", EnvID: "apo-x"}, `{"message":"0/3 nodes are available","env_id":"apo-x"}`},
 	}
 	for _, tc := range cases {
 		got, err := json.Marshal(tc.p)

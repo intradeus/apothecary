@@ -270,7 +270,11 @@ func Apply(v *View, e *event.Event) {
 		}
 		v.clearCapacityWait()
 	case *event.EnvCapacityWait:
-		// The wait began at the first; a changed message keeps it.
+		// A run waiting for capacity is provisioning, whatever it read
+		// before: a run played back after a pause re-enters its wait as
+		// running (its env_requested is on the log already). The wait
+		// began at the first; a changed message keeps it.
+		v.State = Provisioning
 		v.CapacityWait = p.Message
 		if v.CapacityWaitSince == nil {
 			ts := e.TS
