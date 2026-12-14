@@ -915,28 +915,14 @@ func TestMergeMRDeletesTheExactRef(t *testing.T) {
 
 func TestPostReviewPagesAndFailures(t *testing.T) {
 	rev := repoport.Review{ID: "run/p-1/post", Notes: []repoport.ReviewNote{{Path: "z.go", Line: 2, Body: " spaced "}}}
-	marker := strings.ReplaceAll(repoport.ReviewMarker(rev.ID, "review"), `"`, `\"`)
 	zFiles := `[{"filename":"z.go","patch":"@@ -1,1 +1,2 @@\n package z\n+func x() {}"}]`
-
-	t.Run("the marker on a later page is still the review", func(t *testing.T) {
-		h, calls := paged(repeat(100, `{"body":"other"}`), `[{"body":"x `+marker+`"}]`)
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/reviews", h)
-		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/files", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(zFiles)) })
-		ts := httptest.NewServer(mux)
-		defer ts.Close()
-		res, err := adapterFor(ts).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-		if err != nil || !res.Already || res.Inline != 1 || calls.Load() != 2 {
-			t.Errorf("res %+v err %v calls %d", res, err, calls.Load())
-		}
-	})
 
 	t.Run("a note on a later page of files goes on its line", func(t *testing.T) {
 		var posted map[string]any
 		h, calls := paged(repeat(100, `{"filename":"a.go","patch":""}`), zFiles)
 		mux := http.NewServeMux()
-		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/reviews", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`[]`)) })
 		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/files", h)
+		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/comments", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`[]`)) })
 		mux.HandleFunc("POST /repos/lu/greeter/pulls/5/reviews", func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewDecoder(r.Body).Decode(&posted)
 			_, _ = w.Write([]byte(`{}`))
@@ -956,37 +942,41 @@ func TestPostReviewPagesAndFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("a file-level comment already on a later page is not posted again", func(t *testing.T) {
-		off := repoport.Review{ID: "r", Head: "h", Notes: []repoport.ReviewNote{{Path: "z.go", Line: 9, Body: "far"}}}
-		there := strings.ReplaceAll(repoport.NoteMarker(off.ID, 0, ""), `"`, `\"`)
-		h, calls := paged(repeat(100, `{"body":"other"}`), `[{"body":"x `+there+`"}]`)
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/reviews", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`[]`)) })
-		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/files", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(zFiles)) })
-		mux.HandleFunc("GET /repos/lu/greeter/pulls/5/comments", h)
-		ts := httptest.NewServer(mux)
-		defer ts.Close()
-		res, err := adapterFor(ts).PostReview(context.Background(), repoport.MRRef{IID: 5}, off)
-		if err != nil || res != (repoport.ReviewPosted{Folded: 1, Already: true}) || calls.Load() != 2 {
-			t.Errorf("res %+v err %v calls %d", res, err, calls.Load())
-		}
-	})
+	// A note already there, on its line or on its file, on a later page of
+	// the pull request's comments, is not posted again.
+	for name, r := range map[string]repoport.Review{
+		"line":       rev,
+		"file-level": {ID: "r", Head: "h", Notes: []repoport.ReviewNote{{Path: "z.go", Line: 9, Body: "far"}}},
+	} {
+		t.Run("a "+name+" note already on a later page is not posted again", func(t *testing.T) {
+			there := strings.ReplaceAll(repoport.NoteMarker(r.ID, 0, ""), `"`, `\"`)
+			h, calls := paged(repeat(100, `{"body":"other"}`), `[{"body":"x `+there+`"}]`)
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /repos/lu/greeter/pulls/5/files", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(zFiles)) })
+			mux.HandleFunc("GET /repos/lu/greeter/pulls/5/comments", h)
+			ts := httptest.NewServer(mux)
+			defer ts.Close()
+			res, err := adapterFor(ts).PostReview(context.Background(), repoport.MRRef{IID: 5}, r)
+			if err != nil || !res.Already || res.Inline+res.Folded != 1 || calls.Load() != 2 {
+				t.Errorf("res %+v err %v calls %d", res, err, calls.Load())
+			}
+		})
+	}
 
 	off := repoport.Review{ID: "r", Notes: []repoport.ReviewNote{{Path: "z.go", Line: 9, Body: "far"}}}
 	for name, tc := range map[string]struct {
 		rev    repoport.Review
 		routes map[string]reply
 	}{
-		"reviews unreadable": {rev, map[string]reply{"GET /repos/lu/greeter/pulls/5/reviews": {status: 500, body: `boom`}}},
-		"files unreadable": {rev, map[string]reply{"GET /repos/lu/greeter/pulls/5/reviews": {body: `[]`},
-			"GET /repos/lu/greeter/pulls/5/files": {status: 500, body: `boom`}}},
-		"post refused": {rev, map[string]reply{"GET /repos/lu/greeter/pulls/5/reviews": {body: `[]`}, "GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
-			"POST /repos/lu/greeter/pulls/5/reviews": {status: 422, body: `{"message":"Unprocessable"}`}}},
-		"comments unreadable": {off, map[string]reply{"GET /repos/lu/greeter/pulls/5/reviews": {body: `[]`}, "GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
+		"files unreadable": {rev, map[string]reply{"GET /repos/lu/greeter/pulls/5/files": {status: 500, body: `boom`}}},
+		"comments unreadable": {rev, map[string]reply{"GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
 			"GET /repos/lu/greeter/pulls/5/comments": {status: 500, body: `boom`}}},
-		"head unreadable": {off, map[string]reply{"GET /repos/lu/greeter/pulls/5/reviews": {body: `[]`}, "GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
+		"post refused": {rev, map[string]reply{"GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
+			"GET /repos/lu/greeter/pulls/5/comments": {body: `[]`},
+			"POST /repos/lu/greeter/pulls/5/reviews": {status: 422, body: `{"message":"Unprocessable"}`}}},
+		"head unreadable": {off, map[string]reply{"GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
 			"GET /repos/lu/greeter/pulls/5/comments": {body: `[]`}, "GET /repos/lu/greeter/pulls/5": {status: 500, body: `boom`}}},
-		"file-level comment refused": {off, map[string]reply{"GET /repos/lu/greeter/pulls/5/reviews": {body: `[]`}, "GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
+		"file-level comment refused": {off, map[string]reply{"GET /repos/lu/greeter/pulls/5/files": {body: zFiles},
 			"GET /repos/lu/greeter/pulls/5/comments": {body: `[]`}, "GET /repos/lu/greeter/pulls/5": {body: `{"head":{"sha":"h"}}`},
 			"POST /repos/lu/greeter/pulls/5/comments": {status: 422, body: `{"message":"Unprocessable"}`}}},
 	} {

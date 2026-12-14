@@ -1051,27 +1051,14 @@ func (a *Adapter) MergeMR(ctx context.Context, mr repoport.MRRef, opts repoport.
 // note goes on its line only when that line is in the diff (GitHub refuses
 // the whole review otherwise); one on a file of the diff but off its lines
 // is a file-level comment of its own, its place quoted; one on a file not in
-// the diff has nowhere to go and is Skipped. A part whose marker is already
-// on the pull request is not posted again; Already says every part was, and
-// a review with nothing to post (every note Skipped) is never Already.
-// Always a COMMENT review: approving is a person's call.
+// the diff has nowhere to go and is Skipped. Each note carries its own
+// marker, and one whose marker is already on the pull request is not posted
+// again — however the diff placed it then: a retry after the head moved may
+// place a note differently than the attempt that posted it. Already says
+// every note to post was there; a review with nothing to post (every note
+// Skipped) is never Already. Always a COMMENT review: approving is a
+// person's call.
 func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repoport.Review) (repoport.ReviewPosted, error) {
-	marker := repoport.ReviewMarker(rev.ID, "review")
-	reviewed := false
-	for page := 1; page <= 10 && !reviewed; page++ {
-		var reviews []struct {
-			Body string `json:"body"`
-		}
-		if _, err := a.api(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d/reviews?per_page=100&page=%d", a.repoPath(), mr.IID, page), nil, &reviews); err != nil {
-			return repoport.ReviewPosted{}, err
-		}
-		for _, r := range reviews {
-			reviewed = reviewed || strings.Contains(r.Body, marker)
-		}
-		if len(reviews) < 100 {
-			break
-		}
-	}
 	files := map[string]map[int]int{}
 	for page := 1; page <= 30; page++ {
 		var fs []struct {
@@ -1089,31 +1076,52 @@ func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repopor
 		}
 	}
 	var out repoport.ReviewPosted
-	comments := []map[string]any{}
-	type fileNote struct {
+	type part struct {
 		note   repoport.ReviewNote
 		marker string
+		inline bool
 	}
-	var fileLevel []fileNote
+	var parts []part
 	for i, n := range rev.Notes {
-		noteMarker := repoport.NoteMarker(rev.ID, i, n.Kind)
 		lines, ok := files[n.Path]
 		if !ok {
 			out.Skipped++
 			continue
 		}
-		if _, ok := lines[n.Line]; !ok {
-			fileLevel = append(fileLevel, fileNote{note: n, marker: noteMarker})
+		_, inline := lines[n.Line]
+		if inline {
+			out.Inline++
+		} else {
+			out.Folded++
+		}
+		parts = append(parts, part{note: n, marker: repoport.NoteMarker(rev.ID, i, n.Kind), inline: inline})
+	}
+	if len(parts) == 0 {
+		return out, nil
+	}
+	type comment struct {
+		Body string `json:"body"`
+	}
+	existing, err := everyPage[comment](ctx, a, fmt.Sprintf("%s/pulls/%d/comments", a.repoPath(), mr.IID))
+	if err != nil {
+		return repoport.ReviewPosted{}, err
+	}
+	comments := []map[string]any{}
+	var fileLevel []part
+	for _, p := range parts {
+		if slices.ContainsFunc(existing, func(e comment) bool { return strings.Contains(e.Body, p.marker) }) {
 			continue
 		}
-		comments = append(comments, map[string]any{"path": n.Path, "line": n.Line, "side": "RIGHT",
-			"body": strings.TrimSpace(n.Body) + "\n\n" + noteMarker})
+		if !p.inline {
+			fileLevel = append(fileLevel, p)
+			continue
+		}
+		comments = append(comments, map[string]any{"path": p.note.Path, "line": p.note.Line, "side": "RIGHT",
+			"body": strings.TrimSpace(p.note.Body) + "\n\n" + p.marker})
 	}
-	out.Inline, out.Folded = len(comments), len(fileLevel)
-	already := len(comments)+len(fileLevel) > 0
-	if len(comments) > 0 && !reviewed {
-		already = false
-		body := map[string]any{"body": marker, "event": "COMMENT", "comments": comments}
+	out.Already = len(comments)+len(fileLevel) == 0
+	if len(comments) > 0 {
+		body := map[string]any{"body": repoport.ReviewMarker(rev.ID, "review"), "event": "COMMENT", "comments": comments}
 		if rev.Head != "" {
 			body["commit_id"] = rev.Head
 		}
@@ -1121,34 +1129,20 @@ func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repopor
 			return repoport.ReviewPosted{}, err
 		}
 	}
-	if len(fileLevel) > 0 {
-		type comment struct {
-			Body string `json:"body"`
-		}
-		existing, err := everyPage[comment](ctx, a, fmt.Sprintf("%s/pulls/%d/comments", a.repoPath(), mr.IID))
-		if err != nil {
-			return repoport.ReviewPosted{}, err
-		}
-		head := rev.Head
-		for _, f := range fileLevel {
-			if slices.ContainsFunc(existing, func(e comment) bool { return strings.Contains(e.Body, f.marker) }) {
-				continue
-			}
-			already = false
-			if head == "" {
-				var p ghPull
-				if _, err := a.api(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d", a.repoPath(), mr.IID), nil, &p); err != nil {
-					return repoport.ReviewPosted{}, err
-				}
-				head = p.Head.SHA
-			}
-			if _, err := a.api(ctx, http.MethodPost, fmt.Sprintf("%s/pulls/%d/comments", a.repoPath(), mr.IID), map[string]any{
-				"path": f.note.Path, "subject_type": "file", "commit_id": head,
-				"body": repoport.PlacedNote(f.note) + "\n\n" + f.marker}, nil); err != nil {
+	head := rev.Head
+	for _, f := range fileLevel {
+		if head == "" {
+			var p ghPull
+			if _, err := a.api(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d", a.repoPath(), mr.IID), nil, &p); err != nil {
 				return repoport.ReviewPosted{}, err
 			}
+			head = p.Head.SHA
+		}
+		if _, err := a.api(ctx, http.MethodPost, fmt.Sprintf("%s/pulls/%d/comments", a.repoPath(), mr.IID), map[string]any{
+			"path": f.note.Path, "subject_type": "file", "commit_id": head,
+			"body": repoport.PlacedNote(f.note) + "\n\n" + f.marker}, nil); err != nil {
+			return repoport.ReviewPosted{}, err
 		}
 	}
-	out.Already = already
 	return out, nil
 }

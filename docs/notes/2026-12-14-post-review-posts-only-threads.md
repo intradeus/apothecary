@@ -26,24 +26,33 @@ folding) and `2026-10-30-review-memory-poll-first-never-twice-curated-gates.md`
     a note (400/422).
   - GitHub: a file-level review comment (`subject_type: file`, on the head
     the review read, else the pull request's) when its file is in the
-    diff, posted after the review, one by one, after reading the existing
-    comments for its marker. A note on a file not in the diff has nowhere
-    to go: it is not posted and is counted as `skipped`.
+    diff, posted after the review, one by one. A note on a file not in the
+    diff has nowhere to go: it is not posted and is counted as `skipped`.
   - `review_posted.folded` keeps its key and now counts these; it gains
     `skipped`. Old events' `folded` read as "in threads of their own"
     though they were folded into a summary: a cosmetic mislabel of history.
 - **GitHub's review body is its marker alone.** GitHub wants a body for a
-  COMMENT review, and the marker is the batch's idempotency key; rendered,
-  it is empty. `MRThreads` skips a review whose body is only factory
-  markers (`repoport.OnlyMarkers`), so it never reads as an empty
-  conversation of ours. No review is created when no note goes on a line.
-- **A legacy `summary` still reads.** `ParseReview` decodes strictly, and
-  documents written before this change still carry one: every raise-time
-  snapshot of a past gate, a gate pending across the upgrade, a review
-  file an agent wrote just before it. It accepts the key and drops it —
-  a deliberate exception to removing every trace, since refusing would
-  break the curation history and pending gates. Recorded events
-  (`review_curated`, `ping_answered`) decode leniently and need nothing.
+  COMMENT review; rendered, the marker is empty. `MRThreads` skips a review
+  whose body is only factory markers (`repoport.OnlyMarkers`), so it never
+  reads as an empty conversation of ours. No review is created when no
+  note goes on a line.
+- **GitHub reconciles note by note.** A retry reads the pull request's
+  review comments and posts only the notes whose `NoteMarker` is not among
+  them — the line ones in a new review, the rest file-level. The review's
+  own marker is no longer what a retry looks for: a head that moved
+  between attempts places notes differently, so a landed batch says
+  nothing about a note that was file-level then and is on a line now.
+- **A legacy `summary` still reads.** Documents written before this change
+  still carry one: every raise-time snapshot of a past gate, a gate
+  pending across the upgrade, a review file an agent wrote just before it.
+  `ParseReview`, which decodes strictly, accepts the key and drops it; a
+  stage's input check, which holds a review file to the `review_threads`
+  schema before `post_review` runs, checks it without the key
+  (`flow.DropRetired`). An output check still refuses one from an agent.
+  A deliberate exception to removing every trace, since refusing would
+  break the curation history, pending gates and a review read just before
+  the upgrade. Recorded events (`review_curated`, `ping_answered`) decode
+  leniently and need nothing.
 - **API.** `summary` disappears from the curation and ping-answer shapes;
   `readJSON` is lenient, so a stale client sending one is ignored.
   `SpecVersion` stays 3.0.0: an optional field removed, nothing a client
@@ -61,11 +70,15 @@ folding) and `2026-10-30-review-memory-poll-first-never-twice-curated-gates.md`
   discussion per outside note, nothing posted twice.
 - `internal/adapters/github`: `TestPostReview` (marker-only body,
   file-level comment, skipped note, a retry posting only the missing
-  comment on the pull request's head, no review without line comments),
-  `TestPostReviewPagesAndFailures`, `TestMRThreadsPagesAndFiltersDown`
-  (a marker-only review body is no thread).
+  comment on the pull request's head, a retry after the head moved putting
+  the missing note on its now-changed line and nothing else, no review
+  without line comments), `TestPostReviewPagesAndFailures`,
+  `TestMRThreadsPagesAndFiltersDown` (a marker-only review body is no
+  thread).
 - `internal/adapters/fake`: `TestPostReview`.
 - `internal/engine`: `TestGateCurationPostsWhatThePersonKept` (its golden:
-  an empty re-review posts nothing), `TestARejectedCurationReachesTheRedo`.
+  an empty re-review posts nothing), `TestARejectedCurationReachesTheRedo`,
+  `TestPostReviewReadsALegacyReviewFile` (post_review posts a review file
+  that still carries `summary`; the reviewer writing one is refused).
 - `internal/httpapi`: `TestPingCuration` decoding a snapshot that still
   carries `summary`.
