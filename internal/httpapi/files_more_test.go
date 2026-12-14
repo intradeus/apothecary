@@ -389,7 +389,7 @@ func TestPingCuration(t *testing.T) {
 	}
 	body := map[string]string{
 		"plain.md":       "# not a review",
-		"review.yaml":    "summary: looks fine\nnotes: []\n",
+		"review.yaml":    "summary: looks fine\nnotes: [{path: a.go, line: 1, kind: nit, body: x, rationale: y}]\n",
 		"replies.yaml":   "[]\n",
 		"threads.yaml":   "threads: []\n",
 		"bad.yaml":       "notes: 5\n",
@@ -414,7 +414,7 @@ func TestPingCuration(t *testing.T) {
 	if _, ok := docs["plain.md"]; ok {
 		t.Error("a plain document was offered for curation")
 	}
-	if d := docs["review.yaml"]; !d.Captured || d.Error != "" || d.Review == nil || d.Review.Summary != "looks fine" {
+	if d := docs["review.yaml"]; !d.Captured || d.Error != "" || d.Review == nil || len(d.Review.Notes) != 1 {
 		t.Errorf("review = %+v", d)
 	}
 	if d := docs["replies.yaml"]; !d.Captured || d.Error != "" {

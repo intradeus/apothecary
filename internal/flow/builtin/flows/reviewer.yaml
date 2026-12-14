@@ -1,6 +1,6 @@
 name: reviewer
 version: 5
-description: "review a merge request someone opened: notes on its lines and a summary, again after every push — reading what is already said first — until it merges or closes"
+description: "review a merge request someone opened: notes on its lines, again after every push — reading what is already said first — until it merges or closes"
 operates_on: merge_request
 ask: { harness: $harness }  # a read-only Ask pane beside every run, on the flow's harness
 cache: $enable_cache  # the project's caches: on unless a configuration sets enable_cache false, or a run overrides it
@@ -9,9 +9,9 @@ cache: $enable_cache  # the project's caches: on unless a configuration sets ena
 # repository. It never builds and never pushes: it checks out
 # the merge request's head, reads what is already said about it (every
 # thread, its own earlier notes included), reads the change, and posts a
-# review — notes on the lines they are about, a summary on top, replies in
-# its own earlier threads when the author addressed them. It never approves
-# nor requests changes; that decision stays a person's.
+# review — notes on the lines they are about, replies in its own earlier
+# threads when the author addressed them. It never approves nor requests
+# changes; that decision stays a person's.
 #
 # The run then waits. Each time the author pushes and stops for a while
 # ($rereview_quiet), the `again` watcher reviews again, the checkout brought to the new head
@@ -45,7 +45,7 @@ agents:
       - { name: rejection, type: verdict, optional: true, description: "why a person sent the last draft of this review back" }
       - { name: failure, type: failure, optional: true, description: "why the last review file was refused" }
     outputs:
-      - { name: review, type: review_threads, description: "the review — a summary, notes on lines of the changed files, replies in threads already there" }
+      - { name: review, type: review_threads, description: "the review — notes on lines of the changed files, replies in threads already there" }
     prompt: |
       You review a merge request someone else wrote. The TASK section is the
       merge request: its title and its author's description. The checkout is
@@ -60,7 +60,7 @@ agents:
          each open thread of yours decide: addressed by the author's pushes
          (reply that it is, resolve: true), still open (reply only if the
          author answered you — never repeat the note), or superseded by the
-         change (say so in the summary).
+         change (reply in that thread saying so, resolve: true).
       2. Read the description to learn what the change claims to do, then read
          every changed file — the whole function or block around each change,
          not only the changed lines.
@@ -75,10 +75,6 @@ agents:
 
       Write the review file as the OUTPUT CONTRACT's schema says, e.g.:
 
-        summary: |
-          Two or three sentences: what the change does, whether it does it, and
-          the one or two things that most need the author's attention. On a
-          re-review: what is new, and what the author addressed.
         notes:
           - path: internal/flow/parse.go
             line: 412
@@ -109,9 +105,9 @@ agents:
       Open a note only for what no thread covers: a thread of yours on the
       same place or the same point is continued under replies, never
       duplicated. Never propose a note listed under dropped in the threads
-      input: a person decided against it. At most fifteen notes: if there is
-      more to say, say it in the summary. A change with nothing worth a note
-      gets a summary and no notes — an empty review is a fine review.
+      input: a person decided against it. At most fifteen notes: keep the
+      ones that matter most. A change with nothing worth a note gets no
+      notes — an empty review is a fine review.
 
       If your prompt carries a rejection, a person read your last draft: do
       what they asked, and keep off what they dropped. If it carries a

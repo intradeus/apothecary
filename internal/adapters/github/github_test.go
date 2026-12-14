@@ -495,11 +495,13 @@ func TestMergeMR(t *testing.T) {
 	}
 }
 
-// One COMMENT review: notes in the diff go on their lines, marked; the rest
-// join the body; a review already carrying the marker is not posted again.
+// One COMMENT review, its body the marker alone: notes in the diff go on
+// their lines, marked; one on a file of the diff off its lines is a
+// file-level comment of its own, quoting its place; one on a file not in the
+// diff is skipped. A part already there is not posted again.
 func TestPostReview(t *testing.T) {
-	var posted []map[string]any
-	existing := `[]`
+	var posted, fileLevel []map[string]any
+	existing, existingComments := `[]`, `[]`
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /repos/lu/greeter/pulls/5/reviews", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(existing)) })
 	mux.HandleFunc("GET /repos/lu/greeter/pulls/5/files", func(w http.ResponseWriter, _ *http.Request) {
@@ -511,30 +513,57 @@ func TestPostReview(t *testing.T) {
 		posted = append(posted, b)
 		_, _ = w.Write([]byte(`{"id":1}`))
 	})
+	mux.HandleFunc("GET /repos/lu/greeter/pulls/5/comments", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(existingComments)) })
+	mux.HandleFunc("POST /repos/lu/greeter/pulls/5/comments", func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		fileLevel = append(fileLevel, b)
+		_, _ = w.Write([]byte(`{"id":2}`))
+	})
+	mux.HandleFunc("GET /repos/lu/greeter/pulls/5", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"head":{"sha":"pr-head"}}`)) })
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 	a, _ := testAdapter(ts)
-	rev := repoport.Review{ID: "run/p-1/post", Head: "h1", Summary: "Looks reasonable.", Notes: []repoport.ReviewNote{
+	rev := repoport.Review{ID: "run/p-1/post", Head: "h1", Notes: []repoport.ReviewNote{
 		{Path: "a.go", Line: 2, Body: "name it"}, {Path: "a.go", Line: 40, Body: "far away"}, {Path: "b.go", Line: 1, Body: "untouched file"}}}
 	res, err := a.PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-	if err != nil || res.Inline != 1 || res.Folded != 2 || len(posted) != 1 {
-		t.Fatalf("res %+v err %v posted %d", res, err, len(posted))
+	if err != nil || res != (repoport.ReviewPosted{Inline: 1, Folded: 1, Skipped: 1}) || len(posted) != 1 || len(fileLevel) != 1 {
+		t.Fatalf("res %+v err %v posted %d file-level %d", res, err, len(posted), len(fileLevel))
 	}
 	b := posted[0]
-	body, _ := b["body"].(string)
 	comments, _ := b["comments"].([]any)
-	if b["event"] != "COMMENT" || b["commit_id"] != "h1" || len(comments) != 1 ||
-		!strings.Contains(body, "Looks reasonable.") || !strings.Contains(body, "`a.go:40` — far away") ||
-		!strings.Contains(body, repoport.ReviewMarker(rev.ID, "review")) {
+	if b["event"] != "COMMENT" || b["commit_id"] != "h1" || len(comments) != 1 || b["body"] != repoport.ReviewMarker(rev.ID, "review") {
 		t.Errorf("review = %v", b)
 	}
 	if c := comments[0].(map[string]any); c["line"] != float64(2) || c["side"] != "RIGHT" || !strings.Contains(c["body"].(string), repoport.ReviewMarker(rev.ID, "note-0")) {
 		t.Errorf("comment = %v", c)
 	}
-	existing = `[{"body":"Looks reasonable.\n\n` + strings.ReplaceAll(repoport.ReviewMarker(rev.ID, "review"), `"`, `\"`) + `"}]`
+	far := "`a.go:40` — far away\n\n" + repoport.NoteMarker(rev.ID, 1, "")
+	if f := fileLevel[0]; f["path"] != "a.go" || f["subject_type"] != "file" || f["commit_id"] != "h1" || f["body"] != far || f["line"] != nil {
+		t.Errorf("file-level comment = %v", f)
+	}
+	// The review landed, the file-level comment did not: only it is posted,
+	// on the pull request's head when the review names none.
+	enc := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	existing = `[{"body":` + enc(repoport.ReviewMarker(rev.ID, "review")) + `}]`
+	posted, fileLevel = nil, nil
+	rev.Head = ""
 	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-	if err != nil || !res.Already || len(posted) != 1 {
-		t.Errorf("retry: res %+v err %v posted %d", res, err, len(posted))
+	if err != nil || res.Already || len(posted) != 0 || len(fileLevel) != 1 || fileLevel[0]["commit_id"] != "pr-head" {
+		t.Errorf("retry: res %+v err %v posted %d file-level %v", res, err, len(posted), fileLevel)
+	}
+	// Everything there: nothing posted, and the review says so.
+	existingComments = `[{"body":` + enc(far) + `}]`
+	fileLevel = nil
+	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
+	if err != nil || !res.Already || res.Inline != 1 || res.Folded != 1 || len(posted) != 0 || len(fileLevel) != 0 {
+		t.Errorf("all there: res %+v err %v posted %d file-level %d", res, err, len(posted), len(fileLevel))
+	}
+	// No note on a line of the diff: no review at all.
+	existing, existingComments = `[]`, `[]`
+	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 5}, repoport.Review{ID: "r2", Notes: rev.Notes[1:]})
+	if err != nil || res != (repoport.ReviewPosted{Folded: 1, Skipped: 1}) || len(posted) != 0 || len(fileLevel) != 1 {
+		t.Errorf("no line comments: res %+v err %v posted %d file-level %d", res, err, len(posted), len(fileLevel))
 	}
 }
 

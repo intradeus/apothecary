@@ -165,7 +165,7 @@ func TestReReviewContinuesItsThreadInsteadOfRepeatingIt(t *testing.T) {
 // knows which of its files are reviews.
 func TestAGateCuratesAfterARestart(t *testing.T) {
 	ph, _, runID := curatedReviewer(t, true, func(int, *reviewfile.Threads) string {
-		return "summary: Two things.\nnotes:\n" +
+		return "notes:\n" +
 			"  - { path: a.go, line: 3, kind: nit, body: name it, rationale: style }\n" +
 			"  - { path: b.go, line: 9, kind: nit, body: rename it, rationale: style }\n"
 	})
@@ -192,11 +192,11 @@ func TestAGateCuratesAfterARestart(t *testing.T) {
 	}
 }
 
-// At the gate a person keeps two of three notes, rewords one and the
-// summary: that is what is posted, and the dropped note is on the record —
-// the next re-review is handed it, and refused when it proposes it anyway.
+// At the gate a person keeps two of three notes and rewords one: that is
+// what is posted, and the dropped note is on the record — the next
+// re-review is handed it, and refused when it proposes it anyway.
 func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
-	three := "summary: Three things.\nnotes:\n" +
+	three := "notes:\n" +
 		"  - { path: a.go, line: 3, kind: blocking, body: handle the error, rationale: it is dropped, evidence: ran the tests }\n" +
 		"  - { path: b.go, line: 9, kind: nit, body: name it, rationale: style }\n" +
 		"  - { path: c.go, line: 1, kind: suggestion, body: use a slice, rationale: fewer allocations, example: \"xs := make([]T, 0, n)\" }\n"
@@ -206,9 +206,9 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 			return three
 		case 2:
 			// The re-review proposes the dropped note again.
-			return "summary: Again.\nnotes:\n  - { path: b.go, line: 9, kind: nit, body: Name it, rationale: style }\n"
+			return "notes:\n  - { path: b.go, line: 9, kind: nit, body: Name it, rationale: style }\n"
 		}
-		return "summary: Nothing new.\n"
+		return "{}\n"
 	})
 	g := ph.waitPing(t, event.PingGate)
 	waitCaptured(t, ph.harness, runID, g.ID)
@@ -230,9 +230,8 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", bad.name, err, bad.want)
 		}
 	}
-	short := "Two things."
 	if err := ph.e.AnswerPing(g.ID, PingAnswer{Answer: "approve", Curated: map[string]reviewfile.Curation{
-		"artifacts/review.yaml": {Summary: &short, Items: []reviewfile.CuratedItem{
+		"artifacts/review.yaml": {Items: []reviewfile.CuratedItem{
 			{Item: "notes/1", Keep: false},
 			{Item: "notes/2", Keep: true, Body: "Use a slice here."},
 		}},
@@ -243,21 +242,21 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 	// before its phase resumes.
 	ph.waitPhaseCompleted(t, runID, flow.MainPhase, 1)
 	rv := ph.repoHost.SnapshotMRs()[0].Reviews
-	if len(rv) != 1 || rv[0].Summary != "Two things." || len(rv[0].Notes) != 2 || rv[0].Notes[0].Path != "a.go" ||
+	if len(rv) != 1 || len(rv[0].Notes) != 2 || rv[0].Notes[0].Path != "a.go" ||
 		rv[0].Notes[1].Path != "c.go" || rv[0].Notes[1].Body != "[suggestion] Use a slice here." || rv[0].Notes[0].Kind != "blocking" {
 		t.Fatalf("posted = %+v", rv)
 	}
 	evs := ph.events(t, runID)
 	cur, _ := findPayload[*event.ReviewCurated](evs)
 	if cur == nil || !cur.Approved || cur.Path != "artifacts/review.yaml" || cur.Type != agentspec.TypeReviewThreads ||
-		len(cur.Dropped) != 1 || cur.Dropped[0].Path != "b.go" || strings.Join(cur.Rewritten, ",") != "summary,notes/2" ||
+		len(cur.Dropped) != 1 || cur.Dropped[0].Path != "b.go" || strings.Join(cur.Rewritten, ",") != "notes/2" ||
 		cur.Review == nil || len(cur.Review.Notes) != 2 {
 		t.Fatalf("review_curated = %+v", cur)
 	}
 	// The record carries the decisions, and the file read by post was the
 	// curated one.
 	for _, p := range run.ReducePings(evs) {
-		if p.PingID == g.ID && (p.Curated["artifacts/review.yaml"].Summary == nil || len(p.Curated["artifacts/review.yaml"].Items) != 2) {
+		if p.PingID == g.ID && len(p.Curated["artifacts/review.yaml"].Items) != 2 {
 			t.Errorf("recorded = %+v", p.Curated)
 		}
 	}
@@ -266,12 +265,12 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written, err := reviewfile.ParseReview("artifacts/review.yaml", data); err != nil || len(written.Notes) != 2 || written.Summary != "Two things." {
+	if written, err := reviewfile.ParseReview("artifacts/review.yaml", data); err != nil || len(written.Notes) != 2 || written.Notes[1].Body != "Use a slice here." {
 		t.Errorf("the file post read = %s (%v)", data, err)
 	}
 
 	// The author pushes: the re-review is handed the dropped note and refused
-	// when it proposes it anyway; its retry posts a summary only.
+	// when it proposes it anyway; its retry has nothing to post.
 	ph.repoHost.SetHead(ref.IID, "a2")
 	g2 := ph.waitPing(t, event.PingGate, g.ID)
 	data, _ = ph.envp.ReadFile(context.Background(), envport.EnvID(ready.EnvID), "/apothecary/run/artifacts/threads.yaml")
@@ -286,7 +285,7 @@ func TestGateCurationPostsWhatThePersonKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	ph.waitPhaseRuns(t, runID, "again", 1)
-	if rv := ph.repoHost.SnapshotMRs()[0].Reviews; len(rv) != 2 || rv[1].Summary != "Nothing new." || len(rv[1].Notes) != 0 {
+	if rv := ph.repoHost.SnapshotMRs()[0].Reviews; len(rv) != 1 {
 		t.Errorf("reviews after the push = %+v", rv)
 	}
 }
@@ -298,7 +297,7 @@ func TestARejectedCurationReachesTheRedo(t *testing.T) {
 		if call == 1 {
 			return noteA + "  - { path: b.go, line: 9, kind: nit, body: and that, rationale: style }\n"
 		}
-		return "summary: Redone.\n"
+		return noteA
 	})
 	g := ph.waitPing(t, event.PingGate)
 	waitCaptured(t, ph.harness, runID, g.ID)
@@ -320,7 +319,7 @@ func TestARejectedCurationReachesTheRedo(t *testing.T) {
 		t.Fatal(err)
 	}
 	ph.waitPhaseCompleted(t, runID, flow.MainPhase, 1)
-	if rv := ph.repoHost.SnapshotMRs()[0].Reviews; len(rv) != 1 || rv[0].Summary != "Redone." {
+	if rv := ph.repoHost.SnapshotMRs()[0].Reviews; len(rv) != 1 || len(rv[0].Notes) != 1 {
 		t.Errorf("reviews = %+v", rv)
 	}
 }
@@ -360,10 +359,6 @@ func TestReplyGateHoldsBackAReplyAndSkipsItsThread(t *testing.T) {
 	waitCaptured(t, rh.harness, runID, g.ID)
 	if g.FileTypes["artifacts/replies.yaml"] != agentspec.TypeReviewReplies || g.FileTypes["artifacts/threads.yaml"] != agentspec.TypeMRThreads {
 		t.Fatalf("the gate types its files: %v", g.FileTypes)
-	}
-	s := "x"
-	if err := rh.e.AnswerPing(g.ID, PingAnswer{Answer: "approve", Curated: map[string]reviewfile.Curation{"artifacts/replies.yaml": {Summary: &s}}}); err == nil || !strings.Contains(err.Error(), "no summary") {
-		t.Errorf("a summary on replies: %v", err)
 	}
 	if err := rh.e.AnswerPing(g.ID, PingAnswer{Answer: "approve", Curated: map[string]reviewfile.Curation{
 		"artifacts/replies.yaml": {Items: []reviewfile.CuratedItem{{Item: "replies/1", Keep: false}, {Item: "replies/0", Keep: true, Body: "one, really"}}},
@@ -450,7 +445,7 @@ func TestRepliesAnswerEveryThreadDeclinedIncluded(t *testing.T) {
 // writes its path starts.
 func TestCurationReplays(t *testing.T) {
 	fl := mustFlow(t, strings.Replace(curatedReviewerDoc, "GATE", "true", 1))
-	kept := &reviewfile.Review{Summary: "Two.", Notes: []reviewfile.Note{{Path: "a.go", Line: 3, Kind: "nit", Body: "x", Rationale: "y"}}}
+	kept := &reviewfile.Review{Notes: []reviewfile.Note{{Path: "a.go", Line: 3, Kind: "nit", Body: "x", Rationale: "y"}}}
 	evs := []event.Event{
 		{Payload: &event.RunCreated{TicketTitle: "T"}},
 		{Payload: &event.PhaseStarted{Phase: flow.MainPhase, Subject: "repo"}},

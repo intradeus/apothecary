@@ -419,7 +419,7 @@ func stubOutput(out declaredOutput, call fake.RunCall) ([]byte, error) {
 	case agentspec.TypeVerdict:
 		return reviewfile.Encode(out.path, map[string]any{"verdict": "APPROVE", "comments": []string{}})
 	case agentspec.TypeReviewThreads:
-		return reviewfile.Encode(out.path, reviewfile.Review{Summary: "Dev stub review: nothing to note."})
+		return reviewfile.Encode(out.path, reviewfile.Review{}) // nothing to note
 	case agentspec.TypeReviewReplies:
 		// One reply per thread of the mr_threads input the prompt inlines —
 		// the contract says every thread is answered.

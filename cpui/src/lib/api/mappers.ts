@@ -624,7 +624,6 @@ export function toPing(w: Wire.PingView): Ping {
 /** A curation as the answer sends it: only what the person decided. */
 export function fromCuration(c: Curation): Wire.Curation {
 	return {
-		...(c.summary !== undefined ? { summary: c.summary } : {}),
 		items: c.items.map((it) => ({
 			item: it.item,
 			keep: it.keep,
@@ -682,7 +681,6 @@ export function toCurationView(w: Wire.CurationView): CurationView {
 			error: d.error || undefined,
 			review: d.review
 				? {
-						summary: d.review.summary ?? '',
 						notes: list(d.review.notes).map(toReviewNote),
 						replies: list(d.review.replies).map((r) => ({
 							thread: r.thread,

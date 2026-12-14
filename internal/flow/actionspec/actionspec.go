@@ -370,12 +370,12 @@ var registry = []Action{{
 }, {
 	Slug:        PostReview,
 	Title:       "Post a review",
-	Description: "Posts a review on the phase's merge request from a review file (a review_threads): a note on each line it names, and its summary. A note on a line outside the change joins the summary, quoted with its place. Never approves nor requests changes — that decision stays a person's. Every part is marked, so a retry after a crash posts only what is missing.",
+	Description: "Posts a review on the phase's merge request from a review file (a review_threads): each note a thread on the line it names. A note on a line outside the change is a thread of its own, quoting its place — on GitHub a comment on its file, and not posted when the file is not in the change. Never approves nor requests changes — that decision stays a person's. Every part is marked, so a retry after a crash posts only what is missing.",
 	Requires:    RequiresRepository,
 	Subject:     true,
 	Inputs: []PortSig{{
 		Name:        "review",
-		Description: "the review: a summary, and notes on lines of the change",
+		Description: "the review: notes on lines of the change, each posted as a thread",
 		Type:        "review_threads",
 		Required:    true,
 		DefaultPath: "artifacts/review.yaml",

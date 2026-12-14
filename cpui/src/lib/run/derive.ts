@@ -559,12 +559,14 @@ export function describe(e: RunEvent): Described {
 		case 'review_posted': {
 			const inline = Number(p.inline ?? 0);
 			const folded = Number(p.folded ?? 0);
+			const skipped = Number(p.skipped ?? 0);
 			const replied = Array.isArray(p.replied) ? p.replied.length : 0;
 			const resolved = Array.isArray(p.resolved) ? p.resolved.length : 0;
 			if (p.already) return { text: t('run.event.reviewAlready'), tone: 'ok' };
 			const parts: string[] = [];
 			if (inline + folded > 0) parts.push(t('run.event.reviewPosted', { count: inline + folded }));
 			if (folded) parts.push(t('run.event.reviewFolded', { count: folded }));
+			if (skipped) parts.push(t('run.event.reviewSkipped', { count: skipped }));
 			if (replied) parts.push(t('run.event.reviewContinued', { count: replied }));
 			if (resolved) parts.push(t('run.event.reviewResolved', { count: resolved }));
 			if (!parts.length) parts.push(t('run.event.reviewSummaryOnly'));

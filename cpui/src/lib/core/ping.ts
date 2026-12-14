@@ -153,9 +153,8 @@ export function toFormContent(o: unknown): FormContent | undefined {
 /** One document's curation as the wire or a ping_answered payload carries
  *  it, in the frontend's shape. */
 export function toCuration(o: unknown): Curation {
-	const r = (o ?? {}) as { summary?: string | null; items?: unknown[] | null };
+	const r = (o ?? {}) as { items?: unknown[] | null };
 	return {
-		summary: typeof r.summary === 'string' ? r.summary : undefined,
 		items: (r.items ?? []).map((raw): CuratedItem => {
 			const it = (raw ?? {}) as Record<string, unknown>;
 			return {

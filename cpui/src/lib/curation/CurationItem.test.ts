@@ -25,8 +25,7 @@ function setup(
 	item: CurItem,
 	over: { thread?: ReviewThread; isReply?: boolean; disabled?: boolean } = {}
 ) {
-	const doc = aReviewDoc();
-	const state = initialState(doc, [item]).items[item.key];
+	const state = initialState([item]).items[item.key];
 	const props = bindable({ item, state, onchange: vi.fn(), ...over });
 	render(CurationItem, props);
 	return props;

@@ -243,29 +243,31 @@ func NoteMarker(reviewID string, i int, kind string) string {
 	return ReviewMarker(reviewID, fmt.Sprintf("note-%d", i), "kind="+kind)
 }
 
-// Review is what PostReview posts: a summary and notes on lines of the
-// merge request's diff. It never approves nor requests changes — that
-// decision stays a person's. ID names it in the marker every part carries,
-// so a retry after a crash finds what is posted and posts only the rest.
+// Review is what PostReview posts: notes on lines of the merge request's
+// diff, each a thread of its own. It never approves nor requests changes —
+// that decision stays a person's. ID names it in the marker every part
+// carries, so a retry after a crash finds what is posted and posts only the
+// rest.
 type Review struct {
 	// Head is the commit the review read ("" = the merge request's head).
-	Head    string
-	Summary string
-	Notes   []ReviewNote
-	ID      string
+	Head  string
+	Notes []ReviewNote
+	ID    string
 }
 
 // ReviewPosted says what PostReview did: notes posted on their line, notes
-// whose line is not in the diff (folded into the summary, quoted with their
-// place), and whether everything was already there.
+// whose line is not in the diff (posted as a thread of their own, their
+// place quoted: PlacedNote), notes not posted at all (the host has nowhere
+// to put them), and whether everything was already there.
 type ReviewPosted struct {
 	Inline  int  `json:"inline"`
 	Folded  int  `json:"folded"`
+	Skipped int  `json:"skipped,omitempty"`
 	Already bool `json:"already,omitempty"`
 }
 
 // ReviewMarker is embedded (an HTML comment, invisible when rendered) in
-// every part of a review the factory posts — the summary, each note — so
+// every part of a review the factory posts — each note, a batch's body — so
 // the part is recognisable as the factory's and a retry posts nothing twice.
 // attrs are further "key=value" words (a note's kind); a value holds no
 // space.
@@ -350,18 +352,27 @@ func DiffLines(patch string) map[int]int {
 	return out
 }
 
-// FoldedNotes renders notes that could not go on their line as a list the
-// summary carries, each quoted with its place.
-func FoldedNotes(notes []ReviewNote) string {
-	if len(notes) == 0 {
-		return ""
+// PlacedNote is a note's posted text when its line is not in the diff: its
+// place quoted ahead of it, since the thread it opens is not on that line.
+func PlacedNote(n ReviewNote) string {
+	return fmt.Sprintf("`%s:%d` — %s", n.Path, n.Line, strings.TrimSpace(n.Body))
+}
+
+// OnlyMarkers reports whether a body says nothing but the factory's markers:
+// a batch's body that exists only to carry its marker.
+func OnlyMarkers(body string) bool {
+	found := false
+	for {
+		before, rest, ok := strings.Cut(body, "<!-- apothecary ")
+		if !ok {
+			return found && strings.TrimSpace(body) == ""
+		}
+		_, after, ok := strings.Cut(rest, "-->")
+		if !ok || strings.TrimSpace(before) != "" {
+			return false
+		}
+		found, body = true, after
 	}
-	var b strings.Builder
-	b.WriteString("**On lines outside this change:**\n")
-	for _, n := range notes {
-		fmt.Fprintf(&b, "\n- `%s:%d` — %s", n.Path, n.Line, strings.ReplaceAll(strings.TrimSpace(n.Body), "\n", "\n  "))
-	}
-	return b.String()
 }
 
 // ReviewThread is one review conversation on a merge request: an inline
@@ -501,9 +512,10 @@ type RepoHost interface {
 	// is an
 	// *ErrMergeRefused; any other error is the repository host not answering.
 	MergeMR(ctx context.Context, mr MRRef, opts MergeOptions) error
-	// PostReview posts a review: its notes on their lines of the diff — one
-	// whose line is not in the diff joins the summary (FoldedNotes) — and the
-	// summary. Every part carries ReviewMarker(rev.ID, …); parts already on
+	// PostReview posts a review: each note as a thread on its line of the
+	// diff — one whose line is not in the diff as a thread of its own with
+	// its place quoted (PlacedNote), or Skipped when the host has nowhere to
+	// put it. Every part carries ReviewMarker(rev.ID, …); parts already on
 	// the merge request are not posted again.
 	PostReview(ctx context.Context, mr MRRef, rev Review) (ReviewPosted, error)
 	// UploadAttachment hosts a file on the repository host for a merge

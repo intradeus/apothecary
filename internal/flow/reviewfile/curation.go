@@ -24,12 +24,11 @@ const (
 	ListReplies = "replies"
 )
 
-// Curation is one document's decisions. Summary replaces a review's summary
-// (nil: as written). Items decide the listed items; an item absent is kept
-// as written — all selected is the default, unpicking is the deliberate act.
+// Curation is one document's decisions. Items decide the listed items; an
+// item absent is kept as written — all selected is the default, unpicking
+// is the deliberate act.
 type Curation struct {
-	Summary *string       `json:"summary,omitempty"`
-	Items   []CuratedItem `json:"items,omitempty"`
+	Items []CuratedItem `json:"items,omitempty"`
 }
 
 // CuratedItem is one decision: Item is "notes/<i>" or "replies/<i>" in the
@@ -64,8 +63,7 @@ type Applied struct {
 	Dropped []Note `json:"dropped,omitempty"`
 	// DroppedReplies are the threads whose reply was not posted.
 	DroppedReplies []string `json:"dropped_replies,omitempty"`
-	// Rewritten are the item keys whose text or resolve flag changed, and
-	// "summary" when the summary did.
+	// Rewritten are the item keys whose text or resolve flag changed.
 	Rewritten []string `json:"rewritten,omitempty"`
 }
 
@@ -107,17 +105,13 @@ func (c *Curation) check(sizes map[string]int, origText func(list string, i int)
 			}
 		}
 	}
-	if c.Summary != nil {
-		s := strings.TrimSpace(*c.Summary)
-		c.Summary = &s
-	}
 	return nil
 }
 
 // ValidateReview checks a review's curation against the review shown and
 // tidies it in place.
 func ValidateReview(doc *Review, c *Curation) error {
-	err := c.check(map[string]int{ListNotes: len(doc.Notes), ListReplies: len(doc.Replies)},
+	return c.check(map[string]int{ListNotes: len(doc.Notes), ListReplies: len(doc.Replies)},
 		func(list string, i int) string {
 			if list == ListNotes {
 				return doc.Notes[i].Body
@@ -130,21 +124,11 @@ func ValidateReview(doc *Review, c *Curation) error {
 			}
 			return doc.Replies[i].Resolve, true
 		})
-	if err != nil {
-		return err
-	}
-	if c.Summary != nil && *c.Summary == doc.Summary {
-		c.Summary = nil
-	}
-	return nil
 }
 
 // ValidateReplies checks a replies document's curation against the list
-// shown and tidies it in place. A replies document has no summary.
+// shown and tidies it in place.
 func ValidateReplies(list []Reply, c *Curation) error {
-	if c.Summary != nil {
-		return fmt.Errorf("a replies document has no summary to rewrite")
-	}
 	return c.check(map[string]int{ListReplies: len(list)},
 		func(_ string, i int) string { return list[i].Reply },
 		func(_ string, i int) (bool, bool) { return list[i].Resolve, true })
@@ -165,12 +149,8 @@ func (c Curation) decision(key string) (keep bool, body string, resolve *bool) {
 // decisions: unpicked notes and replies left out (and reported), rewritten
 // text and flags in. The owner-only fields travel with a kept item.
 func ApplyReview(doc Review, c Curation) (Review, Applied) {
-	out := Review{Summary: doc.Summary}
+	var out Review
 	var ap Applied
-	if c.Summary != nil && *c.Summary != doc.Summary {
-		out.Summary = *c.Summary
-		ap.Rewritten = append(ap.Rewritten, "summary")
-	}
 	for i, n := range doc.Notes {
 		key := ItemKey(ListNotes, i)
 		keep, body, _ := c.decision(key)

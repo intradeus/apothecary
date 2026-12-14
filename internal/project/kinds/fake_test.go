@@ -48,7 +48,7 @@ func TestDevFakeWritesWhatTheContractAsks(t *testing.T) {
 		!strings.HasPrefix(got["/apothecary/run/artifacts/commit.json"], "{") || got["/apothecary/run/artifacts/journal-notes.yaml"] != "notes: []\n" || got["/apothecary/run/artifacts/notes.json"] != "{\n  \"notes\": []\n}\n" {
 		t.Errorf("stubs = %q", got)
 	}
-	if rev, err := reviewfile.ParseReview("/apothecary/run/artifacts/review.yaml", []byte(got["/apothecary/run/artifacts/review.yaml"])); err != nil || rev.Summary == "" || len(rev.Notes) != 0 {
+	if rev, err := reviewfile.ParseReview("/apothecary/run/artifacts/review.yaml", []byte(got["/apothecary/run/artifacts/review.yaml"])); err != nil || !rev.Empty() {
 		t.Errorf("review stub = %q (%v)", got["/apothecary/run/artifacts/review.yaml"], err)
 	}
 	replies, err := reviewfile.ParseReplies("/apothecary/run/artifacts/replies.yaml", []byte(got["/apothecary/run/artifacts/replies.yaml"]))

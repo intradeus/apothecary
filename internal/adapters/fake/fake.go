@@ -1040,7 +1040,8 @@ func (f *RepoHost) MergeMR(_ context.Context, mr repoport.MRRef, opts repoport.M
 // PostReview records the review, its notes split by DiffLines, once per ID.
 // As on a real host, a note posted on its line becomes a thread the next
 // MRThreads lists, opened by the factory (its body carries the note's
-// marker): what a re-review reads before it writes.
+// marker): what a re-review reads before it writes. A note off the diff is a
+// thread of its own, unanchored, its place quoted — as on GitLab.
 func (f *RepoHost) PostReview(_ context.Context, mr repoport.MRRef, rev repoport.Review) (repoport.ReviewPosted, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1059,14 +1060,16 @@ func (f *RepoHost) PostReview(_ context.Context, mr repoport.MRRef, rev repoport
 	var out repoport.ReviewPosted
 	now := time.Now()
 	for i, n := range rev.Notes {
+		th := repoport.ReviewThread{ID: fmt.Sprintf("n%d", len(m.Threads)+1)}
+		body := repoport.PlacedNote(n)
 		if lines, ok := m.DiffLines[n.Path]; m.DiffLines == nil || (ok && slices.Contains(lines, n.Line)) {
 			out.Inline++
-			id := fmt.Sprintf("n%d", len(m.Threads)+1)
-			m.Threads = append(m.Threads, repoport.ReviewThread{ID: id, Path: n.Path, Line: n.Line, Comments: []repoport.ReviewComment{{
-				ID: id + "-0", Author: "factory", Body: strings.TrimSpace(n.Body) + "\n\n" + repoport.NoteMarker(rev.ID, i, n.Kind), CreatedAt: now}}})
+			th.Path, th.Line, body = n.Path, n.Line, strings.TrimSpace(n.Body)
 		} else {
 			out.Folded++
 		}
+		th.Comments = []repoport.ReviewComment{{ID: th.ID + "-0", Author: "factory", Body: body + "\n\n" + repoport.NoteMarker(rev.ID, i, n.Kind), CreatedAt: now}}
+		m.Threads = append(m.Threads, th)
 	}
 	m.Reviews = append(m.Reviews, rev)
 	return out, nil

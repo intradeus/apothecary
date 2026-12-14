@@ -585,7 +585,6 @@ export type CuratedItem = {
 
 export type Curation = {
 	items?: Array<CuratedItem>;
-	summary?: string | null;
 };
 
 export type CurationDocument = {
@@ -1764,7 +1763,6 @@ export type ReviewContinuation = {
 export type ReviewDocument = {
 	notes?: Array<ReviewNote>;
 	replies?: Array<ReviewContinuation>;
-	summary?: string;
 };
 
 export type ReviewNote = {

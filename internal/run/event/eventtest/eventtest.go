@@ -902,7 +902,7 @@ type payloadCase struct {
 }
 
 func payloadCases() []payloadCase {
-	one, two, summary, resolve := 1, 2, "kept", true
+	one, two, resolve := 1, 2, true
 	lo := 0.5
 	created := func() *event.RunCreated {
 		return &event.RunCreated{
@@ -941,7 +941,7 @@ func payloadCases() []payloadCase {
 				{Path: "b.md", StartLine: 1, EndLine: 2, Heading: "H", Quote: "q", Body: "first", AttachmentIDs: []string{"a1"}},
 				{Path: "a.md", Body: "second"},
 			},
-			Curated: map[string]reviewfile.Curation{"b.md": {Summary: &summary, Items: []reviewfile.CuratedItem{
+			Curated: map[string]reviewfile.Curation{"b.md": {Items: []reviewfile.CuratedItem{
 				{Item: "notes/0", Keep: true, Body: "b", Resolve: &resolve},
 			}}},
 		}

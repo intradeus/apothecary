@@ -99,7 +99,7 @@ func (x *exec) reviewGuards(st *flow.Stage, rev *reviewfile.Review) string {
 }
 
 // actionPostReview posts the review file on the subject merge request: its
-// summary and notes as one review, its replies in their threads, resolving
+// notes as threads, its replies in their threads, resolving
 // where it says so. An empty review posts nothing. The review is named
 // after this phase run and stage, and every reply carries the round, so a
 // retry after a crash posts only what is missing.
@@ -142,12 +142,12 @@ func (x *exec) actionPostReview(st *flow.Stage) (bool, error) {
 	for _, n := range rev.Notes {
 		notes = append(notes, repoport.ReviewNote{Path: n.Path, Line: n.Line, Body: n.Posted(), Kind: n.Kind})
 	}
-	if rev.Summary != "" || len(notes) > 0 {
-		res, err := repoHost.PostReview(x.ctx, mr.Ref, repoport.Review{Head: rs.PhaseHead, Summary: rev.Summary, Notes: notes, ID: reviewID})
+	if len(notes) > 0 {
+		res, err := repoHost.PostReview(x.ctx, mr.Ref, repoport.Review{Head: rs.PhaseHead, Notes: notes, ID: reviewID})
 		if err != nil {
 			return x.infraFail(st, "posting the review: "+err.Error())
 		}
-		posted.Inline, posted.Folded, posted.Already = res.Inline, res.Folded, res.Already
+		posted.Inline, posted.Folded, posted.Skipped, posted.Already = res.Inline, res.Folded, res.Skipped, res.Already
 	}
 	if len(rev.Replies) > 0 {
 		// A reply already there from this round (a crash between two) is

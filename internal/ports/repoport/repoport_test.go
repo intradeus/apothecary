@@ -23,13 +23,23 @@ func TestDiffLines(t *testing.T) {
 	}
 }
 
-func TestFoldedNotesAndMarkers(t *testing.T) {
-	if FoldedNotes(nil) != "" {
-		t.Error("nothing folded, nothing said")
+func TestPlacedNotesAndMarkers(t *testing.T) {
+	if s := PlacedNote(ReviewNote{Path: "a.go", Line: 3, Body: " rename\nthis "}); s != "`a.go:3` — rename\nthis" {
+		t.Errorf("placed = %q", s)
 	}
-	s := FoldedNotes([]ReviewNote{{Path: "a.go", Line: 3, Body: "rename\nthis"}})
-	if !strings.Contains(s, "`a.go:3` — rename\n  this") {
-		t.Errorf("folded = %q", s)
+	// A batch's body that only carries its marker says nothing; one with
+	// words, or a broken marker, does.
+	for body, want := range map[string]bool{
+		ReviewMarker("r", "review"):                                      true,
+		" " + ReviewMarker("r", "review") + "\n" + ReplyMarker("r", "t"): true,
+		"": false,
+		"Looks fine.\n\n" + ReviewMarker("r", "review"): false,
+		ReviewMarker("r", "review") + " and more":       false,
+		"<!-- apothecary review=r":                      false,
+	} {
+		if OnlyMarkers(body) != want {
+			t.Errorf("OnlyMarkers(%q) = %v", body, !want)
+		}
 	}
 	m := ReviewMarker("run/phase-1/post", "note-0")
 	if !IsFactoryReply("nit\n\n"+m) || !IsFactoryReply(ReplyMarker("r", "t")) || IsFactoryReply("a reviewer's words") {

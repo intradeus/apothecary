@@ -303,17 +303,21 @@ func TestPostReview(t *testing.T) {
 		t.Fatalf("posted = %+v, %v", got, err)
 	}
 	threads, _ := f.MRThreads(bgCtx, ref)
-	if len(threads) != 1 || threads[0].Path != "a.go" || threads[0].Line != 10 {
+	if len(threads) != 3 || threads[0].Path != "a.go" || threads[0].Line != 10 {
 		t.Fatalf("threads = %+v", threads)
 	}
 	body := threads[0].Comments[0].Body
 	if !strings.HasPrefix(body, "on the line\n\n") || !strings.Contains(body, repoport.NoteMarker("r1", 0, "blocker")) {
 		t.Errorf("body = %q", body)
 	}
+	// Off the diff: a thread of its own, unanchored, quoting its place.
+	if off := threads[1]; off.Path != "" || off.Line != 0 || off.Comments[0].Body != "`a.go:11` — off the diff\n\n"+repoport.NoteMarker("r1", 1, "") {
+		t.Errorf("off the diff = %+v", off)
+	}
 	if again, _ := f.PostReview(bgCtx, ref, rev); !again.Already {
 		t.Errorf("repost = %+v", again)
 	}
-	if len(f.SnapshotThreads(ref.IID)) != 1 {
+	if len(f.SnapshotThreads(ref.IID)) != 3 {
 		t.Error("a repost duplicated its notes")
 	}
 	// With no diff lines scripted, any line takes a note.

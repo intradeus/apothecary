@@ -89,7 +89,7 @@ func TestPostReviewFromAReviewOutput(t *testing.T) {
 			mu.Lock()
 			prompts = append(prompts, call.In.Prompt)
 			mu.Unlock()
-			review := "summary: Fine overall.\nnotes:\n  - { path: a.go, line: 3, kind: nit, body: name it, rationale: style }\n"
+			review := "notes:\n  - { path: a.go, line: 3, kind: nit, body: name it, rationale: style }\n"
 			if reads.Add(1) == 1 {
 				review = "notes:\n  - { path: a.go, line: 0, kind: nit, body: nowhere, rationale: r }\n"
 			}
@@ -116,7 +116,7 @@ func TestPostReviewFromAReviewOutput(t *testing.T) {
 		t.Errorf("the retry was not told why (%d prompts)", len(prompts))
 	}
 	reviews := ph.repoHost.SnapshotMRs()[0].Reviews
-	if len(reviews) != 1 || reviews[0].Summary != "Fine overall." || len(reviews[0].Notes) != 1 || reviews[0].Notes[0].Path != "a.go" ||
+	if len(reviews) != 1 || len(reviews[0].Notes) != 1 || reviews[0].Notes[0].Path != "a.go" ||
 		!strings.HasSuffix(reviews[0].ID, "/look-1/publish_review") {
 		t.Fatalf("reviews = %+v", reviews)
 	}

@@ -8,10 +8,10 @@
 //
 // Every document is YAML or JSON by its path's extension, with unknown keys
 // refused: an agent's typo is a failure it can read, never a field silently
-// dropped. What is POSTED to the repository host is a note's body, a reply's
-// text and a review's summary; everything else a note or a reply carries
-// (its kind, its rationale, evidence, example) is for the person deciding
-// whether to post it.
+// dropped. What is POSTED to the repository host is a note's body and a
+// reply's text; everything else a note or a reply carries (its kind, its
+// rationale, evidence, example) is for the person deciding whether to post
+// it.
 package reviewfile
 
 import (
@@ -52,13 +52,12 @@ const (
 var Dids = []string{DidFixed, DidDeclined, DidAnswered}
 
 // MaxItems bounds a review: more notes and replies than this is a report,
-// which belongs in the summary.
+// not a review.
 const MaxItems = 50
 
-// Review is a review_threads document: a summary, notes that open new
-// threads, and replies in threads already on the merge request.
+// Review is a review_threads document: notes that open new threads, and
+// replies in threads already on the merge request.
 type Review struct {
-	Summary string         `yaml:"summary,omitempty" json:"summary,omitempty"`
 	Notes   []Note         `yaml:"notes,omitempty" json:"notes,omitempty"`
 	Replies []Continuation `yaml:"replies,omitempty" json:"replies,omitempty"`
 }
@@ -183,22 +182,29 @@ func Encode(path string, v any) ([]byte, error) {
 
 // --- the review -------------------------------------------------------------
 
-const reviewShape = "{summary, notes: [{path, line, kind, body, rationale}], replies: [{thread, body, resolve}]}"
+const reviewShape = "{notes: [{path, line, kind, body, rationale}], replies: [{thread, body, resolve}]}"
 
 // ParseReview reads a review_threads document and checks what a schema
 // cannot say: a note's path stays in the repository, its kind is one of
 // Kinds, its body and rationale say something; a reply names its thread
 // once; the whole holds at most MaxItems. What a reply's thread must be —
 // one the round loaded — is the engine's to check: it knows the round.
+//
+// A summary key, which a review carried until reviews stopped posting one,
+// is read and dropped: a gate's snapshot or a review file written before
+// still reads. The schema refuses it from an agent.
 func ParseReview(path string, data []byte) (*Review, error) {
-	var r Review
-	if err := decode(path, data, &r); err != nil {
+	var doc struct {
+		Review        `yaml:",inline"`
+		LegacySummary string `yaml:"summary,omitempty" json:"summary,omitempty"`
+	}
+	if err := decode(path, data, &doc); err != nil {
 		return nil, fmt.Errorf("%s: not a review — %s: %v", path, reviewShape, err)
 	}
+	r := doc.Review
 	if n := len(r.Notes) + len(r.Replies); n > MaxItems {
-		return nil, fmt.Errorf("%s: %d notes and replies; at most %d — put the rest in the summary", path, n, MaxItems)
+		return nil, fmt.Errorf("%s: %d notes and replies; at most %d — keep the ones that matter most", path, n, MaxItems)
 	}
-	r.Summary = strings.TrimSpace(r.Summary)
 	for i := range r.Notes {
 		n := &r.Notes[i]
 		n.Path = CleanPath(n.Path)
@@ -234,7 +240,7 @@ func ParseReview(path string, data []byte) (*Review, error) {
 
 // Empty reports a review with nothing to post.
 func (r *Review) Empty() bool {
-	return r == nil || (r.Summary == "" && len(r.Notes) == 0 && len(r.Replies) == 0)
+	return r == nil || (len(r.Notes) == 0 && len(r.Replies) == 0)
 }
 
 // Posted is a note's text as it goes on the merge request: its kind as a

@@ -47,7 +47,5 @@ ping_answered
 phase_resumed stage=rereview.gate phase=again
 stage_completed stage=rereview.gate
 stage_started stage=rereview.post
-action_started stage=rereview.post
-review_posted stage=rereview.post
 stage_completed stage=rereview.post
 phase_completed phase=again

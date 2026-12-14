@@ -1338,9 +1338,6 @@ components:
           items:
             $ref: '#/components/schemas/CuratedItem'
           type: array
-        summary:
-          nullable: true
-          type: string
       type: object
     CurationDocument:
       properties:
@@ -4025,8 +4022,6 @@ components:
           items:
             $ref: '#/components/schemas/ReviewContinuation'
           type: array
-        summary:
-          type: string
       type: object
     ReviewNote:
       properties:

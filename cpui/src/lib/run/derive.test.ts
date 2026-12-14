@@ -88,7 +88,7 @@ describe('pingsOf', () => {
 			content: { env: 'prod' },
 			attachment_ids: ['a1'],
 			review: [{ path: 'plan.md', start_line: 3, body: 'Why?' }],
-			curated: { 'plan.md': { summary: 'Short', items: [{ item: 'i1', keep: false }] } }
+			curated: { 'plan.md': { items: [{ item: 'i1', keep: false }] } }
 		});
 		const [p] = pingsOf([aRaise(1, 'p1'), answer], aRun());
 		expect(p).toMatchObject({
@@ -631,7 +631,14 @@ describe('describe', () => {
 			'review_posted',
 			'everything',
 			{ inline: 2, folded: 1, replied: [1], resolved: [1, 2] },
-			'posted a review with 3 notes · 1 outside the change, in its summary · continued 1 thread of its own · resolved 2',
+			'posted a review with 3 notes · 1 outside the change, in a thread of its own · continued 1 thread of its own · resolved 2',
+			'ok'
+		],
+		[
+			'review_posted',
+			'folded and skipped',
+			{ inline: 1, folded: 2, skipped: 2 },
+			'posted a review with 3 notes · 2 outside the change, in threads of their own · 2 not posted: file not in the change',
 			'ok'
 		],
 		[
