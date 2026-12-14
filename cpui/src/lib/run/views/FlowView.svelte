@@ -95,8 +95,11 @@
 	</div>
 {:else}
 	<div class="view list">
-		<div class="title display">{t('runview.flow.formula')}</div>
-		<div class="sub mono faint">{rs.run?.flowName ?? ''} {hash}</div>
+		<!-- On a phone the Flow tab above says it; the flow's name stays. -->
+		<div class="title display wide-only">{t('runview.flow.formula')}</div>
+		<div class="sub mono faint">
+			{rs.run?.flowName ?? ''} <span class="wide-only">{hash}</span>
+		</div>
 		{#each rows as r, i (r.id)}
 			{#if opens(i)}<div class="vph mono faint" title={t('runview.flow.phase')}>
 					{opens(i)}

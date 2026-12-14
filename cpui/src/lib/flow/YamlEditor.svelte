@@ -221,4 +221,10 @@
 	.ye :global(.cm-editor) {
 		height: 100%;
 	}
+	/* A phone types at 16px, or iOS zooms the page when the editor takes focus. */
+	@media (max-width: 760px) {
+		.ye :global(.cm-scroller) {
+			font-size: var(--fs-input);
+		}
+	}
 </style>

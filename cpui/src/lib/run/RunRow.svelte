@@ -70,7 +70,7 @@
 			<!-- Only a link: no merge request is nothing here, not a "—". -->
 			{#if run.mrs.length || run.mrUrl}<MrLink {run} />{/if}
 		{:else}
-			<span class="mono faint id">{shortId(run.id)}</span>
+			<span class="mono faint id wide-only">{shortId(run.id)}</span>
 			<span class="mono faint" title={fmtAbs(run.updatedAt)}>{age(run.updatedAt)}</span>
 		{/if}
 	</span>

@@ -71,8 +71,8 @@
 		color: var(--text);
 	}
 	.tp.rail {
-		width: 40px;
-		height: 26px;
+		min-width: 40px;
+		min-height: 26px;
 		padding: 0;
 		justify-content: center;
 	}

@@ -25,6 +25,7 @@
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import { I } from '$lib/design/icons';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import WorkshopChips from '$lib/workshop/WorkshopChips.svelte';
 	import WorkshopBadge from '$lib/workshop/WorkshopBadge.svelte';
@@ -125,7 +126,12 @@
 	const fallbackName = $derived(fleet.projectById.get(projectId)?.name);
 </script>
 
+<!-- The vial tile is the desk's sense of the workshop: a phone gives its
+     header's room to the name and what needs doing. -->
+{#snippet badge()}<WorkshopBadge {projectId} live={live.length} />{/snippet}
+
 <PageHeader
+	lead={viewport.phone ? undefined : badge}
 	crumbs={[
 		{ label: t('nav.desk'), href: to.desk() },
 		{ label: t('page.workshops.title'), href: to.workshops() },
@@ -133,7 +139,6 @@
 	]}
 	title={project?.name ?? fallbackName ?? ''}
 >
-	{#snippet lead()}<WorkshopBadge {projectId} live={live.length} />{/snippet}
 	{#snippet chip()}
 		{#if live.length}<span class="pill tint-running"
 				><span class="dot pulse"></span>{t('page.desk.nLive', { count: live.length })}</span
@@ -146,16 +151,16 @@
 		{#if project}
 			{@const href = repoHref(project.repo.url)}
 			{#if href}
-				<a class="mono repo" {href} target="_blank" rel="noreferrer"
+				<a class="mono repo wide-only" {href} target="_blank" rel="noreferrer"
 					>{repoLabel(project.repo.url)} {I.external}</a
 				>
 			{:else}
-				<span class="mono repo">{project.repo.url}</span>
+				<span class="mono repo wide-only">{project.repo.url}</span>
 			{/if}
-			{#if project.repos?.length}<span class="faint"
+			{#if project.repos?.length}<span class="faint wide-only"
 					>{t('page.workshops.moreRepos', { count: project.repos.length })}</span
 				>{/if}
-			<span class="mono faint">{I.branch} {project.repo.defaultBranch}</span>
+			<span class="mono faint wide-only">{I.branch} {project.repo.defaultBranch}</span>
 			<WorkshopChips {project} {integrations} />
 		{:else if !error}
 			<span class="meta-skel"><Skeleton lines={1} /></span>
@@ -168,7 +173,7 @@
 	{/snippet}
 </PageHeader>
 
-<div class="wt glass">
+<div class="wt glass bleed">
 	<Tabs
 		label={t('page.workshop.sections')}
 		value={tab}

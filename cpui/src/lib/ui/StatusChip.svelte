@@ -72,7 +72,9 @@
 		{:else if state === 'failed'}
 			<span class="g">✕</span>
 		{:else if state === 'paused'}
-			<span class="g">❚❚</span>
+			<!-- Drawn, at the dot's size: the ❚❚ character fills the whole line
+			     and outweighed the label. -->
+			<span class="pz" aria-hidden="true"></span>
 		{:else}
 			<!-- Only the running/provisioning dot glows; waiting's ink dot just pulses. -->
 			<span class="live-dot" class:flat={tone !== 'tint-running'} class:pulse={live}></span>
@@ -107,6 +109,19 @@
 	}
 	.g {
 		font-size: var(--fs-id);
+	}
+	/* Paused: two bars in the dot's 7px box. */
+	.pz {
+		flex: none;
+		width: 7px;
+		height: 8px;
+		box-sizing: border-box;
+		border-inline: 2.5px solid currentColor;
+	}
+	.sc.dense .pz {
+		width: 6px;
+		height: 7px;
+		border-inline-width: 2px;
 	}
 	.aside {
 		font-size: var(--fs-aside);

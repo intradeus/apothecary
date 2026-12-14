@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { select, stubGeometry } from '$test/fixtures/review';
+import { asPhone } from '$test/helpers';
 import { frameAgent, type FrameConfig } from './frameAgent';
 import { locate, rangeAt, textOffset, type CommentAnchor } from './reviewDoc';
 
@@ -88,6 +89,31 @@ describe('frameAgent', () => {
 				anchor: at('double charge'),
 				rect: { left: 100, top: 200, right: 150, bottom: 220 }
 			});
+		});
+
+		it('on a touch screen, asks once the selection has rested, with no touchend', () => {
+			asPhone();
+			start();
+			post.mockClear();
+			const text = textOf('p', 1);
+			select(text, 12, text, 25);
+			document.dispatchEvent(new Event('selectionchange'));
+			vi.advanceTimersByTime(400);
+			document.dispatchEvent(new Event('selectionchange'));
+			vi.advanceTimersByTime(400);
+			expect(posted('select')).toHaveLength(0);
+			vi.advanceTimersByTime(200);
+			expect(posted('select')).toEqual([expect.objectContaining({ quote: 'double charge' })]);
+		});
+
+		it('with a mouse, waits for the button to be let go', () => {
+			start();
+			post.mockClear();
+			const text = textOf('p', 1);
+			select(text, 12, text, 25);
+			document.dispatchEvent(new Event('selectionchange'));
+			vi.advanceTimersByTime(1000);
+			expect(posted('select')).toHaveLength(0);
 		});
 
 		it('has no heading above the first one, and a heading’s own text is under it', () => {

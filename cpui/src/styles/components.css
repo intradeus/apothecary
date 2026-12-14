@@ -567,6 +567,8 @@ a.brand {
 .seg > button,
 .seg > a {
 	all: unset;
+	/* all: unset makes it content-box: a min-height would add to the padding. */
+	box-sizing: border-box;
 	cursor: pointer;
 	white-space: nowrap;
 	display: inline-flex;
@@ -613,6 +615,7 @@ a.brand {
 .tabs > button,
 .tabs > a {
 	all: unset;
+	box-sizing: border-box;
 	cursor: pointer;
 	white-space: nowrap;
 	display: inline-flex;
@@ -708,6 +711,12 @@ a.brand {
 .menu-item:focus-visible {
 	background: var(--fill-3);
 }
+.menu-item:disabled,
+.menu-item[aria-disabled='true'] {
+	opacity: var(--o-disabled);
+	cursor: default;
+	pointer-events: none;
+}
 .menu-item.on {
 	background: var(--selected-bg);
 	box-shadow:
@@ -749,7 +758,7 @@ a.brand {
 :where(textarea) {
 	width: 100%;
 	font-family: var(--font-body);
-	font-size: var(--fs-body);
+	font-size: var(--fs-input);
 	color: var(--text);
 	padding: 7px 10px;
 	border-radius: var(--r-row);
@@ -1334,5 +1343,190 @@ dl.kv.code > dd {
 @container review (max-width: 700px) {
 	.side-scroll {
 		overflow: visible;
+	}
+}
+
+/* Read by a screen reader, never seen (a header over a column of buttons). */
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+/* ── touch and phone (frontend-standards "Mobile") ──────────────────────── */
+
+/* A finger: everything it can press is at least --hit tall (44px), the
+ * icon buttons square at it. A text link inside a sentence (.linklike)
+ * stays inline: its line is the target. Third-party widgets keep their own
+ * sizes, as above. */
+@media (pointer: coarse) {
+	:where(button:not(.svelte-flow *, .xterm *)),
+	.btn,
+	.tabs > button,
+	.tabs > a,
+	.menu-item,
+	.rowbtn,
+	:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'])) {
+		min-height: var(--hit);
+	}
+	/* A segmented control is the target, 44px with its inset: its options
+	 * fill it rather than spill out of it. */
+	.seg > button,
+	.seg > a {
+		min-height: calc(var(--hit) - 8px);
+	}
+	.seg {
+		min-height: var(--hit);
+	}
+	.btn-icon {
+		min-width: var(--hit);
+		min-height: var(--hit);
+	}
+	/* A small button sits in a row or a card that is itself the larger
+	 * target (a stretched link, the row's own tap): 36px, its type small. */
+	.btn-sm {
+		min-height: var(--hit-sm);
+	}
+	.btn-icon.btn-sm {
+		min-width: var(--hit-sm);
+		min-height: var(--hit-sm);
+	}
+	.linklike {
+		min-height: 0;
+		min-width: 0;
+	}
+	.tabs {
+		min-height: calc(var(--hit) + 8px);
+	}
+	input[type='checkbox'],
+	input[type='radio'] {
+		width: 20px;
+		height: 20px;
+	}
+	/* Close enough to tell apart under a fingertip. */
+	.form-actions,
+	.chips {
+		gap: 8px;
+	}
+}
+
+/* A phone: one column, the essentials, the action under the thumb. */
+@media (max-width: 760px) {
+	/* What a phone leaves out (an id beside a title, a second timestamp, a
+	 * legend): mark it .wide-only. What only a phone shows: .phone-only.
+	 * Tripled, so it outweighs the display a component's scoped class gives
+	 * the same element (.r.svelte-x is two classes), without !important. */
+	.wide-only.wide-only.wide-only {
+		display: none;
+	}
+	/* The page's windows reach the screen's edges: on a phone, a gutter of
+	 * backdrop on each side costs width and reads as a desktop shrunk. The
+	 * page (.page) and the strips above it (.bleed: its header, its tabs)
+	 * stack, a hairline between them; the tab bar stays the one island.
+	 * Tripled, to outweigh a component's own margin and radius. */
+	.page.page.page,
+	.bleed.bleed.bleed {
+		margin: 0;
+		border-radius: 0;
+		border-width: 0 0 1px;
+	}
+	.page.page.page {
+		padding: 12px;
+		border-bottom: 0;
+	}
+	/* A page's main action (a .page-action in the header) is its glyph alone: the
+	 * label stays the button's name for a screen reader. */
+	.page-action .page-action-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.page-action {
+		min-width: var(--hit);
+		min-height: var(--hit);
+		padding: 0 12px;
+		font-size: var(--fs-title);
+	}
+	/* Fields: never under 16px, or iOS zooms the page when one takes focus. */
+	input.mono,
+	textarea.mono,
+	.form-dense input:not([type='checkbox'], [type='radio']),
+	.form-dense textarea {
+		font-size: var(--fs-input);
+	}
+	/* A form's buttons share the row, wide enough to hit with a thumb. */
+	.form-actions {
+		flex-wrap: wrap;
+	}
+	.form-actions > button,
+	.form-actions > .btn {
+		flex: 1 1 auto;
+	}
+	.pane-head {
+		padding: 10px 12px;
+	}
+	.pane-body {
+		padding: 12px;
+	}
+	.pane-foot {
+		padding: 9px 12px;
+	}
+	.pane-sub {
+		padding: 10px 12px 4px;
+	}
+	th {
+		padding: 8px 10px;
+	}
+	td {
+		padding: 10px;
+	}
+	.rows > .r {
+		padding: 10px 12px;
+	}
+	/* Filters: the search takes its own row, what narrows it shares the next. */
+	.filters > .fieldbox:first-child {
+		flex: 1 1 100%;
+	}
+	.filters > .select,
+	.filters > .seg {
+		flex: 1 1 auto;
+	}
+	/* Key/value pairs stack: the key over its value. */
+	dl.kv {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0;
+	}
+	dl.kv > dd + dt {
+		margin-top: 8px;
+	}
+	.card-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.vbar {
+		padding: 8px;
+	}
+	.doc-scroll {
+		padding: 12px 14px 32px;
+	}
+}
+/* A touch screen with no keyboard: key caps ("⌘K", "esc") say nothing. */
+@media (hover: none) and (pointer: coarse) {
+	.kbd {
+		display: none;
+	}
+}
+@media (min-width: 761px) {
+	.phone-only.phone-only.phone-only {
+		display: none;
 	}
 }

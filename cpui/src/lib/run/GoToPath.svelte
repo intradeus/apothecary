@@ -166,6 +166,8 @@
 				aria-controls={here && !here.error ? `${uid}-list` : undefined}
 				aria-activedescendant={hi >= 0 ? `${uid}-${hi}` : undefined}
 				autocomplete="off"
+				autocapitalize="off"
+				enterkeyhint="go"
 				spellcheck="false"
 				bind:value
 				oninput={() => {
@@ -228,6 +230,7 @@
 	.list {
 		max-height: 260px;
 		overflow: auto;
+		overscroll-behavior: contain;
 		display: flex;
 		flex-direction: column;
 		gap: 1px;

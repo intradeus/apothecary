@@ -208,4 +208,9 @@
 	.help {
 		margin: 0;
 	}
+	@media (max-width: 760px) {
+		.ch:not(.embedded) {
+			padding: 0 12px 16px;
+		}
+	}
 </style>

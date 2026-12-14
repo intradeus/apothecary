@@ -80,6 +80,77 @@ Every role has one family, so code can build the name from a `Hue`:
 
 Five files in cascade order, described at the top of `src/app.css`. `themes.css` and `tokens.css` are the only ones that define tokens for the whole app.
 
+## Mobile
+
+A phone gets a first-class app, not the desktop shrunk. The rules come from WCAG 2.2 (1.4.10 Reflow, 2.5.8 Target Size), Apple's Human Interface Guidelines (44pt targets) and Material (48dp), and from how mobile browsers behave (iOS zooms into a field typed under 16px; `vh` includes the browser's hidden bars). Most of it is already done for you by the shared layer: a component that uses tokens and shared classes is mostly right on a phone without a line of its own.
+
+**Two axes, two media features.** Layout follows the width; target size follows the pointer.
+
+| Query | Means | Where it's written |
+| --- | --- | --- |
+| `(max-width: 760px)` | a **phone**: one column, the essentials | `tokens.css` raises the type a step and shrinks the gaps; components restructure |
+| `(max-width: 1000px)` | **narrow**: side columns fold under the main one |  |
+| `(max-width: 1180px)` | **wide** stops here |  |
+| `(pointer: coarse)` | a **finger**, on any screen | `tokens.css` raises `--hit` to 44px; `components.css` gives every button, tab, row, menu item and field that height |
+
+Those three widths, and nothing else; `min-width` is one px past (761, 1001, 1181). `check-tokens` fails on any other `@media` width. A `@container` query is about its pane, not the screen, and is free. In code, read `viewport.phone`, `.narrow` or `.coarse` from `$lib/ui/viewport.svelte` (the same queries, from `$lib/design/tokens`), and only to change structure; a style change stays in CSS.
+
+**Targets.**
+
+- Anything pressable is at least `var(--hit)` tall (28px with a mouse, 44px under a finger). Never write a px height for a control; use `min-height: var(--hit)`, or `--hit-sm` for an icon inside a chip or row. The shared button, tab, segmented, menu-item, rowbtn and field rules already do it.
+- A `.btn-sm` is 36px under a finger (`--hit-sm`), not 44: it sits in a row or card that is itself the larger target (a stretched link). Its type stays small; never give a row's button a page action's size.
+- A segmented control is one target: the strip is 44px and its options fill it (`--hit` less its inset), never spill past it. An element styled after `all: unset` is `content-box` again: set `box-sizing: border-box` before giving it a `min-height`.
+- Targets in a row sit at least 8px apart.
+- A text link inside a sentence (`.linklike`) is exempt: its line is the target.
+
+**Type.**
+
+- Sizes come from the `--fs-*` tokens, which step up on a phone (body 15px, labels 14px, the smallest 12px). A px font size anywhere else is a lint error already; on a phone it would also stay small.
+- A field types at `--fs-input`, 16px on a phone. Below that, iOS zooms the page when the field takes focus. Inputs and textareas get it by default; a component that sets its own field size uses `--fs-input` too.
+
+**Less on a phone.** A phone shows what someone needs to decide or act on the go, and nothing more. For each row, card and header, keep:
+
+- what it is (the title)
+- its state (the chip)
+- the one thing to do with it
+
+Leave out, with `.wide-only`:
+
+- ids and hashes beside a title
+- a second timestamp, durations and costs where the state says enough
+- legends, ledes and help text a field doesn't need to be filled in
+- counts the tabs or filters already show
+- columns past the second
+
+`.phone-only` is the reverse: a phone's own affordance, such as a back link or a "show details" toggle. Leaving something out is not hiding something required: an error, a warning, or the reason a button is disabled always shows.
+
+**Layout.**
+
+- **Edge to edge.** On a phone the page's windows reach the screen's sides: `.page`, and the strips stacked above it marked `.bleed` (`PageHeader`, a workshop's tabs), lose their margin and corners and meet at a hairline. The backdrop shows only around the floating tab bar. A layout that frames the page itself (the system hub) drops its own padding on a phone too.
+- **One column.** Nothing scrolls the page sideways at 320px (WCAG 1.4.10). Sideways scrolling is only for an element made for it: a tab strip (it fades its edges), code, a diff, a log.
+- **Tables** keep two columns at most on a phone: the title cell takes the width, the rest are `.wide-only` or fold into the title cell's second line. A grid row (`.rows > .r`) restates its `grid-template-columns` under the phone query.
+- **Master and detail** (inbox, a list beside its item, a settings hub) show one at a time on a phone: the list, then the item with a way back. Never both stacked in one scroll.
+- **The page header** is a strip: the title, the trail as one link up (`Breadcrumbs` does it), and the actions. Anything else is `.wide-only` unless it is the page's state.
+- **The page's main action** stays at the header's top right, beside the title, as its glyph alone. Mark the button `.page-action` and wrap its label in `<span class="page-action-label">`: on a phone the label is hidden but still names the button for a screen reader (`{I.add} <span class="page-action-label">{label}</span>`, the space outside the span). Where an action has a better home on a phone, it moves there: a list's New sits at the end of its filter row, beside Refresh (`TicketList`'s `action`, `.phone-only`), and the header's copy is `.wide-only`.
+- **Overlays.** `Modal` rises from the bottom edge, full width, its buttons sharing the foot. `Popover` spans the screen under (or over) its anchor. `Sheet` is the drawer. All of this is built in; don't override it per use.
+- **The thumb.** The primary action sits low: in a sticky foot (`SaveBar`, a form's actions) or the card it acts on. `.form-actions` buttons share the row on a phone.
+- **Chrome.** The tab bar and the corner's buttons clear the home indicator (`--safe-*`, `viewport-fit=cover`). A fixed thing at the bottom sits above `--tabbar-h`. Heights relative to the screen are `dvh`, never `vh` (`check-tokens` holds it).
+- **Nothing floats on every page.** The assistant has no corner button on a phone: the More drawer has an Assistant entry, and it opens as the whole screen. `--fab-clear-*` are 0 on a phone, so nothing keeps clear of an empty corner.
+- **The tab bar's icons** share one box (the same size, the count on the icon's corner), so they line up whatever the labels' widths.
+- **Desktop-only tools** (dragging windows on the desk, wiring a flow on its canvas) get a phone form that reads and acts, not one that edits by dragging: the desk is one window with tabs, the flow is its list of stages. Say so where the editing lives ("Edit on a larger screen"), don't show a broken canvas.
+
+**Touch.**
+
+- **Nothing only on hover.** A control revealed on hover is always visible under `(hover: none)`. A tooltip is never the only place something is said (`InfoTip` opens on a tap).
+- **Gestures are shortcuts.** A swipe or a long-press always has a button too.
+- **Scrollers contain their scroll.** An inner scroller or a sheet sets `overscroll-behavior: contain`, so the page behind doesn't move. The shell itself never scrolls.
+- **Fields say what they take:** `type`, `inputmode`, `autocomplete` and `enterkeyhint`, so the phone shows the right keyboard. Nothing takes focus on its own on a phone, because that opens the keyboard over the page.
+
+**Tests and checks.**
+
+- A structural phone change gets a test with `asPhone()` from `$test/helpers`, which makes `matchMedia` answer as a phone with a finger until the test ends.
+- A visual change gets a look at 390×844 (and 320 wide, for reflow) in the browser, as any visual change does.
+
 ## Components
 
 A component earns its place with behaviour or structure. A wrapper that only renames a CSS class doesn't: `.field`, `.pane` and `.card-in` stay classes. Before writing one, check the [catalogue](../cpui/src/lib/ui/README.md).
@@ -111,7 +182,7 @@ Routes too, named without SvelteKit's `+` (which it keeps for its own files): `+
 
 No two names under `src/` may differ only by case: macOS's filesystem is case-insensitive, so `noise.svelte.ts` beside `Noise.svelte` resolves to the wrong file there. A rune module next to its component is named after what it exports instead (`noiseState.svelte.ts`, `headerSlot.svelte.ts`). `check-tests` enforces this too.
 
-The stack is Vitest, Testing Library and jsdom. Shared pieces live in `src/test`, imported as `$test`: the jsdom stubs (`setup.ts`), `text()`, `deferred()` and `rect()` (`helpers.ts`), and domain fixtures such as `aRun({ state: 'failed' })` (`fixtures.ts`).
+The stack is Vitest, Testing Library and jsdom. Shared pieces live in `src/test`, imported as `$test`: the jsdom stubs (`setup.ts`), `text()`, `deferred()`, `rect()` and `asPhone()` (`helpers.ts`), and domain fixtures such as `aRun({ state: 'failed' })` (`fixtures.ts`).
 
 - **Test what a user or caller can see:** what renders for given props, what a click or key does, which callback or API call fires, and each state (loading, empty, error, disabled, busy). Start from the branches and the edge cases.
 - **Query like a user:** by role, label or visible text. Assert on a class only when the class is the behaviour, such as `.tint-success` chosen from a prop.
@@ -132,7 +203,7 @@ jsdom has no layout and no CSS, so tests can't see a rule that stopped applying.
 | `npm run test:coverage` | Vitest | The tests, plus the coverage floor in `vite.config.ts`. Raise it when coverage rises, never lower it. |
 | `npm run lint:code` | ESLint | No `any`, unused code, `{@html}`, `alert`, `console.log`. |
 | `npm run lint:styles` | Stylelint | Literals where a token belongs, `!important`, naming. |
-| `npm run lint:tokens` | `scripts/check-tokens.mjs` | Palette privacy, raw colours, `[data-theme]`, every `var()` resolves, every `Hue` has its family. |
+| `npm run lint:tokens` | `scripts/check-tokens.mjs` | Palette privacy, raw colours, `[data-theme]`, every `var()` resolves, every `Hue` has its family, the three breakpoints, `dvh` not `vh`. |
 | `npm run lint:layers` | `scripts/check-layers.mjs` | The rank table, no loose files. |
 | `npm run lint:tests` | `scripts/check-tests.mjs` | Every component, module and route (but those `UNTESTED_ROUTES` still lists) has a test beside it; that list only shrinks; no two names under `src/` differ only by case. |
 | `npm run check:themes` | `scripts/check-themes.mjs` | Every theme block defines every token. |

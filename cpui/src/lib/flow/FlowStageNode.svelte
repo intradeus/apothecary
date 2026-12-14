@@ -12,6 +12,7 @@
 		type DocSequence,
 		type DocStage
 	} from '$lib/domain/flowdoc';
+	import { sequenceOfStage, stageDetail } from '$lib/flow/stageDetail';
 
 	let { id, data, selected }: NodeProps = $props();
 	const stage = $derived(data.stage as DocStage);
@@ -24,11 +25,7 @@
 	const actions = $derived((data.actions ?? []) as ActionContract[]);
 	// A sequence stage says what it runs: its sequence's chain, and its
 	// description on hover. Clicking it opens the sequence beside the flow.
-	const sequence = $derived(
-		stage.type === 'sequence'
-			? ((data.sequences ?? []) as DocSequence[]).find((q) => q.id === stage.sequence)
-			: undefined
-	);
+	const sequence = $derived(sequenceOfStage(stage, (data.sequences ?? []) as DocSequence[]));
 
 	// Dataflow ports: one dot per artifact the stage reads (left) and writes
 	// (right). Distinct from the colored control handles: these are NOT
@@ -56,38 +53,9 @@
 	// own handle colour variable.
 	const hh = (kind: keyof typeof EDGE_HUE) =>
 		`--xy-handle-background-color: var(--${EDGE_HUE[kind]})`;
-	// `unset` marks a placeholder (nothing chosen yet), styled muted.
-	const detail = $derived.by((): { text: string; unset: boolean } => {
-		const set = (text: string) => ({ text, unset: false });
-		const unset = (text: string) => ({ text, unset: true });
-		if (stage.type === 'agent')
-			return stage.agent ? set(stage.agent) : unset(t('flow.node.noAgent'));
-		if (stage.type === 'command')
-			return stage.run_ref
-				? set(stage.run_ref)
-				: stage.run
-					? set(t('flow.node.script'))
-					: unset(t('flow.node.noCommand'));
-		if (stage.type === 'action')
-			return stage.action ? set(stage.action) : unset(t('flow.node.noAction'));
-		if (stage.type === 'wait')
-			return stage.for
-				? set(t('flow.node.waitFor', { signal: stage.for }))
-				: unset(t('flow.node.waitFor', { signal: t('flow.node.noSignal') }));
-		// A service stage says what it does to which: "start $app".
-		if (stage.type === 'service')
-			return stage.service
-				? set(`${stage.do ?? 'start'} ${stage.service}`)
-				: unset(t('flow.node.noService', { do: stage.do ?? 'start' }));
-		if (stage.type === 'sequence')
-			return !stage.sequence
-				? unset(t('flow.node.noSequence'))
-				: sequence
-					? set(`${sequence.id}: ${sequence.stages.map((q) => q.id).join(' → ')}`)
-					: unset(t('flow.node.unknownSequence', { sequence: stage.sequence }));
-		if (stage.type === 'manual') return set(stage.question || t('flow.node.byHand'));
-		return set(stage.question || t('flow.node.asksHuman'));
-	});
+	// What it does, in one line; `unset` marks a placeholder (nothing
+	// chosen yet), styled muted.
+	const detail = $derived(stageDetail(stage, (data.sequences ?? []) as DocSequence[]));
 </script>
 
 <div

@@ -142,7 +142,7 @@
 			<label for="nr-goal">{t('run.rerun.direction')}</label>
 			<textarea id="nr-goal" bind:value={goal} rows="3" placeholder={t('run.rerun.directionPh')}
 			></textarea>
-			<span class="help">{t('run.rerun.directionHelp')}</span>
+			<span class="help wide-only">{t('run.rerun.directionHelp')}</span>
 		</div>
 		<AttachFiles bind:files label={t('run.rerun.attach')} compact workshop={run?.projectId} />
 		{#if run?.projectId}
@@ -181,7 +181,15 @@
 		{:else}
 			<div class="field">
 				<label for="nr-flow">{t('run.rerun.flow')}</label>
-				<input id="nr-flow" class="mono" bind:value={flow} placeholder={run?.flowName} />
+				<input
+					id="nr-flow"
+					class="mono"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					bind:value={flow}
+					placeholder={run?.flowName}
+				/>
 			</div>
 		{/if}
 		{#if error}<div class="error">{error}</div>{/if}

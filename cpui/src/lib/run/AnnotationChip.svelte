@@ -91,6 +91,7 @@
 		padding: 6px 8px;
 		max-height: 160px;
 		overflow: auto;
+		overscroll-behavior: contain;
 		border-radius: var(--r-xs);
 		background: var(--code-bg);
 		color: var(--text-code);
@@ -99,5 +100,11 @@
 	}
 	.comment {
 		font-size: var(--fs-meta);
+	}
+	/* A field types at 16px on a phone, or iOS zooms in on it. */
+	@media (max-width: 760px) {
+		.comment {
+			font-size: var(--fs-input);
+		}
 	}
 </style>

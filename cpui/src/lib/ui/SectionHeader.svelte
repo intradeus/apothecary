@@ -30,7 +30,7 @@
 <div class="sh glass">
 	<h2>{title}</h2>
 	{#if count !== undefined}<span class="count" class:hot>{count}</span>{/if}
-	{#if sub}<span class="sub">{sub}</span>{/if}
+	{#if sub}<span class="sub wide-only">{sub}</span>{/if}
 	<span class="grow" class:rule></span>
 	{#if actions}{@render actions()}{/if}
 	{#if href}<a class="small" {href}>{linkLabel} {I.forward}</a>{/if}
@@ -76,6 +76,13 @@
 	}
 	a:hover {
 		color: var(--text);
+	}
+	@media (pointer: coarse) {
+		a {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit);
+		}
 	}
 	/* A phone: the line wraps — title and actions first, the description
 	   under them in full — instead of pushing the actions off the edge. */

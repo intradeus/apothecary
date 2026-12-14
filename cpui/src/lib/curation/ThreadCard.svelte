@@ -92,6 +92,7 @@
 		margin: 4px 0 0;
 		max-height: 220px;
 		overflow: auto;
+		overscroll-behavior: contain;
 		font-size: var(--fs-meta);
 	}
 	.cms {

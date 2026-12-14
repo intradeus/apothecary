@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fleet } from '$lib/app/fleet.svelte';
 import { aProject } from '$test/fixtures';
 import { aDoc, aFlow, aStage, live } from '$test/fixtures/flow.svelte';
+import { asPhone } from '$test/helpers';
 import type { FlowEditor } from './flowEditor.svelte';
 import FlowHeader from './FlowHeader.svelte';
 
@@ -219,5 +220,121 @@ describe('FlowHeader', () => {
 	it('shows the validation in its popover once open', () => {
 		setup({ validateOpen: true, validation: { ok: true, title: 'All good' } });
 		expect(screen.getByText('All good')).toBeInTheDocument();
+	});
+
+	describe('on a phone', () => {
+		const more = () => button('More actions');
+		const menu = async () => {
+			await userEvent.click(more());
+			return screen.getByRole('menu');
+		};
+		const item = (m: HTMLElement, name: string | RegExp) =>
+			within(m).getByRole('menuitem', { name });
+
+		it('keeps Save top right, its glyph naming it, and the rest in one menu', async () => {
+			asPhone();
+			const ed = setup({ dirty: true });
+			const save = button('Save');
+			expect(save).toHaveClass('page-action');
+			expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Validate' })).not.toBeInTheDocument();
+			expect(more()).toHaveAttribute('aria-haspopup', 'menu');
+
+			const m = await menu();
+			expect(
+				within(m)
+					.getAllByRole('menuitem')
+					.map((b) => b.textContent?.trim())
+			).toEqual(['Validate', 'Versions 3', 'Clone', 'Delete…']);
+			await userEvent.click(save);
+			expect(ed.save).toHaveBeenCalledOnce();
+		});
+
+		it('puts Graph | Agents | YAML on a strip of its own, under the header', async () => {
+			asPhone();
+			const ed = setup({ tab: 'agents' });
+			const views = screen.getByRole('radiogroup');
+			expect(views.closest('header')).toBeNull();
+			expect(views.parentElement).toHaveClass('views', 'bleed');
+			expect(within(views).getByRole('radio', { name: 'Agents' })).toBeChecked();
+			await userEvent.click(within(views).getByRole('radio', { name: 'YAML' }));
+			expect(ed.switchTab).toHaveBeenCalledExactlyOnceWith('yaml');
+		});
+
+		it('acts from the menu, closing it', async () => {
+			asPhone();
+			const ed = setup();
+			await userEvent.click(item(await menu(), 'Validate'));
+			expect(ed.validate).toHaveBeenCalledOnce();
+			expect(more()).toHaveAttribute('aria-expanded', 'false');
+
+			await userEvent.click(item(await menu(), /Versions/));
+			expect(ed.showVersions).toBe(true);
+			await userEvent.click(item(await menu(), 'Clone'));
+			expect(ed.cloning).toBe(true);
+			await userEvent.click(item(await menu(), 'Delete…'));
+			expect(ed.remove).toHaveBeenCalledOnce();
+		});
+
+		it('saves a template as a copy, and offers no delete', async () => {
+			asPhone();
+			setup({ dirty: true, flow: aFlow({ builtin: true }) });
+			expect(button('Save as copy')).toBeEnabled();
+			const m = await menu();
+			expect(within(m).queryByRole('menuitem', { name: 'Delete…' })).not.toBeInTheDocument();
+			expect(item(m, 'Clone')).toBeInTheDocument();
+		});
+
+		it('resets a template’s copy from the menu', async () => {
+			asPhone();
+			const ed = setup({ flow: aFlow({ shadowsBuiltin: true }) });
+			await userEvent.click(item(await menu(), 'Reset to built-in…'));
+			expect(ed.remove).toHaveBeenCalledOnce();
+		});
+
+		it('shows a failing validation and its warnings on its item', async () => {
+			asPhone();
+			setup({ validation: { ok: false, title: 'Invalid', warnings: ['a', 'b'] } });
+			const v = item(await menu(), /Validate/);
+			expect(v).toHaveClass('bad');
+			expect(v).toHaveTextContent('2');
+		});
+
+		it('holds what one may not do, and says why', async () => {
+			asPhone();
+			setup({ canWrite: false, dirty: true });
+			expect(button('Save')).toBeDisabled();
+			const m = await menu();
+			expect(item(m, 'Clone')).toBeDisabled();
+			expect(item(m, 'Delete…')).toHaveAttribute(
+				'title',
+				'Your role in this workshop does not allow this'
+			);
+		});
+
+		it('moves through the menu by keyboard, and closes it on Tab', async () => {
+			asPhone();
+			setup();
+			more().focus();
+			await userEvent.keyboard('{Enter}');
+			const m = screen.getByRole('menu');
+			expect(item(m, 'Validate')).toHaveFocus();
+			await userEvent.keyboard('{ArrowDown}');
+			expect(item(m, /Versions/)).toHaveFocus();
+			await userEvent.keyboard('{End}');
+			expect(item(m, 'Delete…')).toHaveFocus();
+			await userEvent.keyboard('{ArrowDown}');
+			expect(item(m, 'Validate')).toHaveFocus();
+			await userEvent.keyboard('{Home}{ArrowUp}');
+			expect(item(m, 'Delete…')).toHaveFocus();
+			await userEvent.keyboard('{Tab}');
+			expect(more()).toHaveAttribute('aria-expanded', 'false');
+		});
+
+		it('hangs the validation off the menu’s button', () => {
+			asPhone();
+			setup({ validateOpen: true, validation: { ok: true, title: 'All good' } });
+			expect(screen.getByText('All good')).toBeInTheDocument();
+		});
 	});
 });

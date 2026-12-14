@@ -41,6 +41,7 @@
 		display: flex;
 		flex-direction: column;
 		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	.nw > :global(*) {
 		margin-block: auto;

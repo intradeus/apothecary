@@ -104,7 +104,7 @@
 					<dd class="mono">{info.container}</dd>
 				{/if}
 			</dl>
-			<div class="help">{t('form.browser.lifecycle')}</div>
+			<div class="help wide-only">{t('form.browser.lifecycle')}</div>
 		{/if}
 		{#if info.error}<div class="error mono">{info.error}</div>{/if}
 	</div>

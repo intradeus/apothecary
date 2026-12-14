@@ -150,7 +150,7 @@
 			{/each}
 		</div>
 	{/if}
-	<span class="help">{t('run.start.skillsetsHelp')}</span>
+	<span class="help wide-only">{t('run.start.skillsetsHelp')}</span>
 {/if}
 
 <style>
@@ -170,5 +170,10 @@
 	.vr label {
 		color: var(--text-muted);
 		min-width: 0;
+	}
+	@media (pointer: coarse) {
+		.vers {
+			gap: 8px;
+		}
 	}
 </style>

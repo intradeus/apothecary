@@ -45,7 +45,7 @@
 	accent={t('page.newWorkshop.accent')}
 >
 	{#snippet meta()}
-		<span>{t('page.newWorkshop.meta')}</span>
+		<span class="wide-only">{t('page.newWorkshop.meta')}</span>
 	{/snippet}
 </PageHeader>
 

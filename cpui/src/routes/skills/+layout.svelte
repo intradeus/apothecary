@@ -18,7 +18,7 @@
 	title={t('page.skills.title')}
 	accent={t('page.skills.accent')}
 >
-	{#snippet meta()}<span>{t('page.skills.sub')}</span>{/snippet}
+	{#snippet meta()}<span class="wide-only">{t('page.skills.sub')}</span>{/snippet}
 	{#snippet actions()}{@render slot.action?.()}{/snippet}
 </PageHeader>
 

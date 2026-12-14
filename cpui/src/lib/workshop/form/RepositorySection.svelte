@@ -183,7 +183,7 @@
 				{#each shownRepos as r (r.locator)}
 					<div class="br">
 						<span class="truncate">{r.name}</span>
-						<span class="mono faint">{r.defaultBranch}</span>
+						<span class="mono faint wide-only">{r.defaultBranch}</span>
 						<button type="button" class="btn-sm btn-sel" onclick={() => pickRepo(r)}
 							>{t('form.project.use')}</button
 						>
@@ -212,21 +212,48 @@
 				bind:value={repoURL}
 				required
 				placeholder="https://gitlab.com/group/project.git"
+				inputmode="url"
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
 			/>
 		</div>
 		<div class="field">
 			<label for="p-locator">{t('form.project.locator')}</label>
-			<input id="p-locator" bind:value={locator} required class="mono" />
+			<input
+				id="p-locator"
+				bind:value={locator}
+				required
+				class="mono"
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
+			/>
 			<div class="help">{t('form.project.locatorHelp')}</div>
 		</div>
 		<div class="field">
 			<label for="p-branch">{t('form.project.defaultBranch')}</label>
-			<input id="p-branch" class="mono" bind:value={defaultBranch} />
+			<input
+				id="p-branch"
+				class="mono"
+				bind:value={defaultBranch}
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
+			/>
 			<div class="help">{t('form.project.defaultBranchHelp')}</div>
 		</div>
 		<div class="field">
 			<label for="p-agentsmd">{t('form.project.agentGuide')}</label>
-			<input id="p-agentsmd" class="mono" bind:value={agentsMD} placeholder="AGENTS.md" />
+			<input
+				id="p-agentsmd"
+				class="mono"
+				bind:value={agentsMD}
+				placeholder="AGENTS.md"
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
+			/>
 			<div class="help">{t('form.project.agentGuideHelp')}</div>
 		</div>
 		<div class="field wide">
@@ -237,6 +264,9 @@
 				bind:value={branchFormat}
 				placeholder={DEFAULT_BRANCH_FORMAT}
 				aria-invalid={!!formatError}
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
 			/>
 			<div class="help">{@html th('form.project.branchFormatHelp', placeholders)}</div>
 			{#if formatErrorText}
@@ -265,6 +295,7 @@
 	.blist {
 		max-height: 250px;
 		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	.br {
 		display: grid;
@@ -283,5 +314,17 @@
 	}
 	.br .mono {
 		font-size: var(--fs-meta);
+	}
+	/* A phone: the repository's name over its two buttons, which share the
+	   row; its default branch is left out. */
+	@media (max-width: 760px) {
+		.br {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			row-gap: 6px;
+			padding: 8px 10px;
+		}
+		.br > .truncate {
+			grid-column: 1 / -1;
+		}
 	}
 </style>

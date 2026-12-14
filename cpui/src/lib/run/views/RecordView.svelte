@@ -97,7 +97,7 @@
 				{ value: 'attachment', label: t('runview.record.attachments'), count: n('attachment') }
 			]}
 		/>
-		<span class="hint">{t('runview.record.kept')}</span>
+		<span class="hint wide-only">{t('runview.record.kept')}</span>
 		{#if all.length && rs.run}
 			<a
 				class="btn btn-sm"
@@ -210,6 +210,30 @@
 		.r > :nth-child(3),
 		.r > :nth-child(5) {
 			display: none;
+		}
+	}
+	/* A phone: the file and what to do with it. */
+	@media (max-width: 760px) {
+		.r {
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 0 12px;
+		}
+		.r > :nth-child(2),
+		.r > :nth-child(3),
+		.r > :nth-child(4),
+		.r > :nth-child(5),
+		.r.head {
+			display: none;
+		}
+		.acts {
+			gap: 16px;
+		}
+	}
+	@media (pointer: coarse) {
+		.acts > a {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit-sm);
 		}
 	}
 </style>

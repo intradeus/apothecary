@@ -665,6 +665,7 @@ export default {
 	'page.flow.validate': 'Validate',
 	'page.flow.versions': 'Versions',
 	'page.flow.clone': 'Clone',
+	'page.flow.moreActions': 'More actions',
 	'page.flow.saveCopyTitle':
 		'Saving creates your own copy under this name: it changes every workshop of yours that names it',
 	'page.flow.saving': 'Saving…',

@@ -120,6 +120,20 @@ describe('AnalyticsHome, making dashboards', () => {
 		await waitFor(() => expect(goto).toHaveBeenCalledWith('/analytics/copy'));
 	});
 
+	it('leaves duplicating to a larger screen: a phone opens a card, renames or deletes it', async () => {
+		render(AnalyticsHome);
+		await screen.findByRole('link', { name: 'Overview' });
+		const overview = cardOf('Overview');
+		// A built-in's card is its stretched link alone on a phone.
+		expect(overview.querySelector('.acts')).toHaveClass('wide-only');
+		expect(within(overview).getByRole('link', { name: 'Overview' })).toHaveClass('stretch');
+		const mine = cardOf('Mine');
+		expect(mine.querySelector('.acts')).not.toHaveClass('wide-only');
+		expect(within(mine).getByRole('button', { name: 'Duplicate' })).toHaveClass('wide-only');
+		expect(within(mine).getByRole('button', { name: 'Rename' })).not.toHaveClass('wide-only');
+		expect(within(mine).getByRole('button', { name: 'Delete' })).not.toHaveClass('wide-only');
+	});
+
 	it('says why a save failed and stays put', async () => {
 		vi.mocked(api.analytics.dashboards.create).mockRejectedValue(new Error('too many'));
 		render(AnalyticsHome);

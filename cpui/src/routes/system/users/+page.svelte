@@ -130,8 +130,13 @@
 	<Skeleton pane lines={4} />
 {:else}
 	<HeaderAction>
-		<button class="btn-primary btn-lg" aria-pressed={adding} onclick={() => (adding = !adding)}
-			>{adding ? t('page.users.close') : `${I.add} ${t('page.users.add')}`}</button
+		<button
+			class="btn-primary btn-lg page-action"
+			aria-pressed={adding}
+			onclick={() => (adding = !adding)}
+			>{adding ? I.close : I.add}
+			<span class="page-action-label">{adding ? t('page.users.close') : t('page.users.add')}</span
+			></button
 		>
 	</HeaderAction>
 
@@ -316,17 +321,39 @@
 	.reset .field {
 		margin: 0;
 	}
+	/* A phone: the person and their state (role, disabled) on the left, what
+	   to do on the right; the avatar, email and last seen are left out. */
 	@media (max-width: 760px) {
 		.urow {
-			grid-template-columns: 30px minmax(0, 1fr) auto;
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas:
+				'nm acts'
+				'st acts';
+			row-gap: 6px;
 		}
+		.urow.head,
+		.urow > :nth-child(1),
 		.urow > :nth-child(3),
-		.urow > :nth-child(4),
 		.urow > :nth-child(5) {
 			display: none;
 		}
-		.acts {
+		.urow > .nm {
+			grid-area: nm;
+		}
+		.urow > .chips {
+			grid-area: st;
+		}
+		.urow > .acts {
+			grid-area: acts;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 8px;
+		}
+		.reset {
 			flex-wrap: wrap;
+		}
+		.reset > button {
+			flex: 1 1 100%;
 		}
 	}
 </style>

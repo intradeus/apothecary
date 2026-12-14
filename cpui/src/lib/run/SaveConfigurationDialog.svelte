@@ -79,7 +79,7 @@
 		<div class="field">
 			<label for="sc-desc">{t('run.saveConfig.description')}</label>
 			<input id="sc-desc" bind:value={description} maxlength="200" />
-			<span class="help">{t('run.saveConfig.descriptionHelp')}</span>
+			<span class="help wide-only">{t('run.saveConfig.descriptionHelp')}</span>
 		</div>
 		{#if foreign}
 			<div class="error" role="alert">{t('run.saveConfig.foreign', { count: foreign })}</div>

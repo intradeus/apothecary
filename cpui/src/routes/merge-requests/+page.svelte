@@ -40,7 +40,7 @@
 >
 	{#snippet meta()}
 		<span>{t('page.mr.count', { count })}</span>
-		<span>{t('page.mr.meta')}</span>
+		<span class="wide-only">{t('page.mr.meta')}</span>
 	{/snippet}
 </PageHeader>
 

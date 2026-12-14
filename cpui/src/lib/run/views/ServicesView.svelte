@@ -242,7 +242,7 @@
 				<span class="live-dot sm hue-{upCount ? 'success' : 'muted'}" class:flat={!upCount}></span>
 				{t('runview.services.up_count', { up: upCount, total: list.length })}
 			</span>
-			{#if canAct}<span class="hint">{t('runview.services.hint')}</span>{/if}
+			{#if canAct}<span class="hint wide-only">{t('runview.services.hint')}</span>{/if}
 		</div>
 	{/if}
 
@@ -554,5 +554,20 @@
 	}
 	.foot a {
 		font-weight: 500;
+	}
+	@media (pointer: coarse) {
+		.acts {
+			gap: 8px;
+		}
+	}
+	/* A phone: each service is its name, its state, its buttons, its ports
+	 * and what went wrong. When and how it started, its probe and the
+	 * forwarding hints are for a wider screen. */
+	@media (max-width: 760px) {
+		.desc,
+		.facts,
+		.hints {
+			display: none;
+		}
 	}
 </style>

@@ -9,6 +9,9 @@
 	//
 	// The route reuses this component as the id changes (previous / next):
 	// the pages loaded and what was read stay.
+	//
+	// On a phone the trail is the way back (its one link up is the list), and
+	// the file's head keeps previous / next and the download.
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -141,7 +144,7 @@
 
 <PageHeader {crumbs} title={row?.filename ?? t('page.artifacts.title')}>
 	{#snippet actions()}
-		<a class="btn" href={listHref}>{I.back} {t('artifacts.viewer.back')}</a>
+		<a class="btn wide-only" href={listHref}>{I.back} {t('artifacts.viewer.back')}</a>
 	{/snippet}
 </PageHeader>
 
@@ -168,7 +171,7 @@
 						>{t('artifacts.viewer.download')}</a
 					>
 				{/if}
-				<a class="btn btn-sm" href={to.run(row.runId)}>{t('artifacts.viewer.run')}</a>
+				<a class="btn btn-sm wide-only" href={to.run(row.runId)}>{t('artifacts.viewer.run')}</a>
 			</span>
 		{/snippet}
 	</FileViewer>
@@ -201,5 +204,10 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
+	}
+	@media (max-width: 760px) {
+		.acts {
+			gap: 8px;
+		}
 	}
 </style>

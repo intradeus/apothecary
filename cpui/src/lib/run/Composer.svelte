@@ -200,6 +200,7 @@
 			bind:this={ta}
 			bind:value={draft}
 			rows="1"
+			enterkeyhint="send"
 			readonly={uploading}
 			placeholder={t('run.composer.placeholder')}
 			onkeydown={onKey}
@@ -329,6 +330,21 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		min-width: 0;
+	}
+	/* A phone: no key hints (its keyboard has no ⇧↵) and no take-over
+	 * hint; the room goes to the buttons. */
+	@media (max-width: 760px) {
+		.foot {
+			gap: 8px;
+			flex-wrap: wrap;
+			padding: 6px;
+		}
+		.keys {
+			display: none;
+		}
+		.comp {
+			margin: 0 calc(8px + var(--fab-clear, 0px)) 8px 8px;
+		}
 	}
 	/* Drop key hints as the Session window narrows (a container query on
 	 * the window, so its own threshold). */

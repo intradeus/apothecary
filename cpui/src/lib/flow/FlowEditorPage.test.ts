@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
@@ -15,9 +15,10 @@ import {
 	aVersion,
 	fill,
 	MAIN_PHASE,
-	pick
+	pick,
+	retype
 } from '$test/fixtures/flow.svelte';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import FlowEditorPage from './FlowEditorPage.svelte';
 import AssistantStub from '$test/fixtures/AssistantStub.svelte';
 
@@ -584,6 +585,83 @@ describe('FlowEditorPage', () => {
 			expect(
 				screen.queryByRole('button', { name: 'Fill with the assistant' })
 			).not.toBeInTheDocument();
+		});
+	});
+
+	describe('on a phone', () => {
+		async function phone(doc: FlowDoc = plainDoc()) {
+			asPhone();
+			vi.mocked(api.flows.get).mockResolvedValue(aFlow());
+			// A copy of this realm (structuredClone's is Node's): deep $state,
+			// as the editor's document is in a browser.
+			vi.mocked(api.flows.validate).mockImplementation(async () =>
+				validated(JSON.parse(JSON.stringify(doc)) as FlowDoc)
+			);
+			render(FlowEditorPage, { name: 'builder' });
+			return screen.findByRole('region', { name: 'The flow’s stages' });
+		}
+
+		it('lists the stages in place of the canvas, and opens one in a sheet', async () => {
+			const list = await phone();
+			expect(screen.queryByTestId('node')).not.toBeInTheDocument();
+			expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+
+			await userEvent.click(within(list).getByRole('button', { name: /build/ }));
+			const sheet = await screen.findByRole('dialog', { name: 'Settings' });
+			expect(within(sheet).getByDisplayValue('build')).toBeInTheDocument();
+
+			await userEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+			await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+		});
+
+		it('edits a stage in the sheet, goes into its sequence and back, and closes on Esc', async () => {
+			const list = await phone(
+				plainDoc({
+					stages: [aStage('run-lint', 'sequence', { sequence: 'lint', on_success: 'done' })],
+					sequences: [aSequence('lint', [aStage('fmt', 'command', { on_success: 'done' })])]
+				})
+			);
+			await userEvent.click(within(list).getByRole('button', { name: /run-lint/ }));
+			const sheet = await screen.findByRole('dialog', { name: 'Settings' });
+			expect(screen.getByRole('button', { name: /^Save/ })).toBeDisabled();
+			await userEvent.type(within(sheet).getByLabelText('Description'), 'Lints');
+			expect(screen.getByRole('button', { name: /^Save/ })).toBeEnabled();
+
+			const id = within(sheet).getByDisplayValue('run-lint');
+			await retype(id, 'lint-all');
+			await waitFor(() => expect(within(list).getByText('lint-all')).toBeInTheDocument());
+
+			// The panel the rename left may still be fading out: the live one is last.
+			await userEvent.click(
+				within(sheet).getAllByRole('button', { name: 'Edit sequence' }).at(-1)!
+			);
+			const back = await within(sheet).findByRole('button', { name: /stage lint-all/ });
+			await userEvent.click(back);
+			await waitFor(() => expect(within(sheet).getByDisplayValue('lint-all')).toBeInTheDocument());
+
+			await userEvent.keyboard('{Escape}');
+			await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+		});
+
+		it('opens the flow’s settings, and closes them on another tab', async () => {
+			const list = await phone();
+			await userEvent.click(within(list).getByRole('button', { name: /The flow’s settings/ }));
+			expect(await screen.findByRole('dialog', { name: 'Settings' })).toHaveTextContent(
+				'nothing selected'
+			);
+			await userEvent.click(screen.getByRole('radio', { name: 'YAML' }));
+			await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+		});
+
+		it('shows the versions in the list’s place, one at a time', async () => {
+			const list = await phone();
+			await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+			await userEvent.click(screen.getByRole('menuitem', { name: /Versions/ }));
+			await screen.findByRole('button', { name: 'Close versions' });
+			expect(list).not.toBeVisible();
+
+			await userEvent.click(screen.getByRole('button', { name: 'Close versions' }));
+			await waitFor(() => expect(list).toBeVisible());
 		});
 	});
 });

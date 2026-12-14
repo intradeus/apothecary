@@ -61,7 +61,7 @@ describe('MembersTab', () => {
 		await waitFor(() => expect(rows()).toHaveLength(3));
 		const [o, bo, cy] = rows();
 		expect(o).toHaveTextContent('@lu');
-		expect(o).toHaveTextContent('Lu Owner');
+		expect(o.querySelector('.nm')?.textContent).toBe('Lu Owner (you)');
 		expect(o).toHaveTextContent('Owner');
 		expect(bo).toHaveTextContent('@bo');
 		expect(bo).toHaveTextContent('Bo Brew');

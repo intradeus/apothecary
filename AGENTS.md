@@ -101,6 +101,12 @@ build every platform's binaries or publish images.
   dev database.
 - **Frontend** follows `docs/frontend-standards.md`: a test beside every
   component or module, role tokens only, the `check-*` scripts in `cpui/scripts`.
+- **Mobile** is first-class (`docs/frontend-standards.md`, "Mobile"): three
+  breakpoints only (760 phone, 1000, 1180) and `(pointer: coarse)` for
+  touch; targets `min-height: var(--hit)` (44px under a finger); fields at
+  `--fs-input` (16px on a phone); on a phone show the title, the state and
+  the one action, everything else `.wide-only`; master/detail one at a
+  time; `dvh`, never `vh`. Look at a UI change at 390×844 too.
 - Only `build/` receives build output: a stray binary under `workspace/`
   would ship inside the daemon.
 

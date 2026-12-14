@@ -7,6 +7,10 @@
 	// are the exception: they live in a tracker, so a typed search asks the
 	// current workshop's source (the first workshop off a workshop's pages),
 	// once the typing pauses.
+	//
+	// On a phone it hangs from the top edge, full width, with a close button
+	// (no Escape key) and no keyboard hints; the field waits for a tap, so the
+	// keyboard doesn't cover the list before anything is typed.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '$lib/api';
@@ -26,6 +30,8 @@
 	import Vial from '$lib/ui/Vial.svelte';
 	import Glyph from '$lib/ui/Glyph.svelte';
 	import type { GlyphName } from '$lib/design/glyphs';
+	import { I } from '$lib/design/icons';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	/** How many tickets a search shows, and how long typing pauses before one. */
 	const TICKETS_SHOWN = 20;
@@ -48,6 +54,8 @@
 		group: Group;
 		label: string;
 		sub?: string;
+		/** The sub is a keyboard shortcut: no use under a finger. */
+		keys?: boolean;
 		/** Its SVG icon ($lib/design/glyphs); none for a workshop row. */
 		glyph?: GlyphName;
 		/** A workshop row shows its vial instead of a glyph. */
@@ -58,6 +66,7 @@
 	let query = $state('');
 	let sel = $state(0);
 	let input = $state<HTMLInputElement | null>(null);
+	let dialog = $state<HTMLElement | null>(null);
 	/** The searched workshop's tickets matching the query, as its source answers. */
 	let tickets = $state<{ projectId: string; rows: TicketRow[] }>({ projectId: '', rows: [] });
 	const ticketsFrom = $derived(page.params.workshop ?? fleet.projects[0]?.id ?? '');
@@ -137,6 +146,7 @@
 						: n.chord
 							? `G ${n.chord.toUpperCase()}`
 							: undefined,
+				keys: n.id !== 'inbox' && !!n.chord,
 				run: go(n.href())
 			})),
 			{
@@ -190,13 +200,19 @@
 							run: go(to.newWorkshop())
 						}
 					]),
-			{
-				group: 'do' as const,
-				label: prefs.collapsed ? t('shell.sidebar.expand') : t('shell.sidebar.collapse'),
-				sub: '⌘\\',
-				glyph: (prefs.collapsed ? 'expand' : 'collapse') as GlyphName,
-				run: act(() => prefs.toggleCollapsed())
-			}
+			// A phone's sidebar is the drawer: nothing to collapse.
+			...(viewport.phone
+				? []
+				: [
+						{
+							group: 'do' as const,
+							label: prefs.collapsed ? t('shell.sidebar.expand') : t('shell.sidebar.collapse'),
+							sub: '⌘\\',
+							keys: true,
+							glyph: (prefs.collapsed ? 'expand' : 'collapse') as GlyphName,
+							run: act(() => prefs.toggleCollapsed())
+						}
+					])
 		];
 		for (const p of fleet.projects)
 			out.push({
@@ -306,12 +322,18 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="cp-wrap" onpointerdown={(e) => e.target === e.currentTarget && (open = false)}>
 		<div
+			bind:this={dialog}
 			class="cp island"
 			role="dialog"
 			aria-modal="true"
 			aria-label={t('shell.palette.aria')}
+			tabindex="-1"
 			transition:materialize={{ origin: 'top center', y: -10 }}
-			use:trap={{ onescape: () => (open = false), initial: () => input }}
+			use:trap={{
+				onescape: () => (open = false),
+				// Opened by a tap on Search: the keyboard rising is what was asked for.
+				initial: () => input
+			}}
 		>
 			<div class="qrow">
 				<span class="palette-glass" aria-hidden="true"><Glyph name="search" /></span>
@@ -320,10 +342,22 @@
 					bind:this={input}
 					bind:value={query}
 					onkeydown={key}
+					inputmode="search"
+					enterkeyhint="go"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
 					placeholder={t('shell.palette.placeholder')}
 					aria-label={t('shell.palette.search')}
 				/>
-				<span class="kbd">esc</span>
+				<span class="kbd keys">esc</span>
+				{#if viewport.phone}
+					<button
+						class="btn-icon"
+						aria-label={t('shell.palette.close')}
+						onclick={() => (open = false)}>{I.close}</button
+					>
+				{/if}
 			</div>
 			<div class="list" role="listbox" use:indicator>
 				{#each shown as it, i (it.group + it.label + i)}
@@ -346,7 +380,7 @@
 								/>{/if}</span
 						>
 						<span class="truncate grow">{it.label}</span>
-						{#if it.sub}<span class="sub truncate">{it.sub}</span>{/if}
+						{#if it.sub}<span class="sub truncate" class:keys={it.keys}>{it.sub}</span>{/if}
 					</button>
 				{:else}
 					<div class="empty-line none">{t('shell.palette.none', { query })}</div>
@@ -367,14 +401,14 @@
 		display: flex;
 		justify-content: center;
 		align-items: flex-start;
-		padding: 12vh 16px 16px;
+		padding: 12dvh 16px 16px;
 	}
 	.cp {
 		width: min(620px, 100%);
 		border-radius: var(--r-float);
 		display: flex;
 		flex-direction: column;
-		max-height: 64vh;
+		max-height: 64dvh;
 		overflow: hidden;
 	}
 	.qrow {
@@ -398,6 +432,7 @@
 	}
 	.list {
 		overflow: auto;
+		overscroll-behavior: contain;
 		padding: 6px;
 		display: flex;
 		flex-direction: column;
@@ -426,5 +461,37 @@
 		align-self: center;
 		text-align: center;
 		padding: 18px;
+	}
+	.cp:focus-visible {
+		outline: none;
+	}
+	/* No keyboard: no shortcuts to show. */
+	@media (hover: none), (pointer: coarse) {
+		.keys {
+			display: none;
+		}
+	}
+	/* A phone: from the top edge, full width, typing at 16px. */
+	@media (max-width: 760px) {
+		.cp-wrap {
+			padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 8px) 8px
+				calc(var(--safe-left) + 8px);
+		}
+		.cp {
+			width: 100%;
+			max-height: calc(100dvh - var(--safe-top) - var(--tabbar-h));
+		}
+		.qrow {
+			padding: 6px 6px 6px 14px;
+		}
+		.q {
+			font-size: var(--fs-input);
+		}
+		.menu-item {
+			padding-block: 10px;
+		}
+		.gh {
+			padding: 10px 10px 4px;
+		}
 	}
 </style>

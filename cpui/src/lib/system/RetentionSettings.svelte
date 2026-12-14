@@ -14,7 +14,7 @@
 		<section class="glass pane">
 			<div class="pane-head">
 				<h2>{t('page.reaper.head')}</h2>
-				<span class="muted small">{t('page.reaper.headSub')}</span>
+				<span class="muted small wide-only">{t('page.reaper.headSub')}</span>
 			</div>
 			<SettingRow
 				label={t('page.reaper.afterLabel')}
@@ -48,7 +48,7 @@
 		<section class="glass pane">
 			<div class="pane-head">
 				<h2>{t('page.storage.head')}</h2>
-				<span class="muted small">{t('page.storage.headSub')}</span>
+				<span class="muted small wide-only">{t('page.storage.headSub')}</span>
 			</div>
 			<SettingRow
 				label={t('page.storage.orphansLabel')}

@@ -6,3 +6,11 @@
  *  the theme is applied; re-read on theme change for theme-dependent ones. */
 export const token = (name: string, el: Element = document.documentElement): string =>
 	getComputedStyle(el).getPropertyValue(name).trim();
+
+/** The breakpoints of tokens.css, as media queries for code that changes
+ *  structure, not only style (one pane instead of two). CSS writes the same
+ *  values; $lib/ui/viewport reads these. */
+export const PHONE = '(max-width: 760px)';
+export const NARROW = '(max-width: 1000px)';
+/** A finger, not a mouse: touch-sized targets, no hover. */
+export const COARSE = '(pointer: coarse)';

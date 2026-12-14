@@ -10,6 +10,11 @@
 //      variable the same file declares. A typo fails instead of rendering as
 //      nothing, which is how the last reskin left dead names behind.
 //   5. Every Hue in $lib/design/hues has its full token and class family.
+//   6. A width media query uses one of the three breakpoints in tokens.css
+//      (760px phone, 1000px narrow, 1180px wide; min-width one px past), so
+//      the app changes shape at the same widths everywhere.
+//   7. Viewport heights are dvh, never vh: on a phone vh is the height with
+//      the browser's bars hidden, and a full-height thing hides under them.
 //
 // Mechanical rules with no project knowledge (px font sizes, z-index numbers,
 // !important) are stylelint's: see stylelint.config.mjs.
@@ -26,6 +31,7 @@ const STYLES = join(SRC, 'styles');
 const THEMES = join(STYLES, 'themes.css');
 const TOKENS = join(STYLES, 'tokens.css');
 
+const MAX_WIDTHS = [760, 1000, 1180];
 const PALETTE = /--(ember(-2|-text)?|sky(-text)?|gold|green|rose(-text)?|violet|teal)(?![\w-])/g;
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(/g;
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
@@ -83,6 +89,23 @@ for (const file of walk(SRC)) {
 	}
 	for (const m of raw.matchAll(/\b(?:token|px|ms)\(\s*'(--[\w-]+)'/g))
 		if (!defined.has(m[1])) report(file, raw, m.index, `unknown token ${m[1]}`);
+
+	// Rule 6: the breakpoints. Rule 7: dvh.
+	if (file.endsWith('.svelte') || file.endsWith('.css')) {
+		// @media only: a @container query is about its pane, not the screen.
+		for (const m of raw.matchAll(/@media[^{]*?\((max|min)-width:\s*([\d.]+)(px|rem|em)\)/g)) {
+			const ok = m[1] === 'max' ? MAX_WIDTHS : MAX_WIDTHS.map((w) => w + 1);
+			if (m[3] !== 'px' || !ok.includes(Number(m[2])))
+				report(
+					file,
+					raw,
+					m.index,
+					`breakpoint ${m[0]}: use ${ok.map((w) => `${m[1]}-width: ${w}px`).join(', ')} (tokens.css)`
+				);
+		}
+		for (const m of raw.matchAll(/(?<![\w.-])\d*\.?\d+vh\b/g))
+			report(file, raw, m.index, `${m[0]}: use dvh (a phone's browser bars)`);
+	}
 }
 
 // Rule 5: a Hue is a name other code builds on (`var(--${hue}-line)`, `.tint-${hue}`).

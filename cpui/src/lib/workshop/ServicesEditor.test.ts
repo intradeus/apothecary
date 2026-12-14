@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { ServiceConfig } from '$lib/domain';
 import { bindable } from '$test/fixtures/app.svelte';
+import { asPhone } from '$test/helpers';
 import ServicesEditor, {
 	blankService,
 	serviceConfigs,
@@ -375,6 +376,14 @@ describe('ServicesEditor', () => {
 		setup();
 		await userEvent.click(screen.getByRole('button', { name: /Add a service/ }));
 		await waitFor(() => expect(screen.getByLabelText('Start')).toHaveFocus());
+	});
+
+	it('opens a new service without focusing a field on a phone (no keyboard over it)', async () => {
+		asPhone();
+		setup();
+		await userEvent.click(screen.getByRole('button', { name: /Add a service/ }));
+		await new Promise((done) => requestAnimationFrame(done));
+		expect(screen.getByLabelText('Start')).not.toHaveFocus();
 	});
 
 	it('calls an unnamed service unnamed', () => {

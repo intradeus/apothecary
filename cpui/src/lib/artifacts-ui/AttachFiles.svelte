@@ -113,7 +113,7 @@
 			<span class="clip">{I.attach}</span>
 			<span>{label ?? t('attach.label')}</span>
 			{#if limits && !compact}
-				<span class="faint"
+				<span class="faint wide-only"
 					>{t('attach.max', { size: fmtBytes(limits.maxBytes) })}{kinds ? ` · ${kinds}` : ''}</span
 				>
 			{/if}
@@ -187,5 +187,10 @@
 	}
 	.chips {
 		gap: 6px;
+	}
+	@media (pointer: coarse) {
+		.chips {
+			gap: 8px;
+		}
 	}
 </style>

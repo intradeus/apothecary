@@ -55,6 +55,7 @@ export default {
 	'deskhome.cap.next': 'next:',
 	'deskhome.cap.none': 'nothing waiting for a slot',
 	'deskhome.cap.limits': 'Limits',
+	'deskhome.cap.line': 'Runs {runs} · Environments {envs} · {queued} queued',
 	'deskhome.needs.title': 'Awaiting your hand',
 	'deskhome.needs.oldest': 'oldest first',
 	'deskhome.needs.inbox': 'Open inbox',

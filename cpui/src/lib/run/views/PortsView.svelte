@@ -109,7 +109,7 @@
 			onopen={reach ? expose : undefined}
 			{busy}
 		/>
-		{#if reach}<div class="help">{t('runview.ports.forward_hint')}</div>{/if}
+		{#if reach}<div class="help wide-only">{t('runview.ports.forward_hint')}</div>{/if}
 		{#if rs.portLinks}<div class="help">{t('runview.ports.web_only')}</div>{/if}
 	{/if}
 	{#if reach && rs.portLinks}
@@ -118,6 +118,8 @@
 			<input
 				class="mono"
 				inputmode="numeric"
+				enterkeyhint="go"
+				autocomplete="off"
 				placeholder={t('runview.ports.placeholder')}
 				bind:value={input}
 				onkeydown={(e) => e.key === 'Enter' && exposeInput()}
@@ -133,12 +135,15 @@
 	{/if}
 	{#if error}<div class="error">{error}</div>{/if}
 	{#if reach && rows.length > 0}
-		<div class="caption">{t('runview.ports.forward_all')}</div>
-		<CopyCommand command={`apothecary forward ${ws}`} help={t('runview.ports.forward_help')} />
-		<CopyCommand
-			command={`apothecary forward ${ws} --same`}
-			help={t('runview.ports.forward_same_help')}
-		/>
+		<!-- Forwarding is a command for a computer: not offered on a phone. -->
+		<div class="fwd">
+			<div class="caption">{t('runview.ports.forward_all')}</div>
+			<CopyCommand command={`apothecary forward ${ws}`} help={t('runview.ports.forward_help')} />
+			<CopyCommand
+				command={`apothecary forward ${ws} --same`}
+				help={t('runview.ports.forward_same_help')}
+			/>
+		</div>
 	{/if}
 </div>
 
@@ -159,5 +164,21 @@
 	}
 	.ex input {
 		width: 130px;
+	}
+	.fwd {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		margin-top: 6px;
+	}
+	@media (max-width: 760px) {
+		.fwd {
+			display: none;
+		}
+		.ex input {
+			flex: 1;
+			width: auto;
+			min-width: 0;
+		}
 	}
 </style>

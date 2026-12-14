@@ -13,20 +13,24 @@
 	import { confirmDialog, confirmWithCheck } from '$lib/ui/confirm.svelte';
 	import TransportIcon from '$lib/ui/TransportIcon.svelte';
 	import type { RunStore } from '../store.svelte';
-	import type { HeaderAct, HeaderActions } from './actions.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
+	import type { HeaderAct, HeaderActions, MenuEntry } from './actions.svelte';
 
 	let {
 		rs,
 		actions,
 		act,
 		onrerun,
-		onretried
+		onretried,
+		items = $bindable([])
 	}: {
 		rs: RunStore;
 		actions: HeaderActions;
 		act: HeaderAct;
 		onrerun: () => void;
 		onretried: () => void;
+		/** Out: on a phone, the controls past the first, for the header's menu. */
+		items?: MenuEntry[];
 	} = $props();
 
 	const run = $derived(rs.run!);
@@ -111,82 +115,165 @@
 		// Same run, same workspace: the page re-subscribes once it continues.
 		if (await act('retry', () => api.runs.retry(run.id))) onretried();
 	}
+
+	// The one control that moves the run on (play, pause or retry), and the
+	// rest. On a phone the first is its glyph alone beside the title, the rest
+	// entries of the header's menu (`items`, which the header hands on).
+	type Primary = {
+		kind: 'play' | 'pause' | 'retry';
+		label: string;
+		title: string;
+		busy: boolean;
+		go: () => unknown;
+	};
+	const primary = $derived.by((): Primary | null => {
+		if (active) {
+			if (run.state === 'paused') {
+				const budget = run.pause?.reason === 'budget';
+				return {
+					kind: 'play',
+					label: budget ? t('run.header.playBudget') : t('run.header.play'),
+					title: budget
+						? t('run.header.playBudgetTitle', { why: run.pause?.note ?? '' })
+						: t('run.header.playTitle'),
+					busy: actions.has('play'),
+					go: () => act('play', () => api.runs.play(run.id))
+				};
+			}
+			if (run.state === 'pending') return null;
+			return {
+				kind: 'pause',
+				label: t('run.header.pause'),
+				title: t('run.header.pauseTitle'),
+				busy: actions.has('pause'),
+				go: () => act('pause', () => api.runs.pause(run.id))
+			};
+		}
+		if (run.archivedAt || (run.state !== 'failed' && run.state !== 'abandoned')) return null;
+		return {
+			kind: 'retry',
+			label: run.provisionFailed
+				? t('run.header.retryProvision')
+				: retryStage
+					? t('run.header.retryStage', { stage: retryStage })
+					: t('run.header.retry'),
+			title: run.provisionFailed
+				? t('run.header.retryProvisionTitle')
+				: t('run.header.retryTitle', { stage: retryStage ?? t('run.header.theFailedStage') }),
+			busy: actions.has('retry'),
+			go: retry
+		};
+	});
+
+	type Secondary = {
+		key: 'stop' | 'rerun' | 'archive' | 'destroy';
+		label: string;
+		title?: string;
+		busy?: boolean;
+		danger?: boolean;
+		go: () => unknown;
+	};
+	const secondary = $derived.by((): Secondary[] => {
+		if (active)
+			return [
+				{
+					key: 'stop',
+					label: t('run.header.stop'),
+					busy: actions.has('stop'),
+					danger: true,
+					go: stop
+				}
+			];
+		const rest: Secondary[] = [
+			{ key: 'rerun', label: t('run.header.rerun'), title: t('run.header.rerunTitle'), go: onrerun }
+		];
+		if (!run.archivedAt)
+			rest.push({
+				key: 'archive',
+				label: t('run.header.archive'),
+				busy: actions.has('archive'),
+				danger: true,
+				go: archive
+			});
+		else if (run.envId)
+			rest.push({
+				key: 'destroy',
+				label: t('run.header.destroyWorkspace'),
+				title: `${t('run.header.destroyWorkspaceTitle', { env: run.envId })}${
+					run.envDestroyError ? ` — ${run.envDestroyError}` : ''
+				}`,
+				busy: actions.has('archive'),
+				danger: true,
+				go: destroyWorkspace
+			});
+		return rest;
+	});
+
+	// The header's menu, on a phone only: elsewhere every control is a button.
+	$effect(() => {
+		items = viewport.phone
+			? secondary.map((s) => ({
+					key: s.key,
+					label: s.label,
+					off: locked,
+					why: denied,
+					act: s.go,
+					danger: s.danger
+				}))
+			: [];
+	});
 </script>
 
-<GlassGroup label={t('run.header.groupRun')}>
-	{#if active}
-		{#if run.state === 'paused'}
-			<button
-				class="btn-primary"
-				disabled={locked}
-				aria-busy={actions.has('play')}
-				onclick={() => act('play', () => api.runs.play(run.id))}
-				title={denied ??
-					(run.pause?.reason === 'budget'
-						? t('run.header.playBudgetTitle', { why: run.pause.note ?? '' })
-						: t('run.header.playTitle'))}
-				><TransportIcon kind="play" />
-				{run.pause?.reason === 'budget' ? t('run.header.playBudget') : t('run.header.play')}</button
-			>
-		{:else if run.state !== 'pending'}
-			<button
-				disabled={locked}
-				aria-busy={actions.has('pause')}
-				onclick={() => act('pause', () => api.runs.pause(run.id))}
-				title={denied ?? t('run.header.pauseTitle')}
-				><TransportIcon kind="pause" /> {t('run.header.pause')}</button
-			>
-		{/if}
+{#if viewport.phone}
+	{#if primary}
 		<button
-			class="btn-danger"
+			class="ctl"
+			class:btn-primary={primary.kind !== 'pause'}
 			disabled={locked}
-			aria-busy={actions.has('stop')}
-			title={denied}
-			onclick={stop}><TransportIcon kind="stop" /> {t('run.header.stop')}</button
+			aria-busy={primary.busy}
+			aria-label={primary.label}
+			title={denied ?? primary.label}
+			onclick={primary.go}
+			>{#if primary.kind === 'retry'}{I.retry}{:else}<TransportIcon
+					kind={primary.kind}
+				/>{/if}</button
 		>
-	{:else}
-		{#if !run.archivedAt && (run.state === 'failed' || run.state === 'abandoned')}
-			<button
-				class="btn-primary"
-				disabled={locked}
-				aria-busy={actions.has('retry')}
-				onclick={retry}
-				title={denied ??
-					(run.provisionFailed
-						? t('run.header.retryProvisionTitle')
-						: t('run.header.retryTitle', {
-								stage: retryStage ?? t('run.header.theFailedStage')
-							}))}
-				>{I.retry}
-				{run.provisionFailed
-					? t('run.header.retryProvision')
-					: retryStage
-						? t('run.header.retryStage', { stage: retryStage })
-						: t('run.header.retry')}</button
-			>
-		{/if}
-		<button disabled={locked} onclick={() => onrerun()} title={denied ?? t('run.header.rerunTitle')}
-			>{t('run.header.rerun')}</button
-		>
-		{#if !run.archivedAt}
-			<button
-				class="btn-danger"
-				disabled={locked}
-				aria-busy={actions.has('archive')}
-				title={denied}
-				onclick={archive}>{t('run.header.archive')}</button
-			>
-		{:else if run.envId}
-			<button
-				class="btn-danger"
-				disabled={locked}
-				aria-busy={actions.has('archive')}
-				title={denied ??
-					`${t('run.header.destroyWorkspaceTitle', { env: run.envId })}${
-						run.envDestroyError ? ` — ${run.envDestroyError}` : ''
-					}`}
-				onclick={destroyWorkspace}>{t('run.header.destroyWorkspace')}</button
-			>
-		{/if}
 	{/if}
-</GlassGroup>
+{:else}
+	<GlassGroup label={t('run.header.groupRun')}>
+		{#if primary}
+			<button
+				class:btn-primary={primary.kind !== 'pause'}
+				disabled={locked}
+				aria-busy={primary.busy}
+				onclick={primary.go}
+				title={denied ?? primary.title}
+				>{#if primary.kind === 'retry'}{I.retry}{:else}<TransportIcon kind={primary.kind} />{/if}
+				{primary.label}</button
+			>
+		{/if}
+		{#each secondary as s (s.key)}
+			<button
+				class:btn-danger={s.danger}
+				disabled={locked}
+				aria-busy={s.busy}
+				title={denied ?? s.title}
+				onclick={s.go}
+				>{#if s.key === 'stop'}<TransportIcon kind="stop" />{/if}
+				{s.label}</button
+			>
+		{/each}
+	</GlassGroup>
+{/if}
+
+<style>
+	/* The glyph alone: a square target, the label its name. */
+	.ctl {
+		min-width: var(--hit);
+		min-height: var(--hit);
+		padding: 0;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+	}
+</style>

@@ -126,6 +126,12 @@
 	}
 	.acts {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 6px;
+	}
+	@media (pointer: coarse) {
+		.acts {
+			gap: 8px;
+		}
 	}
 </style>

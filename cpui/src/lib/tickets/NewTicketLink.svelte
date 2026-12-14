@@ -27,10 +27,15 @@
 
 {#if isInternal(source)}
 	{#if projectCan(project, 'ticket:write')}
-		<a class="btn {cls}" href={to.newTicket({ project: project.id })}>{I.add} {label}</a>
+		<!-- The label is .page-action-label: a .page-action (a page's main action) shows a phone
+		     its glyph alone. -->
+		<a class="btn {cls}" href={to.newTicket({ project: project.id })}
+			>{I.add} <span class="page-action-label">{label}</span></a
+		>
 	{/if}
 {:else if source?.home}
 	<a class="btn {cls}" href={source.home} target="_blank" rel="noreferrer"
-		>{t('tickets.openIn', { name: source.name })} {I.external}</a
+		><span class="page-action-label">{t('tickets.openIn', { name: source.name })}</span>
+		{I.external}</a
 	>
 {/if}

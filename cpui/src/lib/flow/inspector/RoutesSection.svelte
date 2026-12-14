@@ -228,6 +228,9 @@
 							{:else}
 								<span class="x" aria-hidden="true">×</span>
 								<input
+									autocapitalize="off"
+									autocomplete="off"
+									spellcheck="false"
 									id="rt-{kind}-{depth}-max"
 									class="mono max"
 									list="flow-int-params"

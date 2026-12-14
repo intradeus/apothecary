@@ -103,4 +103,19 @@
 	.form-actions > button {
 		flex: 1;
 	}
+	/* A phone: clear of the notch, and centred by margin:auto, which (unlike
+	 * align-items) never clips the card's top once the keyboard leaves it
+	 * less room than it needs. */
+	@media (max-width: 760px) {
+		.gate {
+			align-items: flex-start;
+			padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 12px)
+				calc(var(--safe-bottom) + 12px) calc(var(--safe-left) + 12px);
+			overscroll-behavior: contain;
+		}
+		.card {
+			margin: auto 0;
+			padding: 20px 16px 16px;
+		}
+	}
 </style>

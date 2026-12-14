@@ -75,7 +75,7 @@
 		{:else if !runs.length}
 			<EmptyState compact title={t('analytics.drill.empty')} />
 		{:else}
-			<p class="faint caption">{t('analytics.drill.count', { count: runs.length })}</p>
+			<p class="faint caption wide-only">{t('analytics.drill.count', { count: runs.length })}</p>
 			<ul class="rows">
 				{#each runs as r (r.runId)}
 					<li class="r">
@@ -83,10 +83,10 @@
 							>{r.title || t('analytics.drill.untitled')}</a
 						>
 						<StatusChip state={r.state} archived={r.archived} size="sm" />
-						<span class="mono faint truncate">{r.flowName}</span>
-						<span class="num muted">{fmtCost(r.costUsd)}</span>
-						<span class="num muted">{fmtDuration(r.wallMs)}</span>
-						<span class="faint">{ago(r.createdAt)}</span>
+						<span class="mono faint truncate wide-only">{r.flowName}</span>
+						<span class="num muted wide-only">{fmtCost(r.costUsd)}</span>
+						<span class="num muted wide-only">{fmtDuration(r.wallMs)}</span>
+						<span class="faint wide-only">{ago(r.createdAt)}</span>
 					</li>
 				{/each}
 			</ul>
@@ -99,6 +99,7 @@
 		width: min(560px, 100vw);
 		height: 100%;
 		overflow: auto;
+		overscroll-behavior: contain;
 		padding: 18px 20px;
 		display: flex;
 		flex-direction: column;
@@ -124,5 +125,14 @@
 	.r {
 		grid-template-columns: minmax(0, 1fr) auto minmax(60px, 110px) 64px 64px 64px;
 		padding-inline: 4px;
+	}
+	/* A phone: the run and its state; the rest is on the run's page. */
+	@media (max-width: 760px) {
+		.ds {
+			padding: 12px 14px calc(12px + var(--safe-bottom));
+		}
+		.r {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
 	}
 </style>

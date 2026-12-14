@@ -114,6 +114,14 @@ export function frameAgent(
 		});
 	};
 	const onUp = () => void later(capture, 0); // let the selection settle
+	// A finger drags the selection's handles, which fire no touchend: on a
+	// touch screen, a selection that has rested a moment is taken as made.
+	const touch = typeof win.matchMedia === 'function' && win.matchMedia('(pointer: coarse)').matches;
+	let settle = 0;
+	const onSelectionChange = () => {
+		win.clearTimeout(settle);
+		settle = later(capture, 600);
+	};
 	const onKeyUp = (e: KeyboardEvent) => {
 		if (e.shiftKey || e.key === 'Shift') capture();
 	};
@@ -284,6 +292,7 @@ export function frameAgent(
 
 	doc.addEventListener('mouseup', onUp);
 	doc.addEventListener('touchend', onUp);
+	if (touch) doc.addEventListener('selectionchange', onSelectionChange);
 	doc.addEventListener('keyup', onKeyUp);
 	doc.addEventListener('click', onClick, true);
 	win.addEventListener('click', onFragment);
@@ -304,6 +313,7 @@ export function frameAgent(
 	return () => {
 		doc.removeEventListener('mouseup', onUp);
 		doc.removeEventListener('touchend', onUp);
+		doc.removeEventListener('selectionchange', onSelectionChange);
 		doc.removeEventListener('keyup', onKeyUp);
 		doc.removeEventListener('click', onClick, true);
 		win.removeEventListener('click', onFragment);

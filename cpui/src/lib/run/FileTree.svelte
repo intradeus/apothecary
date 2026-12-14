@@ -11,7 +11,14 @@
 	import Loading from '$lib/ui/Loading.svelte';
 	import { rootKey, type OpenFiles } from './openFiles.svelte';
 
-	let { files }: { files: OpenFiles } = $props();
+	let {
+		files,
+		onopen
+	}: {
+		files: OpenFiles;
+		/** A file was picked (a phone then shows it, in the tree's place). */
+		onopen?: () => void;
+	} = $props();
 
 	const isAbs = $derived('abs' in files.root);
 	const listed = $derived(files.dirs[files.rootPath]);
@@ -46,7 +53,10 @@
 	function pick(e: WorkspaceEntry) {
 		const root = files.root;
 		if (e.dir) files.toggle(e.path);
-		else files.open('abs' in root ? { abs: e.path } : { repo: root.repo, path: e.path });
+		else {
+			files.open('abs' in root ? { abs: e.path } : { repo: root.repo, path: e.path });
+			onopen?.();
+		}
 	}
 </script>
 
@@ -134,6 +144,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
+		overscroll-behavior: contain;
 		display: flex;
 		flex-direction: column;
 	}

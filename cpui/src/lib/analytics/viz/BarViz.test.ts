@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { aResult } from '$test/fixtures/analytics';
+import { asPhone } from '$test/helpers';
 import BarViz from './BarViz.svelte';
 
 const bars = (c: HTMLElement) => [...c.querySelectorAll<SVGElement>('.lc-bar')];
@@ -21,6 +22,16 @@ describe('BarViz', () => {
 			ondrill: vi.fn()
 		});
 		expect(screen.getByText('a-very-long-flow-…')).toBeInTheDocument();
+	});
+
+	it('shortens it further on a phone, where the bars need the width', () => {
+		asPhone();
+		render(BarViz, {
+			result: aResult({ labels: { flow_hash: { abc: 'a-very-long-flow-version-name' } } }),
+			width: 320,
+			ondrill: vi.fn()
+		});
+		expect(screen.getByText('a-very-long…')).toBeInTheDocument();
 	});
 
 	it('draws a series per measure, a missing value as zero', () => {

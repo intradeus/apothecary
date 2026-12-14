@@ -187,4 +187,16 @@
 	.artifacts {
 		min-width: 0;
 	}
+	@media (pointer: coarse) {
+		.chips {
+			gap: 8px;
+		}
+	}
+	/* A phone drops nothing: the zone is the Browse button's frame. */
+	@media (max-width: 760px) {
+		.drop {
+			min-height: 0;
+			padding: 16px;
+		}
+	}
 </style>

@@ -8,6 +8,10 @@
 	//
 	// Gates answer approve/reject — either carrying the review; an ask_human
 	// answers its declared option, or its text, with the review alongside.
+	//
+	// On a phone the answer's buttons leave the side pane for a foot under the
+	// file (ReviewFoot), and a touch selection opens the composer once the
+	// selection rests (a finger's handles fire no mouseup).
 	import { errorMessage } from '$lib/core/errors';
 	import { tick, untrack } from 'svelte';
 	import { api } from '$lib/api';
@@ -32,6 +36,8 @@
 	import FileViewer from '$lib/review/FileViewer.svelte';
 	import type FileView from '$lib/review/FileView.svelte';
 	import CommentList from '$lib/review/CommentList.svelte';
+	import ReviewFoot from '$lib/review/ReviewFoot.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import { confirmDialog } from '$lib/ui/confirm.svelte';
 	import Markdown from '$lib/ui/Markdown.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
@@ -200,8 +206,27 @@
 		};
 	});
 
+	// A finger drags the selection's handles, which fire no touchend on the
+	// page: once the selection has rested a moment, it is taken as made.
+	const SETTLE_MS = 600;
 	$effect(() => {
-		if (composer) composerEl?.focus();
+		if (!viewport.coarse) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const onChange = () => {
+			clearTimeout(timer);
+			timer = setTimeout(captureSelection, SETTLE_MS);
+		};
+		document.addEventListener('selectionchange', onChange);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener('selectionchange', onChange);
+		};
+	});
+
+	// The comment box takes the focus, but not on a phone: its keyboard would
+	// cover the passage just picked. A tap on the box opens it.
+	$effect(() => {
+		if (composer && !viewport.phone) composerEl?.focus();
 	});
 
 	function commitComment() {
@@ -357,7 +382,17 @@
 			? 'doc.hintImage'
 			: file?.kind === 'other' || !file?.captured
 				? 'doc.hintWhole'
-				: 'doc.hint'
+				: viewport.phone
+					? 'doc.hintPhone'
+					: 'doc.hint'
+	);
+	// On a phone the foot says why a button there is held: no tooltip there.
+	const held = $derived(
+		isGate && !said
+			? t('doc.rejectNeeds')
+			: !isGate && shape === 'fields' && missing.length
+				? t('ping.missing', { fields: missing.map(fieldLabel).join(', ') })
+				: ''
 	);
 </script>
 
@@ -426,73 +461,15 @@
 						: t('doc.summaryPlaceholder')}></textarea>
 			</label>
 			<AttachFiles bind:files label={t('doc.attachReview')} compact workshop={projectId} />
-			{#if error}<div class="error">{error}</div>{/if}
-			{#if !canAnswer}<p class="note">{t('common.needsPermission')}</p>{/if}
-			{#if isGate}
-				<div class="acts">
-					<button
-						class="btn-primary"
-						disabled={locked}
-						aria-busy={busy && sending === 'approve'}
-						onclick={() => submit('approve')}
-						>{said ? t('doc.approveWith') : t('doc.approve')}</button
-					>
-					<button
-						class="btn-sel"
-						disabled={locked || !said}
-						aria-busy={busy && sending === 'reject'}
-						title={said ? '' : t('doc.rejectNeeds')}
-						onclick={() => submit('reject')}
-					>
-						{t('doc.requestChanges')}
-					</button>
-				</div>
-			{:else if shape === 'pick' && lone}
-				<div class="acts">
-					{#each lone.options as opt, i (opt.id)}
-						<button
-							class={i === 0 ? 'btn-primary' : ''}
-							disabled={locked}
-							aria-busy={busy && sending === opt.id}
-							title={opt.detail ?? ''}
-							onclick={() => submit('accept', summary.trim(), { [lone.id]: opt.id }, opt.id)}
-							>{opt.label}</button
-						>
-					{/each}
-					{@render decline()}
-				</div>
+			{#if !viewport.phone}{@render answer()}{/if}
+			{#if !isGate && shape === 'pick' && lone}
 				<p class="help faint cap">{t('doc.pickHint')}</p>
-			{:else if shape === 'text'}
-				<div class="acts">
-					<button
-						class="btn-primary"
-						disabled={locked || !summary.trim()}
-						aria-busy={busy && sending === 'accept'}
-						onclick={sendText}
-					>
-						{t('doc.sendReview')}
-					</button>
-					{@render decline()}
-				</div>
-			{:else}
-				<div class="acts">
-					<button
-						class="btn-primary"
-						disabled={locked || missing.length > 0}
-						aria-busy={busy && sending === 'accept'}
-						title={missing.length
-							? t('ping.missing', { fields: missing.map(fieldLabel).join(', ') })
-							: ''}
-						onclick={sendForm}
-					>
-						{t('doc.sendReview')}
-					</button>
-					{@render decline()}
-				</div>
 			{/if}
-			<p class="help faint cap">
+			<p class="help faint cap" class:wide-only={!(said && savedAt)}>
 				{#if said && savedAt}
-					<span class="hue-success">{I.ok} {t('doc.draftSaved')}</span>{t('doc.draftKept')}
+					<span class="hue-success">{I.ok} {t('doc.draftSaved')}</span><span class="wide-only"
+						>{t('doc.draftKept')}</span
+					>
 				{:else}
 					{t('doc.draftsKept')}
 				{/if}
@@ -500,6 +477,79 @@
 		</footer>
 	{/snippet}
 </FileViewer>
+
+{#if viewport.phone}
+	<ReviewFoot label={t('doc.yourAnswer')}>
+		{#if held}<p class="help">{held}</p>{/if}
+		{@render answer()}
+	</ReviewFoot>
+{/if}
+
+<!-- The answer: where it was said, what holds it, and its buttons. -->
+{#snippet answer()}
+	{#if error}<div class="error">{error}</div>{/if}
+	{#if !canAnswer}<p class="note">{t('common.needsPermission')}</p>{/if}
+	{#if isGate}
+		<div class="acts">
+			<button
+				class="btn-primary"
+				disabled={locked}
+				aria-busy={busy && sending === 'approve'}
+				onclick={() => submit('approve')}>{said ? t('doc.approveWith') : t('doc.approve')}</button
+			>
+			<button
+				class="btn-sel"
+				disabled={locked || !said}
+				aria-busy={busy && sending === 'reject'}
+				title={said ? '' : t('doc.rejectNeeds')}
+				onclick={() => submit('reject')}
+			>
+				{t('doc.requestChanges')}
+			</button>
+		</div>
+	{:else if shape === 'pick' && lone}
+		<div class="acts">
+			{#each lone.options as opt, i (opt.id)}
+				<button
+					class={i === 0 ? 'btn-primary' : ''}
+					disabled={locked}
+					aria-busy={busy && sending === opt.id}
+					title={opt.detail ?? ''}
+					onclick={() => submit('accept', summary.trim(), { [lone.id]: opt.id }, opt.id)}
+					>{opt.label}</button
+				>
+			{/each}
+			{@render decline()}
+		</div>
+	{:else if shape === 'text'}
+		<div class="acts">
+			<button
+				class="btn-primary"
+				disabled={locked || !summary.trim()}
+				aria-busy={busy && sending === 'accept'}
+				onclick={sendText}
+			>
+				{t('doc.sendReview')}
+			</button>
+			{@render decline()}
+		</div>
+	{:else}
+		<div class="acts">
+			<button
+				class="btn-primary"
+				disabled={locked || missing.length > 0}
+				aria-busy={busy && sending === 'accept'}
+				title={missing.length
+					? t('ping.missing', { fields: missing.map(fieldLabel).join(', ') })
+					: ''}
+				onclick={sendForm}
+			>
+				{t('doc.sendReview')}
+			</button>
+			{@render decline()}
+		</div>
+	{/if}
+{/snippet}
 
 {#snippet decline()}
 	<button
@@ -561,7 +611,7 @@
 					</button>
 					<button class="btn-ghost" onclick={closeComposer}>{t('doc.close')}</button>
 					<span class="spacer"></span>
-					<span class="help"
+					<span class="help wide-only"
 						><span class="kbd">⌘↵</span>
 						{t('doc.addHint')} · <span class="kbd">esc</span>
 						{t('doc.closeHint')}</span

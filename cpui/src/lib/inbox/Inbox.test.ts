@@ -1,13 +1,13 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { goto, replaceState } from '$app/navigation';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { goto, pushState, replaceState } from '$app/navigation';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import { toasts } from '$lib/ui/toast.svelte';
 import { aPing, aProject, aRun } from '$test/fixtures';
 import { aHold } from '$test/fixtures/run-components';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import Inbox from './Inbox.svelte';
 
 vi.mock('$lib/api', () => ({
@@ -126,6 +126,23 @@ describe('Inbox, the pending tab', () => {
 		expect(card.queryByRole('button')).not.toBeInTheDocument();
 	});
 
+	it("leaves the run's line to a wider screen when the question already says its title", () => {
+		loaded(
+			[
+				ping('a', 'r1', 1, { question: 'Approve the plan? — fix the INVOICE' }),
+				ping('b', 'r2', 2, { question: 'Question b?' })
+			],
+			[aRun({ id: 'r1', title: 'Fix the invoice' }), aRun({ id: 'r2', title: 'Add caching' })]
+		);
+		render(Inbox);
+
+		const said = within(screen.getByRole('button', { name: /fix the INVOICE/ }));
+		expect(said.getByText('Fix the invoice').closest('.wide-only')).not.toBeNull();
+		// A question that does not say it keeps the run's title on a phone.
+		const other = within(screen.getByRole('button', { name: /Question b/ }));
+		expect(other.getByText('Add caching').closest('.wide-only')).toBeNull();
+	});
+
 	it('falls back to a short id for a run the fleet does not have', () => {
 		loaded([ping('a', '01GONERUNWXYZ', 1)], []);
 		render(Inbox);
@@ -186,6 +203,7 @@ describe('Inbox, selection', () => {
 
 		expect(selected()).toHaveTextContent('Question a?');
 		expect(replaceState).toHaveBeenCalledWith('/inbox?ping=a', {});
+		expect(pushState).not.toHaveBeenCalled();
 		expect(goto).not.toHaveBeenCalled();
 	});
 
@@ -456,5 +474,104 @@ describe('Inbox, in your hands', () => {
 		loaded([ping('a', 'r1', 1)]);
 		render(Inbox);
 		expect(screen.queryByRole('region', { name: 'In your hands' })).not.toBeInTheDocument();
+	});
+});
+
+describe('Inbox, on a phone', () => {
+	const back = () => screen.getByRole('button', { name: /All pings/ });
+	const popTo = (url: string) => {
+		history.replaceState(null, '', url);
+		window.dispatchEvent(new PopStateEvent('popstate'));
+	};
+	beforeEach(() => {
+		asPhone();
+		const spy = vi.spyOn(history, 'back').mockImplementation(() => {});
+		onTestFinished(() => spy.mockRestore());
+	});
+
+	it('shows the list alone, no ping beside it', () => {
+		loaded([ping('a', 'r1', 1), ping('b', 'r2', 2)]);
+		render(Inbox);
+		expect(cards()).toHaveLength(2);
+		expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+		expect(screen.getByRole('radiogroup', { name: 'Inbox' })).toBeInTheDocument();
+	});
+
+	it('opens a picked ping alone, as a history entry of its own, and goes back to the list', async () => {
+		loaded([ping('a', 'r1', 1), ping('b', 'r2', 2)]);
+		render(Inbox);
+		await userEvent.click(cards()[1]);
+
+		expect(pushState).toHaveBeenCalledWith('/inbox?ping=a', {});
+		expect(replaceState).not.toHaveBeenCalled();
+		expect(screen.queryByRole('button', { name: /Question/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('radiogroup', { name: 'Inbox' })).not.toBeInTheDocument();
+		expect(screen.getByText('Question a?')).toBeInTheDocument();
+		expect(approve()).toBeInTheDocument();
+
+		await userEvent.click(back());
+		expect(history.back).toHaveBeenCalledOnce();
+		expect(cards()).toHaveLength(2);
+		expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+	});
+
+	it('opens a deep link alone, and goes back by pointing the address at the inbox', async () => {
+		loaded([ping('a', 'r1', 1), ping('b', 'r2', 2)]);
+		render(Inbox, { initial: 'a' });
+		expect(screen.queryByRole('button', { name: /Question/ })).not.toBeInTheDocument();
+
+		await userEvent.click(back());
+		expect(history.back).not.toHaveBeenCalled();
+		expect(replaceState).toHaveBeenCalledWith('/inbox', {});
+		expect(cards()).toHaveLength(2);
+	});
+
+	it('goes back to the list when the router is not ready', async () => {
+		vi.mocked(replaceState).mockImplementation(() => {
+			throw new Error('router not ready');
+		});
+		loaded([ping('a', 'r1', 1)]);
+		render(Inbox, { initial: 'a' });
+		await userEvent.click(back());
+		expect(cards()).toHaveLength(1);
+	});
+
+	it("follows the phone's own Back and Forward", async () => {
+		loaded([ping('a', 'r1', 1), ping('b', 'r2', 2)]);
+		render(Inbox);
+		await userEvent.click(cards()[1]);
+
+		popTo('/inbox');
+		await waitFor(() => expect(cards()).toHaveLength(2));
+
+		popTo('/inbox?ping=b');
+		await waitFor(() => expect(screen.queryByRole('button', { name: /Question/ })).toBeNull());
+		expect(screen.getByText('Question b?')).toBeInTheDocument();
+		await userEvent.click(back());
+		expect(history.back).toHaveBeenCalledOnce();
+	});
+
+	it('goes back to the list once the run has nothing left to ask', async () => {
+		loaded([ping('a', 'r1', 1), ping('b', 'r2', 2)]);
+		vi.mocked(api.pings.answer).mockResolvedValue(undefined as never);
+		vi.mocked(api.pings.pending).mockResolvedValue([ping('b', 'r2', 2)]);
+		render(Inbox);
+		await userEvent.click(cards()[1]);
+		await userEvent.click(approve());
+
+		await waitFor(() => expect(cards()).toHaveLength(1));
+		expect(history.back).toHaveBeenCalledOnce();
+	});
+
+	it('stays on the run while it has another ping queued', async () => {
+		loaded([ping('old', 'r1', 1), ping('new', 'r1', 2)]);
+		vi.mocked(api.pings.answer).mockResolvedValue(undefined as never);
+		vi.mocked(api.pings.pending).mockResolvedValue([ping('old', 'r1', 1)]);
+		render(Inbox, { initial: 'new' });
+		await userEvent.click(approve());
+
+		await waitFor(() => expect(screen.getByText('Question old?')).toBeInTheDocument());
+		expect(back()).toBeInTheDocument();
+		expect(history.back).not.toHaveBeenCalled();
 	});
 });

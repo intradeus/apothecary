@@ -171,6 +171,9 @@
 <div class="field">
 	<label for="st-turns">{t('flow.insp.maxTurns')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="st-turns"
 		class="mono"
 		list="flow-int-params"
@@ -201,6 +204,9 @@
 <div class="field">
 	<label for="st-timeout">{t('flow.insp.timeout')}</label>
 	<input
+		autocapitalize="off"
+		autocomplete="off"
+		spellcheck="false"
 		id="st-timeout"
 		class="mono"
 		list="flow-duration-params"

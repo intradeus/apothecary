@@ -34,6 +34,7 @@
 	import { confirmDialog } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { I } from '$lib/design/icons';
+	import { viewport } from '$lib/ui/viewport.svelte';
 
 	const skillId = $derived(page.params.skillId ?? '');
 	const creating = $derived(skillId === 'new');
@@ -54,6 +55,12 @@
 	let renaming = $state<string | null>(null);
 	let renameTo = $state('');
 	let uploader = $state<HTMLInputElement | null>(null);
+	/** A phone shows one pane at a time: the files, or the file picked. */
+	let reading = $state(false);
+	function open(p: string) {
+		selected = p;
+		reading = true;
+	}
 
 	// The assistant's page mode: its fill sets the name and the text files
 	// through the guard; files that are not text stay as they are. A new
@@ -183,7 +190,7 @@
 		if (!validPath(p) || files.some((f) => f.path === p)) return;
 		files.push({ path: p, bytes: new Uint8Array(), text: '' });
 		newPath = '';
-		selected = p;
+		open(p);
 		dirty = true;
 	}
 	function removeFile(p: string) {
@@ -334,86 +341,97 @@
 	{#if error}<div class="error">{error}</div>{/if}
 
 	<div class="split">
-		<aside class="files pane">
-			<div class="pane-head"><h2>{t('skills.skill.files')}</h2></div>
-			<div class="flist">
-				{#each files as f (f.path)}
-					<div class="frow" class:sel={f.path === selected}>
-						{#if renaming === f.path}
-							<input
-								class="mono"
-								bind:value={renameTo}
-								onkeydown={(e) => {
-									if (e.key === 'Enter') commitRename();
-									if (e.key === 'Escape') renaming = null;
-								}}
-								onblur={commitRename}
-							/>
-						{:else}
-							<button class="fname mono truncate" onclick={() => (selected = f.path)} title={f.path}
-								>{f.path}</button
-							>
-							{#if f.text === null}<span class="faint tiny">{fmtBytes(f.bytes.length)}</span>{/if}
-							{#if f.path !== 'SKILL.md'}
-								<button
-									class="btn-icon btn-sm"
-									title={t('skills.skill.rename')}
-									aria-label={t('skills.skill.rename')}
-									onclick={() => startRename(f.path)}>{I.more}</button
+		{#if !viewport.phone || !reading}
+			<aside class="files pane">
+				<div class="pane-head"><h2>{t('skills.skill.files')}</h2></div>
+				<div class="flist">
+					{#each files as f (f.path)}
+						<div class="frow" class:sel={f.path === selected}>
+							{#if renaming === f.path}
+								<input
+									class="mono"
+									bind:value={renameTo}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') commitRename();
+										if (e.key === 'Escape') renaming = null;
+									}}
+									onblur={commitRename}
+								/>
+							{:else}
+								<button class="fname mono truncate" onclick={() => open(f.path)} title={f.path}
+									>{f.path}</button
 								>
-								<button
-									class="btn-icon btn-sm"
-									title={t('skills.skill.removeFile', { path: f.path })}
-									aria-label={t('skills.skill.removeFile', { path: f.path })}
-									onclick={() => removeFile(f.path)}>{I.close}</button
-								>
+								{#if f.text === null}<span class="faint tiny">{fmtBytes(f.bytes.length)}</span>{/if}
+								{#if f.path !== 'SKILL.md'}
+									<button
+										class="btn-icon btn-sm"
+										title={t('skills.skill.rename')}
+										aria-label={t('skills.skill.rename')}
+										onclick={() => startRename(f.path)}>{I.more}</button
+									>
+									<button
+										class="btn-icon btn-sm"
+										title={t('skills.skill.removeFile', { path: f.path })}
+										aria-label={t('skills.skill.removeFile', { path: f.path })}
+										onclick={() => removeFile(f.path)}>{I.close}</button
+									>
+								{/if}
 							{/if}
-						{/if}
-					</div>
-				{/each}
-			</div>
-			<div class="fadd">
-				<input
-					class="mono"
-					bind:value={newPath}
-					placeholder={t('skills.skill.addFilePh')}
-					aria-label={t('skills.skill.addFile')}
-					onkeydown={(e) => e.key === 'Enter' && addFile()}
-				/>
-				<button class="btn-sm" onclick={addFile} disabled={!validPath(cleanPath(newPath))}
-					>{I.add} {t('skills.skill.addFile')}</button
-				>
-				<button class="btn-sm" onclick={() => uploader?.click()}
-					>{I.attach} {t('skills.skill.upload')}</button
-				>
-				<input bind:this={uploader} type="file" multiple hidden onchange={upload} />
-			</div>
-		</aside>
+						</div>
+					{/each}
+				</div>
+				<div class="fadd">
+					<input
+						class="mono"
+						bind:value={newPath}
+						placeholder={t('skills.skill.addFilePh')}
+						aria-label={t('skills.skill.addFile')}
+						onkeydown={(e) => e.key === 'Enter' && addFile()}
+					/>
+					<button class="btn-sm" onclick={addFile} disabled={!validPath(cleanPath(newPath))}
+						>{I.add} {t('skills.skill.addFile')}</button
+					>
+					<button class="btn-sm" onclick={() => uploader?.click()}
+						>{I.attach} {t('skills.skill.upload')}</button
+					>
+					<input bind:this={uploader} type="file" multiple hidden onchange={upload} />
+				</div>
+			</aside>
+		{/if}
 
-		<section class="editor pane">
-			{#if current}
-				<div class="pane-head"><h2 class="mono">{current.path}</h2></div>
-				{#if current.text !== null}
-					<div class="ed">
-						<SkillFileEditor
-							bind:value={text}
-							path={current.path}
-							label={t('skills.skill.editor', { path: current.path })}
-						/>
+		{#if !viewport.phone || reading}
+			<section class="editor pane">
+				{#if current}
+					<div class="pane-head">
+						{#if viewport.phone}
+							<button class="btn-ghost btn-sm" onclick={() => (reading = false)}
+								>{I.back} {t('skills.skill.files')}</button
+							>
+						{/if}
+						<h2 class="mono truncate">{current.path}</h2>
 					</div>
-				{:else}
-					<div class="bin">
-						<FileChip name={current.path} size={current.bytes.length} />
-						<span class="help">{t('skills.skill.binaryHelp')}</span>
+					{#if current.text !== null}
+						<div class="ed">
+							<SkillFileEditor
+								bind:value={text}
+								path={current.path}
+								label={t('skills.skill.editor', { path: current.path })}
+							/>
+						</div>
+					{:else}
+						<div class="bin">
+							<FileChip name={current.path} size={current.bytes.length} />
+							<span class="help">{t('skills.skill.binaryHelp')}</span>
+						</div>
+					{/if}
+				{/if}
+				{#if skillGuard.changed.length || skillGuard.pending}
+					<div class="pane-foot">
+						<FillMark guard={skillGuard} />
 					</div>
 				{/if}
-			{/if}
-			{#if skillGuard.changed.length || skillGuard.pending}
-				<div class="pane-foot">
-					<FillMark guard={skillGuard} />
-				</div>
-			{/if}
-		</section>
+			</section>
+		{/if}
 	</div>
 
 	{#if skill && (skill.source || usedBy.length)}
@@ -424,16 +442,16 @@
 					<a class="mono" href={skill.source.url} target="_blank" rel="noreferrer"
 						>{skill.source.url} {I.external}</a
 					>
-					{#if skill.source.ref}<span class="faint"
+					{#if skill.source.ref}<span class="faint wide-only"
 							>{t('skills.skill.sourceRef', { ref: skill.source.ref })}</span
 						>{/if}
-					{#if skill.source.commit}<span class="faint mono"
+					{#if skill.source.commit}<span class="faint mono wide-only"
 							>{t('skills.skill.sourceCommit', { commit: skill.source.commit.slice(0, 10) })}</span
 						>{/if}
-					<span class="faint" title={fmtAbs(skill.source.fetchedAt)}
+					<span class="faint wide-only" title={fmtAbs(skill.source.fetchedAt)}
 						>{t('skills.skill.sourceFetched', { ago: ago(skill.source.fetchedAt) })}</span
 					>
-					<span class="help">{t('skills.skill.refreshHelp')}</span>
+					<span class="help wide-only">{t('skills.skill.refreshHelp')}</span>
 				</div>
 			{/if}
 			{#if usedBy.length}
@@ -577,12 +595,34 @@
 		flex-wrap: wrap;
 		gap: 8px;
 	}
-	@media (max-width: 900px) {
+	.src a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	@media (max-width: 1000px) {
 		.split {
 			flex-direction: column;
 		}
 		.files {
 			width: 100%;
+		}
+	}
+	/* A phone: the list or the file, never both (the template picks), so the
+	   split needs no height of its own; the file's head keeps its way back. */
+	@media (max-width: 760px) {
+		.split {
+			min-height: 0;
+		}
+		.editor .pane-head {
+			gap: 8px;
+		}
+		.ed {
+			min-height: 60dvh;
+		}
+	}
+	@media (pointer: coarse) {
+		.frow {
+			gap: 8px;
 		}
 	}
 </style>

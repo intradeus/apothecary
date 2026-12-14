@@ -18,6 +18,7 @@
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import { I } from '$lib/design/icons';
 	import { bump, materialize, ms, spring } from '$lib/ui/motion';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import NeedsYou from '$lib/desk-home/NeedsYou.svelte';
 	import WorkshopCard from '$lib/desk-home/WorkshopCard.svelte';
 	import Capacity from '$lib/desk-home/Capacity.svelte';
@@ -109,19 +110,25 @@
 
 <svelte:head><title>{t('page.desk.docTitle')}</title></svelte:head>
 
-<header class="top glass">
+<header class="top glass bleed">
 	<div class="tt">
-		<div class="cap">
+		<div class="cap wide-only">
 			<span>{t('nav.desk')}</span><span class="faint">·</span>
 			<span>{t('page.desk.workshopCount', { count: fleet.projects.length })}</span>
 		</div>
-		<h1>
-			{greeting}, {session.user?.name ?? ''}. <span class="accent">{headline}</span>
-		</h1>
+		<!-- A phone: the greeting a small line, what needs you the title. -->
+		{#if viewport.phone}
+			<p class="greet">{greeting}, {session.user?.name ?? ''}.</p>
+			<h1 class="accent">{headline}</h1>
+		{:else}
+			<h1>
+				{greeting}, {session.user?.name ?? ''}. <span class="accent">{headline}</span>
+			</h1>
+		{/if}
 	</div>
 	{#if writable}
-		<a class="btn btn-primary btn-lg" href={to.newTicket({ project: writable.id })}
-			>{I.add} {t('page.desk.newTicket')}</a
+		<a class="btn btn-primary btn-lg page-action" href={to.newTicket({ project: writable.id })}
+			>{I.add} <span class="page-action-label">{t('page.desk.newTicket')}</span></a
 		>
 	{/if}
 </header>
@@ -153,13 +160,14 @@
 						linkLabel={t('page.desk.allRuns')}
 					>
 						{#snippet actions()}
-							<span class="pill tint-running"
+							<!-- The filter's counts say as much on a phone. -->
+							<span class="pill tint-running wide-only"
 								>{fleet.active.length
 									? t('page.desk.nLive', { count: fleet.active.length })
 									: t('page.desk.idle')}</span
 							>
 							<span
-								class="pill tint-hot"
+								class="pill tint-hot wide-only"
 								class:gone={!fleet.pending.length}
 								use:bump={fleet.pending.length}
 								>{t('page.desk.nNeedYou', { count: fleet.pending.length })}</span
@@ -182,7 +190,7 @@
 
 					{#if fleet.projects.length === 0}
 						<EmptyState title={t('page.desk.noWorkshops')} text={t('page.desk.noWorkshopsText')}>
-							<NewWorkshopLink label={`${I.add} ${t('page.desk.newWorkshop')}`} />
+							<NewWorkshopLink label={t('page.desk.newWorkshop')} />
 						</EmptyState>
 					{:else}
 						<div class="card-grid" style:--min="330px">
@@ -328,19 +336,32 @@
 	.qn a {
 		color: var(--text-muted);
 	}
+	@media (pointer: coarse) {
+		.qn a {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit);
+		}
+	}
 	@media (max-width: 760px) {
+		/* The greeting a small line over what needs you (about two lines), New
+		   ticket (its glyph alone) top right. */
 		.top {
-			flex-direction: column;
+			flex-wrap: nowrap;
 			align-items: flex-start;
+			gap: 10px;
 		}
 		.tt {
-			width: 100%;
+			gap: 2px;
+		}
+		.greet {
+			margin: 0;
+			font-size: var(--fs-label);
+			color: var(--text-muted);
 		}
 		h1 {
 			font-size: var(--fs-mark);
-		}
-		h1 .accent {
-			font-size: var(--fs-h1);
+			line-height: 1.2;
 		}
 		.today {
 			display: none;

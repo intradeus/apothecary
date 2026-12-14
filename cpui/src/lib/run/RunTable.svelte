@@ -230,4 +230,18 @@
 			display: none;
 		}
 	}
+	/* A phone: the title takes the row's width, its state and age under it.
+	 * The column heads go with the columns. */
+	@media (max-width: 760px) {
+		.rt > .r {
+			grid-template-columns: minmax(0, 1fr) auto;
+			row-gap: 4px;
+		}
+		.rt > .r > :first-child {
+			grid-column: 1 / -1;
+		}
+		.rt > .r.head {
+			display: none;
+		}
+	}
 </style>

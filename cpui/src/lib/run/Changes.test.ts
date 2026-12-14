@@ -7,7 +7,7 @@ import { prefs } from '$lib/app/prefs.svelte';
 import { I } from '$lib/design/icons';
 import type { FileDiff, WorkspaceChanges } from '$lib/domain';
 import { aChangedFile, aFileDiff, someChanges } from '$test/fixtures/review';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import Changes from './Changes.svelte';
 
 vi.mock('$lib/api', () => ({ api: { workspace: { changes: vi.fn(), diff: vi.fn() } } }));
@@ -455,6 +455,23 @@ describe('Changes', () => {
 			unmount();
 			await vi.advanceTimersByTimeAsync(20000);
 			expect(reads()).toBe(1);
+		});
+	});
+
+	describe('on a phone', () => {
+		it('lists the files, then shows the one tapped, with the way back', async () => {
+			asPhone();
+			await mount();
+			await waitFor(() => expect(diff).toHaveBeenCalled());
+			expect(screen.queryByText('new line', { exact: false })).not.toBeInTheDocument();
+
+			await userEvent.click(row('src/lib.ts'));
+			expect(await screen.findByText('new line', { exact: false })).toBeInTheDocument();
+			expect(screen.queryByTitle('src/app.ts')).not.toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole('button', { name: '← All files' }));
+			expect(row('src/app.ts')).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: '← All files' })).not.toBeInTheDocument();
 		});
 	});
 });

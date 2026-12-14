@@ -186,6 +186,12 @@
 		display: flex;
 		gap: 6px;
 		align-items: center;
+		flex-wrap: wrap;
+	}
+	@media (pointer: coarse) {
+		.acts {
+			gap: 8px;
+		}
 	}
 	/* Spacing and hairline sit inside the sliding box, so nothing jumps
 	 * when it opens: the whole of it grows from zero. */

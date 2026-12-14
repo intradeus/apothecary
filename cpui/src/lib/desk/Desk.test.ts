@@ -1035,6 +1035,14 @@ describe('Desk', () => {
 
 			expect(ghost()).not.toBeInTheDocument();
 		});
+
+		it('clears only the assistant’s button in the corner: there is no Layout button', async () => {
+			const desk = new DeskState();
+			desk.setCompact(true);
+			await setup(desk);
+
+			expect(host('session').style.getPropertyValue('--fab-clear')).toBe('var(--fab-clear-x)');
+		});
 	});
 
 	it('remembers the layout across a mount', async () => {

@@ -164,6 +164,7 @@ export default {
 	'inbox.openRun': 'Open run',
 	'inbox.answerFailed': 'The answer did not go through',
 	'inbox.queuedBehind': 'Queued behind this one',
+	'inbox.backToList': 'All pings',
 	'inbox.answerSent': 'Answer sent',
 	'inbox.openRunAction': 'Open run',
 	'inbox.histErr': 'Could not load the history',
@@ -993,6 +994,14 @@ export default {
 		'The sequence {sequence}: its stages run in place of the stage that runs it',
 	'flow.graph.sequenceExit': 'back · {to}',
 	'flow.graph.sequenceFail': 'fail · {to}',
+	// The graph on a phone: the flow as its list of stages.
+	'flow.list.label': 'The flow’s stages',
+	'flow.list.note': 'Wiring and arranging stages needs a larger screen.',
+	'flow.list.settings': 'The flow’s settings',
+	'flow.list.settingsSub': 'Parameters, agents, sequences',
+	'flow.list.empty': 'No stages yet.',
+	'flow.list.sheet': 'Settings',
+	'flow.list.close': 'Close',
 	'flow.graph.triggerTitle':
 		"Watcher {phase} runs its chain on each new {signal} on one of the run's merge requests, under its start policy — drag onto a stage of the chain to start it there",
 	'flow.graph.manualTitle':
@@ -1404,6 +1413,7 @@ export default {
 	// The Agents tab
 	'flow.agents.title': 'Agents',
 	'flow.agents.listLabel': 'The flow’s agents',
+	'flow.agents.back': 'All agents',
 	'flow.agents.search': 'Find an agent',
 	'flow.agents.unused': 'not run',
 	'flow.agents.ioSummary': '{inputs} in · {outputs} out',
@@ -1555,6 +1565,9 @@ export default {
 		'An image is commented <strong>as a whole</strong>: use <strong>Comment on this image</strong> above it.',
 	'doc.hintWhole':
 		'This file can only be commented <strong>as a whole</strong>: use <strong>Comment on this file</strong> above it.',
+	'doc.hintPhone':
+		'<strong>Touch and hold</strong> text in the file to comment on it, or comment on the file as a whole.',
+	'doc.yourAnswer': 'Your answer',
 	'doc.attachReview': 'Attach files to your review',
 	'doc.approve': 'Approve',
 	'doc.approveWith': 'Approve with review',
@@ -1652,6 +1665,7 @@ export default {
 	'artifacts.filter.from': 'From',
 	'artifacts.filter.to': 'To',
 	'artifacts.filter.search': 'Search artifacts',
+	'artifacts.filter.more': 'Filters',
 	'artifacts.filter.clear': 'Clear filters',
 	'artifacts.kind.output': 'Outputs',
 	'artifacts.kind.log': 'Logs',

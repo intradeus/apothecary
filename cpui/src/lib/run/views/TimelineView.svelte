@@ -112,5 +112,25 @@
 		flex: none;
 		margin: 4px 8px 8px 104px;
 		max-height: 320px;
+		overscroll-behavior: contain;
+	}
+	/* A phone: the mark, the event and its links; the clock is for a wider
+	 * screen (the order says when). */
+	@media (max-width: 760px) {
+		.r {
+			grid-template-columns: 22px minmax(0, 1fr) auto;
+			padding: 6px 4px;
+		}
+		.r > .t {
+			display: none;
+		}
+		.log {
+			margin-left: 4px;
+		}
+	}
+	@media (pointer: coarse) {
+		.a > * {
+			min-height: var(--hit-sm);
+		}
 	}
 </style>

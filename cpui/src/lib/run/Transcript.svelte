@@ -128,8 +128,10 @@
 		<div class="divider" use:arrive={a}>
 			<span class="hl l"></span>
 			<span class="sname display">{it.stageId}</span>
-			<RefChip ref={attemptRef(it.stageId, it.attempt)} />
-			<span class="smeta truncate"
+			<!-- A phone keeps the stage's name: the attempt, agent and model are
+			     for a wider screen. -->
+			<span class="wide-only"><RefChip ref={attemptRef(it.stageId, it.attempt)} /></span>
+			<span class="smeta truncate wide-only"
 				>{t('run.transcript.attempt', { n: it.attempt })}{#if it.agent}&nbsp;· {it.agent}{/if}{#if it.model}&nbsp;·
 					{it.model}{/if}{#if !it.agentic}&nbsp;·
 					{t('run.transcript.stage')}{/if} · <span class="mono">{fmtTime(it.ts)}</span></span
@@ -423,6 +425,11 @@
 	}
 	.ans {
 		white-space: pre-wrap;
+	}
+	@media (max-width: 760px) {
+		.user {
+			max-width: 88%;
+		}
 	}
 	.wait {
 		align-self: flex-start;

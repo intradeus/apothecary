@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { aRun } from '$test/fixtures';
+import { asPhone } from '$test/helpers';
 import { aRaise } from '$test/fixtures/run-views';
 import { pingsOf } from './derive';
 import PingDock from './PingDock.svelte';
@@ -60,5 +61,32 @@ describe('PingDock', () => {
 		expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole('button', { name: 'Request changes…' }));
 		expect(screen.getByRole('textbox')).toHaveValue('');
+	});
+
+	describe('on a phone', () => {
+		it('docks as one bar: the question and Answer, which opens the card', async () => {
+			asPhone();
+			render(PingDock, props({ ping: ping('p1', '## Ship it?\n\nThe details') }));
+			expect(screen.getByText('Ship it?')).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+			expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
+			expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+		});
+
+		it('counts what queues behind it, and folds the next ping', async () => {
+			asPhone();
+			const { rerender } = render(PingDock, props({ queued: 2 }));
+			expect(screen.getByText('+2')).toBeInTheDocument();
+			await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+			expect(screen.getByText('Answer this first — 2 earlier pings queued')).toBeInTheDocument();
+
+			await rerender({ ping: ping('p2'), queued: 0 });
+			expect(screen.getByRole('button', { name: 'Answer' })).toBeInTheDocument();
+			expect(screen.queryByText('+2')).not.toBeInTheDocument();
+		});
 	});
 });

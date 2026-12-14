@@ -35,7 +35,7 @@
 	<section class="glass pane">
 		<div class="pane-head">
 			<h2>{t('page.observability.head')}</h2>
-			<span class="muted small">{t('page.observability.headSub')}</span>
+			<span class="muted small wide-only">{t('page.observability.headSub')}</span>
 		</div>
 		<div class="link">
 			<a class="btn-primary" href={url} target="_blank" rel="noopener"
@@ -55,5 +55,11 @@
 		gap: 12px;
 		padding: 14px 16px;
 		min-width: 0;
+	}
+	@media (max-width: 760px) {
+		.link {
+			flex-wrap: wrap;
+			padding: 12px;
+		}
 	}
 </style>

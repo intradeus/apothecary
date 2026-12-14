@@ -178,6 +178,9 @@
 		<div class="row nowrap">
 			{#if free}
 				<input
+					autocapitalize="off"
+					autocomplete="off"
+					spellcheck="false"
 					class="mono grow"
 					class:invalid={invalid(r)}
 					value={r.key}
@@ -208,6 +211,9 @@
 		</div>
 		{#if r.decl?.description}<div class="help">{r.decl.description}</div>{/if}
 		<input
+			autocapitalize="off"
+			autocomplete="off"
+			spellcheck="false"
 			class="mono"
 			class:invalid={overLinks(r)}
 			list={isInput ? (offersEngine(r) ? listId : `${listId}-paths`) : undefined}

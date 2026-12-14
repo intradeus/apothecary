@@ -73,7 +73,7 @@
 			{egressMode === 'deny' ? t('form.project.blockedHosts') : t('form.project.allowedHosts')}
 		</h3>
 		<span class="count">{egressMode === 'deny' ? denyDomains.length : allowDomains.length}</span>
-		<span class="faint tiny">{t('form.project.otherKept')}</span>
+		<span class="faint tiny wide-only">{t('form.project.otherKept')}</span>
 		<span class="spacer"></span>
 		{#if egressMode === 'allow'}
 			{#if defaultsAdded !== null}<span class="faint tiny"

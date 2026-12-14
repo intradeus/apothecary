@@ -76,6 +76,8 @@
 					maxlength="40"
 					placeholder="gpu-box"
 					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
 				/>
 			</div>
 			<div class="help">{t('providers.custom.idHelp')}</div>

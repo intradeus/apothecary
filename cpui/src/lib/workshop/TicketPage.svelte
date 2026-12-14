@@ -46,6 +46,7 @@
 	import RunTable from '$lib/run/RunTable.svelte';
 	import StartRunPanel from '$lib/run/StartRunPanel.svelte';
 	import WorkshopName from '$lib/app/WorkshopName.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import TicketHistory from './TicketHistory.svelte';
 
 	let { projectId, ticketKey: key }: { projectId: string; ticketKey: string } = $props();
@@ -86,6 +87,8 @@
 	// The ticket's runs, newest first, from the shared fleet poll (4s); none
 	// before it has a record.
 	const runs = $derived(ticket?.ticketId ? (fleet.runsByTicket.get(ticket.ticketId) ?? []) : []);
+	/** On a phone, a ticket's runs come right under its tracker fields. */
+	const runsFirst = $derived(viewport.phone && runs.length > 0);
 
 	// The files every run of the ticket gets: those uploaded here and the
 	// remote issue's own (copied in when a run starts).
@@ -203,7 +206,9 @@
 				>{/if}
 		{/snippet}
 		{#snippet meta()}
-			<ChangeTypeTag type={ticket!.changeType} sourceType={ticket!.type} />
+			<span class="wide-only"
+				><ChangeTypeTag type={ticket!.changeType} sourceType={ticket!.type} /></span
+			>
 			<span class="src">
 				<span class="tag">{ticket!.key}</span>
 				{#if ticket!.url}
@@ -212,7 +217,7 @@
 					>
 				{:else}<span>{ticket!.source.name}</span>{/if}
 			</span>
-			<WorkshopName {projectId} link />
+			<span class="wide-only"><WorkshopName {projectId} link /></span>
 			{#if ticket!.assignee}<span>{ticket!.assignee}</span>{/if}
 		{/snippet}
 		{#snippet actions()}
@@ -254,6 +259,70 @@
 			</section>
 		{/snippet}
 
+		{#snippet startPanel()}
+			<StartRunPanel
+				{projectId}
+				kind="ticket"
+				changeType={ticket?.changeType || 'feat'}
+				bind:configuration
+				bind:flow
+				bind:params={runParams}
+				bind:mr={runMR}
+				bind:skillsets={runSkillsets}
+				bind:busyRun
+				busyText={(id) => t('page.ticket.busy', { id })}
+				{starting}
+				onstart={startRun}
+				onerror={(m) => (error = m)}
+				idPrefix="tk"
+				thisRunCount={runFiles.length}
+			>
+				{#snippet before()}
+					<div class="field">
+						<label for="run-goal"
+							>{t('page.ticket.direction')}
+							<span class="muted">· {t('page.ticket.optional')}</span></label
+						>
+						<textarea
+							id="run-goal"
+							bind:value={runGoal}
+							rows="3"
+							placeholder={t('page.ticket.directionPlaceholder')}></textarea>
+						<span class="help wide-only">{t('page.ticket.directionHelp')}</span>
+					</div>
+				{/snippet}
+				{#snippet thisRun()}
+					<div class="field">
+						<label for="source-branch">{t('page.ticket.sourceBranch')}</label>
+						{#if branches.length}
+							<Select id="source-branch" mono options={branchOptions} bind:value={sourceBranch} />
+						{:else}
+							<input
+								id="source-branch"
+								class="mono"
+								disabled
+								placeholder={branchesErr
+									? t('page.ticket.branchesUnavailable')
+									: t('page.ticket.loadingBranches')}
+								value={branchesErr ? (project?.repo.defaultBranch ?? '') : ''}
+							/>
+						{/if}
+						<span class="help" class:wide-only={!branchesErr}
+							>{branchesErr
+								? t('page.ticket.branchesFailed')
+								: t('page.ticket.branchHelp', { star: I.star })}</span
+						>
+					</div>
+					<AttachFiles
+						bind:files={runFiles}
+						label={t('page.ticket.runFiles')}
+						compact
+						workshop={projectId}
+					/>
+				{/snippet}
+			</StartRunPanel>
+		{/snippet}
+
 		{#if editing && project}
 			<TicketForm
 				{project}
@@ -275,10 +344,13 @@
 						readonly={!canWrite}
 						onchange={changed}
 					/>
+					<!-- A phone reads top down: what this ticket's runs are doing
+					     comes before the goal and the history, not at the end. -->
+					{#if runsFirst}{@render runList()}{/if}
 					<section class="glass pane">
 						<div class="pane-head">
 							<h2>{t('page.ticket.goal')}</h2>
-							<span class="help">{t('page.ticket.goalHelp')}</span>
+							<span class="help wide-only">{t('page.ticket.goalHelp')}</span>
 						</div>
 						<div class="pane-body goal">
 							{#if ticket.body}
@@ -293,7 +365,7 @@
 									<span class="field-label"
 										>{t('page.ticket.attachments', { count: fileCount })}</span
 									>
-									<span class="help">{@html th('page.ticket.attachmentsHelp')}</span>
+									<span class="help wide-only">{@html th('page.ticket.attachmentsHelp')}</span>
 								</div>
 								{#if attachments.attachments.length}
 									<FileChips
@@ -313,72 +385,14 @@
 							</div>
 						{/if}
 					</section>
+					<!-- A phone has one column: starting a run comes right after
+					     what the run works toward, not under the whole page. -->
+					{#if viewport.phone}{@render startPanel()}{/if}
 					<TicketComments {projectId} ticketKey={key} {refreshed} readonly={!canWrite} />
 					<TicketHistory {projectId} {ticket} {canWrite} onrestored={changed} />
-					{@render runList()}
+					{#if !runsFirst}{@render runList()}{/if}
 				</div>
-
-				<StartRunPanel
-					{projectId}
-					kind="ticket"
-					changeType={ticket.changeType || 'feat'}
-					bind:configuration
-					bind:flow
-					bind:params={runParams}
-					bind:mr={runMR}
-					bind:skillsets={runSkillsets}
-					bind:busyRun
-					busyText={(id) => t('page.ticket.busy', { id })}
-					{starting}
-					onstart={startRun}
-					onerror={(m) => (error = m)}
-					idPrefix="tk"
-					thisRunCount={runFiles.length}
-				>
-					{#snippet before()}
-						<div class="field">
-							<label for="run-goal"
-								>{t('page.ticket.direction')}
-								<span class="muted">· {t('page.ticket.optional')}</span></label
-							>
-							<textarea
-								id="run-goal"
-								bind:value={runGoal}
-								rows="3"
-								placeholder={t('page.ticket.directionPlaceholder')}></textarea>
-							<span class="help">{t('page.ticket.directionHelp')}</span>
-						</div>
-					{/snippet}
-					{#snippet thisRun()}
-						<div class="field">
-							<label for="source-branch">{t('page.ticket.sourceBranch')}</label>
-							{#if branches.length}
-								<Select id="source-branch" mono options={branchOptions} bind:value={sourceBranch} />
-							{:else}
-								<input
-									id="source-branch"
-									class="mono"
-									disabled
-									placeholder={branchesErr
-										? t('page.ticket.branchesUnavailable')
-										: t('page.ticket.loadingBranches')}
-									value={branchesErr ? (project?.repo.defaultBranch ?? '') : ''}
-								/>
-							{/if}
-							<span class="help"
-								>{branchesErr
-									? t('page.ticket.branchesFailed')
-									: t('page.ticket.branchHelp', { star: I.star })}</span
-							>
-						</div>
-						<AttachFiles
-							bind:files={runFiles}
-							label={t('page.ticket.runFiles')}
-							compact
-							workshop={projectId}
-						/>
-					{/snippet}
-				</StartRunPanel>
+				{#if !viewport.phone}{@render startPanel()}{/if}
 			</div>
 		{/if}
 	</div>
@@ -447,6 +461,13 @@
 	@media (max-width: 1000px) {
 		.grid {
 			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	/* A phone: the key and the tracker are left out (as .wide-only, which
+	   .src's own display would outrank). */
+	@media (max-width: 760px) {
+		.src {
+			display: none;
 		}
 	}
 </style>

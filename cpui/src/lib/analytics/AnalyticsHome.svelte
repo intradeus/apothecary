@@ -119,10 +119,11 @@
 	title={t('page.analytics.title')}
 	accent={t('page.analytics.accent')}
 >
-	{#snippet meta()}<span>{t('page.analytics.meta')}</span>{/snippet}
+	{#snippet meta()}<span class="wide-only">{t('page.analytics.meta')}</span>{/snippet}
 	{#snippet actions()}
 		<a class="btn btn-lg" href={to.scorecards()}>{t('page.analytics.toScorecards')}</a>
-		<button class="btn-primary btn-lg" disabled={busy} onclick={create}
+		<!-- A new dashboard opens in its editor: a larger screen's tool. -->
+		<button class="btn-primary btn-lg wide-only" disabled={busy} onclick={create}
 			>{I.add} {t('page.analytics.new')}</button
 		>
 	{/snippet}
@@ -134,8 +135,12 @@
 			<a class="name stretch truncate" href={to.dashboard(d.id)}>{d.name}</a>
 			{#if d.builtin}<span class="pill sm flat tint-muted">{t('analytics.builtin')}</span>{/if}
 		</div>
-		<span class="faint small">{t('page.analytics.panels', { count: d.panels.length })}</span>
-		<div class="acts over-stretch">
+		<span class="faint small wide-only"
+			>{t('page.analytics.panels', { count: d.panels.length })}</span
+		>
+		<!-- Duplicating opens the copy in its editor, a larger screen's tool: a
+		     phone leaves it out, and a built-in's card is its link alone. -->
+		<div class="acts over-stretch" class:wide-only={d.builtin}>
 			{#if d.builtin}
 				<button class="btn-sm" disabled={busy} onclick={() => duplicate(d)}
 					>{t('analytics.duplicate')}</button
@@ -144,7 +149,7 @@
 				<button class="btn-sm btn-ghost" disabled={busy} onclick={() => startRename(d)}
 					>{t('analytics.rename')}</button
 				>
-				<button class="btn-sm btn-ghost" disabled={busy} onclick={() => duplicate(d)}
+				<button class="btn-sm btn-ghost wide-only" disabled={busy} onclick={() => duplicate(d)}
 					>{t('analytics.duplicate')}</button
 				>
 				<button class="btn-sm btn-danger" disabled={busy} onclick={() => remove(d)}
@@ -227,5 +232,21 @@
 		display: flex;
 		gap: 6px;
 		margin-top: 4px;
+	}
+	@media (pointer: coarse) {
+		.acts {
+			flex-wrap: wrap;
+			gap: 8px;
+		}
+	}
+	/* A phone: compact, the whole card the link to its dashboard. */
+	@media (max-width: 760px) {
+		.dc {
+			gap: 4px;
+			padding: 10px 12px;
+		}
+		.acts {
+			margin-top: 0;
+		}
 	}
 </style>

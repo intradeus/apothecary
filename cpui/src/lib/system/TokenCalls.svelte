@@ -59,6 +59,7 @@
 		gap: 4px;
 		max-height: 240px;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 	.call {
 		display: grid;

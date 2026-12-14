@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import { aProject, aRun } from '$test/fixtures';
+import { asPhone } from '$test/helpers';
 import WorkshopCard from './WorkshopCard.svelte';
 
 vi.mock('$lib/api', () => ({
@@ -75,6 +76,22 @@ describe('WorkshopCard, its runs', () => {
 		expect(screen.getByText('$1.500')).toBeInTheDocument();
 		expect(screen.getByText(/1m/)).toBeInTheDocument();
 		expect(api.runs.get).not.toHaveBeenCalled();
+	});
+
+	it('keeps a phone to the state and the stage: no attempt, time or cost', () => {
+		asPhone();
+		stage({
+			id: 'r-phone',
+			currentStage: 'build',
+			facts: {
+				...aRun().facts,
+				costUsd: 1.5,
+				open: { build: { attempt: 2, startedAt: '', outcome: 'running' } }
+			}
+		});
+		expect(screen.getByText('build')).toBeInTheDocument();
+		expect(screen.queryByText(/attempt 2/)).not.toBeInTheDocument();
+		expect(screen.getByText('$1.500').closest('.wide-only')).not.toBeNull();
 	});
 
 	it('heads last finished runs only when there are some', () => {

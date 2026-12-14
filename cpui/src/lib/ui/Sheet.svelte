@@ -59,6 +59,7 @@
 		z-index: var(--z-drawer);
 		display: flex;
 		will-change: transform;
+		overscroll-behavior: contain;
 	}
 	.left {
 		left: 0;
@@ -76,6 +77,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		max-height: 85vh;
+		padding-bottom: var(--safe-bottom);
+		max-height: 85dvh;
 	}
 </style>

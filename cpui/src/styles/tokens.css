@@ -209,10 +209,75 @@
 	--grid-gap: 20px; /* the canvas dot grid */
 
 	/* Breakpoints can't be custom properties in media queries; use these
-	 * values, nothing else: 760px (phone), 1000px (narrow), 1180px (wide). */
+	 * values, nothing else (check-tokens holds it): 760px (phone), 1000px
+	 * (narrow), 1180px (wide). Layout follows the width; the size of what a
+	 * finger presses follows the pointer, `(pointer: coarse)`, so a tablet
+	 * gets touch targets in a desktop layout. docs/frontend-standards.md,
+	 * "Mobile". $lib/design/tokens has the same queries for code. */
+
+	/* touch: the smallest thing a pointer may press (WCAG 2.5.8 asks 24px;
+	 * a finger needs 44, Apple HIG, Material 48dp). Raised under a coarse
+	 * pointer below. A control sets min-height: var(--hit), never a px. */
+	--hit: 28px;
+	--hit-sm: 22px; /* an icon inside a chip or a row */
+	--fs-input: var(--fs-body); /* what a field types in: 16px on a phone */
+	/* the phone's chrome: the bottom tab bar and the notch's insets
+	 * (viewport-fit=cover in app.html) */
+	--safe-top: env(safe-area-inset-top, 0px);
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	--safe-left: env(safe-area-inset-left, 0px);
+	--safe-right: env(safe-area-inset-right, 0px);
+	--tabbar-h: 0px; /* set on a phone: what the page keeps clear of below */
 
 	/* type families: by role, so a new typeface is one line here */
 	--font-body: 'Hanken Grotesk', system-ui, -apple-system, sans-serif;
 	--font-code: 'JetBrains Mono', ui-monospace, monospace;
 	--font-display: 'Bricolage Grotesque', 'Hanken Grotesk', system-ui, sans-serif;
+}
+
+/* A finger, wherever it is (a phone, a tablet, a touch laptop): every
+ * control's hit grows to 44px, and the filters row with it. */
+@media (pointer: coarse) {
+	:root {
+		--hit: 44px;
+		--hit-sm: 36px;
+		--filter-h: 44px;
+		--leaf-head: 46px; /* a window's tabs are targets too */
+	}
+}
+
+/* A phone (DESIGN 5, frontend-standards "Mobile"): held a forearm away and
+ * read in one column, so the type steps up once, here, and every component
+ * follows. Fields type at 16px, under which iOS zooms the page on focus.
+ * The gaps shrink to give the content the width. */
+@media (max-width: 760px) {
+	:root {
+		--fs-badge: 10.5px;
+		--fs-id: 12px;
+		--fs-meta: 12.5px;
+		--fs-help: 13px;
+		--fs-label: 14px;
+		--fs-ui: 15px;
+		--fs-body: 15px;
+		--fs-read: 16px;
+		--fs-aside: 15px;
+		--fs-lead: 16px;
+		--fs-title: 18px;
+		--fs-section: 18px;
+		--fs-mark: 20px;
+		--fs-empty: 22px;
+		--fs-h1: 23px;
+		--fs-input: 16px;
+
+		--shell-gap: 8px;
+		--desk-gap: 8px;
+		--fab-inset: 8px;
+		--fab-size: 48px;
+		/* No corner buttons on a phone (the assistant is in the drawer): what
+		 * kept clear of them takes the room back. */
+		--fab-clear-x: 0px;
+		--fab-clear-row: 0px;
+		/* The tab bar: 56px of tabs, its own 8px margin, the home indicator. */
+		--tabbar-h: calc(64px + var(--safe-bottom));
+	}
 }

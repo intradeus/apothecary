@@ -3,7 +3,8 @@
 	import { portLabel } from '$lib/core/format';
 	// A workshop's repository / harness chips (DESIGN 7.7). None on a workshop
 	// shared with the caller: its integrations are the owner's, which the
-	// caller cannot read, so every one would look missing.
+	// caller cannot read, so every one would look missing. A phone shows only
+	// the ones that need fixing (none, missing).
 	import type { Integration, Project } from '$lib/domain';
 
 	let { project, integrations }: { project: Project; integrations: Integration[] | null } =
@@ -36,6 +37,7 @@
 			{#each c.ids as id (id)}
 				<span
 					class="pill sm {missing(id) ? 'tint-danger' : 'tint-muted'}"
+					class:wide-only={!missing(id)}
 					title={missing(id)
 						? t('workshop.chips.missingTitle', { kind: portLabel(c.k) })
 						: `${portLabel(c.k)}: ${byId.get(id)?.kind ?? ''}`}

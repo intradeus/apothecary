@@ -71,6 +71,13 @@
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 	}
+	/* A finger: the whole row is the target, the ring centred on it. */
+	@media (pointer: coarse) {
+		.rd {
+			min-height: var(--hit);
+			align-items: center;
+		}
+	}
 	.off {
 		opacity: var(--o-disabled);
 		cursor: default;

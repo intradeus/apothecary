@@ -44,4 +44,9 @@
 	.chips {
 		gap: 6px;
 	}
+	@media (pointer: coarse) {
+		.chips {
+			gap: 8px;
+		}
+	}
 </style>

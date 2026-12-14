@@ -136,8 +136,12 @@
 </script>
 
 <HeaderAction>
-	<button class="btn-primary btn-lg" disabled={!canWrite} title={deny} onclick={startPick}
-		>{I.add} {t('workshop.configurations.configure')}</button
+	<button
+		class="btn-primary btn-lg page-action"
+		disabled={!canWrite}
+		title={deny}
+		onclick={startPick}
+		>{I.add} <span class="page-action-label">{t('workshop.configurations.configure')}</span></button
 	>
 </HeaderAction>
 
@@ -178,7 +182,7 @@
 								title={t('workshop.configurations.flowTitle')}>{g.flowName}</a
 							>
 							<span class="pill sm tint-muted">{kindLabel(g.head.operatesOn)}</span>
-							<span class="pill sm" class:tint-brand={!g.head.flowBuiltin}
+							<span class="pill sm wide-only" class:tint-brand={!g.head.flowBuiltin}
 								>{origin(g.head.flowBuiltin)}</span
 							>
 						</div>
@@ -188,7 +192,7 @@
 								<div class="body">
 									<span class="nm">{c.name}</span>
 									{#if c.description}<span class="faint">{c.description}</span>{/if}
-									<span class="chips">
+									<span class="chips wide-only">
 										{#each c.skillsetNames as s, i (c.skillsets[i] ?? s)}<span class="tag">{s}</span
 											>{:else}<span class="faint small"
 												>{t('workshop.configurations.noSkillsets')}</span
@@ -366,6 +370,11 @@
 		.acts {
 			justify-content: flex-start;
 			flex-wrap: wrap;
+		}
+	}
+	@media (pointer: coarse) {
+		.acts {
+			gap: 8px;
 		}
 	}
 </style>

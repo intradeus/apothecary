@@ -256,9 +256,35 @@
 		max-width: 100%;
 	}
 	.nudge .muted {
+		flex: 0 1 auto;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	/* The link and the dismiss keep their size: only the sentence gives way.
+	 * (A shrunk link drew its words over the sentence's.) */
+	.nudge > button {
+		flex: none;
+		white-space: nowrap;
+	}
+	/* A phone: the sentence wraps rather than clips, so the nudge is a small
+	 * card, not a pill. */
+	@media (max-width: 760px) {
+		.nudge {
+			border-radius: var(--r-card);
+			padding: 4px 4px 4px 12px;
+		}
+		.nudge .muted {
+			white-space: normal;
+		}
+	}
+	/* Under a finger the dismiss is a full target. */
+	@media (pointer: coarse) {
+		.nudge .btn-icon {
+			min-width: var(--hit);
+			min-height: var(--hit);
+		}
 	}
 	.session {
 		flex: 1;
@@ -279,6 +305,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
+		overscroll-behavior: contain;
 		padding: 16px 20px;
 		display: flex;
 		flex-direction: column;
@@ -322,5 +349,10 @@
 	.closed {
 		flex: none;
 		margin: 0 14px 14px;
+	}
+	@media (max-width: 760px) {
+		.scroll {
+			padding: 12px;
+		}
 	}
 </style>

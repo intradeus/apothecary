@@ -35,4 +35,11 @@
 		gap: 5px;
 		align-items: center;
 	}
+	/* Under a finger: apart enough to tell, and wrapping before clipping. */
+	@media (pointer: coarse) {
+		.btns {
+			gap: 8px;
+			flex-wrap: wrap;
+		}
+	}
 </style>

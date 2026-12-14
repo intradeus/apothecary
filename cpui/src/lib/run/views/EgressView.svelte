@@ -363,4 +363,25 @@
 			display: none;
 		}
 	}
+	/* A phone: the host and its rule, the one thing to change. The search
+	 * takes its own row under the filter. */
+	@media (max-width: 760px) {
+		.r {
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 0 10px;
+			padding: 6px 10px;
+		}
+		.r > :nth-child(2),
+		.r > :nth-child(4),
+		.r > :nth-child(5),
+		.r > :nth-child(6),
+		.r > :nth-child(7),
+		.r.head {
+			display: none;
+		}
+		.q {
+			margin-left: 0;
+			flex: 1 1 100%;
+		}
+	}
 </style>

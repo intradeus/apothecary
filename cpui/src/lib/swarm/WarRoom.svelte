@@ -14,10 +14,12 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import Dossier from './Dossier.svelte';
 	import Hud from './Hud.svelte';
 	import KillFeed from './KillFeed.svelte';
 	import SectorMap from './SectorMap.svelte';
+	import UnitList from './UnitList.svelte';
 	import { hudStats } from './stats';
 	import { swarmFeed } from './swarmFeed.svelte';
 
@@ -28,6 +30,9 @@
 	const units = $derived(swarm?.units ?? []);
 	const stats = $derived(hudStats(units));
 	const nameOf = (projectId: string) => fleet.projectName(projectId);
+	// A phone gets the units as a column of cards, and a unit's dossier in
+	// the list's place (one at a time); no map, no wall-screen mode.
+	const phone = $derived(viewport.phone);
 
 	/** The selected unit's run id; its dossier is open. */
 	let selected = $state<string | null>(null);
@@ -92,7 +97,7 @@
 		>
 			<div class="bar">
 				<Hud {stats} capacity={fleet.capacity} />
-				<button class="btn-sm fs" onclick={toggleFullscreen}>
+				<button class="btn-sm fs wide-only" onclick={toggleFullscreen}>
 					{full ? I.restore : I.maximise}
 					{full ? t('page.warRoom.exitFullscreen') : t('page.warRoom.fullscreen')}
 				</button>
@@ -103,14 +108,24 @@
 					{t('page.warRoom.stale', { error: swarmFeed.error })}
 				</p>
 			{/if}
-			<div class="theatre" class:open={!!unit}>
-				<div class="map">
-					<SectorMap {units} {nameOf} {selected} onselect={(id) => (selected = id)} />
+			{#if phone}
+				<div class="theatre">
+					{#if unit}
+						<Dossier {unit} {nameOf} onclose={() => (selected = null)} />
+					{:else}
+						<UnitList {units} {nameOf} onselect={(id) => (selected = id)} />
+					{/if}
 				</div>
-				{#if unit}
-					<Dossier {unit} {nameOf} onclose={() => (selected = null)} />
-				{/if}
-			</div>
+			{:else}
+				<div class="theatre" class:open={!!unit}>
+					<div class="map">
+						<SectorMap {units} {nameOf} {selected} onselect={(id) => (selected = id)} />
+					</div>
+					{#if unit}
+						<Dossier {unit} {nameOf} onclose={() => (selected = null)} />
+					{/if}
+				</div>
+			{/if}
 			<div class="ticker">
 				<KillFeed entries={swarmFeed.feed} {nameOf} />
 			</div>
@@ -236,6 +251,23 @@
 		}
 		.bar {
 			flex-direction: column;
+		}
+	}
+	/* A phone: the board grows with its cards and the page scrolls; the
+	 * kill feed is for a larger screen. */
+	@media (max-width: 760px) {
+		.board {
+			flex: none;
+			min-height: 0;
+			grid-template-rows: auto;
+			/* Rows as tall as what they hold, not stretched to the board. */
+			align-content: start;
+		}
+		.theatre {
+			grid-row: auto;
+		}
+		.ticker {
+			display: none;
 		}
 	}
 </style>

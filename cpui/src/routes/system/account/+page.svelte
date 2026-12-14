@@ -127,7 +127,7 @@
 	<section class="glass pane form-dense">
 		<div class="pane-head">
 			<h2>{t('page.account.profile')}</h2>
-			<span class="muted small">{t('page.account.profileSub')}</span>
+			<span class="muted small wide-only">{t('page.account.profileSub')}</span>
 		</div>
 		<form class="pane-body col" onsubmit={saveProfile}>
 			<div class="grid2">
@@ -145,7 +145,7 @@
 				<label for="ac-email">{t('auth.email')}</label>
 				<input id="ac-email" type="email" bind:value={email} required autocomplete="email" />
 			</div>
-			<div class="help">
+			<div class="help wide-only">
 				{t('page.account.methods', { methods: session.me?.methods.join(', ') ?? '' })}
 			</div>
 			{#if profileError}<div class="error">{profileError}</div>{/if}
@@ -160,7 +160,7 @@
 	<section class="glass pane form-dense">
 		<div class="pane-head">
 			<h2>{t('page.account.password')}</h2>
-			<span class="muted small">{t('page.account.passwordSub')}</span>
+			<span class="muted small wide-only">{t('page.account.passwordSub')}</span>
 		</div>
 		<form class="pane-body col" onsubmit={changePassword}>
 			<div class="field">
@@ -211,7 +211,7 @@
 	<section class="glass pane form-dense">
 		<div class="pane-head">
 			<h2>{t('page.account.ssh')}</h2>
-			<span class="muted small">{t('page.account.sshSub')}</span>
+			<span class="muted small wide-only">{t('page.account.sshSub')}</span>
 		</div>
 		<div class="pane-body col">
 			<form class="col" onsubmit={addKey}>
@@ -300,6 +300,13 @@
 		overflow-wrap: anywhere;
 	}
 	@media (max-width: 760px) {
+		/* The name takes the row; Add goes under it, full width. */
+		.mint {
+			flex-wrap: wrap;
+		}
+		.mint > button {
+			flex: 1 1 100%;
+		}
 		.krow {
 			grid-template-columns: minmax(0, 1fr) auto;
 		}

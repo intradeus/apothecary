@@ -276,7 +276,7 @@
 			{/if}
 		</div>
 		<div class="pane-body col">
-			<p class="lede">
+			<p class="lede wide-only">
 				{t('workshop.health.envcheckLede')}
 			</p>
 			{#if checkError}<ErrorCard
@@ -290,14 +290,14 @@
 					{#if validDate(check.startedAt)}<span title={fmtAbs(check.startedAt)}
 							>{t('workshop.health.started', { ago: ago(check.startedAt) })}</span
 						>{/if}
-					<span class="mono">{elapsed}</span>
+					<span class="mono wide-only">{elapsed}</span>
 					<span
 						>{check.configuration
 							? t('workshop.health.withConfiguration', { name: check.configuration })
 							: t('workshop.health.noConfiguration')}</span
 					>
 					{#if check.keep}<span>{t('workshop.health.kept')}</span>{/if}
-					<span class="mono faint">{check.id.slice(-8).toLowerCase()}</span>
+					<span class="mono faint wide-only">{check.id.slice(-8).toLowerCase()}</span>
 				</div>
 				<StepList
 					steps={checkSteps}
@@ -339,7 +339,7 @@
 			>
 		</div>
 		<div class="pane-body col">
-			<p class="lede">
+			<p class="lede wide-only">
 				{t('workshop.health.preflightLede')}
 			</p>
 			{#if preflight === 'running'}
@@ -408,7 +408,7 @@
 							: t('workshop.health.cacheFill')}</span
 					>
 				</div>
-				<p class="lede">
+				<p class="lede wide-only">
 					{t('workshop.health.cacheLede')}
 				</p>
 			{:else if !cacheError}

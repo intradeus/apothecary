@@ -29,8 +29,15 @@
 		onsearch,
 		/** Mobile drawer mode: always full width, closes on navigation. */
 		drawer = false,
-		onnavigate
-	}: { onsearch: () => void; drawer?: boolean; onnavigate?: () => void } = $props();
+		onnavigate,
+		/** Opens the assistant: a phone's drawer has it, the corner has no button there. */
+		onassistant
+	}: {
+		onsearch: () => void;
+		drawer?: boolean;
+		onnavigate?: () => void;
+		onassistant?: () => void;
+	} = $props();
 
 	const rail = $derived(prefs.collapsed && !drawer);
 	const xfade = { duration: ms('--dur-fade', 160) };
@@ -85,9 +92,13 @@
 		</div>
 	{:else}
 		<div class="layer fl" transition:fade={xfade}>
-			<SidebarHead {drawer} {onsearch} />
-			<NavList {path} {count} {onnavigate} />
-			<WorkshopTree {workshops} {currentWorkshop} {currentRunId} {onnavigate} />
+			<!-- One scroller, whatever the screen's height (a tablet's targets
+			     are 44px): the capacity and the person stay in view below. -->
+			<div class="scroll">
+				<SidebarHead {drawer} {onsearch} {onassistant} />
+				<NavList {path} {count} {drawer} {onnavigate} />
+				<WorkshopTree {workshops} {currentWorkshop} {currentRunId} {onnavigate} />
+			</div>
 
 			<div class="cap">
 				<Meter
@@ -128,10 +139,21 @@
 	.sb.rail {
 		width: var(--rail-w);
 	}
+	/* The phone's drawer: as wide as the thumb reaches, clear of the notch
+	 * and the home indicator. */
 	.sb.drawer {
 		margin: 0;
 		height: 100%;
+		width: min(320px, calc(100vw - 48px));
 		border-radius: 0 var(--r-pane) var(--r-pane) 0;
+	}
+	.drawer .layer {
+		top: var(--safe-top);
+		bottom: var(--safe-bottom);
+		left: var(--safe-left);
+	}
+	.drawer .fl {
+		width: calc(100% - 2px - var(--safe-left));
 	}
 	/* Each layer keeps its own width (inside the 1px glass border); the
 	 * aside clips whichever is leaving while it changes shape. */
@@ -147,6 +169,17 @@
 	.fl {
 		width: calc(var(--sidebar-w) - 2px);
 	}
+	/* The head, the nav and the workshops scroll as one, so a long workshop
+	 * list or a short window never squeezes any of them to nothing. */
+	.scroll {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-width: thin;
+	}
 	.rl {
 		width: calc(var(--rail-w) - 2px);
 		align-items: center;
@@ -156,7 +189,7 @@
 
 	.cap {
 		flex: none;
-		margin: 0 10px 6px;
+		margin: 6px 10px;
 		padding: 8px 10px;
 		border-radius: var(--r-row);
 		background: var(--fill-1);

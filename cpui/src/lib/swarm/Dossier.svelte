@@ -240,4 +240,12 @@
 			animation: none;
 		}
 	}
+	/* A phone: the dossier takes the list's place, and the page scrolls it. */
+	@media (max-width: 760px) {
+		.dossier {
+			padding: 4px 2px;
+			overflow: visible;
+			border-left: none;
+		}
+	}
 </style>

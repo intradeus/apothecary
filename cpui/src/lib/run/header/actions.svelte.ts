@@ -34,3 +34,14 @@ export class HeaderActions {
 
 /** Runs a store action under `which`: false when it failed. */
 export type HeaderAct = (which: HeaderAction, fn: () => Promise<unknown>) => Promise<boolean>;
+
+/** One entry of the phone's header menu: a control that has no button of its
+ *  own there. A held one says why under its name, where a tooltip would. */
+export type MenuEntry = {
+	key: string;
+	label: string;
+	off: boolean;
+	why?: string;
+	act: () => unknown;
+	danger?: boolean;
+};

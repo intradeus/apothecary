@@ -31,7 +31,7 @@
 	const projects = $derived([...fleet.projects].sort((a, b) => a.name.localeCompare(b.name)));
 	const liveTotal = $derived(fleet.active.length);
 	const repoLabel = (url: string) => url.replace(/^https?:\/\//, '').replace(/\.git$/, '');
-	const newLabel = $derived(`${I.add} ${t('page.workshops.new')}`);
+	const newLabel = $derived(t('page.workshops.new'));
 	// Cards reorder (a rename, a new workshop) on the spring rather than jumping.
 	const move = () => ({ duration: ms('--dur-spring', 450), easing: spring });
 </script>
@@ -42,7 +42,7 @@
 	accent={t('page.workshops.accent')}
 >
 	{#snippet meta()}
-		<span>{t('page.desk.workshopCount', { count: projects.length })}</span>
+		<span class="wide-only">{t('page.desk.workshopCount', { count: projects.length })}</span>
 		<span><span class="hue-running mono">{liveTotal}</span> {t('page.workshops.live')}</span>
 		{#if fleet.pending.length}<span
 				><span class="count hot">{fleet.pending.length}</span>
@@ -50,7 +50,7 @@
 			>{/if}
 	{/snippet}
 	{#snippet actions()}
-		<NewWorkshopLink class="btn btn-primary btn-lg" label={newLabel} />
+		<NewWorkshopLink class="btn btn-primary btn-lg page-action" label={newLabel} />
 	{/snippet}
 </PageHeader>
 
@@ -107,7 +107,9 @@
 					<div class="foot">
 						<span class="spacer"></span>
 						<a href={to.workshop(p.id, 'tickets')}>{t('page.workshops.tickets')}</a>
-						<a href={to.workshop(p.id, 'configurations')}>{t('page.workshops.configurations')}</a>
+						<a class="wide-only" href={to.workshop(p.id, 'configurations')}
+							>{t('page.workshops.configurations')}</a
+						>
 						<a href={to.workshop(p.id)}>{t('page.workshops.open')} {I.forward}</a>
 					</div>
 				</article>
@@ -187,5 +189,31 @@
 	}
 	.foot a:hover {
 		color: var(--text);
+	}
+	/* A phone: the card's body lines up with its head, not its name. */
+	@media (max-width: 760px) {
+		.body {
+			padding-left: 14px;
+		}
+	}
+	/* A finger: the foot's links are targets, apart. */
+	@media (pointer: coarse) {
+		.foot {
+			gap: 16px;
+			padding-top: 4px;
+			padding-bottom: 4px;
+		}
+		.foot a,
+		.more-runs {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--hit-sm);
+		}
+	}
+	/* After the finger's rule, whose display would outrank .wide-only. */
+	@media (max-width: 760px) {
+		.foot a.wide-only {
+			display: none;
+		}
 	}
 </style>

@@ -43,6 +43,9 @@
 								placeholder="api"
 								aria-label={t('form.project.checkoutName')}
 								required
+								autocapitalize="off"
+								autocomplete="off"
+								spellcheck="false"
 							/></td
 						>
 						<td
@@ -52,6 +55,10 @@
 								placeholder="https://gitlab.com/group/api.git"
 								aria-label={t('form.project.repoUrlAria')}
 								required
+								inputmode="url"
+								autocapitalize="off"
+								autocomplete="off"
+								spellcheck="false"
 							/></td
 						>
 						<td
@@ -60,6 +67,9 @@
 								bind:value={r.locator}
 								placeholder={t('form.project.readOnly')}
 								aria-label={t('form.project.locatorAria')}
+								autocapitalize="off"
+								autocomplete="off"
+								spellcheck="false"
 							/></td
 						>
 						<td
@@ -68,6 +78,9 @@
 								bind:value={r.defaultBranch}
 								placeholder="main"
 								aria-label={t('form.project.branchAria')}
+								autocapitalize="off"
+								autocomplete="off"
+								spellcheck="false"
 							/></td
 						>
 						<td
@@ -110,13 +123,46 @@
 	.xt th:nth-child(4) {
 		width: 110px;
 	}
+	/* A phone: each repository is a small card of its fields, labelled by
+	   their placeholders and names: the name and the remove button, the URL
+	   under them, then the locator and the branch. */
 	@media (max-width: 760px) {
+		.xt,
+		.xt tbody {
+			display: block;
+		}
 		.xt thead {
 			display: none;
 		}
 		.xt tr {
 			display: grid;
-			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+		}
+		.xt tr + tr {
+			margin-top: 6px;
+			padding-top: 6px;
+			border-top: 1px solid var(--glass-line);
+		}
+		.xt td:nth-child(1) {
+			grid-column: 1 / 3;
+			grid-row: 1;
+		}
+		.xt td:nth-child(5) {
+			grid-column: 3;
+			grid-row: 1;
+			width: auto;
+		}
+		.xt td:nth-child(2) {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+		.xt td:nth-child(3) {
+			grid-column: 1;
+			grid-row: 3;
+		}
+		.xt td:nth-child(4) {
+			grid-column: 2 / -1;
+			grid-row: 3;
 		}
 	}
 </style>

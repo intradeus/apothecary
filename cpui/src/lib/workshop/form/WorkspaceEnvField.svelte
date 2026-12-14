@@ -60,6 +60,7 @@
 							aria-invalid={issues[i] !== undefined}
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="characters"
 						/></td
 					>
 					<td
@@ -70,6 +71,7 @@
 							aria-label={t('form.project.envValue', { name: label })}
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="off"
 						/></td
 					>
 					<td
@@ -110,5 +112,35 @@
 	}
 	.help.warn {
 		color: var(--warning-text);
+	}
+	/* A phone: two columns, the name over its value, the remove button
+	   beside both. */
+	@media (max-width: 760px) {
+		.ev,
+		.ev tbody {
+			display: block;
+		}
+		.ev tr {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+		}
+		.ev tr:not(.issue) + tr:not(.issue) {
+			margin-top: 6px;
+		}
+		.ev td:first-child,
+		.ev td:nth-child(2) {
+			grid-column: 1;
+			width: auto;
+		}
+		.ev td:last-child {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+			width: auto;
+		}
+		.ev tr.issue td {
+			grid-column: 1 / -1;
+			grid-row: auto;
+		}
 	}
 </style>

@@ -289,12 +289,16 @@
 </script>
 
 <HeaderAction>
-	<button class="btn-primary btn-lg" disabled={!canWrite} title={deny} onclick={startNew}
-		>{I.add} {t('workshop.automations.new')}</button
+	<button
+		class="btn-primary btn-lg page-action"
+		disabled={!canWrite}
+		title={deny}
+		onclick={startNew}
+		>{I.add} <span class="page-action-label">{t('workshop.automations.new')}</span></button
 	>
 </HeaderAction>
 
-<p class="lede">{t('workshop.automations.lede')}</p>
+<p class="lede wide-only">{t('workshop.automations.lede')}</p>
 
 {#if error && !rows}
 	<ErrorCard cause={t('workshop.automations.loadError')} detail={error} onretry={load} />
@@ -348,7 +352,8 @@
 							{sourceName}{a.query ? ` · ${a.query}` : ''}
 						{/if}
 					</span>
-					<span class="small">
+					<!-- A phone shows the configuration only when it is missing. -->
+					<span class="small cfg" class:wide-only={!!a.configurationId}>
 						{#if a.configurationId}
 							{configurationName(a.configurationId)}
 						{:else}
@@ -357,15 +362,15 @@
 					</span>
 					<span class="num small last">
 						{#if a.lastFiredAt}
-							<span title={fmtAbs(a.lastFiredAt)}
+							<span class="wide-only" title={fmtAbs(a.lastFiredAt)}
 								>{t('workshop.automations.fired', { ago: ago(a.lastFiredAt) })}</span
 							>
 						{:else if a.lastPolledAt}
-							<span title={fmtAbs(a.lastPolledAt)}
+							<span class="wide-only" title={fmtAbs(a.lastPolledAt)}
 								>{t('workshop.automations.polled', { ago: ago(a.lastPolledAt) })}</span
 							>
 						{:else}
-							<span class="faint">{t('workshop.automations.never')}</span>
+							<span class="faint wide-only">{t('workshop.automations.never')}</span>
 						{/if}
 						{#if a.lastError}<span class="hue-warning err-line" title={a.lastError}
 								>{a.lastError}</span
@@ -397,7 +402,13 @@
 		<form id="automation-form" class="af" onsubmit={save}>
 			<div class="field">
 				<label for="au-name">{t('workshop.automations.name')}</label>
-				<input id="au-name" bind:value={draft.name} required />
+				<input
+					id="au-name"
+					bind:value={draft.name}
+					required
+					autocomplete="off"
+					enterkeyhint="next"
+				/>
 			</div>
 			<div class="field">
 				<span class="caption">{t('workshop.automations.kind')}</span>
@@ -413,7 +424,14 @@
 			{#if draft.kind === 'tracker_query'}
 				<div class="field">
 					<label for="au-query">{t('workshop.automations.query')}</label>
-					<input id="au-query" class="mono" bind:value={draft.query} />
+					<input
+						id="au-query"
+						class="mono"
+						bind:value={draft.query}
+						autocapitalize="off"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 					<span class="help"
 						>{t('workshop.automations.polls', { source: sourceName })}
 						{t('workshop.automations.queryHelp')}</span
@@ -438,6 +456,9 @@
 						class="mono"
 						bind:value={draft.schedule}
 						placeholder="0 9 * * 1-5"
+						autocapitalize="off"
+						autocomplete="off"
+						spellcheck="false"
 					/>
 					<span class="help">{t('workshop.automations.scheduleHelp')}</span>
 				</div>
@@ -468,7 +489,7 @@
 						{:else}
 							<div class="help hue-warning">{t('workshop.automations.noTickets')}</div>
 						{/if}
-						<span class="help">{t('workshop.automations.ticketHelp')}</span>
+						<span class="help wide-only">{t('workshop.automations.ticketHelp')}</span>
 					</div>
 				{/if}
 			{/if}
@@ -500,7 +521,7 @@
 						onchange={(v) => (draft.configurationId = v)}
 					/>
 				{/if}
-				<span class="help">{fitsHelp}</span>
+				<span class="help wide-only">{fitsHelp}</span>
 				{#if editing && !editing.configurationId && !configurationId}
 					<div class="help hue-warning">{t('workshop.automations.noConfiguration')}</div>
 				{/if}
@@ -585,5 +606,46 @@
 	.caption {
 		display: block;
 		margin-bottom: 6px;
+	}
+	/* A phone: the rule (its switch, name and kind) and its buttons, what it
+	   fires on under them; a missing configuration and the last error stay,
+	   the column heads and the last time go. */
+	@media (max-width: 760px) {
+		.ar {
+			grid-template-columns: minmax(0, 1fr) auto;
+			row-gap: 4px;
+		}
+		.head.ar {
+			display: none;
+		}
+		.nm {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.acts {
+			grid-column: 2;
+			grid-row: 1;
+		}
+		.fires,
+		.cfg,
+		.last {
+			grid-column: 1 / -1;
+		}
+		.last {
+			align-items: flex-start;
+		}
+		.last:not(:has(.err-line)) {
+			display: none;
+		}
+		/* No tooltip under a finger: the error wraps, whole. */
+		.err-line {
+			max-width: none;
+			white-space: normal;
+		}
+	}
+	@media (pointer: coarse) {
+		.acts {
+			gap: 8px;
+		}
 	}
 </style>

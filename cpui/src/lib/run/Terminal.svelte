@@ -16,6 +16,7 @@
 	import { token } from '$lib/design/tokens';
 	import { I } from '$lib/design/icons';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import { terminalKey, terminalShortcuts } from './terminalKeys';
 
 	let {
@@ -66,12 +67,13 @@
 		}
 	}
 
-	/** The bar's buttons act on the terminal, then hand the keyboard back to it. */
+	/** The bar's buttons act on the terminal, then hand the keyboard back to
+	 *  it (not on a phone, where that raises the keyboard over it). */
 	async function fromBar(act: (term: XTerm) => unknown) {
 		const term = current;
 		if (!term) return;
 		await act(term);
-		term.focus();
+		if (!viewport.phone) term.focus();
 	}
 
 	// Through xterm's paste, which brackets it when the shell asked for that.
@@ -162,7 +164,9 @@
 				ws.onopen = () => {
 					opened = true;
 					status = 'open';
-					term.focus();
+					// Not on a phone: the keyboard would rise over the shell
+					// before anyone asked to type.
+					if (!viewport.phone) term.focus();
 				};
 				ws.onmessage = (m) => {
 					if (disposed) return;
@@ -236,7 +240,8 @@
 					? t('run.terminal.connecting')
 					: status === 'ended'
 						? t('run.terminal.sessionEnded')
-						: t('run.terminal.disconnected')}{#if dir}&nbsp;· <span class="mono">~/{dir}</span
+						: t('run.terminal.disconnected')}{#if dir}<span class="wide-only"
+					>&nbsp;· <span class="mono">~/{dir}</span></span
 				>{/if}</span
 		>
 		{#if status === 'closed'}
@@ -247,7 +252,7 @@
 		{#if legacy || persistent === false}
 			<span class="hint">{t('run.terminal.notPersistent')}</span>
 		{:else if persistent}
-			<span class="hint">{t('run.terminal.hint')}</span>
+			<span class="hint wide-only">{t('run.terminal.hint')}</span>
 		{/if}
 		<button
 			class="btn-term btn-sm"

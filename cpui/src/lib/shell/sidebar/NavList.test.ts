@@ -46,4 +46,14 @@ describe('NavList', () => {
 		await userEvent.click(link(/Inbox/));
 		expect(onnavigate).toHaveBeenCalledOnce();
 	});
+
+	it('leaves the tab bar’s destinations out of the phone’s drawer', () => {
+		render(NavList, { path: '/', count: none, drawer: true });
+		const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
+		expect(nav.queryByRole('link', { name: /Desk/ })).not.toBeInTheDocument();
+		expect(nav.queryByRole('link', { name: /Inbox/ })).not.toBeInTheDocument();
+		expect(nav.queryByRole('link', { name: /Runs/ })).not.toBeInTheDocument();
+		expect(nav.queryByRole('link', { name: /Tickets/ })).not.toBeInTheDocument();
+		expect(link(/System/)).toHaveAttribute('href', '/system/integrations');
+	});
 });

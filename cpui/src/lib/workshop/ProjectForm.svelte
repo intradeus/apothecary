@@ -465,6 +465,7 @@
 				note={existing ? t('form.project.noteEdit') : t('form.project.noteCreate')}
 				saveLabel={existing ? t('form.project.saveSetup') : t('form.project.createWorkshop')}
 				submit
+				{oncancel}
 			>
 				{#snippet extra()}
 					<Toggle
@@ -472,7 +473,6 @@
 						label={t('form.project.envcheck')}
 						title={t('form.project.envcheckTitle')}
 					/>
-					<button type="button" class="btn-ghost" onclick={oncancel}>{t('common.cancel')}</button>
 				{/snippet}
 			</SaveBar>
 		{/if}

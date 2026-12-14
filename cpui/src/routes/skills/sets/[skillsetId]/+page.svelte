@@ -33,6 +33,8 @@
 	let saving = $state(false);
 	let refreshing = $state(false);
 	let openVersion = $state<number | null>(null);
+	/** A phone keeps the versions folded under the form until asked. */
+	let showVersions = $state(false);
 
 	async function load(id: string) {
 		loaded = false;
@@ -183,15 +185,26 @@
 						<a class="mono" href={set.source.url} target="_blank" rel="noreferrer"
 							>{set.source.url} {I.external}</a
 						>
-						{#if set.source.commit}<span class="faint mono"
+						{#if set.source.commit}<span class="faint mono wide-only"
 								>{t('skills.skill.sourceCommit', { commit: set.source.commit.slice(0, 10) })}</span
 							>{/if}
-						<span class="faint" title={fmtAbs(set.source.fetchedAt)}
+						<span class="faint wide-only" title={fmtAbs(set.source.fetchedAt)}
 							>{t('skills.skill.sourceFetched', { ago: ago(set.source.fetchedAt) })}</span
 						>
 					</div>
 				{/if}
 				{#if error}<div class="error">{error}</div>{/if}
+				{#if !creating}
+					<button
+						type="button"
+						class="btn-sm phone-only self-start"
+						aria-expanded={showVersions}
+						aria-controls="ss-versions"
+						onclick={() => (showVersions = !showVersions)}
+						>{showVersions ? I.menu : I.caret}
+						{t('skills.set.versionsCount', { count: versions.length })}</button
+					>
+				{/if}
 				<div class="acts">
 					{#if set?.source}
 						<button class="btn-sm" disabled={refreshing} aria-busy={refreshing} onclick={refresh}
@@ -211,12 +224,12 @@
 		</section>
 
 		{#if !creating}
-			<aside class="vers pane">
+			<aside id="ss-versions" class="vers pane" class:folded={!showVersions}>
 				<div class="pane-head">
 					<h2>{t('skills.set.versions')}</h2>
 					<span class="mono faint">{versions.length}</span>
 				</div>
-				<p class="help sp">{t('skills.set.versionsHelp')}</p>
+				<p class="help sp wide-only">{t('skills.set.versionsHelp')}</p>
 				<div class="vlist">
 					{#each versions as v (v.seq)}
 						<div class="vr" class:cur={v.seq === set?.headSeq}>
@@ -226,7 +239,7 @@
 								onclick={() => (openVersion = openVersion === v.seq ? null : v.seq)}
 							>
 								<span class="vn">v{v.seq}</span>
-								<span class="mono faint">@{v.hash.slice(0, 10)}</span>
+								<span class="mono faint wide-only">@{v.hash.slice(0, 10)}</span>
 								{#if v.seq === set?.headSeq}<span class="pill sm tint-success"
 										>{t('skills.set.current')}</span
 									>{/if}
@@ -239,7 +252,7 @@
 									{#each v.members as m (m.skillId)}
 										<li>
 											<span class="mono">{m.name}</span>
-											<span class="faint mono">@{m.hash.slice(0, 8)}</span>
+											<span class="faint mono wide-only">@{m.hash.slice(0, 8)}</span>
 											{#if nameById.has(m.skillId)}<a class="small" href={to.skill(m.skillId)}
 													>{I.forward}</a
 												>{/if}
@@ -345,13 +358,42 @@
 		align-items: center;
 		gap: 8px;
 	}
-	@media (max-width: 900px) {
+	@media (max-width: 1000px) {
 		.split {
 			flex-direction: column;
 			align-items: stretch;
 		}
 		.vers {
 			width: 100%;
+		}
+	}
+	.self-start {
+		align-self: flex-start;
+	}
+	.src a {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	/* A phone: the form first; the versions are an extra, folded until the
+	   button under the form opens them. */
+	@media (max-width: 760px) {
+		.vers.folded {
+			display: none;
+		}
+		.body {
+			padding: 12px;
+		}
+		.acts {
+			flex-wrap: wrap;
+		}
+	}
+	@media (pointer: coarse) {
+		.members a {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: var(--hit-sm);
+			min-height: var(--hit-sm);
 		}
 	}
 </style>

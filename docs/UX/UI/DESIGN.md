@@ -655,7 +655,7 @@ The **Layout** control is **not** in the top bar. It is a floating button at the
   - workshop vials (40×34, with sky ping badges)
   - a spacer, then the user card: the theme's two hues over the user avatar
   - Collapse state persists (localStorage). Shortcut ⌘\\.
-  - **Mobile:** the same sidebar becomes an off-canvas drawer, and the rail becomes a bottom tab bar (Desk, Inbox, Runs, Tickets, More).
+  - **Mobile:** the same sidebar becomes an off-canvas drawer, and the rail becomes a bottom tab bar (Desk, Inbox, Runs, Tickets, More) that clears the home indicator. A phone shows each page in one column with the essentials only (title, state, the one action); the rules are in `docs/frontend-standards.md`, "Mobile".
 - **Main:** `flex:1; min-width:0; display:flex; flex-direction:column`. It is transparent; the scene shows through between panes.
 
 ### 5.1 User menu popover
@@ -1000,7 +1000,7 @@ The geek view: one live tactical map of every sandbox the signed-in person has i
 - **Accessibility:**
   - Text meets 4.5:1 on its glass; muted text sits only on content glass, never over the raw scene.
   - Focus ring: 2px `--brand` with a 2px offset.
-  - Hit targets are at least 28px on desktop and 44px on mobile.
+  - Hit targets are at least 28px with a mouse and 44px under a finger (`--hit`, raised by `(pointer: coarse)`).
   - Color is never the only signal: every state has a word or glyph.
 
 ---

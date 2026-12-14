@@ -41,11 +41,17 @@ describe('TicketsTab', () => {
 		expect(screen.queryByRole('link', { name: /New ticket/ })).not.toBeInTheDocument();
 	});
 
-	it('offers New ticket on the internal tracker, in the header and the empty list', async () => {
+	it('offers New ticket on the internal tracker: header, filter row and empty list', async () => {
 		const { container } = setup();
-		expect(container.querySelector('header a')).toHaveAttribute('href', '/tickets/new?project=p1');
+		const head = container.querySelector('header a');
+		expect(head).toHaveAttribute('href', '/tickets/new?project=p1');
+		// A phone has it beside Refresh, its glyph alone; a wider screen, in the header.
+		expect(head).toHaveClass('wide-only');
+		const row = container.querySelector('.filters a');
+		expect(row).toHaveClass('page-action', 'phone-only');
+		expect(row).toHaveAccessibleName('+ New ticket');
 		await screen.findByText('No open tickets');
-		expect(screen.getAllByRole('link', { name: /New ticket/ })).toHaveLength(2);
+		expect(screen.getAllByRole('link', { name: /New ticket/ })).toHaveLength(3);
 	});
 
 	it("offers New ticket to an operator on a shared workshop's internal tracker", async () => {

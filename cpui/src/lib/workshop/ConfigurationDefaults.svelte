@@ -146,7 +146,7 @@
 				onchange={(v) => pick(l, v)}
 			/>
 		</span>
-		<span class="flow">
+		<span class="flow wide-only">
 			{#if d}
 				{@const c = byId.get(d.configurationId)}
 				{#if c}<span class="tag">{c.flowName}</span>{/if}

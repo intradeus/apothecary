@@ -31,6 +31,7 @@
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import { I } from '$lib/design/icons';
+	import { viewport } from '$lib/ui/viewport.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 
 	let {
@@ -194,6 +195,9 @@
 		if (a) frame?.reveal(a);
 		else if (isWholeFile(c)) {
 			scrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
+			// On a phone the file has no scroller of its own: the page brings
+			// its head into view.
+			if (viewport.phone) scrollEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 			frame?.scrollTo(0);
 		} else blockEls[blockOf(c)]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 	}
@@ -450,6 +454,18 @@
 	@container review (max-width: 700px) {
 		.doc-scroll {
 			padding: 12px 14px 24px;
+		}
+		/* Stacked, the pane is as tall as what it holds: a page's frame has no
+		   height to fill, so it takes most of the screen (else 150px). */
+		.framed {
+			height: 70dvh;
+		}
+	}
+	/* A phone: the file is as tall as it reads (ReviewLayout lets its
+	   scroller go), so a page's frame takes most of the screen there too. */
+	@media (max-width: 760px) {
+		.framed {
+			height: 70dvh;
 		}
 	}
 </style>

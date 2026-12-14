@@ -246,7 +246,7 @@
 							<td>
 								<!-- The column says "Done"; the row's name only for assistive tech. -->
 								<Checkbox bind:checked={statuses[k].isDone} disabled={readOnly}>
-									<span class="vh">{t('tracker.doneFor', { name: s.name })}</span>
+									<span class="sr-text">{t('tracker.doneFor', { name: s.name })}</span>
 								</Checkbox>
 							</td>
 							{#if !readOnly}{@render rowTools('statuses', k, statuses.length)}{/if}
@@ -322,7 +322,7 @@
 
 <style>
 	/* Visually hidden, still read out. */
-	.vh {
+	.sr-text {
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -377,5 +377,24 @@
 		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: center;
 		gap: 8px;
+	}
+	@media (pointer: coarse) {
+		.acts {
+			gap: 8px;
+		}
+	}
+	/* A phone: the name gives way to the row's tools, and a replacement
+	   reads as the old name over its pick. */
+	@media (max-width: 760px) {
+		input.name {
+			min-width: 0;
+		}
+		.replace-row {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 4px;
+		}
+		.replace-row > [aria-hidden='true'] {
+			display: none;
+		}
 	}
 </style>

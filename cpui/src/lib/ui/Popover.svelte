@@ -10,10 +10,16 @@
 	// A dropdown list (Select) also sets `portal` (glass panes would clip a
 	// fixed child), `matchWidth` and `flip` (opens upward when there is more
 	// room above).
+	//
+	// On a phone an anchored popover spans the screen, 8px from each edge,
+	// still below or above its anchor (whichever has room): rows a thumb can
+	// hit, nothing cut off at an edge. It stays anchored rather than docking
+	// to the bottom, where the keyboard would cover a field inside it.
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { materialize, type MaterializeParams } from './motion';
 	import { portal as toBody } from './portal';
 	import { dialogOver, layers } from './trap';
+	import { viewport } from './viewport.svelte';
 
 	let {
 		anchor,
@@ -94,38 +100,43 @@
 		const vw = window.innerWidth;
 		const vh = window.innerHeight;
 		const gap = 6;
-		minW = matchWidth ? r.width : null;
+		const full = viewport.phone;
+		minW = matchWidth && !full ? r.width : null;
 		// A local, written to `side` once: reading state place() writes would
 		// subscribe the effect below to its own write, and a flip would loop.
-		let next = placement;
+		// A phone has no room beside the anchor: below it instead.
+		let next: typeof placement = full && placement === 'right' ? 'below-start' : placement;
 		maxH = null;
-		if (flip && placement !== 'right') {
+		if ((flip || full) && next !== 'right') {
 			const below = vh - r.bottom - gap - 8;
 			const above = r.top - gap - 8;
 			const want = el?.scrollHeight ?? 0;
-			const down = placement.startsWith('below');
+			const down = next.startsWith('below');
 			if (want > (down ? below : above) && (down ? above : below) > (down ? below : above))
-				next = ((down ? 'above-' : 'below-') + placement.split('-')[1]) as typeof placement;
+				next = ((down ? 'above-' : 'below-') + next.split('-')[1]) as typeof placement;
 			maxH = next.startsWith('below') ? below : above;
 		}
 		side = next;
+		// A local again: place() must not read the pos it writes.
+		let p: typeof pos = {};
 		switch (next) {
 			case 'below-start':
-				pos = { left: Math.max(8, r.left), top: r.bottom + gap };
+				p = { left: Math.max(8, r.left), top: r.bottom + gap };
 				break;
 			case 'below-end':
-				pos = { right: Math.max(8, vw - r.right), top: r.bottom + gap };
+				p = { right: Math.max(8, vw - r.right), top: r.bottom + gap };
 				break;
 			case 'above-start':
-				pos = { left: Math.max(8, r.left), bottom: vh - r.top + gap };
+				p = { left: Math.max(8, r.left), bottom: vh - r.top + gap };
 				break;
 			case 'above-end':
-				pos = { right: Math.max(8, vw - r.right), bottom: vh - r.top + gap };
+				p = { right: Math.max(8, vw - r.right), bottom: vh - r.top + gap };
 				break;
 			case 'right':
-				pos = { left: r.right + 10, top: Math.max(8, r.top) };
+				p = { left: r.right + 10, top: Math.max(8, r.top) };
 				break;
 		}
+		pos = full ? { left: 8, right: 8, top: p.top, bottom: p.bottom } : p;
 	}
 
 	$effect(() => {
@@ -185,7 +196,7 @@
 		style:top={pos.top !== undefined ? `${pos.top}px` : null}
 		style:right={pos.right !== undefined ? `${pos.right}px` : null}
 		style:bottom={pos.bottom !== undefined ? `${pos.bottom}px` : null}
-		style:width={width ? `${width}px` : null}
+		style:width={width && !(viewport.phone && !at) ? `${width}px` : null}
 		style:min-width={minW ? `${minW}px` : null}
 		style:max-height={maxH ? `${maxH}px` : null}
 		style:transform-origin={motion.origin}
@@ -209,7 +220,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
-		max-height: calc(100vh - 24px);
+		max-height: calc(100dvh - 24px);
+		overscroll-behavior: contain;
 		overflow: auto;
 		min-width: 180px;
 	}

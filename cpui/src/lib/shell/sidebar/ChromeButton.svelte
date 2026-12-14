@@ -30,20 +30,20 @@
 
 <style>
 	.rb {
-		width: 40px;
-		height: 32px;
+		min-width: 40px;
+		min-height: 32px;
 		border-radius: var(--r-row);
 		color: var(--text-muted);
 		font-size: var(--fs-lead);
 	}
 	.rb.exp {
-		height: 24px;
+		min-height: 24px;
 		border-radius: var(--r-tab);
 		font-size: var(--fs-body);
 	}
 	.rb.sm {
-		width: 28px;
-		height: 28px;
+		min-width: 28px;
+		min-height: 28px;
 		border-radius: var(--r-tab);
 		font-size: var(--fs-body);
 	}

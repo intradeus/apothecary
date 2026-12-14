@@ -15,6 +15,7 @@ export default {
 	'skills.colSkills': 'Skills',
 	'skills.colUpdated': 'Updated',
 	'skills.newSet': 'New skillset',
+	'skills.add': 'New',
 	'skills.import': 'Import from a URL',
 	'skills.importTitle': 'Import skills',
 	'skills.importUrl': 'URL',
@@ -107,6 +108,7 @@ export default {
 	'skills.set.deleteAction': 'Delete skillset',
 	'skills.set.deleted': 'Skillset deleted',
 	'skills.set.versions': 'Versions',
+	'skills.set.versionsCount': 'Versions ({count})',
 	'skills.set.versionsHelp':
 		'A version is cut whenever the content changes — a member edited, one added or removed, a refresh. Runs pin a version; the latest is the default.',
 	'skills.set.current': 'current',

@@ -99,25 +99,25 @@
 		<div class="rows">
 			<div class="r head" class:all={!projectId}>
 				<span>{t('workshop.mrs.colMR')}</span>
-				{#if !projectId}<span>{t('page.mr.colWorkshop')}</span>{/if}
-				<span>{t('workshop.mrs.colBranch')}</span>
+				{#if !projectId}<span class="wide-only">{t('page.mr.colWorkshop')}</span>{/if}
+				<span class="wide-only">{t('workshop.mrs.colBranch')}</span>
 				<span>{t('workshop.mrs.colRuns')}</span>
 			</div>
 			{#each shown as { projectId: pid, row } (`${pid}/${row.mr.iid}`)}
 				<div class="r" class:all={!projectId}>
 					<span class="mr">
 						<a class="linklike truncate" href={to.mergeRequest(pid, row.mr.iid)}
-							><span class="mono faint">!{row.mr.iid}</span> {row.mr.title}</a
+							><span class="mono faint wide-only">!{row.mr.iid}</span> {row.mr.title}</a
 						>
 						<MrMeta {row} />
 					</span>
 					{#if !projectId}
-						<a class="linklike small truncate" href={to.workshop(pid, 'mrs')}
+						<a class="linklike small truncate wide-only" href={to.workshop(pid, 'mrs')}
 							>{fleet.projectName(pid)}</a
 						>
 					{/if}
 					<!-- The source gives way: the target is what a reviewer reads. -->
-					<span class="mono small br" title="{row.mr.source} → {row.mr.target}"
+					<span class="mono small br wide-only" title="{row.mr.source} → {row.mr.target}"
 						><span class="truncate">{row.mr.source}</span><span class="tgt">→ {row.mr.target}</span
 						></span
 					>
@@ -126,7 +126,8 @@
 							<a href={to.run(row.run.id)} class="linklike" title={fmtAbs(row.run.createdAt)}
 								><StatusChip state={row.run.state} archived={row.run.archived} size="sm" /></a
 							>
-							<span class="faint truncate">{row.run.flow} · {ago(row.run.createdAt)}</span>
+							<span class="faint truncate wide-only">{row.run.flow} · {ago(row.run.createdAt)}</span
+							>
 						{:else}
 							<span class="faint">{t('workshop.mrs.noRun')}</span>
 						{/if}
@@ -168,5 +169,12 @@
 		align-items: center;
 		gap: 8px;
 		min-width: 0;
+	}
+	/* A phone: the merge request and its run's state, the rest .wide-only. */
+	@media (max-width: 760px) {
+		.r,
+		.r.all {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
 	}
 </style>

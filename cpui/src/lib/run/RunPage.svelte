@@ -52,10 +52,10 @@
 	const act: HeaderAct = (which, fn) => actions.run(which, () => rs.act(fn));
 
 	// A phone (or any page this narrow) gets the focus layout — one window,
-	// every view a tab — and the page itself scrolls: the header scrolls away
-	// and the window keeps a full screen of height.
+	// every view a tab — filling what the (compact) header leaves. One
+	// scroller, the window's own: a page that scrolled too put the docked
+	// ping below the fold, under the tab bar, behind a second scroll.
 	let pageW = $state(0);
-	let pageH = $state(0);
 	const compact = $derived(pageW > 0 && pageW <= 760);
 	$effect(() => desk.setCompact(compact));
 	onMount(() => rs.start());
@@ -222,14 +222,7 @@
 	>
 </svelte:head>
 
-<div
-	class="runpage"
-	class:compact
-	class:full={!!desk.max}
-	bind:clientWidth={pageW}
-	bind:clientHeight={pageH}
-	style:--desk-h="{Math.max(320, pageH - 22)}px"
->
+<div class="runpage" class:compact class:full={!!desk.max} bind:clientWidth={pageW}>
 	{#if rs.run}
 		<RunHeader {rs} {desk} {actions} {onretried} />
 
@@ -369,8 +362,17 @@
 		overflow-y: auto;
 		overscroll-behavior-y: contain;
 	}
+	/* The window takes the rest; in a short landscape it keeps 320px and
+	 * the page scrolls to it. */
 	.compact > :global(.desk) {
-		flex: none;
-		height: var(--desk-h);
+		flex: 1 1 auto;
+		min-height: 320px;
+	}
+	/* A phone: every px of height goes to the window. */
+	@media (max-width: 760px) {
+		.compact {
+			padding: 6px;
+			gap: 6px;
+		}
 	}
 </style>

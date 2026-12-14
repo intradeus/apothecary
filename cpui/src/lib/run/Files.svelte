@@ -4,12 +4,18 @@
 	// paths) and one viewer. Read-only: the agent owns the files while it
 	// works; editing is what "Open editor" is for. A selection can be sent
 	// as an annotation into the chat that takes one.
-	import { onMount } from 'svelte';
+	//
+	// On a phone the tree and the file take turns: the tree first, a file
+	// once one is opened (from the tree or a path elsewhere), and Files
+	// goes back to the tree.
+	import { onMount, untrack } from 'svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import { fmtBytes } from '$lib/core/format';
 	import CodeViewer from '$lib/ui/CodeViewer.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Loading from '$lib/ui/Loading.svelte';
+	import { viewport } from '$lib/ui/viewport.svelte';
+	import { I } from '$lib/design/icons';
 	import AnnotateBox from './AnnotateBox.svelte';
 	import FileTabs from './FileTabs.svelte';
 	import FileTree from './FileTree.svelte';
@@ -83,6 +89,19 @@
 			: ''
 	);
 
+	// The phone's turn: the tree until a file opens, the file until Files.
+	let browsing = $state(untrack(() => !rs.files.activeKey));
+	let seen = untrack(() => rs.files.activeKey);
+	$effect(() => {
+		const key = files.activeKey;
+		if (key !== seen) {
+			seen = key;
+			if (key) browsing = false;
+		}
+	});
+	const showTree = $derived(!viewport.phone || browsing || !active);
+	const showFile = $derived(!viewport.phone || !showTree);
+
 	onMount(() => files.show());
 	$effect(() => {
 		const f = files;
@@ -106,12 +125,17 @@
 
 <div class="files">
 	<div class="bar">
+		{#if viewport.phone && showFile}
+			<button class="btn btn-ghost btn-sm back" onclick={() => (browsing = true)}
+				>{I.back} {t('run.files.tree')}</button
+			>
+		{/if}
 		<button class="btn btn-ghost btn-sm" onclick={() => (goto = true)}>{t('run.files.goTo')}</button
 		>
 	</div>
-	<div class="split">
-		<FileTree {files} />
-		<div class="viewer">
+	<div class="split" class:one={viewport.phone}>
+		{#if showTree}<FileTree {files} onopen={() => (browsing = false)} />{/if}
+		<div class="viewer" class:gone={!showFile}>
 			{#if files.tabs.length}
 				<FileTabs
 					tabs={files.tabs}
@@ -123,7 +147,7 @@
 				/>
 			{/if}
 			{#if active}
-				<div class="vh mono">
+				<div class="vhead mono">
 					{shownPath}
 					{#if file}<span class="faint"
 							>· {fmtBytes(file.size)}{file.truncated ? ` · ${t('run.files.firstMb')}` : ''}</span
@@ -244,13 +268,13 @@
 		background: var(--code-bg);
 		overflow: hidden;
 	}
-	.vh {
+	.vhead {
 		flex: none;
 		padding: 7px 12px;
 		border-bottom: 1px solid var(--line);
 		overflow-wrap: anywhere;
 	}
-	.vh .faint {
+	.vhead .faint {
 		font-weight: 400;
 	}
 	.notice {
@@ -299,6 +323,18 @@
 		flex: none;
 		border-top: 1px solid var(--line);
 		padding: 8px;
+	}
+	/* A phone: one of the two, the whole pane. The viewer stays mounted
+	 * while the tree shows, so its documents keep their place. */
+	.split.one {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr);
+	}
+	.viewer.gone {
+		display: none;
+	}
+	.back {
+		margin-right: auto;
 	}
 	/* Stack the tree over the file when the window gets narrow (a container
 	 * query on the window, so its own threshold). */

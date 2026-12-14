@@ -128,6 +128,9 @@
 			</div>
 		{:else if kind === 'list'}
 			<input
+				autocapitalize="off"
+				autocomplete="off"
+				spellcheck="false"
 				id={id(p)}
 				class="mono"
 				value={shown(p, v)}
@@ -181,6 +184,8 @@
 				value={v}
 				placeholder={applies(p) || 'provider/model'}
 				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
 				oninput={(e) => onchange(p.name, e.currentTarget.value.trim())}
 			/>
 			<datalist id="{id(p)}-list">
@@ -196,6 +201,8 @@
 				value={v}
 				placeholder={applies(p)}
 				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
 				oninput={(e) => onchange(p.name, e.currentTarget.value.trim())}
 			/>
 			<datalist id="{id(p)}-list">
@@ -217,6 +224,7 @@
 			<input
 				id={id(p)}
 				type="number"
+				inputmode={kind === 'float' ? 'decimal' : 'numeric'}
 				step={kind === 'float' ? 'any' : '1'}
 				value={v}
 				placeholder={applies(p)}

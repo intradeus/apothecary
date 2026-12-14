@@ -71,53 +71,62 @@
 			>
 		{/if}
 		{#if run.ticketUrl}
-			<a class="link" href={run.ticketUrl} target="_blank" rel="noreferrer"
+			<a class="link wide-only" href={run.ticketUrl} target="_blank" rel="noreferrer"
 				>{t('run.header.tracker')} {I.external}</a
 			>
 		{/if}
 	</div>
-	<h1 title={run.title}>
-		{plain}{#if accent}{' '}<span class="accent">{accent}</span>{/if}
-	</h1>
-	<div class="status">
-		<StatusChip
-			state={run.state}
-			archived={!!run.archivedAt}
-			size="sm"
-			suffix={run.state === 'failed'}
-		/>
-		{#if (run.hold || handed) && !rs.terminal}
-			<span
-				class="pill sm tint-attention"
-				title={t('run.header.heldTitle', { ago: ago(since, rs.now) })}
-				><span class="live-dot sm pulse hue-attention"></span>{t('run.header.held')} ·
-				<span class="tick">{fmtClockDuration(rs.now - new Date(since).getTime())}</span></span
-			>
-		{/if}
-		<span class="mono stats tick">
-			<span
-				class:hue-running={active}
-				title={t('run.header.started', {
-					at: fmtAbs(run.createdAt),
-					ago: ago(run.createdAt, rs.now)
-				})}>{brewed}</span
-			>
-			· {fmtCost(rs.totals.cost)} · {t('run.header.turns', { count: rs.totals.turns })}
-		</span>
-		{#if run.configuration}
-			<span
-				class="pill sm tint-accent"
-				title={t('run.config.title', { name: run.configuration.name })}
-				>{configurationLabel(run.configuration)}</span
-			>
-		{/if}
-		{#if run.skillsets?.length}
-			<span class="sk" title={t('run.header.skillsets')}
-				>{#each run.skillsets as p (p.id)}<span class="pill sm tint-muted"
-						>{p.name} <span class="mono">v{p.seq}</span></span
-					>{/each}</span
-			>
-		{/if}
+	<!-- On a phone the status shares the title's line when both fit. -->
+	<div class="trow">
+		<h1 title={run.title}>
+			{plain}{#if accent}{' '}<span class="accent">{accent}</span>{/if}
+		</h1>
+		<div class="status">
+			<StatusChip
+				state={run.state}
+				archived={!!run.archivedAt}
+				size="sm"
+				suffix={run.state === 'failed'}
+			/>
+			{#if (run.hold || handed) && !rs.terminal}
+				<span
+					class="pill sm tint-attention"
+					title={t('run.header.heldTitle', { ago: ago(since, rs.now) })}
+					><span class="live-dot sm pulse hue-attention"></span>{t('run.header.held')}<span
+						class="wide-only"
+					>
+						· <span class="tick">{fmtClockDuration(rs.now - new Date(since).getTime())}</span></span
+					></span
+				>
+			{/if}
+			<!-- On a phone the state says enough: no clock, cost, turns or setup. -->
+			<span class="mono stats tick wide-only">
+				<span
+					class:hue-running={active}
+					title={t('run.header.started', {
+						at: fmtAbs(run.createdAt),
+						ago: ago(run.createdAt, rs.now)
+					})}>{brewed}</span
+				>
+				· {fmtCost(rs.totals.cost)} · {t('run.header.turns', { count: rs.totals.turns })}
+			</span>
+			{#if run.configuration}
+				<span
+					class="pill sm tint-accent wide-only"
+					title={t('run.config.title', { name: run.configuration.name })}
+					>{configurationLabel(run.configuration)}</span
+				>
+			{/if}
+			{#if run.skillsets?.length}
+				<span class="wide-only"
+					><span class="sk" title={t('run.header.skillsets')}
+						>{#each run.skillsets as p (p.id)}<span class="pill sm tint-muted"
+								>{p.name} <span class="mono">v{p.seq}</span></span
+							>{/each}</span
+					></span
+				>
+			{/if}
+		</div>
 	</div>
 </div>
 
@@ -164,6 +173,9 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	.trow {
+		display: contents;
+	}
 	.status {
 		display: flex;
 		align-items: center;
@@ -198,6 +210,27 @@
 		.status {
 			flex-wrap: wrap;
 			row-gap: 4px;
+		}
+	}
+	/* A phone: the title and its state on one line when they fit, the state
+	 * under the title when not; the crumbs stay one line above. */
+	@media (max-width: 760px) {
+		.title {
+			gap: 2px;
+		}
+		.trow {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 4px 8px;
+			min-width: 0;
+		}
+		h1 {
+			flex: 0 1 auto;
+		}
+		.status {
+			flex: none;
+			max-width: 100%;
 		}
 	}
 </style>

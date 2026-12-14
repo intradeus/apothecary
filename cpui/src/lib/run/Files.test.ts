@@ -8,7 +8,7 @@ import { ApiError } from '$lib/api/client';
 import type { RunCheckout, WorkspaceEntry, WorkspaceFile } from '$lib/domain';
 import { anEntry, aWorkspaceFile } from '$test/fixtures/review';
 import { aLiveRun, aViewStore } from '$test/fixtures/run-views';
-import { deferred } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import Files from './Files.svelte';
 import type { RunStore } from './store.svelte';
 
@@ -493,6 +493,40 @@ describe('Files', () => {
 
 			await screen.findByRole('textbox', { name: 'Contents of main.go' });
 			expect(screen.queryByRole('group', { name: /README/ })).not.toBeInTheDocument();
+		});
+	});
+
+	describe('on a phone', () => {
+		it('shows the tree, then the file picked, then the tree again', async () => {
+			asPhone();
+			await mount();
+			expect(screen.queryByRole('button', { name: /Files/ })).not.toBeInTheDocument();
+
+			await openReadme();
+			expect(screen.queryByTitle('main.go')).not.toBeInTheDocument();
+
+			await userEvent.click(screen.getByRole('button', { name: '← Files' }));
+			expect(entry('main.go')).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: '← Files' })).not.toBeInTheDocument();
+		});
+
+		it('shows a file opened from elsewhere in the tree’s place', async () => {
+			asPhone();
+			const { rs } = await mount();
+
+			rs.files.open({ repo: '', path: 'main.go' });
+
+			expect(await screen.findByRole('button', { name: '← Files' })).toBeInTheDocument();
+			expect(screen.queryByTitle('README.md')).not.toBeInTheDocument();
+		});
+
+		it('opens on the file already open', async () => {
+			asPhone();
+			const rs = aStore();
+			rs.files.open({ repo: '', path: 'main.go' });
+			show(rs);
+
+			expect(await screen.findByRole('button', { name: '← Files' })).toBeInTheDocument();
 		});
 	});
 });

@@ -138,4 +138,19 @@
 		gap: 8px;
 		margin-top: 4px;
 	}
+	/* A phone: the answer under the thumb, both buttons sharing the row. */
+	@media (max-width: 760px) {
+		.cli {
+			margin: 8px auto;
+		}
+		.ask {
+			padding: 20px 14px;
+		}
+		.acts {
+			align-self: stretch;
+		}
+		.acts > button {
+			flex: 1;
+		}
+	}
 </style>

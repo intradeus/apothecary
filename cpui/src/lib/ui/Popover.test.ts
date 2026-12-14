@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { tick, type ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { rect, text } from '$test/helpers';
+import { asPhone, rect, text } from '$test/helpers';
 import Popover from './Popover.svelte';
 import { trap } from './trap';
 
@@ -259,6 +259,37 @@ describe('Popover', () => {
 			await opening({ anchor: anAnchor(low), flip: true });
 
 			expect(pop().style.transformOrigin).toBe('left bottom');
+		});
+	});
+
+	describe('on a phone', () => {
+		it('spans the screen below its anchor, whatever width it asks', async () => {
+			asPhone();
+			await opening({ anchor: anAnchor(), placement: 'below-end', width: 240, matchWidth: true });
+			expect(at()).toMatchObject({ left: '8px', right: '8px', top: '236px', bottom: '' });
+			expect(pop().style.width).toBe('');
+			expect(pop().style.minWidth).toBe('');
+		});
+
+		it('goes below a right-hand anchor: there is no room beside it', async () => {
+			asPhone();
+			await opening({ anchor: anAnchor(), placement: 'right' });
+			expect(at()).toMatchObject({ left: '8px', right: '8px', top: '236px' });
+		});
+
+		it('flips above when there is more room there, unasked', async () => {
+			asPhone();
+			listHeight(300);
+			show({ anchor: anAnchor(rect(10, 700, 100, 30)) });
+			await tick();
+			expect(at()).toMatchObject({ left: '8px', right: '8px', top: '', bottom: '74px' });
+		});
+
+		it('keeps an explicit position: a composer sits where it is put', async () => {
+			asPhone();
+			await opening({ anchor: anAnchor(), at: { left: 11, top: 22 }, width: 300 });
+			expect(at()).toMatchObject({ left: '11px', top: '22px', right: '' });
+			expect(pop().style.width).toBe('300px');
 		});
 	});
 

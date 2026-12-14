@@ -278,6 +278,8 @@
 							bind:value={pasted}
 							required
 							autocomplete="off"
+							autocapitalize="off"
+							spellcheck="false"
 							placeholder={t('providers.pastePlaceholder')}
 						/>
 					</div>

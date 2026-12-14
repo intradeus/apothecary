@@ -76,4 +76,16 @@ describe('SignIn', () => {
 		render(SignIn);
 		expect(document.title).toBe('Sign in · Apothecary');
 	});
+
+	it('asks a phone for the right keyboard and lets the password manager fill it', () => {
+		render(SignIn);
+		const login = screen.getByLabelText('Handle or email');
+		expect(login).toHaveAttribute('autocomplete', 'username');
+		expect(login).toHaveAttribute('inputmode', 'email');
+		expect(login).toHaveAttribute('autocapitalize', 'none');
+		expect(login).toHaveAttribute('enterkeyhint', 'next');
+		const pw = screen.getByLabelText('Password');
+		expect(pw).toHaveAttribute('autocomplete', 'current-password');
+		expect(pw).toHaveAttribute('enterkeyhint', 'go');
+	});
 });

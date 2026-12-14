@@ -14,6 +14,7 @@ export default {
 		'You took over the agent {ago}; the stage cannot end until you release it',
 	'run.header.heldBy': "In {who}'s hands",
 	'run.header.groupRun': 'Run',
+	'run.header.menu': 'Workspace and run',
 	'run.header.play': 'Play',
 	'run.header.playTitle':
 		'Play: continue where it left off — the in-flight stage re-enters (agent sessions pick up); retry budgets are untouched',
@@ -295,6 +296,9 @@ export default {
 	// Ping dock
 	'run.pingDock.queued_one': 'Answer this first — {count} earlier ping queued',
 	'run.pingDock.queued_other': 'Answer this first — {count} earlier pings queued',
+	'run.pingDock.waiting': 'Waiting on you',
+	'run.pingDock.answer': 'Answer',
+	'run.pingDock.hide': 'Hide',
 
 	// Repo bar
 	'run.repo.label': 'Repo',
@@ -346,6 +350,7 @@ export default {
 	'run.phases.runOn': 'On which merge request?',
 
 	// Changes
+	'run.changes.allFiles': 'All files',
 	'run.changes.status.added': 'added',
 	'run.changes.status.modified': 'modified',
 	'run.changes.status.deleted': 'deleted',
@@ -376,6 +381,7 @@ export default {
 	'run.files.showIgnored': 'Show ignored',
 	'run.files.refresh': 'Refresh',
 	'run.files.pick': 'Pick a file.',
+	'run.files.tree': 'Files',
 	'run.files.firstMb': 'first 1 MB shown',
 	'run.files.readError': 'This file could not be read.',
 	'run.files.folderError': 'Could not list {path}.',

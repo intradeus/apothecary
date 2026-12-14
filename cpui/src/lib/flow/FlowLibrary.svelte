@@ -53,10 +53,11 @@
 
 <HeaderAction>
 	<button
-		class="btn-primary btn-lg"
+		class="btn-primary btn-lg page-action"
 		disabled={!canWrite}
 		title={deny}
-		onclick={() => (creating = true)}>{I.add} {t('flows.new')}</button
+		onclick={() => (creating = true)}
+		>{I.add} <span class="page-action-label">{t('flows.new')}</span></button
 	>
 </HeaderAction>
 
@@ -69,22 +70,22 @@
 {:else}
 	<div class="pane rows">
 		<div class="r head fl">
-			<span>{t('flows.colFlow')}</span><span class="opt">{t('flows.colKind')}</span><span
-				>{t('flows.colConfigured')}</span
+			<span>{t('flows.colFlow')}</span><span class="wide-only">{t('flows.colKind')}</span><span
+				class="wide-only">{t('flows.colConfigured')}</span
 			><span></span>
 		</div>
 		{#each flows as f (f.name)}
 			<div class="r fl">
 				<span class="main">
-					<a class="name mono" href={to.flow(f.name)}>{f.name}</a>
+					<a class="name mono truncate" href={to.flow(f.name)}>{f.name}</a>
 					{#if f.builtin}<span class="pill sm tint-muted">{t('page.flow.builtin')}</span>{/if}
 					{#if f.shadowsBuiltin}<span class="pill sm tint-muted">{t('page.flow.shadows')}</span
 						>{/if}
 				</span>
-				<span class="opt faint"
+				<span class="faint wide-only"
 					>{f.operatesOn ? t(`flow.graph.operatesOn.${f.operatesOn}`) : '—'}</span
 				>
-				<span class="where">
+				<span class="where wide-only">
 					{#each f.configuredIn as c, i (c.projectId)}{#if i},
 						{/if}<a
 							href={to.workshop(c.projectId, 'configurations')}
@@ -92,8 +93,12 @@
 						>{:else}<span class="faint">{t('flows.nowhere')}</span>{/each}
 				</span>
 				<span class="acts">
-					<button class="btn-sm" disabled={!canWrite} title={deny} onclick={() => (copying = f)}
-						>{t('flows.copy')}</button
+					<!-- A copy is an extra on a phone: the row keeps to Open. -->
+					<button
+						class="btn-sm wide-only"
+						disabled={!canWrite}
+						title={deny}
+						onclick={() => (copying = f)}>{t('flows.copy')}</button
 					>
 					<a class="btn btn-sm" href={to.flow(f.name)}>{t('flows.open')}</a>
 				</span>
@@ -140,6 +145,7 @@
 		min-width: 0;
 	}
 	.name {
+		min-width: 0;
 		color: var(--text);
 		font-weight: 600;
 	}
@@ -150,13 +156,10 @@
 		display: flex;
 		gap: 6px;
 	}
-	@media (max-width: 700px) {
+	/* A phone: the flow (its name, built-in or not) and Open. */
+	@media (max-width: 760px) {
 		.fl {
 			grid-template-columns: minmax(0, 1fr) auto;
-		}
-		.opt,
-		.where {
-			display: none;
 		}
 	}
 </style>

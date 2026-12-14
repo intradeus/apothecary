@@ -75,4 +75,19 @@ describe('WorkshopTree', () => {
 		await userEvent.click(screen.getByRole('link', { name: /Fix the invoice/ }));
 		expect(onnavigate).toHaveBeenCalledOnce();
 	});
+
+	it('names its + and closes the drawer when it is followed', async () => {
+		const onnavigate = vi.fn();
+		render(WorkshopTree, { workshops: [billing], onnavigate });
+		const plus = screen.getByRole('link', { name: 'New workshop' });
+		expect(plus).toHaveAttribute('href', '/w/new');
+		document.addEventListener('click', (e) => e.preventDefault(), { once: true });
+		await userEvent.click(plus);
+		expect(onnavigate).toHaveBeenCalledOnce();
+	});
+
+	it('leaves a run’s id beside its title to a wider screen', () => {
+		render(WorkshopTree, { workshops: [billing], currentWorkshop: 'p1' });
+		expect(screen.getByText('r_abcd')).toHaveClass('wide-only');
+	});
 });

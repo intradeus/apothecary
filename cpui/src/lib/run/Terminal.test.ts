@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { toasts } from '$lib/ui/toast.svelte';
+import { asPhone } from '$test/helpers';
 import Terminal from './Terminal.svelte';
 
 vi.mock('$lib/api', () => ({ api: { workspace: { terminalUrl: vi.fn() } } }));
@@ -258,6 +259,16 @@ describe('Terminal', () => {
 
 		await reads('connected');
 		expect(lastTerm().focused).toBe(1);
+	});
+
+	it('leaves the keyboard down on a phone until the shell is tapped', async () => {
+		asPhone();
+		await connect();
+
+		lastSocket().opened();
+
+		await reads('connected');
+		expect(lastTerm().focused).toBe(0);
 	});
 
 	describe('output', () => {
@@ -650,6 +661,17 @@ describe('Terminal', () => {
 
 			expect(lastTerm().scrolled).toEqual([where]);
 			expect(lastTerm().focused).toBe(1);
+		});
+
+		it('leaves the keyboard down on a phone', async () => {
+			asPhone();
+			const user = userEvent.setup();
+			await connect();
+
+			await user.click(screen.getByRole('button', { name: 'Scroll to the top' }));
+
+			expect(lastTerm().scrolled).toEqual(['top']);
+			expect(lastTerm().focused).toBe(0);
 		});
 	});
 

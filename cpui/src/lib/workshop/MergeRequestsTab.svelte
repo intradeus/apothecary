@@ -108,7 +108,7 @@
 	}
 </script>
 
-<p class="lede">{t('workshop.mrs.lede')}</p>
+<p class="lede wide-only">{t('workshop.mrs.lede')}</p>
 
 {#if configurations && !starts.length}
 	<div class="help hue-warning">{t('workshop.mrs.noConfiguration')}</div>
@@ -146,7 +146,7 @@
 						</span>
 						<MrMeta {row} />
 					</span>
-					<span class="mono small truncate" title="{row.mr.source} → {row.mr.target}"
+					<span class="mono small truncate wide-only" title="{row.mr.source} → {row.mr.target}"
 						>{row.mr.source} → {row.mr.target}</span
 					>
 					<span class="small runs">
@@ -154,7 +154,7 @@
 							<a href={to.run(row.run.id)} class="linklike" title={fmtAbs(row.run.createdAt)}
 								><StatusChip state={row.run.state} archived={row.run.archived} size="sm" /></a
 							>
-							<span class="faint truncate"
+							<span class="faint truncate wide-only"
 								>{row.run.flow} · {ago(row.run.createdAt)}{#if row.runs > 1}
 									· <a class="linklike" href={to.mergeRequest(project.id, row.mr.iid)}
 										>{t('workshop.mrs.allRuns', { count: row.runs })}</a
@@ -251,5 +251,43 @@
 		padding: 8px;
 		min-width: 220px;
 		max-width: 360px;
+	}
+	/* A phone: the merge request and Start, its run's state under its
+	   title; the branches and the run's flow and age are left out. */
+	@media (max-width: 760px) {
+		.fr {
+			grid-template-columns: minmax(0, 1fr) auto;
+			row-gap: 4px;
+		}
+		/* Its columns are gone; the rows say what they are. */
+		.head.fr {
+			display: none;
+		}
+		.mr {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.runs {
+			grid-column: 1;
+			grid-row: 2;
+		}
+		.acts {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+			align-self: center;
+		}
+		.pickbox {
+			max-width: none;
+		}
+	}
+	/* A finger: the link to the host is a target, not a glyph. */
+	@media (pointer: coarse) {
+		.host {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: var(--hit-sm);
+			min-height: var(--hit-sm);
+		}
 	}
 </style>

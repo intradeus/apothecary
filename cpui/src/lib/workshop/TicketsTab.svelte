@@ -11,11 +11,19 @@
 	let { project }: { project: Project } = $props();
 </script>
 
+<!-- A phone has it at the list's filter row, beside Refresh. -->
 <HeaderAction>
-	<NewTicketLink {project} label={t('workshop.tickets.new')} cls="btn-primary btn-lg" />
+	<NewTicketLink {project} label={t('workshop.tickets.new')} cls="btn-primary btn-lg wide-only" />
 </HeaderAction>
 
 <TicketList projectId={project.id}>
+	{#snippet action()}
+		<NewTicketLink
+			{project}
+			label={t('workshop.tickets.new')}
+			cls="btn-primary page-action phone-only"
+		/>
+	{/snippet}
 	{#snippet empty()}
 		<NewTicketLink {project} label={t('workshop.tickets.new')} cls="btn-primary" />
 	{/snippet}

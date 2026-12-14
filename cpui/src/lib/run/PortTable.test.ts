@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { asPhone } from '$test/helpers';
 import PortTable, { type PortRow } from './PortTable.svelte';
 
 const URL = 'https://4000.preview.test/';
@@ -34,6 +35,17 @@ describe('PortTable', () => {
 		});
 		expect(headers()).toEqual(['Service', 'Port', 'Status', 'Your machine', 'Browser']);
 		expect(cells(5432).slice(0, 3)).toEqual(['db', ':5432', 'listening']);
+	});
+
+	it('folds the name under the port on a phone', () => {
+		asPhone();
+		render(PortTable, {
+			rows: [listening(5432, { name: 'db' }), listening(9000)],
+			nameHeader: 'Service',
+			links: true
+		});
+		expect(screen.getByText(':5432')).toHaveTextContent(':5432db');
+		expect(screen.getByText(':9000')).toHaveTextContent(/^:9000$/);
 	});
 
 	it('drops the name, forward and browser columns it is not given', () => {
