@@ -6,6 +6,7 @@ import { fleet } from '$lib/app/fleet.svelte';
 import { session } from '$lib/app/session.svelte';
 import type { Me } from '$lib/domain';
 import { toasts } from '$lib/ui/toast.svelte';
+import { aRun } from '$test/fixtures';
 import LimitsSection from './LimitsSection.svelte';
 
 vi.mock('$lib/api', () => ({ api: { system: { setLimits: vi.fn() } } }));
@@ -36,6 +37,26 @@ describe('LimitsSection', () => {
 		expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
 	});
 
+	it('counts runs waiting for capacity apart from the running and the queued', () => {
+		const capacityWait = { message: 'no room', since: '2026-10-31T12:00:00Z' };
+		fleet.runs = [
+			aRun({ id: 'a', state: 'running' }),
+			aRun({ id: 'b', state: 'pending' }),
+			aRun({ id: 'c', state: 'provisioning', capacityWait }),
+			aRun({ id: 'd', state: 'provisioning', capacityWait })
+		];
+		render(LimitsSection);
+		expect(
+			screen.getByText(/Now: 1 running\s*· 1 run queued\s*· 2 runs waiting for capacity/)
+		).toBeInTheDocument();
+	});
+
+	it('says nothing of capacity when no run waits for it', () => {
+		fleet.runs = [aRun({ id: 'a', state: 'running' })];
+		render(LimitsSection);
+		expect(screen.queryByText(/waiting for capacity/)).not.toBeInTheDocument();
+	});
+
 	it('lets an admin change a cap and save it', async () => {
 		vi.mocked(api.system.setLimits).mockImplementation(async (l) => l);
 		render(LimitsSection);
@@ -48,7 +69,7 @@ describe('LimitsSection', () => {
 			expect(api.system.setLimits).toHaveBeenCalledWith({
 				maxConcurrentRuns: 5,
 				maxEnvironments: null,
-				sandbox: { default: unset, ceiling: unset, idleMinutes: 0 }
+				sandbox: { default: unset, ceiling: unset, idleMinutes: 0, cpuReservation: 'strict' }
 			})
 		);
 		expect(fleet.limits).toMatchObject({ maxConcurrentRuns: 5, maxEnvironments: null });
@@ -95,11 +116,18 @@ describe('LimitsSection', () => {
 			fleet.limits = {
 				maxConcurrentRuns: 3,
 				maxEnvironments: 6,
-				sandbox: { default: { cpus: 2, memoryGiB: 4 }, ceiling: unset, idleMinutes: 0 }
+				sandbox: {
+					default: { cpus: 2, memoryGiB: 4 },
+					ceiling: unset,
+					idleMinutes: 0,
+					cpuReservation: 'shared'
+				}
 			};
 			render(LimitsSection);
 			expect(screen.getByText('2 CPUs · 4 GiB')).toBeInTheDocument();
 			expect(screen.getByText('not set')).toBeInTheDocument();
+			expect(screen.getByText('Shared')).toBeInTheDocument();
+			expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
 		});
 
 		it('reads a field left unset as any', () => {
@@ -107,7 +135,12 @@ describe('LimitsSection', () => {
 			fleet.limits = {
 				maxConcurrentRuns: 3,
 				maxEnvironments: 6,
-				sandbox: { default: unset, ceiling: { cpus: null, memoryGiB: 16 }, idleMinutes: 45 }
+				sandbox: {
+					default: unset,
+					ceiling: { cpus: null, memoryGiB: 16 },
+					idleMinutes: 45,
+					cpuReservation: 'strict'
+				}
 			};
 			render(LimitsSection);
 			expect(screen.getByText('any CPUs · 16 GiB')).toBeInTheDocument();
@@ -128,10 +161,37 @@ describe('LimitsSection', () => {
 					sandbox: {
 						default: { cpus: null, memoryGiB: 4 },
 						ceiling: { cpus: 8, memoryGiB: null },
-						idleMinutes: 0
+						idleMinutes: 0,
+						cpuReservation: 'strict'
 					}
 				})
 			);
+		});
+
+		it('lets an admin reserve CPU shared, strict being the default', async () => {
+			vi.mocked(api.system.setLimits).mockImplementation(async (l) => l);
+			render(LimitsSection);
+			const strict = screen.getByRole('radio', { name: 'Strict' });
+			expect(strict).toHaveAttribute('aria-checked', 'true');
+			expect(save()).toBeDisabled();
+			await userEvent.click(screen.getByRole('radio', { name: 'Shared' }));
+			await userEvent.click(save());
+			await waitFor(() =>
+				expect(api.system.setLimits).toHaveBeenCalledWith({
+					maxConcurrentRuns: 3,
+					maxEnvironments: null,
+					sandbox: { default: unset, ceiling: unset, idleMinutes: 0, cpuReservation: 'shared' }
+				})
+			);
+			expect(fleet.limits?.sandbox?.cpuReservation).toBe('shared');
+		});
+
+		it('says what each reservation does, and that kata adds its overhead', () => {
+			render(LimitsSection);
+			const help = screen.getByText(/How a cluster reserves a sized sandbox’s CPU/);
+			expect(help).toHaveTextContent(/Strict reserves all of it/);
+			expect(help).toHaveTextContent(/Shared reserves a quarter/);
+			expect(help).toHaveTextContent(/kata.*250m CPU, 320 MiB/);
 		});
 
 		it('will not save a default above the ceiling, and says so', async () => {

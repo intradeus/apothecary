@@ -87,7 +87,16 @@
 				archived={!!run.archivedAt}
 				size="sm"
 				suffix={run.state === 'failed'}
+				capacityWait={!!run.capacityWait}
 			/>
+			{#if run.capacityWait && run.state === 'provisioning'}
+				<!-- The scheduler's word on why: a desk's extra, the chip says enough on a phone. -->
+				<span
+					class="cw hue-warning truncate wide-only"
+					title={t('ui.status.capacityWaitTitle', { message: run.capacityWait.message })}
+					>{run.capacityWait.message}</span
+				>
+			{/if}
 			{#if (run.hold || handed) && !rs.terminal}
 				<span
 					class="pill sm tint-attention"
@@ -186,6 +195,10 @@
 	}
 	.stats {
 		color: var(--text-muted);
+	}
+	.cw {
+		min-width: 0;
+		font-size: var(--fs-help);
 	}
 	.sk {
 		display: inline-flex;

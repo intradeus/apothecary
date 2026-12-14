@@ -124,6 +124,7 @@ func TestJSONKeysMatchSpec(t *testing.T) {
 		{&EnvSlept{EnvID: "e", IdleMinutes: 30}, `{"env_id":"e","idle_minutes":30}`},
 		{&EnvWoke{EnvID: "e", By: "terminal"}, `{"env_id":"e","by":"terminal"}`},
 		{&EnvWoke{EnvID: "e", By: "stage", Error: "no node"}, `{"env_id":"e","by":"stage","error":"no node"}`},
+		{&EnvCapacityWait{Message: "0/3 nodes are available"}, `{"message":"0/3 nodes are available"}`},
 	}
 	for _, tc := range cases {
 		got, err := json.Marshal(tc.p)
@@ -209,7 +210,7 @@ func TestEveryRegisteredTypeRoundTrips(t *testing.T) {
 		&EnvRebuildCompleted{}, &EnvRebuildFailed{}, &ServiceStarted{}, &ServiceReady{}, &ServiceStopped{},
 		&ServiceFailed{}, &AgentSession{}, &AgentPrompted{}, &AgentMessage{}, &AgentTool{}, &AgentPlan{},
 		&AgentNotice{}, &MessageQueued{}, &MessageDelivered{}, &HoldTaken{Start: true}, &HoldReleased{}, &HoldOpened{},
-		&HandEdits{}, &EnvSlept{}, &EnvWoke{},
+		&HandEdits{}, &EnvSlept{}, &EnvWoke{}, &EnvCapacityWait{},
 	}
 	seen := map[Type]bool{}
 	for _, p := range payloads {

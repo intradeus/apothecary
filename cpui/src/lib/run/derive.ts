@@ -354,6 +354,12 @@ export function describe(e: RunEvent): Described {
 				tone: 'bad',
 				stage: PROVISION_STAGE
 			};
+		case 'env_capacity_wait':
+			return {
+				text: t('run.event.capacityWait', { message: String(p.message) }),
+				tone: 'warn',
+				stage: PROVISION_STAGE
+			};
 		case 'env_rebuild_started':
 			return { text: t('run.event.rebuildStarted'), tone: 'info' };
 		case 'env_rebuild_completed':

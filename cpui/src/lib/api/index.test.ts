@@ -1582,7 +1582,12 @@ describe('what each call sends', () => {
 				body: {
 					max_concurrent_runs: -1,
 					max_environments: 2,
-					sandbox: { default: unset, ceiling: unset, idle_minutes: 0 }
+					sandbox: {
+						default: unset,
+						ceiling: unset,
+						idle_minutes: 0,
+						cpu_reservation: 'strict'
+					}
 				}
 			});
 		});

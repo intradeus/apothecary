@@ -33,7 +33,12 @@
 	} = $props();
 
 	const policy = $derived(
-		fleet.limits?.sandbox ?? { default: unsetSize(), ceiling: unsetSize(), idleMinutes: 0 }
+		fleet.limits?.sandbox ?? {
+			default: unsetSize(),
+			ceiling: unsetSize(),
+			idleMinutes: 0,
+			cpuReservation: 'strict' as const
+		}
 	);
 	// What the form opened with: the stored size a save is checked against.
 	const saved = untrack(() => ({ ...size }));

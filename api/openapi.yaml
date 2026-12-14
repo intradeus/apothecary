@@ -4324,6 +4324,11 @@ components:
           type: string
         branch_base:
           type: string
+        capacity_wait:
+          type: string
+        capacity_wait_since:
+          format: date-time
+          type: string
         checkouts:
           items:
             $ref: '#/components/schemas/RunCheckout'
@@ -4518,12 +4523,15 @@ components:
       properties:
         ceiling:
           $ref: '#/components/schemas/SandboxSize'
+        cpu_reservation:
+          type: string
         default:
           $ref: '#/components/schemas/SandboxSize'
         idle_minutes:
           type: integer
       required:
         - ceiling
+        - cpu_reservation
         - default
         - idle_minutes
       type: object

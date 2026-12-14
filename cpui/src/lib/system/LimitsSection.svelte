@@ -8,9 +8,17 @@
 	import { fleet } from '$lib/app/fleet.svelte';
 	import { session } from '$lib/app/session.svelte';
 	import { api } from '$lib/api';
-	import { aboveCeiling, outOfBounds, unsetSize, type Limits, type SandboxSize } from '$lib/domain';
+	import {
+		aboveCeiling,
+		outOfBounds,
+		unsetSize,
+		type CPUReservation,
+		type Limits,
+		type SandboxSize
+	} from '$lib/domain';
 	import SizeFields from '$lib/ui/SizeFields.svelte';
 	import SettingRow from '$lib/ui/SettingRow.svelte';
+	import Segmented, { type SegOption } from '$lib/ui/Segmented.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import SaveBar from '$lib/ui/SaveBar.svelte';
 	import Toggle from '$lib/ui/Toggle.svelte';
@@ -35,7 +43,8 @@
 		sandbox: {
 			default: { ...(l.sandbox?.default ?? unsetSize()) },
 			ceiling: { ...(l.sandbox?.ceiling ?? unsetSize()) },
-			idleMinutes: l.sandbox?.idleMinutes ?? 0
+			idleMinutes: l.sandbox?.idleMinutes ?? 0,
+			cpuReservation: l.sandbox?.cpuReservation ?? 'strict'
 		}
 	});
 	const idleText = (m: number | undefined) =>
@@ -47,6 +56,16 @@
 					memory: s.memoryGiB ?? t('page.limits.sizeAny')
 				})
 			: t('page.limits.sizeUnset');
+	const reservationOptions: SegOption<CPUReservation>[] = [
+		{ value: 'strict', label: t('page.limits.cpuStrict') },
+		{ value: 'shared', label: t('page.limits.cpuShared') }
+	];
+	const reservationText = (r: CPUReservation | undefined) =>
+		r === undefined
+			? '…'
+			: r === 'shared'
+				? t('page.limits.cpuShared')
+				: t('page.limits.cpuStrict');
 
 	$effect(() => {
 		if (session.admin && fleet.limits && draft === null) draft = copy(fleet.limits);
@@ -56,7 +75,12 @@
 		!!draft && !!fleet.limits && JSON.stringify(draft) !== JSON.stringify(copy(fleet.limits))
 	);
 	const sandbox = $derived(
-		draft?.sandbox ?? { default: unsetSize(), ceiling: unsetSize(), idleMinutes: 0 }
+		draft?.sandbox ?? {
+			default: unsetSize(),
+			ceiling: unsetSize(),
+			idleMinutes: 0,
+			cpuReservation: 'strict' as CPUReservation
+		}
 	);
 	const overCeiling = $derived(aboveCeiling(sandbox.default, sandbox.ceiling));
 	const defaultOut = $derived(outOfBounds(sandbox.default));
@@ -138,7 +162,10 @@
 		>
 			{#snippet note()}
 				{t('page.limits.nowRunning', { count: fleet.slots.length })}{#if fleet.queued.length}
-					· {t('page.limits.queued', { count: fleet.queued.length })}{/if}
+					· {t('page.limits.queued', {
+						count: fleet.queued.length
+					})}{/if}{#if fleet.waitingCapacity.length}
+					· {t('page.limits.capacityWait', { count: fleet.waitingCapacity.length })}{/if}
 			{/snippet}
 			{#if session.admin && draft}
 				{@render capField('lim-runs', t('page.limits.concLabel'), 'maxConcurrentRuns')}
@@ -209,6 +236,18 @@
 				/>
 			{:else}
 				<span class="mono val">{idleText(fleet.limits?.sandbox?.idleMinutes)}</span>
+			{/if}
+		</SettingRow>
+		<SettingRow label={t('page.limits.cpuReservation')} help={t('page.limits.cpuReservationHelp')}>
+			{#if session.admin && draft?.sandbox}
+				<Segmented
+					bind:value={draft.sandbox.cpuReservation}
+					options={reservationOptions}
+					glass={false}
+					label={t('page.limits.cpuReservation')}
+				/>
+			{:else}
+				<span class="mono val">{reservationText(fleet.limits?.sandbox?.cpuReservation)}</span>
 			{/if}
 		</SettingRow>
 		{#if overCeiling.length > 0}

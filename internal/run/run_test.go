@@ -204,3 +204,23 @@ func TestStageStartedLeavesPending(t *testing.T) {
 		t.Errorf("ticket source not projected: %+v", v)
 	}
 }
+
+// A run waiting for capacity stays provisioning, says why and since when
+// (the first wait; a new message keeps it), until its sandbox comes up, its
+// provisioning fails, it is paused or it ends.
+func TestCapacityWait(t *testing.T) {
+	waiting := []event.Payload{&event.RunCreated{}, &event.EnvRequested{},
+		&event.EnvCapacityWait{Message: "0/3 nodes are available: 3 Insufficient cpu."}}
+	evs := appendAll(t, append(waiting, &event.EnvCapacityWait{Message: "0/3 nodes are available: 3 Insufficient memory."})...)
+	v := Reduce(evs)
+	if v.State != Provisioning || v.CapacityWait != "0/3 nodes are available: 3 Insufficient memory." ||
+		v.CapacityWaitSince == nil || !v.CapacityWaitSince.Equal(evs[2].TS) {
+		t.Fatalf("waiting: state %s, wait %q since %v (first wait at %v)", v.State, v.CapacityWait, v.CapacityWaitSince, evs[2].TS)
+	}
+	for _, end := range []event.Payload{&event.EnvReady{EnvID: "apo-x"}, &event.EnvFailed{Error: "x"},
+		&event.RunPaused{}, &event.RunAbandoned{}, &event.RunCompleted{}, &event.RunFailed{}} {
+		if v := Reduce(appendAll(t, append(waiting, end)...)); v.CapacityWait != "" || v.CapacityWaitSince != nil {
+			t.Errorf("after %s: still waiting (%q)", end.EventType(), v.CapacityWait)
+		}
+	}
+}

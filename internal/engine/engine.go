@@ -205,6 +205,11 @@ type Engine struct {
 	// room's live picture, never history.
 	crew  crewBoard
 	queue []string // pending runs waiting for a concurrency slot (§14 FIFO)
+	// capacityLine is the runs waiting for room for their sandbox, first
+	// come first served; capacityWake is closed when room may have freed
+	// (capacity.go).
+	capacityLine []string
+	capacityWake chan struct{}
 	// lastLimits are the limits scheduleLocked last admitted under: what the
 	// slots gauge reports (metrics.go).
 	lastLimits Limits
@@ -306,6 +311,9 @@ type runHandle struct {
 	// open (PLAN6): the loop only polls the repository host, so it does not
 	// hold a concurrency slot.
 	idle atomic.Bool
+	// capacity (under Engine.mu) is set while the run waits for room for
+	// its sandbox on the capacity line: like idle, it holds no slot.
+	capacity bool
 	// phaseStarts carries a human's "run this phase now" to an idle loop.
 	phaseStarts chan phaseStartReq
 	done        chan struct{}
@@ -1559,7 +1567,12 @@ func (e *Engine) destroyEnv(ctx context.Context, v run.View) (derr error) {
 	for _, h := range e.teardown {
 		h.BeforeDestroy(ctx, v, res)
 	}
-	return res.Envp.Destroy(ctx, envport.EnvID(v.EnvID))
+	if err := res.Envp.Destroy(ctx, envport.EnvID(v.EnvID)); err != nil {
+		return err
+	}
+	// Its room is free: the run waiting longest for capacity tries now.
+	e.capacityFreed()
+	return nil
 }
 
 // envDestroyTimeout bounds one destroy of a run's environment: a pod's
@@ -1776,7 +1789,7 @@ func (e *Engine) Recover(ctx context.Context) error {
 		id      string
 		created time.Time
 	}
-	var pending []pend
+	var pending, waiting []pend
 	lim := e.limits(ctx)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1822,18 +1835,31 @@ func (e *Engine) Recover(ctx context.Context) error {
 			continue
 		}
 		e.startLocked(id)
+		if v.CapacityWait != "" && v.CapacityWaitSince != nil {
+			waiting = append(waiting, pend{id, *v.CapacityWaitSince})
+		}
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].created.Before(pending[j].created) })
 	for _, p := range pending {
 		e.queue = append(e.queue, p.id)
+	}
+	// The runs that were waiting for capacity are back on the line in the
+	// order they joined it, ahead of anything queued; the head tries at once.
+	sort.SliceStable(waiting, func(i, j int) bool { return waiting[i].created.Before(waiting[j].created) })
+	for _, w := range waiting {
+		e.capacityLine = append(e.capacityLine, w.id)
+		if h := e.handles[w.id]; h != nil {
+			h.capacity = true
+		}
 	}
 	e.scheduleLocked(lim)
 	return nil
 }
 
 // scheduleLocked starts queued pending runs while concurrency slots are
-// free (§14). Callers hold e.mu and pass limits read outside the lock
-// (settings live in the DB, §6.4).
+// free (§14), and none while a run waits for capacity: the queue moves
+// only behind it (capacity.go). Callers hold e.mu and pass limits read
+// outside the lock (settings live in the DB, §6.4).
 func (e *Engine) scheduleLocked(lim Limits) {
 	e.lastLimits = lim
 	if e.closing {
@@ -1841,7 +1867,7 @@ func (e *Engine) scheduleLocked(lim Limits) {
 		// nobody will cancel or wait for; it recovers on next boot.
 		return
 	}
-	for (!lim.RunsCapped() || e.busyLocked() < lim.MaxConcurrentRuns) && len(e.queue) > 0 {
+	for (!lim.RunsCapped() || e.busyLocked() < lim.MaxConcurrentRuns) && len(e.queue) > 0 && len(e.capacityLine) == 0 {
 		id := e.queue[0]
 		e.queue = e.queue[1:]
 		e.startLocked(id)
@@ -1849,11 +1875,11 @@ func (e *Engine) scheduleLocked(lim Limits) {
 }
 
 // busyLocked counts the resident loops that hold a concurrency slot: every
-// one except runs idling between phases.
+// one except runs idling between phases and runs waiting for capacity.
 func (e *Engine) busyLocked() int {
 	n := 0
 	for _, h := range e.handles {
-		if !h.idle.Load() {
+		if !h.idle.Load() && !h.capacity {
 			n++
 		}
 	}
@@ -2741,6 +2767,12 @@ func (e *Engine) finish(runID string, h *runHandle) {
 	lim := e.limits(context.Background())
 	e.mu.Lock()
 	delete(e.handles, runID)
+	// A loop that leaves while on the capacity line (one put back on it at
+	// boot that never reached its provisioning) must not hold the line.
+	if i := slices.Index(e.capacityLine, runID); i >= 0 {
+		e.capacityLine = slices.Delete(e.capacityLine, i, i+1)
+		e.capacityBroadcastLocked()
+	}
 	// Answers that arrived as the loop was leaving: nobody will read them, so
 	// tell their senders rather than let the buffer swallow them. errNoLoop
 	// sends the caller down the dormant path, which is where the run now is.

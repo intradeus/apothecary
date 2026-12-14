@@ -19,6 +19,17 @@ describe('StatusChip', () => {
 		expect(screen.getByText(label)).toHaveClass(tone);
 	});
 
+	it('reads a provisioning run waiting for capacity as such, in the warning tone', () => {
+		render(StatusChip, { state: 'provisioning', capacityWait: true });
+		expect(screen.getByText('Waiting for capacity')).toHaveClass('tint-warning');
+		expect(screen.queryByText('Provisioning')).not.toBeInTheDocument();
+	});
+
+	it('ignores a capacity wait once the run is past provisioning', () => {
+		render(StatusChip, { state: 'running', capacityWait: true });
+		expect(screen.getByText('Running')).toHaveClass('tint-running');
+	});
+
 	it.each<[RunState, string]>([
 		['completed', '✓'],
 		['failed', '✕']

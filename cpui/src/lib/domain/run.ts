@@ -96,6 +96,10 @@ export interface Run {
 	/** The run ended because its workspace failed to come up: a retry
 	 *  provisions it again. */
 	provisionFailed: boolean;
+	/** A provisioning run waiting for room on the cluster: no machine fits
+	 *  its sandbox yet. The scheduler's message, and when the wait began.
+	 *  It holds no concurrency slot meanwhile. */
+	capacityWait?: { message: string; since: string };
 	/** The last destroy of the workspace failed with this: it is still there,
 	 *  counted against the cap, and the reaper retries it. */
 	envDestroyError?: string;

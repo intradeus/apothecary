@@ -165,6 +165,7 @@ func check(ctx context.Context, res *resolution.Resolution, runID string, opts O
 		Docker:                 res.WorkspaceDocker,
 		Size:                   res.WorkspaceSize,
 		SizeCap:                res.WorkspaceSizeCap,
+		CPUReservation:         res.WorkspaceCPUReservation,
 		GitUser:                res.GitUser,
 		GitPass:                res.GitPass,
 	})

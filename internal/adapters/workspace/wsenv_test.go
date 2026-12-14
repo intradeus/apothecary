@@ -76,7 +76,8 @@ func TestPodLimitsParse(t *testing.T) {
 		{"2", "2Gi", envport.SandboxSize{MilliCPU: 2000, MemoryMiB: 2048}},
 		{"0.5", "1Ti", envport.SandboxSize{MilliCPU: 500, MemoryMiB: 1 << 20}},
 		{"", "", envport.SandboxSize{}},
-		{"lots", "1G", envport.SandboxSize{}}, // what sandboxResources never writes is no limit
+		{"lots", "1G", envport.SandboxSize{MemoryMiB: 953}}, // a decimal unit, rounded down to whole MiB
+		{"1", "1Gx", envport.SandboxSize{MilliCPU: 1000}},   // a unit it cannot read is no limit
 		{"-1m", "-5Mi", envport.SandboxSize{}},
 		{"-1", "xMi", envport.SandboxSize{}},
 	} {
@@ -86,6 +87,23 @@ func TestPodLimitsParse(t *testing.T) {
 	}
 	if got := podLimits(kube.Pod{Spec: kube.PodSpec{Containers: []kube.Container{{Name: sandboxContainer}}}}); !got.IsZero() {
 		t.Errorf("no resources: %+v", got)
+	}
+}
+
+// A node's allocatable comes in whatever unit the kubelet chose.
+func TestParseQuantities(t *testing.T) {
+	for q, want := range map[string]int64{
+		"16310588Ki": 16310588 << 10, "4194304": 4194304, "8Gi": 8 << 30, "16G": 16e9,
+		"1.5Gi": 3 << 29, "500M": 500e6, "2k": 2000, "": 0, "-1Ki": 0, "1Zi": 0, "Ki": 0,
+	} {
+		if got := parseMemoryBytes(q); got != want {
+			t.Errorf("parseMemoryBytes(%q) = %d, want %d", q, got, want)
+		}
+	}
+	for q, want := range map[string]int{"3950m": 3950, "8": 8000, "0.25": 250, "": 0, "x": 0} {
+		if got := parseMilliCPU(q); got != want {
+			t.Errorf("parseMilliCPU(%q) = %d, want %d", q, got, want)
+		}
 	}
 }
 

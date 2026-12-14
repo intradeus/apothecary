@@ -43,9 +43,17 @@ class Fleet {
 	readonly active = $derived(this.runs.filter((r) => stateTab[r.state] === 'active'));
 	readonly finished = $derived(this.runs.filter((r) => stateTab[r.state] === 'finished'));
 	/** Runs holding a concurrency slot: a parked run (waiting on a human,
-	 *  paused, in review) gives its slot back, as the engine schedules. */
+	 *  paused, in review) gives its slot back, as the engine schedules, and so
+	 *  does one waiting for room on the cluster for its sandbox. */
 	readonly slots = $derived(
-		this.runs.filter((r) => r.state === 'running' || r.state === 'provisioning')
+		this.runs.filter(
+			(r) => r.state === 'running' || (r.state === 'provisioning' && !r.capacityWait)
+		)
+	);
+	/** Provisioning runs waiting for capacity: no machine fits their sandbox
+	 *  yet. Neither in a slot nor queued for one. */
+	readonly waitingCapacity = $derived(
+		this.runs.filter((r) => r.state === 'provisioning' && !!r.capacityWait)
 	);
 	/** Runs queued for a slot (pending, FIFO). */
 	readonly queued = $derived(this.runs.filter((r) => r.state === 'pending'));
@@ -85,7 +93,8 @@ class Fleet {
 	readonly capacity = $derived({
 		runs: { used: this.slots.length, max: this.limits?.maxConcurrentRuns ?? 0 },
 		envs: { used: this.envs.length, max: this.limits?.maxEnvironments ?? 0 },
-		queued: this.queued.length
+		queued: this.queued.length,
+		waitingCapacity: this.waitingCapacity.length
 	});
 
 	/** Active runs per workshop. */

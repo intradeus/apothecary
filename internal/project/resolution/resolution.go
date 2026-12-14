@@ -104,6 +104,9 @@ type Resolution struct {
 	// WorkspaceSizeCap is the ceiling where WorkspaceSize sets nothing
 	// (envport.SandboxPolicy.Cap).
 	WorkspaceSizeCap envport.SandboxSize
+	// WorkspaceCPUReservation is how a host reserves the sandbox's sized
+	// CPU (envport.SandboxPolicy.CPUReservation).
+	WorkspaceCPUReservation envport.CPUReservation
 	// WorkspaceIdleAfter is how long the run's sandbox may sit unused before
 	// it is stopped and kept (0: never): the project's setting under the
 	// instance's default (envport.SandboxPolicy.IdleAfter).

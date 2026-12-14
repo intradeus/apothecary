@@ -45,3 +45,36 @@ subjects:
   - kind: ServiceAccount
     name: apothecaryd
     namespace: {{ .Release.Namespace }}
+---
+# Reads the cluster's nodes and runtime classes: a sandbox bigger than any
+# node could ever hold fails at once rather than waiting for room. Without
+# these the engine skips that check (runs then wait for capacity instead).
+# Cluster-scoped, so named per release and namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: apothecaryd-nodes-{{ .Release.Namespace }}-{{ .Release.Name }}
+  labels:
+    {{- include "apothecary.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: apothecaryd-nodes-{{ .Release.Namespace }}-{{ .Release.Name }}
+  labels:
+    {{- include "apothecary.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: apothecaryd-nodes-{{ .Release.Namespace }}-{{ .Release.Name }}
+subjects:
+  - kind: ServiceAccount
+    name: apothecaryd
+    namespace: {{ .Release.Namespace }}

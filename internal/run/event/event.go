@@ -99,6 +99,10 @@ const (
 	// a sleeping run's facts do not advance.
 	TypeEnvSlept Type = "env_slept"
 	TypeEnvWoke  Type = "env_woke"
+	// No machine has room for the run's sandbox: the run waits for
+	// capacity, still provisioning, holding no concurrency slot, and tries
+	// again as room frees up. Recorded when the scheduler's words change.
+	TypeEnvCapacityWait Type = "env_capacity_wait"
 	// A project service started, up, stopped, or failing to come up — by a
 	// stage, a person on the run page, or the engine when the chain whose
 	// stage started it ends. Its health flipping while it runs is live state
@@ -1093,8 +1097,16 @@ type EnvWoke struct {
 	Error string `json:"error,omitempty"`
 }
 
+// EnvCapacityWait: no machine had room for the run's sandbox (Message is
+// the scheduler's words); the run waits for capacity until env_ready,
+// env_failed, a pause or its end.
+type EnvCapacityWait struct {
+	Message string `json:"message"`
+}
+
 func (*EnvSlept) EventType() Type        { return TypeEnvSlept }
 func (*EnvWoke) EventType() Type         { return TypeEnvWoke }
+func (*EnvCapacityWait) EventType() Type { return TypeEnvCapacityWait }
 func (*RunCreated) EventType() Type      { return TypeRunCreated }
 func (*EnvRequested) EventType() Type    { return TypeEnvRequested }
 func (*ImageBuilt) EventType() Type      { return TypeImageBuilt }

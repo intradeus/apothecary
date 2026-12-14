@@ -54,13 +54,47 @@ func (s SandboxSize) Validate(what string) error {
 }
 
 // SandboxPolicy is the instance's sandbox policy, an admin's setting: the
-// size a project that sets none gets, the most any project may ask for, and
-// how long a sandbox nobody uses stays up when its project does not say.
-// Zero fields are unset (no default, no ceiling, never stopped).
+// size a project that sets none gets, the most any project may ask for, how
+// long a sandbox nobody uses stays up when its project does not say, and
+// how a sized sandbox's CPU is reserved.
+// Zero fields are unset (no default, no ceiling, never stopped, strict).
 type SandboxPolicy struct {
-	Default     SandboxSize `json:"default"`
-	Ceiling     SandboxSize `json:"ceiling"`
-	IdleMinutes int         `json:"idle_minutes"`
+	Default        SandboxSize    `json:"default"`
+	Ceiling        SandboxSize    `json:"ceiling"`
+	IdleMinutes    int            `json:"idle_minutes"`
+	CPUReservation CPUReservation `json:"cpu_reservation"`
+}
+
+// CPUReservation is how a host reserves a sized sandbox's CPU: strict
+// reserves all of it (a scheduler places the sandbox only where its whole
+// size is free); shared reserves a quarter, packing more sandboxes on a
+// machine that may then be oversubscribed. Memory is reserved in full
+// either way. The zero value is strict.
+type CPUReservation string
+
+const (
+	CPUReservationStrict CPUReservation = "strict"
+	CPUReservationShared CPUReservation = "shared"
+)
+
+// Shared: the sandbox's CPU is reserved at a share of its size.
+func (r CPUReservation) Shared() bool { return r == CPUReservationShared }
+
+// Normalized is the stored form: "" reads as strict.
+func (r CPUReservation) Normalized() CPUReservation {
+	if r == "" {
+		return CPUReservationStrict
+	}
+	return r
+}
+
+// Validate refuses a mode other than "", strict or shared.
+func (r CPUReservation) Validate() error {
+	switch r {
+	case "", CPUReservationStrict, CPUReservationShared:
+		return nil
+	}
+	return fmt.Errorf("the CPU reservation must be %q or %q, got %q", CPUReservationStrict, CPUReservationShared, string(r))
 }
 
 // IdleNever is a project's idle setting that keeps its sandboxes up whatever
@@ -89,10 +123,14 @@ func ValidateIdle(own int) error {
 	return nil
 }
 
-// Validate: no negative field, and a default within the ceiling.
+// Validate: no negative field, a default within the ceiling and a known CPU
+// reservation.
 func (p SandboxPolicy) Validate() error {
 	if p.IdleMinutes < 0 {
 		return fmt.Errorf("the sandbox idle default must be 0 (never) or a positive number of minutes, got %d", p.IdleMinutes)
+	}
+	if err := p.CPUReservation.Validate(); err != nil {
+		return err
 	}
 	if err := p.Default.Validate("sandbox default size"); err != nil {
 		return err

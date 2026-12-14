@@ -441,6 +441,10 @@ func (h *k8sHost) ensurePod(ctx context.Context, name string, spec envport.EnvSp
 			plog("→ keeping the sandbox pod: %s\n", note)
 		}
 		if replace {
+			// A size no node holds keeps the pod it has.
+			if err := h.podFits(ctx, p, plog); err != nil {
+				return envport.SandboxSize{}, err
+			}
 			plog("→ replacing the sandbox pod: %s; its volume and checkout are kept\n", why)
 			if err := k.Delete(ctx, "pod", name, true); err != nil {
 				return envport.SandboxSize{}, err
@@ -459,6 +463,9 @@ func (h *k8sHost) ensurePod(ctx context.Context, name string, spec envport.EnvSp
 			if err != nil {
 				return envport.SandboxSize{}, err
 			}
+			if err := h.podFits(ctx, made, plog); err != nil {
+				return envport.SandboxSize{}, err
+			}
 			p = &made
 		}
 		plog("→ creating the sandbox pod (image %s)\n", h.cfg.SandboxImage)
@@ -470,6 +477,19 @@ func (h *k8sHost) ensurePod(ctx context.Context, name string, spec envport.EnvSp
 	h.forgetPod(name)
 	plog("→ waiting for the sandbox pod to be ready: scheduled, images pulled, its docker daemon up (up to 5m)\n")
 	if err := h.waitPodReady(ctx, name, 5*time.Minute, plog); err != nil {
+		var full *envport.ErrNoCapacity
+		if errors.As(err, &full) {
+			// A Pending pod would take the room that frees up ahead of
+			// the runs waiting for it: it goes, its claim, secret and
+			// network policy stay for the next try.
+			plog("→ no room in the cluster: %s; the pod is deleted until there is\n", full.Message)
+			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if derr := k.Delete(dctx, "pod", name, false); derr != nil {
+				plog("→ the waiting pod could not be deleted: %v\n", derr)
+			}
+			return envport.SandboxSize{}, err
+		}
 		err = fmt.Errorf("sandbox pod %s never became ready (inspect: kubectl -n %s describe pod %s): %w", name, k.Namespace, name, err)
 		// The wait may have used up ctx: the question gets a moment of its own.
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -516,12 +536,25 @@ func mappedIDs(uidMap string) int {
 // podProgressEvery paces the "still waiting" lines of waitPodReady.
 var podProgressEvery = 10 * time.Second
 
+// podScheduleEvery paces waitPodReady's look at whether the scheduler placed
+// the pod; podUnschedulableGrace is how long the pod may stay Unschedulable
+// before the wait gives up for want of room. The scheduler tries again as
+// pods end: one placed within the grace starts the grace again.
+var (
+	podScheduleEvery      = 2 * time.Second
+	podUnschedulableGrace = 10 * time.Second
+)
+
 // waitPodReady waits for the pod to be Ready, telling the provisioning log
 // what it is waiting on while it does — its phase and each container not
 // ready yet, with why (an image pulling, a crash loop): a pod that never
 // comes up must not read as a log that just stopped. A line is written when
-// the answer changes.
+// the answer changes. A pod the scheduler finds no node for through
+// podUnschedulableGrace ends the wait early with *envport.ErrNoCapacity:
+// waiting out the timeout would not make room.
 func (h *k8sHost) waitPodReady(ctx context.Context, name string, timeout time.Duration, plog func(string, ...any)) error {
+	wctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -529,17 +562,38 @@ func (h *k8sHost) waitPodReady(ctx context.Context, name string, timeout time.Du
 		defer wg.Done()
 		t := time.NewTicker(podProgressEvery)
 		defer t.Stop()
+		sched := time.NewTicker(podScheduleEvery)
+		defer sched.Stop()
 		last := ""
+		// since is when the pod was first seen Unschedulable; zero while
+		// it is not.
+		var since time.Time
 		for {
 			select {
 			case <-stop:
 				return
-			case <-ctx.Done():
+			case <-wctx.Done():
 				return
+			case <-sched.C:
+				var pod kube.Pod
+				if found, err := h.cfg.Kube.Get(wctx, "pod", name, &pod); err != nil || !found {
+					continue
+				}
+				msg, unschedulable := pod.Status.Unschedulable()
+				switch {
+				case !unschedulable:
+					since = time.Time{}
+				case since.IsZero():
+					since = time.Now()
+				case time.Since(since) >= podUnschedulableGrace:
+					cancel(&envport.ErrNoCapacity{Message: orDefault(strings.TrimSpace(msg), "the scheduler found no node for the sandbox")})
+					return
+				}
+				continue
 			case <-t.C:
 			}
 			var pod kube.Pod
-			if found, err := h.cfg.Kube.Get(ctx, "pod", name, &pod); err != nil || !found {
+			if found, err := h.cfg.Kube.Get(wctx, "pod", name, &pod); err != nil || !found {
 				continue
 			}
 			s := podProgress(pod.Status)
@@ -547,7 +601,7 @@ func (h *k8sHost) waitPodReady(ctx context.Context, name string, timeout time.Du
 				// Not scheduled yet: the scheduler says why (a node without
 				// the memory or CPU the sandbox's size asks for, a runtime
 				// class no node has), and only in an event.
-				if w, err := h.cfg.Kube.LastWarning(ctx, name); err == nil && w != "" {
+				if w, err := h.cfg.Kube.LastWarning(wctx, name); err == nil && w != "" {
 					s += "; last warning: " + shell.Tail(w, 300)
 				}
 			}
@@ -557,9 +611,13 @@ func (h *k8sHost) waitPodReady(ctx context.Context, name string, timeout time.Du
 			}
 		}
 	}()
-	err := h.cfg.Kube.WaitReady(ctx, name, timeout)
+	err := h.cfg.Kube.WaitReady(wctx, name, timeout)
 	close(stop)
 	wg.Wait()
+	var full *envport.ErrNoCapacity
+	if err != nil && errors.As(context.Cause(wctx), &full) {
+		return full
+	}
 	return err
 }
 
@@ -779,7 +837,7 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 		Ports:        []kube.ContainerPort{{Name: "relay", ContainerPort: relayPort}},
 		Resources:    sidecarResources(),
 		VolumeMounts: []kube.VolumeMount{runMount, {Name: "run-secret", MountPath: "/secrets/run", ReadOnly: true}}}
-	sandbox.Resources = sandboxResources(spec.Size, spec.SizeCap)
+	sandbox.Resources = sandboxResources(spec.Size, spec.SizeCap, spec.CPUReservation)
 	pod := kube.Pod{TypeMeta: kube.PodType(),
 		Metadata: kube.ObjectMeta{Name: name, Labels: labels, Annotations: annotations},
 		Spec: kube.PodSpec{
@@ -880,29 +938,35 @@ func (h *k8sHost) podManifest(ctx context.Context, name string, spec envport.Env
 	return pod, nil
 }
 
-// cpuRequestShare is the share of a sandbox's CPU limit it requests: CPU is
-// overcommitted (an idle sandbox holds no core), memory never is (a request
+// cpuRequestShare is the share of a sandbox's CPU limit it requests under
+// the shared reservation (envport.CPUReservationShared): CPU is
+// overcommitted (an idle sandbox holds no core). Memory never is (a request
 // below the limit is memory the node may not have when the sandbox reaches
 // for it). minCPURequest keeps a tiny limit from requesting nothing.
 const (
-	cpuRequestShare = 4 // request = limit / cpuRequestShare
+	cpuRequestShare = 4 // shared: request = limit / cpuRequestShare
 	minCPURequest   = 100
 )
 
 // sandboxResources are the sandbox container's requests and limits for its
 // size: memory requested at its limit, CPU limited at the size and
-// requested at a share of it. A field the size leaves unset is limited at
-// its cap (the instance's ceiling) and requested at a floor: the ceiling
-// bounds the sandbox without reserving it, so a large one never makes an
-// unsized sandbox unschedulable. Neither set sets nothing, as before sizes.
-func sandboxResources(size, ceiling envport.SandboxSize) *kube.ResourceRequirements {
+// requested at it (strict) or at a share of it (shared). A field the size
+// leaves unset is limited at its cap (the instance's ceiling) and requested
+// at a floor in either mode: the ceiling bounds the sandbox without
+// reserving it, so a large one never makes an unsized sandbox
+// unschedulable. Neither set sets nothing, as before sizes.
+func sandboxResources(size, ceiling envport.SandboxSize, cpu envport.CPUReservation) *kube.ResourceRequirements {
 	if size.IsZero() && ceiling.IsZero() {
 		return nil
 	}
 	r := &kube.ResourceRequirements{Requests: map[string]string{}, Limits: map[string]string{}}
 	if m := size.MilliCPU; m > 0 {
 		r.Limits["cpu"] = strconv.Itoa(m) + "m"
-		r.Requests["cpu"] = strconv.Itoa(min(m, max(m/cpuRequestShare, minCPURequest))) + "m"
+		req := m
+		if cpu.Shared() {
+			req = min(m, max(m/cpuRequestShare, minCPURequest))
+		}
+		r.Requests["cpu"] = strconv.Itoa(req) + "m"
 	} else if c := ceiling.MilliCPU; c > 0 {
 		// Without a request, Kubernetes would request the limit.
 		r.Limits["cpu"] = strconv.Itoa(c) + "m"

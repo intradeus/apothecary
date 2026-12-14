@@ -65,3 +65,29 @@ func TestStuckQuotesTheEnd(t *testing.T) {
 		}
 	}
 }
+
+// The scheduler's verdict: only PodScheduled False for Unschedulable is "no
+// node for it", with the scheduler's words.
+func TestPodStatusUnschedulable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status string
+		msg    string
+		ok     bool
+	}{
+		"no room": {`{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable",
+			"message":"0/3 nodes are available: 3 Insufficient cpu"}]}`, "0/3 nodes are available: 3 Insufficient cpu", true},
+		"scheduled, pulling": {`{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True"},{"type":"Ready","status":"False"}],
+			"containerStatuses":[{"name":"sandbox","state":{"waiting":{"reason":"ImagePullBackOff"}}}]}`, "", false},
+		"not yet tried":         {`{"phase":"Pending"}`, "", false},
+		"another false reason":  {`{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"SchedulingGated"}]}`, "", false},
+		"unschedulable, silent": {`{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable"}]}`, "", true},
+	} {
+		var s PodStatus
+		if err := json.Unmarshal([]byte(tc.status), &s); err != nil {
+			t.Fatal(err)
+		}
+		if msg, ok := s.Unschedulable(); msg != tc.msg || ok != tc.ok {
+			t.Errorf("%s: Unschedulable() = %q, %v; want %q, %v", name, msg, ok, tc.msg, tc.ok)
+		}
+	}
+}

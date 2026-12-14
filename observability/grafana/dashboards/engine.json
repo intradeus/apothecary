@@ -78,7 +78,7 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "Runs: active / queued / slots",
+      "title": "Runs: active / queued / slots / waiting for capacity",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -118,6 +118,16 @@
           "refId": "C",
           "expr": "sum(apothecary_engine_runs_slots)",
           "legendFormat": "slots",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prom}"
+          },
+          "refId": "D",
+          "expr": "sum(apothecary_engine_runs_waiting_capacity)",
+          "legendFormat": "waiting for capacity",
           "range": true
         }
       ],

@@ -87,14 +87,22 @@ func TestSandboxSizesAreALimit(t *testing.T) {
 	store := &memLimits{}
 	x.srv.Limits = engine.StoredLimits{Store: store}
 	sizes := map[string]any{"default": map[string]any{"milli_cpu": 2000, "memory_mib": 4096},
-		"ceiling": map[string]any{"milli_cpu": 8000, "memory_mib": 8192}}
+		"ceiling": map[string]any{"milli_cpu": 8000, "memory_mib": 8192}, "cpu_reservation": "shared"}
 	res, body := x.do(t, "PUT", "/api/limits", map[string]any{"max_concurrent_runs": 3, "max_environments": 6, "sandbox": sizes}, nil)
-	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"ceiling":{"milli_cpu":8000,"memory_mib":8192}`) {
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"ceiling":{"milli_cpu":8000,"memory_mib":8192}`) ||
+		!strings.Contains(string(body), `"cpu_reservation":"shared"`) {
 		t.Fatalf("set: %d %s", res.StatusCode, body)
+	}
+	if res, body := x.do(t, "GET", "/api/limits", nil, nil); res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"cpu_reservation":"shared"`) {
+		t.Errorf("get: %d %s", res.StatusCode, body)
 	}
 	bad := map[string]any{"default": map[string]any{"memory_mib": 9000}, "ceiling": map[string]any{"memory_mib": 8192}}
 	if res, body := x.do(t, "PUT", "/api/limits", map[string]any{"max_concurrent_runs": 3, "max_environments": 6, "sandbox": bad}, nil); res.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "above the ceiling") {
 		t.Errorf("default above the ceiling: %d %s", res.StatusCode, body)
+	}
+	loose := map[string]any{"cpu_reservation": "loose"}
+	if res, body := x.do(t, "PUT", "/api/limits", map[string]any{"max_concurrent_runs": 3, "max_environments": 6, "sandbox": loose}, nil); res.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "CPU reservation") {
+		t.Errorf("an unknown CPU reservation: %d %s", res.StatusCode, body)
 	}
 
 	id := x.makeProject(t, "sized", nil)

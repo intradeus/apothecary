@@ -11,7 +11,7 @@
     },
     "annotations": {
       "apothecary.io/project-name": "My App",
-      "apothecary.io/shape": "739071dc404372c2"
+      "apothecary.io/shape": "bc62a0b89746df17"
     }
   },
   "spec": {
@@ -132,7 +132,7 @@
         },
         "resources": {
           "requests": {
-            "cpu": "1000m",
+            "cpu": "4000m",
             "memory": "8192Mi"
           },
           "limits": {

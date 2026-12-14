@@ -56,6 +56,7 @@ var registry = map[Type]func() Payload{
 	TypeEnvRebuildCompleted: func() Payload { return &EnvRebuildCompleted{} },
 	TypeEnvSlept:            func() Payload { return &EnvSlept{} },
 	TypeEnvWoke:             func() Payload { return &EnvWoke{} },
+	TypeEnvCapacityWait:     func() Payload { return &EnvCapacityWait{} },
 	TypeEnvRebuildFailed:    func() Payload { return &EnvRebuildFailed{} },
 
 	TypeServiceStarted: func() Payload { return &ServiceStarted{} },

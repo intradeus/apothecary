@@ -62,6 +62,21 @@ describe('RunTable', () => {
 		expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual(['First', 'Second']);
 	});
 
+	it('reads a run waiting for room on the cluster as waiting for capacity', () => {
+		const runs = [
+			aRun({
+				id: 'w',
+				state: 'provisioning',
+				capacityWait: { message: '0/3 nodes are available', since: '2026-10-31T11:59:00Z' }
+			}),
+			aRun({ id: 'p', state: 'provisioning' })
+		];
+		const { container } = render(RunTable, { runs });
+
+		expect(within(row(container, 0)).getByText('Waiting for capacity')).toBeInTheDocument();
+		expect(within(row(container, 1)).queryByText('Waiting for capacity')).not.toBeInTheDocument();
+	});
+
 	describe('the title', () => {
 		it('opens the run, with its short id beside it', () => {
 			const { container } = render(RunTable, { runs: [aRun({ id: '01ABCD' })] });

@@ -1142,15 +1142,19 @@ func TestK8sResetSandboxEdges(t *testing.T) {
 func discard(string, ...any) {}
 
 // slowWait is a kubectl whose `wait` takes a while: long enough for the
-// progress lines to be written.
+// progress lines to be written. code, when set, is how it then fails.
 type slowWait struct {
 	*kubeRules
-	d time.Duration
+	d    time.Duration
+	code int
 }
 
 func (k *slowWait) Run(ctx context.Context, bin string, args []string, stdin []byte, tee io.Writer, env ...string) ([]byte, []byte, int, error) {
 	if slices.Contains(args, "wait") {
 		time.Sleep(k.d)
+		if k.code != 0 {
+			return nil, []byte("error: timed out waiting for the condition on pods/w\n"), k.code, nil
+		}
 		return nil, nil, 0, nil
 	}
 	return k.kubeRules.Run(ctx, bin, args, stdin, tee, env...)
@@ -1237,5 +1241,218 @@ func TestK8sUnschedulablePodSaysWhy(t *testing.T) {
 	_, err := h.ensurePod(context.Background(), "w", envport.EnvSpec{}, false, egressgw.Attachment{}, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "never became ready") || !strings.Contains(err.Error(), "Insufficient memory") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// fastSchedule shortens waitPodReady's look at the scheduler for a test.
+func fastSchedule(t *testing.T, grace time.Duration) {
+	t.Helper()
+	every, g := podScheduleEvery, podUnschedulableGrace
+	podScheduleEvery, podUnschedulableGrace = 2*time.Millisecond, grace
+	t.Cleanup(func() { podScheduleEvery, podUnschedulableGrace = every, g })
+}
+
+const (
+	unschedulablePod = `{"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable",` +
+		`"message":"0/3 nodes are available: 3 Insufficient cpu."}]}}`
+	scheduledPod = `{"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True"}]}}`
+)
+
+// A pod no node has room for ends the wait once it has been Unschedulable
+// through the grace — long before the wait's own timeout — with the
+// scheduler's words; the pod goes so it takes no room ahead of other runs,
+// its claim stays for the next try.
+func TestK8sNoRoomEndsTheWaitEarly(t *testing.T) {
+	fastSchedule(t, 20*time.Millisecond)
+	k := &kubeFake{secrets: map[string]string{}, pods: []string{"", unschedulablePod}, waitBlocks: true}
+	_, h := k8sWith(t, k, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var log strings.Builder
+	var mu sync.Mutex
+	plog := func(f string, a ...any) { mu.Lock(); fmt.Fprintf(&log, f, a...); mu.Unlock() }
+	start := time.Now()
+	_, err := h.ensurePod(ctx, "w", envport.EnvSpec{}, false, egressgw.Attachment{}, plog)
+	var full *envport.ErrNoCapacity
+	if !errors.As(err, &full) || full.Never || full.Message != "0/3 nodes are available: 3 Insufficient cpu." {
+		t.Fatalf("err = %v, want no room with the scheduler's message", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("took %s: the wait ran out its own clock", took)
+	}
+	if k.obj(k.created, "Pod") == nil || !slices.Equal(k.deleted, []string{"pod/w"}) {
+		t.Errorf("created a pod: %v; deleted %v, want the pod alone", k.obj(k.created, "Pod") != nil, k.deleted)
+	}
+	if strings.Contains(err.Error(), "never became ready") || !strings.Contains(log.String(), "→ no room in the cluster: 0/3 nodes") {
+		t.Errorf("err = %v; log:\n%s", err, log.String())
+	}
+}
+
+// The scheduler may say Unschedulable and then place the pod (room freed,
+// a node joined): within the grace, that is no failure.
+func TestK8sBrieflyUnschedulableComesUp(t *testing.T) {
+	fastSchedule(t, time.Second)
+	k := &kubeFake{secrets: map[string]string{}, pods: []string{"", unschedulablePod, unschedulablePod, scheduledPod}}
+	_, h := k8sWith(t, k, false)
+	h.cfg.Kube.R = &slowWait{kubeRules: h.cfg.Kube.R.(*kubeRules), d: 60 * time.Millisecond}
+	if _, err := h.ensurePod(context.Background(), "w", envport.EnvSpec{}, false, egressgw.Attachment{}, discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(k.deleted) != 0 {
+		t.Errorf("deleted %v", k.deleted)
+	}
+}
+
+// A pod placed on a node that cannot pull its image is a start-up problem,
+// not a full cluster: it fails on the wait's own timeout, as before.
+func TestK8sImagePullIsNotNoRoom(t *testing.T) {
+	fastSchedule(t, 5*time.Millisecond)
+	pulling := `{"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True"}],` +
+		`"containerStatuses":[{"name":"sandbox","state":{"waiting":{"reason":"ImagePullBackOff"}}}]}}`
+	event := `{"items":[{"reason":"Failed","message":"Failed to pull image \"sbx:1\"","lastTimestamp":"2026-12-14T10:00:00Z"}]}`
+	k := &kubeFake{secrets: map[string]string{}, pods: []string{"", pulling}}
+	_, h := k8sWith(t, k, false, kubeRule{match: "get --request-timeout=30s events", out: event})
+	h.cfg.Kube.R = &slowWait{kubeRules: h.cfg.Kube.R.(*kubeRules), d: 60 * time.Millisecond, code: 1}
+	_, err := h.ensurePod(context.Background(), "w", envport.EnvSpec{}, false, egressgw.Attachment{}, discard)
+	var full *envport.ErrNoCapacity
+	if errors.As(err, &full) || err == nil || !strings.Contains(err.Error(), "never became ready") || !strings.Contains(err.Error(), "Failed to pull image") {
+		t.Errorf("err = %v", err)
+	}
+	if len(k.deleted) != 0 {
+		t.Errorf("deleted %v", k.deleted)
+	}
+}
+
+// node is a `get nodes` item.
+func node(name, cpu, mem string, extra string) string {
+	return `{"metadata":{"name":"` + name + `","labels":{"pool":"` + name + `"}},` + extra +
+		`"status":{"allocatable":{"cpu":"` + cpu + `","memory":"` + mem + `"}}}`
+}
+
+func nodeList(items ...string) string { return `{"items":[` + strings.Join(items, ",") + `]}` }
+
+// A sandbox bigger than any node could hold, even empty, fails before its
+// pod is made, naming the largest node; one that fits somewhere goes on.
+// What counts is what the scheduler counts: the sandbox's requests, its
+// sidecars' and its runtime class's overhead, on schedulable nodes its
+// class may run on.
+func TestK8sNeverFits(t *testing.T) {
+	ctx := context.Background()
+	big := envport.EnvSpec{Size: envport.SandboxSize{MilliCPU: 8000, MemoryMiB: 14336}}
+	never := func(t *testing.T, k *kubeFake, h *k8sHost, spec envport.EnvSpec) *envport.ErrNoCapacity {
+		t.Helper()
+		_, err := h.ensurePod(ctx, "w", spec, false, egressgw.Attachment{}, discard)
+		var full *envport.ErrNoCapacity
+		if !errors.As(err, &full) || !full.Never {
+			t.Fatalf("err = %v, want never fits", err)
+		}
+		if k.obj(k.created, "Pod") != nil {
+			t.Error("a pod that never fits was made")
+		}
+		return full
+	}
+	fits := func(t *testing.T, k *kubeFake, h *k8sHost, spec envport.EnvSpec) {
+		t.Helper()
+		k.pods = []string{"", readyPod("10.42.0.9")}
+		if _, err := h.ensurePod(ctx, "w", spec, false, egressgw.Attachment{}, discard); err != nil || k.obj(k.created, "Pod") == nil {
+			t.Fatalf("err = %v, pod made %v", err, k.obj(k.created, "Pod") != nil)
+		}
+	}
+
+	t.Run("too big", func(t *testing.T) {
+		k := &kubeFake{secrets: map[string]string{}, nodes: nodeList(node("a", "4", "16310588Ki", ""), node("b", "2", "8Gi", ""))}
+		_, h := k8sWith(t, k, false)
+		full := never(t, k, h, big)
+		if full.Message != "no node can hold 8.01 CPU / 14 GiB (the sandbox's size, its sidecars and its runtime's overhead); the largest holds 4 CPU / 15.6 GiB" {
+			t.Errorf("message = %q", full.Message)
+		}
+	})
+	t.Run("one node holds it", func(t *testing.T) {
+		k := &kubeFake{secrets: map[string]string{}, nodes: nodeList(node("a", "4", "16Gi", ""), node("b", "16", "64Gi", ""))}
+		_, h := k8sWith(t, k, false)
+		fits(t, k, h, big)
+	})
+	t.Run("shared reserves less", func(t *testing.T) {
+		k := &kubeFake{secrets: map[string]string{}, nodes: nodeList(node("a", "4", "16Gi", ""))}
+		_, h := k8sWith(t, k, false)
+		shared := big
+		shared.CPUReservation = envport.CPUReservationShared
+		fits(t, k, h, shared)
+	})
+	t.Run("the class's overhead tips it over", func(t *testing.T) {
+		kata := envport.EnvSpec{Size: envport.SandboxSize{MilliCPU: 3800, MemoryMiB: 8192}, Runtime: envport.RuntimeKata}
+		for _, overhead := range []string{"", `"overhead":{"podFixed":{"cpu":"250m","memory":"320Mi"}},`} {
+			k := &kubeFake{secrets: map[string]string{}, nodes: nodeList(node("a", "4", "16Gi", ""))}
+			_, h := k8sWith(t, k, false)
+			h.cfg.Storage = "emptydir"
+			h.cfg.Runtimes = []envport.Runtime{envport.RuntimeKata}
+			k.runtimeClasses = map[string]string{"kata": `{"metadata":{"name":"kata"},` + overhead + `"handler":"kata"}`}
+			rt, _ := lookupRuntime(envport.RuntimeKata)
+			if c := h.classFor(rt); c != "kata" {
+				t.Fatalf("class = %q", c)
+			}
+			if overhead == "" {
+				fits(t, k, h, kata)
+			} else if full := never(t, k, h, kata); !strings.Contains(full.Message, "4.06 CPU") {
+				t.Errorf("message = %q", full.Message)
+			}
+		}
+	})
+	t.Run("cordoned and other nodes do not count", func(t *testing.T) {
+		k := &kubeFake{secrets: map[string]string{},
+			nodes: nodeList(node("a", "4", "16Gi", ""), node("cordoned", "32", "128Gi", `"spec":{"unschedulable":true},`), node("gpu", "32", "128Gi", ""))}
+		_, h := k8sWith(t, k, false)
+		h.cfg.Runtimes = []envport.Runtime{envport.RuntimeKata}
+		h.cfg.Storage = "emptydir"
+		k.runtimeClasses = map[string]string{"kata": `{"metadata":{"name":"kata"},"handler":"kata","scheduling":{"nodeSelector":{"pool":"a"}}}`}
+		kata := big
+		kata.Runtime = envport.RuntimeKata
+		full := never(t, k, h, kata)
+		if !strings.Contains(full.Message, "the largest holds 4 CPU / 16 GiB") {
+			t.Errorf("message = %q", full.Message)
+		}
+	})
+	t.Run("no node to read is no verdict", func(t *testing.T) {
+		k := &kubeFake{secrets: map[string]string{}}
+		_, h := k8sWith(t, k, false)
+		fits(t, k, h, big)
+	})
+	t.Run("forbidden skips the check, saying so", func(t *testing.T) {
+		k := &kubeFake{secrets: map[string]string{}, nodes: nodeList(node("a", "1", "1Gi", ""))}
+		_, h := k8sWith(t, k, false, kubeRule{match: "get --request-timeout=30s nodes", code: 1,
+			stderr: `Error from server (Forbidden): nodes is forbidden: User "system:serviceaccount:apothecary:apothecaryd" cannot list resource "nodes"`})
+		k.pods = []string{"", readyPod("10.42.0.9")}
+		var log strings.Builder
+		plog := func(f string, a ...any) { fmt.Fprintf(&log, f, a...) }
+		if _, err := h.ensurePod(ctx, "w", big, false, egressgw.Attachment{}, plog); err != nil || k.obj(k.created, "Pod") == nil {
+			t.Fatalf("err = %v", err)
+		}
+		if !strings.Contains(log.String(), "→ not checking that a node can hold the sandbox: the nodes: kubectl get --request-timeout=30s: exit 1: Error from server (Forbidden)") {
+			t.Errorf("log:\n%s", log.String())
+		}
+	})
+}
+
+// The scheduler's sum: containers and native sidecars together, or an init
+// container beside the sidecars started before it, whichever is more; a
+// limit alone is the request.
+func TestPodRequests(t *testing.T) {
+	res := func(cpu, mem string) *kube.ResourceRequirements {
+		return &kube.ResourceRequirements{Requests: map[string]string{"cpu": cpu, "memory": mem}}
+	}
+	pod := kube.Pod{Spec: kube.PodSpec{
+		InitContainers: []kube.Container{
+			{Name: "side", RestartPolicy: "Always", Resources: res("100m", "64Mi")},
+			{Name: "big-init", Resources: res("3", "1Gi")},
+			{Name: "side2", RestartPolicy: "Always", Resources: res("50m", "32Mi")},
+		},
+		Containers: []kube.Container{
+			{Name: "main", Resources: &kube.ResourceRequirements{Limits: map[string]string{"cpu": "2", "memory": "4Gi"}}},
+			{Name: "none"},
+		},
+	}}
+	cpu, mem := podRequests(pod)
+	if cpu != 3100 || mem != 4<<30+96<<20 {
+		t.Errorf("podRequests = %dm, %d bytes", cpu, mem)
 	}
 }

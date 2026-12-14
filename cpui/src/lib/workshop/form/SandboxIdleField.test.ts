@@ -27,7 +27,8 @@ const limits = (idleMinutes: number) => ({
 	sandbox: {
 		default: { cpus: null, memoryGiB: null },
 		ceiling: { cpus: null, memoryGiB: null },
-		idleMinutes
+		idleMinutes,
+		cpuReservation: 'strict' as const
 	}
 });
 

@@ -30,11 +30,21 @@ type kubeFake struct {
 	applied []map[string]any
 	deleted []string
 	pod     string // `get pod` answer ("" = absent)
+	// pods, when set, are the `get pod` answers in turn, the last one
+	// kept: a pod that changes while it is waited on.
+	pods    []string
 	secrets map[string]string
 	exec    func(argv []string, stdin []byte) (string, string, int)
 	// refused: every exec fails the way it does once sysbox restarted under
 	// the pod, until the pod is deleted (its replacement answers).
 	refused bool
+	// waitBlocks: `kubectl wait` blocks until its context ends, as a
+	// real one does until its timeout for a pod that never comes Ready.
+	waitBlocks bool
+	// nodes is the `get nodes` answer, runtimeClasses the `get
+	// runtimeclass <name>` ones ("" = none).
+	nodes          string
+	runtimeClasses map[string]string
 }
 
 // sysboxRefusal is kubectl's stderr for an exec into a pod whose sysbox
@@ -43,7 +53,14 @@ const sysboxRefusal = "error: Internal error occurred: error executing command i
 	"failed to start exec: OCI runtime exec failed: exec failed: unable to start container process: get handle to " +
 	"/proc/thread-self/fd: unsafe procfs detected: openat2 fsmount:fscontext:proc/thread-self/fd/: operation not permitted: unknown\n"
 
-func (k *kubeFake) Run(_ context.Context, _ string, args []string, stdin []byte, tee io.Writer, _ ...string) ([]byte, []byte, int, error) {
+func (k *kubeFake) Run(ctx context.Context, _ string, args []string, stdin []byte, tee io.Writer, _ ...string) ([]byte, []byte, int, error) {
+	if k.waitBlocks && slices.Contains(args, "wait") {
+		k.mu.Lock()
+		k.calls = append(k.calls, args)
+		k.mu.Unlock()
+		<-ctx.Done()
+		return nil, nil, 0, ctx.Err()
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.calls = append(k.calls, args)
@@ -92,9 +109,20 @@ func (k *kubeFake) Run(_ context.Context, _ string, args []string, stdin []byte,
 		kind, name := args[2], args[3]
 		switch kind {
 		case "pod":
+			if len(k.pods) > 0 {
+				p := k.pods[0]
+				if len(k.pods) > 1 {
+					k.pods = k.pods[1:]
+				}
+				return []byte(p), nil, 0, nil
+			}
 			return []byte(k.pod), nil, 0, nil
 		case "secret":
 			return []byte(k.secrets[name]), nil, 0, nil
+		case "nodes":
+			return []byte(orDefault(k.nodes, `{"items":[]}`)), nil, 0, nil
+		case "runtimeclass":
+			return []byte(k.runtimeClasses[name]), nil, 0, nil
 		}
 	}
 	return nil, nil, 0, nil

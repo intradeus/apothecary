@@ -569,6 +569,7 @@ export default {
 	'run.event.captured': '{stage} (attempt {attempt}) captured {what}{where}',
 	'run.event.runCreated': 'run created — “{title}” (flow {flow})',
 	'run.event.provisioning': 'provisioning workspace…',
+	'run.event.capacityWait': 'waiting for capacity: {message}',
 	'run.event.imageBuilt': 'image built',
 	'run.event.imageBuiltCached': 'image built (from cache)',
 	'run.event.wsReady': 'workspace ready ({env})',

@@ -59,15 +59,19 @@ func TestSchedulerGauges(t *testing.T) {
 	e.mu.Lock()
 	e.handles["busy"] = &runHandle{}
 	e.handles["parked"] = idle
+	// Waiting for capacity: on the line, holding no slot, never queued.
+	e.handles["short"] = &runHandle{capacity: true}
+	e.capacityLine = []string{"short"}
 	e.queue = []string{"q1", "q2"}
 	e.scheduleLocked(Limits{MaxConcurrentRuns: 1}) // full: admits nothing
 	e.mu.Unlock()
 
 	got = read()
 	for name, want := range map[string]int64{
-		"apothecary.engine.runs.active": 1,
-		"apothecary.engine.runs.queued": 2,
-		"apothecary.engine.runs.slots":  1,
+		"apothecary.engine.runs.active":           1,
+		"apothecary.engine.runs.queued":           2,
+		"apothecary.engine.runs.waiting_capacity": 1,
+		"apothecary.engine.runs.slots":            1,
 	} {
 		if got[name] != want {
 			t.Errorf("%s = %d, want %d (all: %v)", name, got[name], want, got)

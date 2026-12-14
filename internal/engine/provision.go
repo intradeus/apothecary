@@ -212,6 +212,8 @@ func (x *exec) ensureEnv() (err error) {
 		CachesOff: rs.Flow != nil && !rs.Flow.Cache,
 		Size:      x.res.WorkspaceSize,
 		SizeCap:   x.res.WorkspaceSizeCap,
+		// How a cluster reserves the sandbox's sized CPU.
+		CPUReservation: x.res.WorkspaceCPUReservation,
 		// For clone-first provisioners (devcontainer): the engine-side
 		// checkout needs the repository host credential before the env exists.
 		GitUser: x.res.GitUser,
@@ -221,13 +223,10 @@ func (x *exec) ensureEnv() (err error) {
 	// this point — ready, env_failed, abort mid-build — so the log survives
 	// the workspace itself (see publishProvisionLog).
 	defer x.publishProvisionLog(spec.Name)
-	id, err := x.res.Envp.Provision(pctx, spec)
-	if err != nil {
-		if x.ctx.Err() != nil {
-			return x.provisionStopped(id)
-		}
-		id, err = x.res.Envp.Provision(pctx, spec) // §2: failed after 1 retry
-	}
+	// No machine with room for the sandbox: the run waits for capacity on
+	// the line, in its turn (capacity.go); any other failure is retried
+	// once (§2) there.
+	id, err := x.provisionInLine(pctx, spec)
 	if err != nil {
 		if x.ctx.Err() != nil {
 			return x.provisionStopped(id)

@@ -39,6 +39,24 @@ describe('Capacity', () => {
 		expect(screen.queryByRole('link', { name: 'Later' })).not.toBeInTheDocument();
 	});
 
+	it('counts runs waiting for capacity apart from the queue and the slots', () => {
+		const capacityWait = { message: 'no room', since: '2026-10-01T00:00:00Z' };
+		fleet.runs = [
+			aRun({ id: 'a', state: 'provisioning', capacityWait }),
+			aRun({ id: 'b', state: 'provisioning', capacityWait }),
+			aRun({ id: 'q', state: 'pending' })
+		];
+		render(Capacity);
+		expect(screen.getByText('0/4')).toBeInTheDocument();
+		expect(screen.getByText('1 pending')).toBeInTheDocument();
+		expect(screen.getByText('Waiting for capacity').nextElementSibling).toHaveTextContent('2');
+	});
+
+	it('shows no capacity row while nothing waits for it', () => {
+		render(Capacity);
+		expect(screen.queryByText('Waiting for capacity')).not.toBeInTheDocument();
+	});
+
 	it('links to the limits', () => {
 		render(Capacity);
 		expect(screen.getByRole('link', { name: /Limits/ })).toHaveAttribute(
@@ -65,6 +83,23 @@ describe('Capacity', () => {
 		).toHaveAttribute('href', '/system/provisioner#limits');
 		expect(screen.queryByRole('meter')).not.toBeInTheDocument();
 		expect(screen.queryByText('paused')).not.toBeInTheDocument();
+	});
+
+	it('adds the runs waiting for capacity to the phone line', () => {
+		asPhone();
+		fleet.runs = [
+			aRun({
+				id: 'a',
+				state: 'provisioning',
+				capacityWait: { message: 'no room', since: '2026-10-01T00:00:00Z' }
+			})
+		];
+		render(Capacity);
+		expect(
+			screen.getByRole('link', {
+				name: 'Runs 0/4 · Environments 0/6 · 0 queued · 1 waiting for capacity'
+			})
+		).toBeInTheDocument();
 	});
 
 	it('still says paused on a phone, and a missing cap as a dash', () => {
