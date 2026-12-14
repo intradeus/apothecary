@@ -390,6 +390,53 @@ func TestRecoveredWaiterAbortedBeforeItsTurnLeavesNothing(t *testing.T) {
 	}
 }
 
+// A recovered waiter aborted with the archive before its loop reaches
+// provisioning ends on what its last try left behind, and the archive it
+// asked for still happens: the leftovers are destroyed.
+func TestRecoveredWaiterAbortedWithTheArchiveBeforeProvisioning(t *testing.T) {
+	capacityRetry(t, time.Hour, time.Hour)
+	fl := mustFlow(t, loopFlowDoc)
+	h := newHarness(t, fl)
+	ctx := context.Background()
+	h.envp.Capacity = 1
+	h.envp.LeaveOnFailure = true
+	if _, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	left, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "r1", Name: "apo-r1"})
+	if left == "" || err == nil {
+		t.Fatalf("seeding the leftovers: %q, %v", left, err)
+	}
+	for _, p := range []event.Payload{
+		&event.RunCreated{TicketTitle: "r1", FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: "r1"},
+		&event.EnvRequested{},
+		&event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up).", EnvID: string(left)},
+	} {
+		if _, err := h.store.Append(ctx, "r1", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The loop has read the log and is resolving the project when the
+	// abort lands: it leaves before it ever reaches provisioning.
+	resolving, release := make(chan struct{}), make(chan struct{})
+	h.e.resolver = &onResolve{Resolver: h.e.resolver, hook: func() { close(resolving); <-release }}
+	if err := h.e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-resolving
+	if err := h.e.Abort("r1", true); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	h.e.Wait("r1")
+	if v := h.view(t, "r1"); !v.State.Terminal() || v.ArchivedAt == nil {
+		t.Fatalf("r1 = %s, archived %v: %v", v.State, v.ArchivedAt, eventTypes(h.events(t, "r1")))
+	}
+	if !slices.Contains(h.envp.Destroyed, left) {
+		t.Errorf("the archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+	}
+}
+
 // A run paused while it waits for capacity keeps what its last try left
 // behind: aborted while dormant — the same engine, or one booted since —
 // it records that for destruction, partial, and archive destroys it.

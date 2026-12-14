@@ -73,6 +73,10 @@ type exec struct {
 	// redact scrubs engine-injected secrets out of everything that leaves the
 	// workspace (PLAN5 M21). Built once per loop from the resolution.
 	redact *redact.Redactor
+	// abortLeft records that the abort ended the run failed, on what a
+	// capacity try left behind (exit): its end all the same, so an abort
+	// that asked for the archive gets it (runLoop).
+	abortLeft bool
 }
 
 func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
@@ -108,7 +112,7 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		if x.rs.View.State.Terminal() {
 			e.ScrubWorkspaceSecrets(bg, x.rs.View)
 			e.stopRunServices(bg, x.rs)
-			if archive && x.rs.View.State == run.Abandoned {
+			if archive && (x.rs.View.State == run.Abandoned || x.abortLeft) {
 				if err := e.archive(bg, runID); err != nil {
 					e.log.ErrorContext(bg, "run loop: archiving the aborted run", logs.RunID, runID, "err", err)
 				}
@@ -370,6 +374,7 @@ func (x *exec) exit(cause error) {
 		// records it then): a waiter put back on the line by a boot.
 		if left := x.rs.CapacityLeft; left != "" && !x.rs.View.State.Terminal() {
 			_ = x.provisionStopped(left)
+			x.abortLeft = x.rs.View.State.Terminal()
 		}
 		// A deliberate stop is abandonment, not failure (PLAN5 M24) — the
 		// same terminal the flow's own `abort` edge reaches. Already ended

@@ -1973,8 +1973,8 @@ func (e *Engine) liveLoop(runID string) *runHandle {
 }
 
 // Abort cancels the run context, kills any in-flight exec and ABANDONS the
-// run (§2). The environment is kept, unless archive: then the abandoned run
-// is archived (Archive's step, archive) — by its loop on its way out, after the terminal
+// run (§2). The environment is kept, unless archive: then the run the abort
+// ended is archived (Archive's step, archive) — by its loop on its way out, after the terminal
 // scrub, or here for a run without one. An abort the loop takes is how the
 // run ends, whatever the loop was ending on (exec.commitEnd, runLoop); one
 // that comes after the loop committed to its own end, or after a pause or a
