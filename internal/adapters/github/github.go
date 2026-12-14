@@ -1052,8 +1052,9 @@ func (a *Adapter) MergeMR(ctx context.Context, mr repoport.MRRef, opts repoport.
 // the whole review otherwise); one on a file of the diff but off its lines
 // is a file-level comment of its own, its place quoted; one on a file not in
 // the diff has nowhere to go and is Skipped. A part whose marker is already
-// on the pull request is not posted again. Always a COMMENT review:
-// approving is a person's call.
+// on the pull request is not posted again; Already says every part was, and
+// a review with nothing to post (every note Skipped) is never Already.
+// Always a COMMENT review: approving is a person's call.
 func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repoport.Review) (repoport.ReviewPosted, error) {
 	marker := repoport.ReviewMarker(rev.ID, "review")
 	reviewed := false
@@ -1109,7 +1110,7 @@ func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repopor
 			"body": strings.TrimSpace(n.Body) + "\n\n" + noteMarker})
 	}
 	out.Inline, out.Folded = len(comments), len(fileLevel)
-	already := true
+	already := len(comments)+len(fileLevel) > 0
 	if len(comments) > 0 && !reviewed {
 		already = false
 		body := map[string]any{"body": marker, "event": "COMMENT", "comments": comments}

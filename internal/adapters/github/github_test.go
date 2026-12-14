@@ -552,11 +552,12 @@ func TestPostReview(t *testing.T) {
 	if err != nil || res.Already || len(posted) != 0 || len(fileLevel) != 1 || fileLevel[0]["commit_id"] != "pr-head" {
 		t.Errorf("retry: res %+v err %v posted %d file-level %v", res, err, len(posted), fileLevel)
 	}
-	// Everything there: nothing posted, and the review says so.
+	// Everything there: nothing posted, and the review says so — the note on
+	// a file outside the diff still counted as skipped.
 	existingComments = `[{"body":` + enc(far) + `}]`
 	fileLevel = nil
 	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-	if err != nil || !res.Already || res.Inline != 1 || res.Folded != 1 || len(posted) != 0 || len(fileLevel) != 0 {
+	if err != nil || res != (repoport.ReviewPosted{Inline: 1, Folded: 1, Skipped: 1, Already: true}) || len(posted) != 0 || len(fileLevel) != 0 {
 		t.Errorf("all there: res %+v err %v posted %d file-level %d", res, err, len(posted), len(fileLevel))
 	}
 	// No note on a line of the diff: no review at all.
@@ -564,6 +565,13 @@ func TestPostReview(t *testing.T) {
 	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 5}, repoport.Review{ID: "r2", Notes: rev.Notes[1:]})
 	if err != nil || res != (repoport.ReviewPosted{Folded: 1, Skipped: 1}) || len(posted) != 0 || len(fileLevel) != 1 {
 		t.Errorf("no line comments: res %+v err %v posted %d file-level %d", res, err, len(posted), len(fileLevel))
+	}
+	// Every note skipped: nothing posted, and nothing was there either — the
+	// review is not reported as already posted.
+	fileLevel = nil
+	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 5}, repoport.Review{ID: "r3", Notes: rev.Notes[2:]})
+	if err != nil || res != (repoport.ReviewPosted{Skipped: 1}) || len(posted) != 0 || len(fileLevel) != 0 {
+		t.Errorf("all skipped: res %+v err %v posted %d file-level %d", res, err, len(posted), len(fileLevel))
 	}
 }
 

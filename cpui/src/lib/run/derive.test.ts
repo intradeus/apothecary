@@ -626,6 +626,20 @@ describe('describe', () => {
 			'the review was already posted',
 			'ok'
 		],
+		[
+			'review_posted',
+			'already, some skipped',
+			{ already: true, inline: 1, skipped: 2 },
+			'the review was already posted · 2 not posted: file not in the change',
+			'ok'
+		],
+		[
+			'review_posted',
+			'all skipped',
+			{ inline: 0, folded: 0, skipped: 1 },
+			'1 not posted: file not in the change',
+			'ok'
+		],
 		['review_posted', 'nothing', {}, 'posted a review summary, no new note', 'ok'],
 		[
 			'review_posted',
