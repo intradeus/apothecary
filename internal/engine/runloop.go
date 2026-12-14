@@ -107,7 +107,7 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		e.mu.Unlock()
 		if aborted && !x.rs.View.State.Terminal() {
 			h.relaunch = false
-			_ = x.abandonAborted()
+			x.endAborting()
 		}
 		if x.rs.View.State.Terminal() {
 			e.ScrubWorkspaceSecrets(bg, x.rs.View)
@@ -134,11 +134,14 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		x.rs = runcore.Replay(evs, nil)
 		return
 	}
+	// An early exit keeps the run's replayed state without its flow: what a
+	// try that found no room left behind (CapacityLeft) is what an end here
+	// must record for destruction (failEarly, endAborting).
 	res, err := e.resolveForRun(bg, view)
 	if err != nil {
-		x.rs = &runcore.State{RunID: runID, View: view}
+		x.rs = runcore.Replay(evs, nil)
 		if errors.Is(err, resolution.ErrUnresolvable) {
-			x.failEarly(evs, err.Error())
+			x.failEarly(err.Error())
 		} else {
 			e.log.ErrorContext(bg, "run loop: resolution failed; run left non-terminal for recovery", logs.RunID, runID, "err", err)
 		}
@@ -153,17 +156,17 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 
 	fl, err := e.RunFlow(bg, view)
 	if err != nil {
-		x.rs = &runcore.State{RunID: runID, View: view}
+		x.rs = runcore.Replay(evs, nil)
 		var perr *flow.Error
 		switch {
 		case errors.Is(err, flow.ErrNotFound):
-			x.failEarly(evs, fmt.Sprintf("flow %q not found", view.FlowName))
+			x.failEarly(fmt.Sprintf("flow %q not found", view.FlowName))
 		case errors.As(err, &perr):
 			// The stored flow no longer parses (edited into invalid YAML, or
 			// written against an older grammar). Retrying can never fix that,
 			// and leaving the run non-terminal spins it through recovery on
 			// every boot: fail honestly with the parse error a human can act on.
-			x.failEarly(evs, fmt.Sprintf("flow %q no longer parses, or no longer resolves with this run's parameters: %v", view.FlowName, err))
+			x.failEarly(fmt.Sprintf("flow %q no longer parses, or no longer resolves with this run's parameters: %v", view.FlowName, err))
 		default:
 			// Transient source error (DB blip): leave the run non-terminal
 			// so the next boot recovers it.
@@ -369,19 +372,7 @@ func (x *exec) exit(cause error) {
 	case errors.As(cause, &budget):
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseBudget, Note: budget.reason})
 	case errors.Is(cause, errAborted):
-		// What a try that found no room left behind is recorded, when the
-		// abort came before provisioning took it up again (provisionStopped
-		// records it then): a waiter put back on the line by a boot.
-		if left := x.rs.CapacityLeft; left != "" && !x.rs.View.State.Terminal() {
-			_ = x.provisionStopped(left)
-			x.abortLeft = x.rs.View.State.Terminal()
-		}
-		// A deliberate stop is abandonment, not failure (PLAN5 M24) — the
-		// same terminal the flow's own `abort` edge reaches. Already ended
-		// when the abort reached an end of the loop's own (commitEnd).
-		if !x.rs.View.State.Terminal() {
-			_ = x.abandonAborted()
-		}
+		x.endAborting()
 	case errors.Is(cause, errPaused):
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseUser})
 	case errors.Is(cause, errWaitingOnHuman):
@@ -407,6 +398,23 @@ func (x *exec) endHolds() {
 	}
 }
 
+// endAborting ends the run an abort stopped. What a try that found no room
+// left behind is recorded, when the abort came before provisioning took it up
+// again (provisionStopped records it then): a waiter put back on the line by
+// a boot, the loop's early exits included. A deliberate stop is abandonment,
+// not failure (PLAN5 M24) — the same terminal the flow's own `abort` edge
+// reaches. Already ended when the abort reached an end of the loop's own
+// (commitEnd).
+func (x *exec) endAborting() {
+	if left := x.rs.CapacityLeft; left != "" && !x.rs.View.State.Terminal() {
+		_ = x.provisionStopped(left)
+		x.abortLeft = x.rs.View.State.Terminal()
+	}
+	if !x.rs.View.State.Terminal() {
+		_ = x.abandonAborted()
+	}
+}
+
 // abandonAborted ends the run as a person's abort does: the take-overs in
 // force end with it.
 func (x *exec) abandonAborted() error {
@@ -419,8 +427,8 @@ func (x *exec) abandonAborted() error {
 // env_id) ends it instead, recorded, partial, as a failed provisioning's is,
 // with the reason as its error: else neither archive nor the reaper would ever
 // destroy it.
-func (x *exec) failEarly(evs []event.Event, reason string) {
-	if left := runcore.Replay(evs, nil).CapacityLeft; left != "" {
+func (x *exec) failEarly(reason string) {
+	if left := x.rs.CapacityLeft; left != "" {
 		_ = x.append(&event.EnvFailed{Error: reason, EnvID: string(left), Partial: true})
 		return
 	}

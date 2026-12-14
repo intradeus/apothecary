@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -493,6 +494,95 @@ func TestRecoveredWaiterThatCannotLoadFailsOnItsLeftovers(t *testing.T) {
 				t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
 			}
 		})
+	}
+}
+
+// stallResolve is a resolver whose first resolution waits for release and
+// then fails with err; the ones after it resolve.
+type stallResolve struct {
+	resolution.Resolver
+	once             sync.Once
+	reached, release chan struct{}
+	err              error
+}
+
+func (r *stallResolve) Resolve(ctx context.Context, projectID string) (*resolution.Resolution, error) {
+	stalled := false
+	r.once.Do(func() { stalled = true; close(r.reached); <-r.release })
+	if stalled {
+		return nil, r.err
+	}
+	return r.Resolver.Resolve(ctx, projectID)
+}
+
+// A recovered waiter aborted while its loop fails to take it up for a
+// moment — its project not resolving, its flow not loading — ends on what its
+// last try left behind, partial: archive destroys it, and so does an abort
+// that asked for the archive.
+func TestRecoveredWaiterAbortedDuringATransientLoadFailure(t *testing.T) {
+	blip := errors.New("database blip")
+	for _, load := range []string{"resolution", "flow"} {
+		for _, archive := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/archive=%v", load, archive), func(t *testing.T) {
+				capacityRetry(t, time.Hour, time.Hour)
+				fl := mustFlow(t, loopFlowDoc)
+				h := newHarness(t, fl)
+				ctx := context.Background()
+				h.envp.Capacity = 1
+				h.envp.LeaveOnFailure = true
+				if _, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "other"}); err != nil {
+					t.Fatal(err)
+				}
+				left, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "r1", Name: "apo-r1"})
+				if left == "" || err == nil {
+					t.Fatalf("seeding the leftovers: %q, %v", left, err)
+				}
+				h.seed(t, "r1",
+					&event.RunCreated{TicketTitle: "r1", FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: "r1"},
+					&event.EnvRequested{},
+					&event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up).", EnvID: string(left)})
+				// The loop has read the log when the abort lands, and its
+				// load fails after it for a reason the next boot may not meet.
+				reached, release := make(chan struct{}), make(chan struct{})
+				if load == "resolution" {
+					h.e.resolver = &stallResolve{Resolver: h.e.resolver, reached: reached, release: release, err: blip}
+				} else {
+					flows, once := h.e.flows, sync.Once{}
+					h.e.flows = funcSource(func(name string) (*flow.Flow, error) {
+						stalled := false
+						once.Do(func() { stalled = true; close(reached); <-release })
+						if stalled {
+							return nil, blip
+						}
+						return flows.Get(ctx, testProject, name)
+					})
+				}
+				if err := h.e.Recover(ctx); err != nil {
+					t.Fatal(err)
+				}
+				<-reached
+				if err := h.e.Abort("r1", archive); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				h.e.Wait("r1")
+				ef, _ := findPayload[*event.EnvFailed](h.events(t, "r1"))
+				v := h.view(t, "r1")
+				if v.State != run.Failed || !v.ProvisionFailed || ef == nil || ef.EnvID != string(left) || !ef.Partial {
+					t.Fatalf("r1 = %s, env_failed %+v (want %s, partial): %v", v.State, ef, left, eventTypes(h.events(t, "r1")))
+				}
+				if archive {
+					if v.ArchivedAt == nil {
+						t.Fatal("the abort's archive did not happen")
+					}
+				} else if err := h.e.Archive(ctx, "r1"); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(h.envp.Destroyed, left) {
+					t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+				}
+			})
+		}
 	}
 }
 
