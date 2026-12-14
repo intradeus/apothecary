@@ -640,7 +640,7 @@ The **Layout** control is **not** in the top bar. It is a floating button at the
      - opens the Guilds popover
   3. **Search / command bar:** "Search, jump, do…" plus a ⌘K mono key cap. It opens a command palette: jump to run, ticket, project, guild or action.
   4. **Nav**, scoped to the current guild: Desk ◈, Inbox ✉ (sky count), Runs ▶ (count), Tickets ☰, System ⚙. Item: `padding:6px 10px`, radius 10px, 16px glyph column, label, right count. Active item uses the selected style.
-  5. **Workshops section:** a header in display 14px `--text-muted`, plus a legend (▶ live · ✉ pings) and "+". A scrollable list:
+  5. **Workshops section:** a header in display 14px `--text-muted`, plus a legend (▶ live · ✉ pings) and "+". A scrollable list, in order of name; a workshop with live runs keeps its place, so the list does not reorder as runs start and finish:
      - Each row shows the vial, name, live count (mono emb), and ping count (solid sky pill, or empty).
      - The **current workshop expands** to show its live runs as an indented tree: 15px indent with a 1px left rule. Each run row has a state dot (emb running / sky waiting), the title (ellipsis) and the mono id. The current run is highlighted with `rgba(255,255,255,.06)`.
      - Quiet workshops are dimmer (`--text-muted`).

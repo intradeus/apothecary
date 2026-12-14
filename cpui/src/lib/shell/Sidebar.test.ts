@@ -50,20 +50,29 @@ describe('Sidebar, full', () => {
 		expect(nav().getByRole('link', { name: /Tickets/ })).not.toHaveTextContent(/\d/);
 	});
 
-	it('puts workshops with live runs first, then by name', () => {
+	it('lists workshops by name, live runs or not, full and on the rail', () => {
 		fleet.runs = [
 			aRun({ id: 'a', projectId: 'p3' }),
 			aRun({ id: 'b', projectId: 'p3' }),
 			aRun({ id: 'c', projectId: 'p1' })
 		];
-		render(Sidebar, { onsearch: vi.fn() });
-		const names = screen
+		const { unmount } = render(Sidebar, { onsearch: vi.fn() });
+		const full = screen
 			.getAllByRole('link')
-			.filter((a) => /^\/w\/p/.test(a.getAttribute('href') ?? ''))
-			.map((a) => a.textContent);
-		expect(names[0]).toContain('zeta');
-		expect(names[1]).toContain('billing');
-		expect(names[2]).toContain('alpha');
+			.filter((a) => /^\/w\/p/.test(a.getAttribute('href') ?? ''));
+		expect(full.map((a) => a.textContent)).toEqual([
+			expect.stringContaining('alpha'),
+			expect.stringContaining('billing'),
+			expect.stringContaining('zeta')
+		]);
+		unmount();
+
+		prefs.collapsed = true;
+		render(Sidebar, { onsearch: vi.fn() });
+		const rail = screen
+			.getAllByRole('link')
+			.filter((a) => /^\/w\/p/.test(a.getAttribute('href') ?? ''));
+		expect(rail.map((a) => a.title)).toEqual(['alpha', 'billing', 'zeta']);
 	});
 
 	it.each([

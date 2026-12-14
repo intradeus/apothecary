@@ -68,13 +68,8 @@
 			undefined
 	);
 
-	const workshops = $derived(
-		[...fleet.projects].sort((a, b) => {
-			const la = fleet.liveByProject.get(a.id)?.length ?? 0;
-			const lb = fleet.liveByProject.get(b.id)?.length ?? 0;
-			return lb - la || a.name.localeCompare(b.name);
-		})
-	);
+	// By name only: a workshop keeps its place as its runs start and finish.
+	const workshops = $derived([...fleet.projects].sort((a, b) => a.name.localeCompare(b.name)));
 </script>
 
 <aside class="sb glass" class:rail class:drawer>
