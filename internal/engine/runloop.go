@@ -138,7 +138,7 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 	if err != nil {
 		x.rs = &runcore.State{RunID: runID, View: view}
 		if errors.Is(err, resolution.ErrUnresolvable) {
-			_ = x.append(&event.RunFailed{Reason: err.Error()})
+			x.failEarly(evs, err.Error())
 		} else {
 			e.log.ErrorContext(bg, "run loop: resolution failed; run left non-terminal for recovery", logs.RunID, runID, "err", err)
 		}
@@ -157,13 +157,13 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		var perr *flow.Error
 		switch {
 		case errors.Is(err, flow.ErrNotFound):
-			_ = x.append(&event.RunFailed{Reason: fmt.Sprintf("flow %q not found", view.FlowName)})
+			x.failEarly(evs, fmt.Sprintf("flow %q not found", view.FlowName))
 		case errors.As(err, &perr):
 			// The stored flow no longer parses (edited into invalid YAML, or
 			// written against an older grammar). Retrying can never fix that,
 			// and leaving the run non-terminal spins it through recovery on
 			// every boot: fail honestly with the parse error a human can act on.
-			_ = x.append(&event.RunFailed{Reason: fmt.Sprintf("flow %q no longer parses, or no longer resolves with this run's parameters: %v", view.FlowName, err)})
+			x.failEarly(evs, fmt.Sprintf("flow %q no longer parses, or no longer resolves with this run's parameters: %v", view.FlowName, err))
 		default:
 			// Transient source error (DB blip): leave the run non-terminal
 			// so the next boot recovers it.
@@ -412,6 +412,19 @@ func (x *exec) endHolds() {
 func (x *exec) abandonAborted() error {
 	x.endHolds()
 	return x.append(&event.RunAbandoned{StalledAt: x.rs.View.CurrentStage, Reason: "aborted by user"})
+}
+
+// failEarly fails a run its loop cannot take up: its configuration or its
+// flow is gone. What a try that found no room left behind (env_capacity_wait's
+// env_id) ends it instead, recorded, partial, as a failed provisioning's is,
+// with the reason as its error: else neither archive nor the reaper would ever
+// destroy it.
+func (x *exec) failEarly(evs []event.Event, reason string) {
+	if left := runcore.Replay(evs, nil).CapacityLeft; left != "" {
+		_ = x.append(&event.EnvFailed{Error: reason, EnvID: string(left), Partial: true})
+		return
+	}
+	_ = x.append(&event.RunFailed{Reason: reason})
 }
 
 // endsRun reports whether ps holds an event that ends the run.

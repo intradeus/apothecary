@@ -13,6 +13,7 @@ import (
 	"apothecary/internal/flow"
 	"apothecary/internal/ports/agentport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/project/resolution"
 	"apothecary/internal/run"
 	"apothecary/internal/run/event"
 	"apothecary/internal/run/runcore"
@@ -435,6 +436,63 @@ func TestRecoveredWaiterAbortedWithTheArchiveBeforeProvisioning(t *testing.T) {
 	}
 	if !slices.Contains(h.envp.Destroyed, left) {
 		t.Errorf("the archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+	}
+}
+
+// A recovered waiter whose loop cannot take it up — its flow deleted or no
+// longer parsing, its project gone for good — fails on what its last try
+// left behind, partial, with the reason, and archive destroys it.
+func TestRecoveredWaiterThatCannotLoadFailsOnItsLeftovers(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		fault  func(h *harness)
+		reason string
+	}{
+		{"flow deleted", func(h *harness) {
+			h.e.flows = funcSource(func(string) (*flow.Flow, error) { return nil, flow.ErrNotFound })
+		}, `flow "loop" not found`},
+		{"flow no longer parses", func(h *harness) {
+			h.e.flows = funcSource(func(string) (*flow.Flow, error) {
+				return nil, &flow.Error{File: "f.yaml", Line: 3, Msg: "unknown key"}
+			})
+		}, `flow "loop" no longer parses`},
+		{"project unresolvable", func(h *harness) { h.e.resolver = resolution.StaticResolver{} }, "unresolvable"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			capacityRetry(t, time.Hour, time.Hour)
+			fl := mustFlow(t, loopFlowDoc)
+			h := newHarness(t, fl)
+			ctx := context.Background()
+			h.envp.Capacity = 1
+			h.envp.LeaveOnFailure = true
+			if _, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "other"}); err != nil {
+				t.Fatal(err)
+			}
+			left, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "r1", Name: "apo-r1"})
+			if left == "" || err == nil {
+				t.Fatalf("seeding the leftovers: %q, %v", left, err)
+			}
+			h.seed(t, "r1",
+				&event.RunCreated{TicketTitle: "r1", FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: "r1"},
+				&event.EnvRequested{},
+				&event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up).", EnvID: string(left)})
+			resolver := h.e.resolver
+			c.fault(h)
+			v := recoverAndSettle(t, h, "r1")
+			ef, _ := findPayload[*event.EnvFailed](h.events(t, "r1"))
+			if v.State != run.Failed || v.EnvID != string(left) || !v.ProvisionFailed || ef == nil || !ef.Partial || !strings.Contains(ef.Error, c.reason) {
+				t.Fatalf("r1 = %s, env %q (want %s, partial), env_failed %+v: %v", v.State, v.EnvID, left, ef, eventTypes(h.events(t, "r1")))
+			}
+			// Archive destroys through the project's provisioner: the
+			// resolver this run could not use is back for it.
+			h.e.resolver = resolver
+			if err := h.e.Archive(ctx, "r1"); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(h.envp.Destroyed, left) {
+				t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+			}
+		})
 	}
 }
 
