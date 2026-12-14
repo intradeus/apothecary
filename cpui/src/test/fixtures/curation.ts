@@ -42,7 +42,6 @@ export const aReply = (over: Partial<ReviewReply> = {}): ReviewReply => ({
 });
 
 export const aReview = (over: Partial<ReviewDocument> = {}): ReviewDocument => ({
-	summary: 'Two problems in the webhook.',
 	notes: [],
 	replies: [],
 	...over
@@ -119,7 +118,7 @@ export function aState(
 	items: Record<string, Partial<ItemState>> = {},
 	over: Partial<Omit<CurationState, 'items'>> = {}
 ): CurationState {
-	const st = initialState(doc, itemsOf(doc));
+	const st = initialState(itemsOf(doc));
 	for (const [key, edit] of Object.entries(items)) st.items[key] = { ...st.items[key], ...edit };
 	return { ...st, ...over };
 }

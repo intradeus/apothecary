@@ -439,8 +439,8 @@ func TestMergeMR(t *testing.T) {
 }
 
 // Each note is a discussion on its line (an unchanged line needs its old
-// number too), the summary a note carrying the ones outside the change, and
-// a part already on the merge request is not posted again.
+// number too), one outside the change a discussion of its own quoting its
+// place, and a part already on the merge request is not posted again.
 func TestPostReview(t *testing.T) {
 	var discussions []map[string]any
 	var notes []string
@@ -474,26 +474,36 @@ func TestPostReview(t *testing.T) {
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 	a, _ := testAdapter(ts)
-	rev := repoport.Review{ID: "run/p-1/post", Summary: "Overall fine.", Notes: []repoport.ReviewNote{
+	rev := repoport.Review{ID: "run/p-1/post", Notes: []repoport.ReviewNote{
 		{Path: "a.go", Line: 2, Body: "added line"}, {Path: "a.go", Line: 3, Body: "context line"}, {Path: "a.go", Line: 90, Body: "elsewhere"}}}
 	res, err := a.PostReview(context.Background(), repoport.MRRef{IID: 4}, rev)
-	if err != nil || res.Inline != 2 || res.Folded != 1 || len(discussions) != 2 || len(notes) != 1 {
+	if err != nil || res.Inline != 2 || res.Folded != 1 || len(discussions) != 3 || len(notes) != 0 {
 		t.Fatalf("res %+v err %v discussions %d notes %d", res, err, len(discussions), len(notes))
 	}
 	p0, p1 := discussions[0]["position"].(map[string]any), discussions[1]["position"].(map[string]any)
 	if p0["new_line"] != float64(2) || p0["old_line"] != nil || p1["new_line"] != float64(3) || p1["old_line"] != float64(2) || p0["head_sha"] != "h" {
 		t.Errorf("positions = %v / %v", p0, p1)
 	}
-	if !strings.Contains(notes[0], "Overall fine.") || !strings.Contains(notes[0], "`a.go:90` — elsewhere") || !strings.Contains(notes[0], repoport.ReviewMarker(rev.ID, "summary")) {
-		t.Errorf("summary = %q", notes[0])
+	outside, _ := discussions[2]["body"].(string)
+	if discussions[2]["position"] != nil || outside != "`a.go:90` — elsewhere\n\n"+repoport.NoteMarker(rev.ID, 2, "") {
+		t.Errorf("outside the change = %v", discussions[2])
 	}
 	// A retry after the first note landed: only the rest is posted.
 	enc := func(s string) string { b, _ := json.Marshal(s); return string(b) }
-	existing = `[{"id":"d1","notes":[{"id":1,"body":` + enc("added line\n\n"+repoport.ReviewMarker(rev.ID, "note-0")) + `,"author":{"username":"bot"}}]}]`
-	discussions, notes = nil, nil
+	first := `{"id":1,"body":` + enc("added line\n\n"+repoport.ReviewMarker(rev.ID, "note-0")) + `,"author":{"username":"bot"}}`
+	existing = `[{"id":"d1","notes":[` + first + `]}]`
+	discussions = nil
 	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 4}, rev)
-	if err != nil || res.Already || len(discussions) != 1 || len(notes) != 1 {
-		t.Errorf("retry: res %+v err %v discussions %d notes %d", res, err, len(discussions), len(notes))
+	if err != nil || res.Already || len(discussions) != 2 {
+		t.Errorf("retry: res %+v err %v discussions %d", res, err, len(discussions))
+	}
+	// Everything there, the unanchored one included: nothing posted.
+	existing = `[{"id":"d1","notes":[` + first + `]},{"id":"d2","notes":[{"id":2,"body":` + enc("x\n\n"+repoport.NoteMarker(rev.ID, 1, "")) +
+		`}]},{"id":"d3","notes":[{"id":3,"body":` + enc(outside) + `}]}]`
+	discussions = nil
+	res, err = a.PostReview(context.Background(), repoport.MRRef{IID: 4}, rev)
+	if err != nil || !res.Already || res.Inline != 2 || res.Folded != 1 || len(discussions) != 0 || len(notes) != 0 {
+		t.Errorf("all there: res %+v err %v discussions %d notes %d", res, err, len(discussions), len(notes))
 	}
 }
 

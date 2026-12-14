@@ -133,14 +133,13 @@ export interface ItemState {
 
 /** The page's whole draft over one document. */
 export interface CurationState {
-	summary: string;
 	items: Record<string, ItemState>;
 	feedback: string;
 }
 
 /** Every item kept as written: the state a fresh page starts from. */
-export function initialState(doc: CurationDocument, items: CurItem[]): CurationState {
-	const st: CurationState = { summary: doc.review?.summary ?? '', items: {}, feedback: '' };
+export function initialState(items: CurItem[]): CurationState {
+	const st: CurationState = { items: {}, feedback: '' };
 	for (const it of items)
 		st.items[it.key] = { keep: true, body: it.text, resolve: it.resolve ?? false };
 	return st;
@@ -159,7 +158,6 @@ export function loadDraft(pingId: string, fresh: CurationState): CurationState {
 		const d = JSON.parse(raw) as Partial<CurationState> | null;
 		if (!d || typeof d !== 'object') return fresh;
 		const out: CurationState = {
-			summary: typeof d.summary === 'string' ? d.summary : fresh.summary,
 			feedback: typeof d.feedback === 'string' ? d.feedback : '',
 			items: { ...fresh.items }
 		};
@@ -213,13 +211,9 @@ export function bulk(st: CurationState, items: CurItem[], mode: Bulk): CurationS
 // ---- what is sent -----------------------------------------------------------
 
 /** The decisions the answer carries: items dropped, items reworded (text or
- *  flag), the summary when reworded — nothing for an item kept as written.
+ *  flag) — nothing for an item kept as written.
  *  Undefined when the person changed nothing: approved as written. */
-export function toCuration(
-	doc: CurationDocument,
-	items: CurItem[],
-	st: CurationState
-): Curation | undefined {
+export function toCuration(items: CurItem[], st: CurationState): Curation | undefined {
 	const decided: CuratedItem[] = [];
 	for (const it of items) {
 		const s = st.items[it.key];
@@ -239,12 +233,7 @@ export function toCuration(
 			...(flagged ? { resolve: s.resolve } : {})
 		});
 	}
-	const summary =
-		doc.review && st.summary.trim() !== (doc.review.summary ?? '').trim()
-			? st.summary.trim()
-			: undefined;
-	if (!decided.length && summary === undefined) return undefined;
-	return { ...(summary !== undefined ? { summary } : {}), items: decided };
+	return decided.length ? { items: decided } : undefined;
 }
 
 /** The kept items whose text is blank: the engine refuses those, so the
@@ -260,17 +249,15 @@ export interface Tally {
 	total: number;
 	dropped: number;
 	reworded: number;
-	summaryReworded: boolean;
 }
 
 /** What the draft amounts to. */
-export function tally(doc: CurationDocument, items: CurItem[], st: CurationState): Tally {
+export function tally(items: CurItem[], st: CurationState): Tally {
 	const out: Tally = {
 		kept: 0,
 		total: items.length,
 		dropped: 0,
-		reworded: 0,
-		summaryReworded: false
+		reworded: 0
 	};
 	for (const it of items) {
 		const s = st.items[it.key];
@@ -283,7 +270,6 @@ export function tally(doc: CurationDocument, items: CurItem[], st: CurationState
 		)
 			out.reworded++;
 	}
-	out.summaryReworded = !!doc.review && st.summary.trim() !== (doc.review.summary ?? '').trim();
 	return out;
 }
 
@@ -298,8 +284,7 @@ export function appliedTally(items: CurItem[], c: Curation | undefined): Tally {
 		kept: 0,
 		total: items.length,
 		dropped: 0,
-		reworded: 0,
-		summaryReworded: c?.summary !== undefined
+		reworded: 0
 	};
 	for (const it of items) {
 		const d = decisionOf(c, it.key);

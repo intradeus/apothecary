@@ -141,10 +141,9 @@ describe('whereOf', () => {
 });
 
 describe('initialState', () => {
-	it('starts with every item kept as written and the summary as written', () => {
+	it('starts with every item kept as written', () => {
 		const doc = reviewDoc();
-		expect(initialState(doc, itemsOf(doc))).toEqual({
-			summary: 'Two problems in the webhook.',
+		expect(initialState(itemsOf(doc))).toEqual({
 			feedback: '',
 			items: {
 				'notes/0': { keep: true, body: 'Charges twice.', resolve: false },
@@ -154,10 +153,9 @@ describe('initialState', () => {
 		});
 	});
 
-	it("keeps a reply's resolve flag, and has no summary on a round", () => {
+	it("keeps a reply's resolve flag", () => {
 		const doc = repliesDoc();
-		const st = initialState(doc, itemsOf(doc));
-		expect(st.summary).toBe('');
+		const st = initialState(itemsOf(doc));
 		expect(st.items['replies/0'].resolve).toBe(true);
 		expect(st.items['replies/1'].resolve).toBe(false);
 	});
@@ -165,16 +163,12 @@ describe('initialState', () => {
 
 describe('drafts', () => {
 	const doc = reviewDoc();
-	const fresh = () => initialState(doc, itemsOf(doc));
+	const fresh = () => initialState(itemsOf(doc));
 
 	beforeEach(() => localStorage.clear());
 
 	it('reads back what was saved', () => {
-		const st = aState(
-			doc,
-			{ 'notes/0': { keep: false, body: 'Mine.' } },
-			{ summary: 'S', feedback: 'F' }
-		);
+		const st = aState(doc, { 'notes/0': { keep: false, body: 'Mine.' } }, { feedback: 'F' });
 		saveDraft('p1', st);
 		expect(loadDraft('p1', fresh())).toEqual(st);
 	});
@@ -217,7 +211,6 @@ describe('drafts', () => {
 		localStorage.setItem(
 			DRAFT_KEY,
 			JSON.stringify({
-				summary: 7,
 				feedback: false,
 				items: {
 					'notes/0': { keep: 'no', body: 3, resolve: 'yes' },
@@ -227,7 +220,6 @@ describe('drafts', () => {
 			})
 		);
 		expect(loadDraft('p1', fresh())).toEqual({
-			summary: 'Two problems in the webhook.',
 			feedback: '',
 			items: {
 				'notes/0': { keep: true, body: 'Charges twice.', resolve: false },
@@ -240,6 +232,11 @@ describe('drafts', () => {
 	it('leaves the items alone when the draft has none', () => {
 		localStorage.setItem(DRAFT_KEY, JSON.stringify({ feedback: 'just this' }));
 		expect(loadDraft('p1', fresh())).toEqual({ ...fresh(), feedback: 'just this' });
+	});
+
+	it('ignores the summary an older draft still carries', () => {
+		localStorage.setItem(DRAFT_KEY, JSON.stringify({ summary: 'Old.', feedback: 'F' }));
+		expect(loadDraft('p1', fresh())).toEqual({ ...fresh(), feedback: 'F' });
 	});
 
 	it('survives storage that refuses every call', () => {
@@ -288,15 +285,10 @@ describe('bulk', () => {
 		expect(keeps(bulk(st, items, mode))).toEqual(after);
 	});
 
-	it("leaves a kept item's edits, the summary and the feedback alone", () => {
-		const st = aState(
-			doc,
-			{ 'notes/0': { body: 'Mine.', resolve: true } },
-			{ summary: 'S', feedback: 'F' }
-		);
+	it("leaves a kept item's edits and the feedback alone", () => {
+		const st = aState(doc, { 'notes/0': { body: 'Mine.', resolve: true } }, { feedback: 'F' });
 		const out = bulk(st, items, 'none');
 		expect(out.items['notes/0']).toEqual({ keep: false, body: 'Mine.', resolve: true });
-		expect(out.summary).toBe('S');
 		expect(out.feedback).toBe('F');
 	});
 
@@ -322,7 +314,7 @@ describe('toCuration', () => {
 	const items = itemsOf(doc);
 
 	it('says nothing at all for a draft left as written', () => {
-		expect(toCuration(doc, items, aState(doc))).toBeUndefined();
+		expect(toCuration(items, aState(doc))).toBeUndefined();
 	});
 
 	it.each<[string, Parameters<typeof aState>[1], Curation['items']]>([
@@ -362,60 +354,33 @@ describe('toCuration', () => {
 			]
 		]
 	])('records %s', (_, edit, decided) => {
-		expect(toCuration(doc, items, aState(doc, edit))).toEqual({ items: decided });
+		expect(toCuration(items, aState(doc, edit))).toEqual({ items: decided });
 	});
 
 	it.each<[string, Parameters<typeof aState>[1]]>([
 		['whitespace around the same text', { 'notes/0': { body: '\n Charges twice. \t' } }],
 		['a resolve flag on a note, which has none', { 'notes/0': { resolve: true } }]
 	])('ignores %s', (_, edit) => {
-		expect(toCuration(doc, items, aState(doc, edit))).toBeUndefined();
+		expect(toCuration(items, aState(doc, edit))).toBeUndefined();
 	});
 
 	it('counts a text the agent wrote with stray spaces as unchanged', () => {
 		const padded = aReviewDoc({ notes: [aNote({ body: '  Padded.  ' })] });
 		const st = aState(padded, { 'notes/0': { body: 'Padded.' } });
-		expect(toCuration(padded, itemsOf(padded), st)).toBeUndefined();
-	});
-
-	it('carries a reworded summary, trimmed, on its own', () => {
-		expect(toCuration(doc, items, aState(doc, {}, { summary: ' Shorter. ' }))).toEqual({
-			summary: 'Shorter.',
-			items: []
-		});
-	});
-
-	it('carries an emptied summary, which is a decision too', () => {
-		expect(toCuration(doc, items, aState(doc, {}, { summary: '  ' }))).toEqual({
-			summary: '',
-			items: []
-		});
-	});
-
-	it('ignores spaces around the summary', () => {
-		expect(
-			toCuration(doc, items, aState(doc, {}, { summary: ' Two problems in the webhook. ' }))
-		).toBeUndefined();
-	});
-
-	it('has no summary to change on a round of replies', () => {
-		const round = repliesDoc();
-		expect(
-			toCuration(round, itemsOf(round), aState(round, {}, { summary: 'Sneaked in' }))
-		).toBeUndefined();
+		expect(toCuration(itemsOf(padded), st)).toBeUndefined();
 	});
 
 	it('flags a round reply against the flag it was written with', () => {
 		const round = repliesDoc();
-		expect(
-			toCuration(round, itemsOf(round), aState(round, { 'replies/0': { resolve: false } }))
-		).toEqual({ items: [{ item: 'replies/0', keep: true, resolve: false }] });
+		expect(toCuration(itemsOf(round), aState(round, { 'replies/0': { resolve: false } }))).toEqual({
+			items: [{ item: 'replies/0', keep: true, resolve: false }]
+		});
 	});
 
 	it('skips an item the state does not hold', () => {
 		const st = aState(doc);
 		delete st.items['notes/0'];
-		expect(toCuration(doc, items, st)).toBeUndefined();
+		expect(toCuration(items, st)).toBeUndefined();
 	});
 });
 
@@ -466,32 +431,13 @@ describe('tally', () => {
 			{ kept: 2, dropped: 1, reworded: 0 }
 		]
 	])('counts %s', (_, edit, want) => {
-		expect(tally(doc, items, aState(doc, edit))).toEqual({
-			...want,
-			total: 3,
-			summaryReworded: false
-		});
+		expect(tally(items, aState(doc, edit))).toEqual({ ...want, total: 3 });
 	});
 
 	it('counts an item the state does not hold as kept', () => {
 		const st = aState(doc);
 		delete st.items['notes/0'];
-		expect(tally(doc, items, st).kept).toBe(3);
-	});
-
-	it.each([
-		['Shorter.', true],
-		['  Two problems in the webhook.  ', false],
-		['', true]
-	])('summary "%s" reworded: %s', (summary, reworded) => {
-		expect(tally(doc, items, aState(doc, {}, { summary })).summaryReworded).toBe(reworded);
-	});
-
-	it('has no summary to reword on a round', () => {
-		const round = repliesDoc();
-		expect(tally(round, itemsOf(round), aState(round, {}, { summary: 'x' })).summaryReworded).toBe(
-			false
-		);
+		expect(tally(items, st).kept).toBe(3);
 	});
 });
 
@@ -514,35 +460,26 @@ describe('appliedTally', () => {
 	const items = itemsOf(reviewDoc());
 
 	it.each<[string, Curation | undefined, object]>([
-		[
-			'no curation: all kept',
-			undefined,
-			{ kept: 3, dropped: 0, reworded: 0, summaryReworded: false }
-		],
+		['no curation: all kept', undefined, { kept: 3, dropped: 0, reworded: 0 }],
 		[
 			'a dropped item',
 			{ items: [{ item: 'notes/0', keep: false }] },
-			{ kept: 2, dropped: 1, reworded: 0, summaryReworded: false }
+			{ kept: 2, dropped: 1, reworded: 0 }
 		],
 		[
 			'a reworded item',
 			{ items: [{ item: 'notes/0', keep: true, body: 'New.' }] },
-			{ kept: 3, dropped: 0, reworded: 1, summaryReworded: false }
+			{ kept: 3, dropped: 0, reworded: 1 }
 		],
 		[
 			'a flag set to false, which is still a change',
 			{ items: [{ item: 'replies/0', keep: true, resolve: false }] },
-			{ kept: 3, dropped: 0, reworded: 1, summaryReworded: false }
+			{ kept: 3, dropped: 0, reworded: 1 }
 		],
 		[
 			'a kept item with neither, which changed nothing',
 			{ items: [{ item: 'notes/0', keep: true }] },
-			{ kept: 3, dropped: 0, reworded: 0, summaryReworded: false }
-		],
-		[
-			'an emptied summary',
-			{ summary: '', items: [] },
-			{ kept: 3, dropped: 0, reworded: 0, summaryReworded: true }
+			{ kept: 3, dropped: 0, reworded: 0 }
 		]
 	])('counts %s', (_, c, want) => {
 		expect(appliedTally(items, c)).toEqual({ ...want, total: 3 });

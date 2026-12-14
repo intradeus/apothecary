@@ -21,7 +21,6 @@ vi.mock('$lib/api', () => ({ api: { pings: { curation: vi.fn() } } }));
 
 const review = () =>
 	aReviewDoc({
-		summary: 'As the agent wrote it.',
 		notes: [
 			aNote({ body: 'Charges twice.' }),
 			aNote({ kind: 'nit', path: 'src/a.go', line: 3, body: 'Typo.' }),
@@ -113,7 +112,6 @@ describe('CurationHistory', () => {
 			const line = await setup(
 				aView(review()),
 				answered(review(), {
-					summary: 'Shorter.',
 					items: [
 						{ item: 'notes/0', keep: false },
 						{ item: 'notes/1', keep: false },
@@ -125,7 +123,6 @@ describe('CurationHistory', () => {
 			expect(line).toHaveTextContent('Posted 1 of 3 notes');
 			expect(screen.getByText('· 2 dropped')).toBeInTheDocument();
 			expect(screen.getByText('· 1 reworded')).toBeInTheDocument();
-			expect(screen.getByText('· summary reworded')).toBeInTheDocument();
 			expect(screen.queryByText('· Approved as written.')).not.toBeInTheDocument();
 		});
 
@@ -154,41 +151,6 @@ describe('CurationHistory', () => {
 			await setup(aView(review()), answered(review(), undefined, { answer: 'reject' }));
 
 			expect(screen.queryByText('· Approved as written.')).not.toBeInTheDocument();
-		});
-	});
-
-	describe('the summary', () => {
-		it('shows the summary as written when it was left alone', async () => {
-			await setup(aView(review()), answered(review()));
-
-			expect(screen.getByText('As the agent wrote it.')).toBeInTheDocument();
-			expect(screen.queryByText('As written')).not.toBeInTheDocument();
-		});
-
-		it('shows the reworded summary, with what was written folded away', async () => {
-			await setup(aView(review()), answered(review(), { summary: 'Shorter.', items: [] }));
-
-			const posted = screen.getByText('Shorter.');
-			expect(posted).toBeInTheDocument();
-			const caption = screen.getByText('Summary');
-			expect(within(caption).getByText('reworded')).toBeInTheDocument();
-			const fold = screen.getByText('As written').closest('details')!;
-			expect(fold).not.toHaveAttribute('open');
-			expect(fold).toHaveTextContent('As the agent wrote it.');
-		});
-
-		it('shows no summary when it was emptied', async () => {
-			await setup(aView(review()), answered(review(), { summary: '', items: [] }));
-
-			expect(screen.queryByText('Summary')).not.toBeInTheDocument();
-			expect(screen.getByText('· summary reworded')).toBeInTheDocument();
-		});
-
-		it('has no summary to show on a round', async () => {
-			const doc = round();
-			await setup(aView(doc), answered(doc));
-
-			expect(screen.queryByText('Summary')).not.toBeInTheDocument();
 		});
 	});
 

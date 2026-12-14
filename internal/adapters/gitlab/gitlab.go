@@ -706,11 +706,10 @@ func (a *Adapter) MergeMR(ctx context.Context, mr repoport.MRRef, opts repoport.
 	return nil
 }
 
-// PostReview posts each note as a discussion on its line and the summary as
-// a note — GitLab has no batch for both — skipping every part whose marker
-// is already on the merge request, so a retry posts only what is missing. A
-// note whose line is not in the diff, or that GitLab will not anchor, joins
-// the summary.
+// PostReview posts each note as a discussion on its line, skipping every
+// note whose marker is already on the merge request, so a retry posts only
+// what is missing. A note whose line is not in the diff, or that GitLab will
+// not anchor, is a discussion of its own, unanchored, its place quoted.
 func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repoport.Review) (repoport.ReviewPosted, error) {
 	threads, err := a.MRThreads(ctx, mr)
 	if err != nil {
@@ -763,13 +762,24 @@ func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repopor
 	}
 	var out repoport.ReviewPosted
 	already := true
-	var folded []repoport.ReviewNote
+	unanchored := func(n repoport.ReviewNote, marker string) error {
+		out.Folded++
+		if posted(marker) {
+			return nil
+		}
+		already = false
+		_, err := a.api(ctx, http.MethodPost, fmt.Sprintf("%s/merge_requests/%d/discussions", a.path(), mr.IID),
+			map[string]any{"body": repoport.PlacedNote(n) + "\n\n" + marker}, nil)
+		return err
+	}
 	for i, n := range rev.Notes {
 		marker := repoport.NoteMarker(rev.ID, i, n.Kind)
 		f, ok := files[n.Path]
 		old, inDiff := f.lines[n.Line]
 		if !ok || !inDiff {
-			folded = append(folded, n)
+			if err := unanchored(n, marker); err != nil {
+				return repoport.ReviewPosted{}, err
+			}
 			continue
 		}
 		if posted(marker) {
@@ -785,27 +795,16 @@ func (a *Adapter) PostReview(ctx context.Context, mr repoport.MRRef, rev repopor
 		code, err := a.api(ctx, http.MethodPost, fmt.Sprintf("%s/merge_requests/%d/discussions", a.path(), mr.IID),
 			map[string]any{"body": strings.TrimSpace(n.Body) + "\n\n" + marker, "position": pos}, nil)
 		if err != nil {
-			if code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
-				folded = append(folded, n) // GitLab would not anchor it there
-				continue
+			if code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
+				return repoport.ReviewPosted{}, err
 			}
-			return repoport.ReviewPosted{}, err
+			// GitLab would not anchor it there.
+			if err := unanchored(n, marker); err != nil {
+				return repoport.ReviewPosted{}, err
+			}
+			continue
 		}
 		out.Inline++
-	}
-	out.Folded = len(folded)
-	var parts []string
-	for _, p := range []string{strings.TrimSpace(rev.Summary), repoport.FoldedNotes(folded)} {
-		if p != "" {
-			parts = append(parts, p)
-		}
-	}
-	if marker := repoport.ReviewMarker(rev.ID, "summary"); len(parts) > 0 && !posted(marker) {
-		already = false
-		if _, err := a.api(ctx, http.MethodPost, fmt.Sprintf("%s/merge_requests/%d/notes", a.path(), mr.IID),
-			map[string]any{"body": strings.Join(append(parts, marker), "\n\n")}, nil); err != nil {
-			return repoport.ReviewPosted{}, err
-		}
 	}
 	out.Already = already
 	return out, nil

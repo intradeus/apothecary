@@ -655,24 +655,18 @@ describe('pings', () => {
 	it('sends a curation with only what the person decided', () => {
 		expect(
 			map.fromCuration({
-				summary: 'S',
 				items: [
 					{ item: 'a', keep: true },
 					{ item: 'b', keep: false, body: 'new', resolve: false }
 				]
 			})
 		).toEqual({
-			summary: 'S',
 			items: [
 				{ item: 'a', keep: true },
 				{ item: 'b', keep: false, body: 'new', resolve: false }
 			]
 		});
 		expect(map.fromCuration({ items: [] })).toEqual({ items: [] });
-	});
-
-	it('sends an emptied summary: the person cleared it', () => {
-		expect(map.fromCuration({ summary: '', items: [] })).toHaveProperty('summary', '');
 	});
 
 	it.each<[string, Parameters<typeof map.fromReviewComment>[0], object]>([
@@ -745,6 +739,7 @@ describe('pings', () => {
 						captured: true,
 						error: '',
 						review: {
+							summary: 'from an older server',
 							notes: [{ path: 'a', line: 1, kind: 'nit', body: 'b', rationale: '', evidence: 'e' }],
 							replies: [{ thread: 't', body: 'b' }]
 						}
@@ -759,7 +754,6 @@ describe('pings', () => {
 			error: undefined,
 			replies: undefined,
 			review: {
-				summary: '',
 				notes: [
 					{
 						path: 'a',

@@ -10,9 +10,8 @@ package reviewfile
 // SchemaReviewThreads is the shape of a review_threads document.
 const SchemaReviewThreads = `{
   "type": "object",
-  "description": "a review of the merge request: a summary, notes that open threads on lines of the change, and replies in threads already on it",
+  "description": "a review of the merge request: notes that open threads on lines of the change, and replies in threads already on it",
   "properties": {
-    "summary": {"type": "string", "description": "optional: the review's body, markdown — POSTED; on a re-review, what is new and what the author addressed"},
     "notes": {
       "type": "array",
       "description": "new threads to open, one per note — only for what no existing thread covers",

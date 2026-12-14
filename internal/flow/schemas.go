@@ -261,10 +261,32 @@ func (s *DataSchema) Check(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	return s.CheckValue(path, v)
+}
+
+// CheckValue validates a document DecodeStructured read from path.
+func (s *DataSchema) CheckValue(path string, v any) error {
 	if err := s.compiled.Validate(v); err != nil {
 		return fmt.Errorf("%s does not match schema %q:\n%s", path, s.Name, describeViolations(err))
 	}
 	return nil
+}
+
+// retiredKeys are the top-level keys a built-in type's documents carried
+// once and no longer do: a review's summary, from before reviews stopped
+// posting one. The type's schema refuses one from an agent.
+var retiredKeys = map[string][]string{agentspec.TypeReviewThreads: {"summary"}}
+
+// DropRetired removes from a document DecodeStructured read, of type typ,
+// the keys its type no longer has: a reader checks what is left, so a file
+// written before the key retired — a review read just before an upgrade,
+// posted just after — still reads.
+func DropRetired(typ string, v any) {
+	if m, ok := v.(map[string]any); ok {
+		for _, k := range retiredKeys[typ] {
+			delete(m, k)
+		}
+	}
 }
 
 // DecodeStructured reads a JSON or YAML file into the value JSON Schema

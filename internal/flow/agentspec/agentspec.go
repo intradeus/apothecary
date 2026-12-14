@@ -89,7 +89,7 @@ type OutputDecl struct {
 //     edge.verdict, what the last verdict (an agent's, or a person's at a
 //     gate) said, read as text.
 //   - TypeReviewThreads is a review of a merge request, which post_review
-//     reads: {summary, notes: [{path, line, kind, body, rationale, …}],
+//     reads: {notes: [{path, line, kind, body, rationale, …}],
 //     replies: [{thread, body, resolve, …}]} (reviewfile.Review).
 //   - TypeReviewReplies is a review round's answers, which
 //     reply_review_comments reads: a list of {thread, did, reply, resolve,

@@ -230,7 +230,7 @@ describe('reading the wire', () => {
 		expect(toFormContent(wire)).toEqual(out);
 	});
 
-	it('reads a curation, an unsaid keep meaning kept', () => {
+	it('reads a curation, an unsaid keep meaning kept, a summary from an older server ignored', () => {
 		expect(
 			toCuration({
 				summary: 'S',
@@ -242,7 +242,6 @@ describe('reading the wire', () => {
 				]
 			})
 		).toEqual({
-			summary: 'S',
 			items: [
 				{ item: 'notes/0', keep: false, body: 'b', resolve: true },
 				{ item: 'notes/1', keep: true, body: undefined, resolve: undefined },
@@ -252,20 +251,16 @@ describe('reading the wire', () => {
 		});
 	});
 
-	it.each([[null], [undefined], [{ summary: 3 }], [{ summary: null, items: null }]])(
+	it.each([[null], [undefined], [{ summary: 3 }], [{ items: null }]])(
 		'reads %j as a curation of nothing',
 		(wire) => {
-			expect(toCuration(wire)).toEqual({ summary: undefined, items: [] });
+			expect(toCuration(wire)).toEqual({ items: [] });
 		}
 	);
 
-	it('keeps an emptied summary: the person cleared it', () => {
-		expect(toCuration({ summary: '' }).summary).toBe('');
-	});
-
 	it('reads curations by path', () => {
 		expect(toCuratedMap({ 'a.yaml': { items: [] } })).toEqual({
-			'a.yaml': { summary: undefined, items: [] }
+			'a.yaml': { items: [] }
 		});
 	});
 

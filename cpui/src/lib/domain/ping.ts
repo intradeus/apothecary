@@ -145,10 +145,9 @@ export interface CuratedItem {
 	resolve?: boolean;
 }
 
-/** A person's curation of one review document: a rewritten summary (a
- *  review's) and the items decided; an item absent is posted as written. */
+/** A person's curation of one review document: the items decided; an item
+ *  absent is posted as written. */
 export interface Curation {
-	summary?: string;
 	items: CuratedItem[];
 }
 
@@ -190,7 +189,6 @@ export interface ReviewContinuation {
 
 /** A review_threads document as the gate showed it. */
 export interface ReviewDocument {
-	summary: string;
 	notes: ReviewNote[];
 	replies: ReviewContinuation[];
 }

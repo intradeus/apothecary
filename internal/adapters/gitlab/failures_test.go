@@ -699,11 +699,11 @@ func TestMergeMRBodyAndRefusals(t *testing.T) {
 	}
 }
 
-// postReviewStub is a merge request with one file: lines 1-2 of a.go in the diff.
+// postReviewStub is a merge request with one file: lines 1-2 of a.go in the
+// diff. discussion answers a posted discussion, by its body (nil: 200).
 type postReviewStub struct {
 	discussions string
-	discussion  func(w http.ResponseWriter)
-	note        func(w http.ResponseWriter)
+	discussion  func(w http.ResponseWriter, b map[string]any)
 	posted      []map[string]any
 	notes       []string
 }
@@ -722,7 +722,7 @@ func (s *postReviewStub) serve(t *testing.T) *httptest.Server {
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		s.posted = append(s.posted, b)
 		if s.discussion != nil {
-			s.discussion(w)
+			s.discussion(w, b)
 			return
 		}
 		_, _ = w.Write([]byte(`{}`))
@@ -731,10 +731,6 @@ func (s *postReviewStub) serve(t *testing.T) *httptest.Server {
 		var b map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		s.notes = append(s.notes, b["body"])
-		if s.note != nil {
-			s.note(w)
-			return
-		}
 		_, _ = w.Write([]byte(`{}`))
 	})
 	ts := httptest.NewServer(mux)
@@ -743,7 +739,7 @@ func (s *postReviewStub) serve(t *testing.T) *httptest.Server {
 }
 
 func TestPostReviewAnchors(t *testing.T) {
-	rev := repoport.Review{ID: "run/p-1/post", Summary: "ok", Notes: []repoport.ReviewNote{{Path: "a.go", Line: 1, Body: " context "}, {Path: "a.go", Line: 2, Body: "added"}}}
+	rev := repoport.Review{ID: "run/p-1/post", Notes: []repoport.ReviewNote{{Path: "a.go", Line: 1, Body: " context "}, {Path: "a.go", Line: 2, Body: "added"}}}
 	s := &postReviewStub{discussions: `[]`}
 	res, err := adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
 	if err != nil || res.Inline != 2 || res.Folded != 0 || res.Already {
@@ -762,56 +758,63 @@ func TestPostReviewAnchors(t *testing.T) {
 	}
 }
 
-// GitLab declining to anchor a note folds it into the summary; any other
-// failure stops the review.
-func TestPostReviewFoldsWhatGitLabWillNotAnchor(t *testing.T) {
+// GitLab declining to anchor a note makes it a discussion of its own,
+// unanchored and quoting its place; any other failure stops the review.
+func TestPostReviewUnanchorsWhatGitLabWillNotAnchor(t *testing.T) {
 	rev := repoport.Review{ID: "run/p-1/post", Notes: []repoport.ReviewNote{{Path: "a.go", Line: 2, Body: "here"}}}
 	for _, code := range []int{400, 422} {
-		s := &postReviewStub{discussions: `[]`, discussion: func(w http.ResponseWriter) { w.WriteHeader(code) }}
+		s := &postReviewStub{discussions: `[]`, discussion: func(w http.ResponseWriter, b map[string]any) {
+			if b["position"] != nil {
+				w.WriteHeader(code)
+			}
+		}}
 		res, err := adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-		if err != nil || res.Inline != 0 || res.Folded != 1 || len(s.notes) != 1 || !strings.Contains(s.notes[0], "`a.go:2` — here") {
-			t.Errorf("%d: res %+v, %v, notes %q", code, res, err, s.notes)
+		if err != nil || res.Inline != 0 || res.Folded != 1 || len(s.posted) != 2 || len(s.notes) != 0 {
+			t.Fatalf("%d: res %+v, %v, posted %v, notes %q", code, res, err, s.posted, s.notes)
+		}
+		if b := s.posted[1]; b["position"] != nil || b["body"] != "`a.go:2` — here\n\n"+repoport.NoteMarker(rev.ID, 0, "") {
+			t.Errorf("%d: unanchored = %v", code, b)
 		}
 	}
-	s := &postReviewStub{discussions: `[]`, discussion: func(w http.ResponseWriter) { w.WriteHeader(500) }}
+	s := &postReviewStub{discussions: `[]`, discussion: func(w http.ResponseWriter, _ map[string]any) { w.WriteHeader(500) }}
 	res, err := adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-	if err == nil || res != (repoport.ReviewPosted{}) || len(s.notes) != 0 {
-		t.Errorf("500: res %+v, %v, notes %q", res, err, s.notes)
+	if err == nil || res != (repoport.ReviewPosted{}) || len(s.posted) != 1 {
+		t.Errorf("500: res %+v, %v, posted %v", res, err, s.posted)
 	}
 }
 
-// A retry posts only what is missing: here the note landed and the summary
-// did not.
+// A retry posts only what is missing: here the note on its line landed and
+// the one outside the change did not.
 func TestPostReviewRetryPostsTheRest(t *testing.T) {
-	rev := repoport.Review{ID: "run/p-1/post", Summary: "ok", Notes: []repoport.ReviewNote{{Path: "a.go", Line: 2, Body: "n"}}}
+	rev := repoport.Review{ID: "run/p-1/post", Notes: []repoport.ReviewNote{{Path: "a.go", Line: 2, Body: "n"}, {Path: "b.go", Line: 9, Body: "far"}}}
 	enc, _ := json.Marshal("n\n\n" + repoport.NoteMarker(rev.ID, 0, ""))
 	s := &postReviewStub{discussions: `[{"id":"d","notes":[{"id":1,"body":` + string(enc) + `}]}]`}
 	res, err := adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-	if err != nil || res.Inline != 1 || res.Already || len(s.posted) != 0 || len(s.notes) != 1 {
-		t.Fatalf("res %+v, %v, posted %v notes %v", res, err, s.posted, s.notes)
+	if err != nil || res.Inline != 1 || res.Folded != 1 || res.Already || len(s.posted) != 1 || s.posted[0]["position"] != nil {
+		t.Fatalf("res %+v, %v, posted %v", res, err, s.posted)
 	}
 
 	// Everything there: nothing posted, and the review says so.
-	sum, _ := json.Marshal("ok\n\n" + repoport.ReviewMarker(rev.ID, "summary"))
-	s = &postReviewStub{discussions: `[{"id":"d","notes":[{"id":1,"body":` + string(enc) + `},{"id":2,"body":` + string(sum) + `}]}]`}
+	far, _ := json.Marshal(s.posted[0]["body"])
+	s = &postReviewStub{discussions: `[{"id":"d","notes":[{"id":1,"body":` + string(enc) + `}]},{"id":"e","notes":[{"id":2,"body":` + string(far) + `}]}]`}
 	res, err = adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev)
-	if err != nil || !res.Already || res.Inline != 1 || len(s.posted) != 0 || len(s.notes) != 0 {
+	if err != nil || !res.Already || res.Inline != 1 || res.Folded != 1 || len(s.posted) != 0 || len(s.notes) != 0 {
 		t.Errorf("res %+v, %v, posted %v notes %v", res, err, s.posted, s.notes)
 	}
 
 	// Nothing to say at all posts nothing.
 	s = &postReviewStub{discussions: `[]`}
 	res, err = adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, repoport.Review{ID: "r"})
-	if err != nil || !res.Already || len(s.notes) != 0 {
-		t.Errorf("empty review: %+v, %v, %v", res, err, s.notes)
+	if err != nil || !res.Already || len(s.posted) != 0 || len(s.notes) != 0 {
+		t.Errorf("empty review: %+v, %v, %v", res, err, s.posted)
 	}
 }
 
 func TestPostReviewFailures(t *testing.T) {
-	rev := repoport.Review{ID: "r", Summary: "ok"}
-	s := &postReviewStub{discussions: `[]`, note: func(w http.ResponseWriter) { w.WriteHeader(500) }}
+	rev := repoport.Review{ID: "r", Notes: []repoport.ReviewNote{{Path: "b.go", Line: 1, Body: "far"}}}
+	s := &postReviewStub{discussions: `[]`, discussion: func(w http.ResponseWriter, _ map[string]any) { w.WriteHeader(500) }}
 	if res, err := adapterFor(s.serve(t)).PostReview(context.Background(), repoport.MRRef{IID: 5}, rev); err == nil || res != (repoport.ReviewPosted{}) {
-		t.Errorf("summary failure = %+v, %v", res, err)
+		t.Errorf("unanchored failure = %+v, %v", res, err)
 	}
 	for name, routes := range map[string]map[string]reply{
 		"threads": {"GET " + proj + "/merge_requests/5/discussions": {500, `boom`}},

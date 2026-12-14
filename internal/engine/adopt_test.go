@@ -63,7 +63,7 @@ func newReviewerHarness(t *testing.T, doc string) (*phasedHarness, func() []stri
 	inner := ph.runner.RunFunc
 	ph.runner.RunFunc = func(ctx context.Context, call fake.RunCall) (agentport.AgentResult, error) {
 		if call.Spec.Agent == "pr_reviewer" {
-			review := "summary: Reads well.\nnotes:\n  - { path: a.go, line: 3, kind: nit, body: name it, rationale: style }\n"
+			review := "notes:\n  - { path: a.go, line: 3, kind: nit, body: name it, rationale: style }\n"
 			if data, err := ph.envp.ReadFile(ctx, call.Env, "/apothecary/run/artifacts/threads.yaml"); err == nil {
 				if th, err := reviewfile.ParseThreads("artifacts/threads.yaml", data); err == nil {
 					for _, th := range th.Threads {
@@ -140,7 +140,7 @@ func TestRunOnSomeonesMergeRequest(t *testing.T) {
 	if !hasScript(scripts(), "git diff --name-status origin/main...HEAD") {
 		t.Error("run.git.diff_target was not measured against the merge request's target")
 	}
-	if rv := ph.repoHost.SnapshotMRs()[0].Reviews; len(rv) != 1 || rv[0].Summary != "Reads well." {
+	if rv := ph.repoHost.SnapshotMRs()[0].Reviews; len(rv) != 1 || len(rv[0].Notes) != 1 {
 		t.Fatalf("reviews = %+v", rv)
 	}
 

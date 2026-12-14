@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-const review = `summary: |
-  Reads well; two things.
-notes:
+const review = `notes:
   - path: ./a.go
     line: 3
     kind: blocking
@@ -29,7 +27,7 @@ func TestParseReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Summary != "Reads well; two things." || len(r.Notes) != 2 || r.Notes[0].Path != "a.go" || len(r.Replies) != 1 || !r.Replies[0].Resolve {
+	if len(r.Notes) != 2 || r.Notes[0].Path != "a.go" || len(r.Replies) != 1 || !r.Replies[0].Resolve {
 		t.Fatalf("review = %+v", r)
 	}
 	if got := r.Notes[0].Posted(); got != "[blocking] This error drops the line number." {
@@ -39,8 +37,20 @@ func TestParseReview(t *testing.T) {
 	if r, err := ParseReview("artifacts/review.yaml", []byte("  \n")); err != nil || !r.Empty() {
 		t.Errorf("empty: %+v %v", r, err)
 	}
-	if r, err := ParseReview("artifacts/review.json", []byte(`{"summary":"ok"}`)); err != nil || r.Summary != "ok" {
-		t.Errorf("json: %+v %v", r, err)
+	// A summary, which a review carried before reviews stopped posting one,
+	// still reads — a gate's snapshot, a file written before — and is
+	// dropped: alone, it leaves nothing to post.
+	legacy := map[string]string{
+		"artifacts/review.yaml": "summary: |\n  Reads well; two things.\n" + review,
+		"artifacts/review.json": `{"summary":"ok","notes":[{"path":"a.go","line":3,"kind":"nit","body":"x","rationale":"y"}],"replies":[{"thread":"t1","body":"done"}]}`,
+	}
+	for path, doc := range legacy {
+		if r, err := ParseReview(path, []byte(doc)); err != nil || len(r.Notes) == 0 || len(r.Replies) != 1 || r.Notes[0].Path != "a.go" {
+			t.Errorf("legacy %s: %+v %v", path, r, err)
+		}
+	}
+	if r, err := ParseReview("artifacts/review.json", []byte(`{"summary":"ok"}`)); err != nil || !r.Empty() {
+		t.Errorf("a summary alone: %+v %v", r, err)
 	}
 	refused := []struct{ name, doc, want string }{
 		{"unknown key", "threads: []\n", "not a review"},
@@ -65,7 +75,7 @@ func TestParseReview(t *testing.T) {
 	for i := 0; i <= MaxItems; i++ {
 		many.WriteString("  - { path: a.go, line: 1, kind: nit, body: x, rationale: y }\n")
 	}
-	if _, err := ParseReview("r.yaml", []byte(many.String())); err == nil || !strings.Contains(err.Error(), "at most") {
+	if _, err := ParseReview("r.yaml", []byte(many.String())); err == nil || !strings.Contains(err.Error(), "at most") || strings.Contains(err.Error(), "summary") {
 		t.Errorf("too many: %v", err)
 	}
 }
@@ -185,10 +195,9 @@ func TestCurationOfAReview(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
 		}
 	}
-	// Tidied: a text equal to the original is no rewrite; the summary too.
-	same := "Reads well; two things."
+	// Tidied: a text equal to the original is no rewrite.
 	no := false
-	c := Curation{Summary: &same, Items: []CuratedItem{
+	c := Curation{Items: []CuratedItem{
 		{Item: "notes/0", Keep: true, Body: " This error drops the line number. "},
 		{Item: "notes/1", Keep: false},
 		{Item: "replies/0", Keep: true, Body: "Fixed, thanks.", Resolve: &no},
@@ -196,7 +205,7 @@ func TestCurationOfAReview(t *testing.T) {
 	if err := ValidateReview(doc, &c); err != nil {
 		t.Fatal(err)
 	}
-	if c.Summary != nil || c.Items[0].Body != "" || c.Items[2].Body != "Fixed, thanks." || c.Items[2].Resolve == nil {
+	if c.Items[0].Body != "" || c.Items[2].Body != "Fixed, thanks." || c.Items[2].Resolve == nil {
 		t.Errorf("tidied = %+v", c)
 	}
 	out, ap := ApplyReview(*doc, c)
@@ -206,22 +215,12 @@ func TestCurationOfAReview(t *testing.T) {
 	if len(ap.Dropped) != 1 || ap.Dropped[0].Path != "b.go" || strings.Join(ap.Rewritten, ",") != "replies/0" || len(ap.DroppedReplies) != 0 {
 		t.Errorf("applied report = %+v", ap)
 	}
-	// A new summary is a rewrite.
-	s := "Shorter."
-	out, ap = ApplyReview(*doc, Curation{Summary: &s})
-	if out.Summary != "Shorter." || strings.Join(ap.Rewritten, ",") != "summary" || len(out.Notes) != 2 {
-		t.Errorf("summary rewrite = %+v %+v", out, ap)
-	}
 }
 
 func TestCurationOfReplies(t *testing.T) {
 	list, err := ParseReplies("r.yaml", []byte("- { thread: d1, did: fixed, reply: one }\n- { thread: d2, did: answered, reply: two }\n"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	s := "x"
-	if err := ValidateReplies(list, &Curation{Summary: &s}); err == nil {
-		t.Error("a summary on replies")
 	}
 	yes := true
 	c := Curation{Items: []CuratedItem{{Item: "replies/0", Keep: false}, {Item: "replies/1", Keep: true, Body: "two, really", Resolve: &yes}}}
@@ -238,19 +237,19 @@ func TestCurationOfReplies(t *testing.T) {
 }
 
 func TestEncodeByExtension(t *testing.T) {
-	r := Review{Summary: "a\nb", Notes: []Note{{Path: "a.go", Line: 1, Kind: KindNit, Body: "x", Rationale: "y"}}}
+	r := Review{Notes: []Note{{Path: "a.go", Line: 1, Kind: KindNit, Body: "a\nb", Rationale: "y"}}}
 	y, err := Encode("r.yaml", r)
-	if err != nil || !strings.HasPrefix(string(y), "summary: |-\n  a\n  b\n") {
+	if err != nil || !strings.Contains(string(y), "body: |-\n      a\n      b\n") {
 		t.Errorf("yaml = %q %v", y, err)
 	}
 	j, err := Encode("r.json", r)
-	if err != nil || !strings.HasPrefix(string(j), "{\n  \"summary\"") {
+	if err != nil || !strings.HasPrefix(string(j), "{\n  \"notes\"") {
 		t.Errorf("json = %q %v", j, err)
 	}
 	for _, p := range []string{"r.yaml", "r.json"} {
 		data, _ := Encode(p, r)
 		back, err := ParseReview(p, data)
-		if err != nil || back.Summary != "a\nb" || len(back.Notes) != 1 {
+		if err != nil || len(back.Notes) != 1 || back.Notes[0].Body != "a\nb" {
 			t.Errorf("%s round trip: %+v %v", p, back, err)
 		}
 	}

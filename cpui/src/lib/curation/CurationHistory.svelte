@@ -10,7 +10,6 @@
 	import type { CurationView } from '$lib/domain';
 	import { curatable, type PingLike } from '$lib/core/ping';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
-	import Markdown from '$lib/ui/Markdown.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import StatusMark from '$lib/ui/StatusMark.svelte';
 	import { t } from '$lib/i18n/index.svelte';
@@ -50,7 +49,6 @@
 	const c = $derived(ping.curated?.[target.path]);
 	const tl = $derived(appliedTally(items, c));
 	const rejected = $derived(ping.answer === 'reject');
-	const summaryPosted = $derived(c?.summary ?? doc?.review?.summary ?? '');
 </script>
 
 <div class="ch" class:embedded>
@@ -67,25 +65,9 @@
 			>
 			{#if tl.dropped}<span>· {t('cur.hist.dropped', { count: tl.dropped })}</span>{/if}
 			{#if tl.reworded}<span>· {t('cur.hist.reworded', { count: tl.reworded })}</span>{/if}
-			{#if tl.summaryReworded}<span>· {t('cur.hist.summaryReworded')}</span>{/if}
 			{#if !c && !rejected}<span class="faint">· {t('cur.hist.asIs')}</span>{/if}
 			{#if rejected}<span class="hue-warning">· {t('cur.hist.rejected')}</span>{/if}
 		</div>
-		{#if doc.review && summaryPosted}
-			<div class="sum">
-				<div class="caption">
-					{t('cur.summary')}{#if c?.summary !== undefined}
-						<span class="pill sm tint-warning">{t('cur.reworded')}</span>{/if}
-				</div>
-				<Markdown src={summaryPosted} />
-				{#if c?.summary !== undefined && doc.review.summary}
-					<details>
-						<summary class="disclosure">{t('cur.hist.asWritten')}</summary>
-						<Markdown src={doc.review.summary} quiet />
-					</details>
-				{/if}
-			</div>
-		{/if}
 		{#each items as it (it.key)}
 			{@const d = decisionOf(c, it.key)}
 			{@const kept = !d || d.keep}
@@ -150,18 +132,6 @@
 	}
 	.tl b {
 		color: var(--text);
-	}
-	.sum {
-		border-left: 3px solid var(--brand-line);
-		padding: 2px 0 2px 12px;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	.sum .caption {
-		display: flex;
-		align-items: center;
-		gap: 6px;
 	}
 	.hi {
 		display: flex;

@@ -9,7 +9,7 @@
 	//
 	// The frame is the review workbench's: the files on the left (the other
 	// shown files — the threads beside the review — open read-only in the
-	// middle), the items in the middle, the summary and the answer on the
+	// middle), the items in the middle, the answer on the
 	// right. On a phone the answer's buttons sit in a foot under it all
 	// (ReviewFoot), saying why one is held.
 	import { errorMessage } from '$lib/core/errors';
@@ -68,7 +68,7 @@
 	let view = $state<CurationView | null>(null);
 	let loadError = $state('');
 	let loaded = $state(false);
-	let cur = $state<CurationState>({ summary: '', items: {}, feedback: '' });
+	let cur = $state<CurationState>({ items: {}, feedback: '' });
 	let files = $state<Attachable[]>([]);
 	let busy = $state(false);
 	let sending = $state('');
@@ -96,7 +96,7 @@
 				.then((v) => (view = v))
 				.catch((e) => (loadError = errorMessage(e)))
 		]);
-		if (doc) cur = loadDraft(ping.id, initialState(doc, itemsOf(doc)));
+		if (doc) cur = loadDraft(ping.id, initialState(itemsOf(doc)));
 		loaded = true;
 	});
 
@@ -110,20 +110,15 @@
 		persist();
 	}
 
-	const tl = $derived(doc ? tally(doc, items, cur) : null);
+	const tl = $derived(doc ? tally(items, cur) : null);
 	const allKept = $derived(
 		items.length > 0 && items.every((it) => cur.items[it.key]?.keep !== false)
 	);
 	const someKept = $derived(items.some((it) => cur.items[it.key]?.keep !== false));
 	const hasNits = $derived(items.some((it) => it.kind === 'nit'));
 	const blanks = $derived(blankKept(items, cur));
-	const curation = $derived(doc && usable ? toCuration(doc, items, cur) : undefined);
-	const summaryReworded = $derived(
-		!!doc?.review && cur.summary.trim() !== (doc.review.summary ?? '').trim()
-	);
-	const postsNothing = $derived(
-		!!doc && !!tl && tl.kept === 0 && (!doc.review || !cur.summary.trim())
-	);
+	const curation = $derived(doc && usable ? toCuration(items, cur) : undefined);
+	const postsNothing = $derived(!!tl && tl.kept === 0);
 	const feedback = $derived(cur.feedback.trim());
 	// The main pane shows the items on the review itself; another shown file
 	// (the threads) reads like any reviewed document.
@@ -283,33 +278,6 @@
 				<Markdown src={ping.question} quiet />
 			</details>
 
-			{#if usable && doc?.review}
-				<div class="sum field">
-					<span class="sum-head">
-						<label class="caption" for="cur-summary">{t('cur.summary')}</label>
-						{#if summaryReworded}
-							<span class="pill sm tint-warning">{t('cur.reworded')}</span>
-							<button
-								class="linklike"
-								disabled={busy}
-								onclick={() => {
-									cur.summary = doc?.review?.summary ?? '';
-									persist();
-								}}>{t('cur.restore')}</button
-							>
-						{/if}
-					</span>
-					<textarea
-						id="cur-summary"
-						bind:value={cur.summary}
-						oninput={persist}
-						rows="4"
-						disabled={busy}
-						placeholder={t('cur.summaryHelp')}></textarea>
-					<span class="help wide-only">{t('cur.summaryHelp')}</span>
-				</div>
-			{/if}
-
 			{#if dropped.length}
 				<details class="card-in drp">
 					<summary class="disclosure">{t('cur.droppedBefore')}</summary>
@@ -424,22 +392,6 @@
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
-	}
-	.sum {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	.sum-head {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.sum-head .caption {
-		margin: 0;
-	}
-	.sum textarea {
-		resize: vertical;
 	}
 	.sf {
 		flex-direction: column;

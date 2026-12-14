@@ -20,13 +20,14 @@ import (
 	"apothecary/internal/run/event"
 )
 
-// structuredFile is one file a stage reads or writes, and the schemas it
-// must satisfy (none: it only has to be there). A dir is a files port: a
-// directory that has to hold at least one file, and no schema.
+// structuredFile is one file a stage reads or writes, its port's type, and
+// the schemas it must satisfy (none: it only has to be there). A dir is a
+// files port: a directory that has to hold at least one file, and no schema.
 type structuredFile struct {
 	path     string
 	optional bool
 	dir      bool
+	typ      string
 	schemas  []*flow.DataSchema
 }
 
@@ -35,7 +36,9 @@ type structuredFile struct {
 // every violation of those that are — all at once, for the next attempt to
 // fix them together. err is a file the workspace could not be asked about
 // (unreadable): nothing is known about it, so neither list may name it.
-func (x *exec) checkFiles(files []structuredFile) (missing, invalid []string, err error) {
+// A reading stage checks a file without the keys its type retired
+// (flow.DropRetired): a writer is held to the type as it is now.
+func (x *exec) checkFiles(files []structuredFile, reading bool) (missing, invalid []string, err error) {
 	for _, f := range files {
 		if f.dir {
 			held, lerr := x.dirFiles(f.path)
@@ -57,8 +60,19 @@ func (x *exec) checkFiles(files []structuredFile) (missing, invalid []string, er
 			}
 			continue
 		}
+		if len(f.schemas) == 0 {
+			continue
+		}
+		v, derr := flow.DecodeStructured(f.path, data)
+		if derr != nil {
+			invalid = append(invalid, derr.Error())
+			continue
+		}
+		if reading {
+			flow.DropRetired(f.typ, v)
+		}
 		for _, s := range f.schemas {
-			if err := s.Check(f.path, data); err != nil {
+			if err := s.CheckValue(f.path, v); err != nil {
 				invalid = append(invalid, err.Error())
 			}
 		}
@@ -88,7 +102,7 @@ func (x *exec) portFiles(ports []flow.Port) []structuredFile {
 		if flow.IsEngineSource(p.Value) {
 			continue
 		}
-		out = append(out, structuredFile{flow.FilePath(p.Value), p.Optional, p.Type == agentspec.TypeFiles, x.rs.Flow.PortSchemas(p)})
+		out = append(out, structuredFile{flow.FilePath(p.Value), p.Optional, p.Type == agentspec.TypeFiles, p.Type, x.rs.Flow.PortSchemas(p)})
 	}
 	return out
 }
@@ -100,7 +114,7 @@ func emptyDir(dir string) string { return dir + " (no file in it)" }
 // checkStructuredOutputs validates every output of a stage that declares a
 // structure, after the existence check: what is wrong, or "".
 func (x *exec) checkStructuredOutputs(st *flow.Stage) (string, error) {
-	missing, invalid, err := x.checkFiles(x.portFiles(st.Outputs))
+	missing, invalid, err := x.checkFiles(x.portFiles(st.Outputs), false)
 	for _, m := range missing { // unreachable after the existence check
 		invalid = append(invalid, m+": not readable")
 	}
@@ -111,7 +125,7 @@ func (x *exec) checkStructuredOutputs(st *flow.Stage) (string, error) {
 // the reason (input_missing, input_invalid, or infra when the workspace
 // could not be read) and what is wrong, or "" when they hold.
 func (x *exec) checkStructuredInputs(st *flow.Stage) (reason, msg string) {
-	missing, invalid, err := x.checkFiles(x.portFiles(st.Inputs))
+	missing, invalid, err := x.checkFiles(x.portFiles(st.Inputs), true)
 	switch {
 	case err != nil:
 		return event.ReasonInfra, err.Error()

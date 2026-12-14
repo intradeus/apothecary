@@ -43,7 +43,6 @@ const DRAFT = `gate-curation-${PING}`;
 
 const review = (over: Parameters<typeof aReviewDoc>[0] = {}) =>
 	aReviewDoc({
-		summary: 'As the agent wrote it.',
 		notes: [
 			aNote({ body: 'Charges twice.' }),
 			aNote({ kind: 'nit', path: 'src/a.go', line: 3, body: 'Typo.' })
@@ -86,14 +85,9 @@ async function setup(doc: CurationDocument, opts: Setup = {}) {
 const approve = () => screen.getByRole('button', { name: /^Approve/ });
 const requestChanges = () => screen.getByRole('button', { name: 'Request changes' });
 const feedbackBox = () => screen.getByRole('textbox', { name: 'To the agent' });
-const summaryBox = () =>
-	screen.getByPlaceholderText<HTMLTextAreaElement>(
-		'Posted with the review. Reword it as you like.'
-	);
 const toolbarBox = () =>
 	screen.getByRole<HTMLInputElement>('checkbox', { name: /of \d+ (posted|sent)/ });
 const bulkButton = (name: string) => screen.getByRole('button', { name });
-const restoreSummary = () => screen.getByText('Restore as written', { selector: 'button' });
 /** The keep box of an item, by its place in the list. */
 const keepBox = (i: number, title = 'Post it') =>
 	within(screen.getAllByTitle(title)[i]).getByRole('checkbox');
@@ -202,11 +196,6 @@ describe('CurationPage', () => {
 			expect(approve()).toHaveTextContent('Approve as written');
 		});
 
-		it('hides the summary it could not read', async () => {
-			await setup(aReviewDoc({ summary: 'Broken' }, { error: 'bad' }));
-			expect(screen.queryByText('Summary')).not.toBeInTheDocument();
-		});
-
 		it('treats a document the view does not hold as not captured', async () => {
 			vi.mocked(api.pings.curation).mockResolvedValue({ documents: [] });
 			vi.mocked(api.pings.payload).mockResolvedValue({ files: shown(REVIEW_PATH) });
@@ -228,16 +217,11 @@ describe('CurationPage', () => {
 
 	describe('an empty document', () => {
 		it('says there is nothing to post and offers no toolbar', async () => {
-			await setup(aReviewDoc({ summary: '', notes: [] }));
+			await setup(aReviewDoc({ notes: [], replies: [] }));
 
 			expect(screen.getByText('Nothing to post: the review is empty.')).toBeInTheDocument();
 			expect(screen.queryByRole('button', { name: 'All' })).not.toBeInTheDocument();
 			expect(approve()).toHaveTextContent('Approve — post nothing');
-		});
-
-		it('still posts a summary with no notes', async () => {
-			await setup(aReviewDoc({ summary: 'All good.', notes: [] }));
-			expect(approve()).toHaveTextContent('Approve — post 0');
 		});
 	});
 
@@ -319,7 +303,7 @@ describe('CurationPage', () => {
 
 	describe('the toolbar', () => {
 		it('drops everything from None, and warns when nothing is left to post', async () => {
-			await setup(review({ summary: '' }));
+			await setup(review());
 			await userEvent.click(bulkButton('None'));
 
 			expect(keepBox(0)).not.toBeChecked();
@@ -329,16 +313,6 @@ describe('CurationPage', () => {
 			expect(
 				screen.getByText('Nothing will be posted; the agent still reads the approval.')
 			).toBeInTheDocument();
-		});
-
-		it('does not warn while a summary is still going out', async () => {
-			await setup(review());
-			await userEvent.click(bulkButton('None'));
-
-			expect(approve()).toHaveTextContent('Approve — post 0');
-			expect(
-				screen.queryByText('Nothing will be posted; the agent still reads the approval.')
-			).not.toBeInTheDocument();
 		});
 
 		it('warns on a round with everything dropped', async () => {
@@ -395,50 +369,6 @@ describe('CurationPage', () => {
 		});
 	});
 
-	describe('the summary', () => {
-		it('starts as written, with nothing to restore', async () => {
-			await setup(review());
-
-			expect(summaryBox()).toHaveValue('As the agent wrote it.');
-			expect(screen.queryByText('Restore as written')).not.toBeInTheDocument();
-		});
-
-		it('marks a rewording and gives the way back', async () => {
-			await setup(review());
-			await userEvent.type(summaryBox(), ' Mine.');
-			expect(screen.getByText('reworded')).toBeInTheDocument();
-
-			await userEvent.click(restoreSummary());
-
-			expect(summaryBox()).toHaveValue('As the agent wrote it.');
-			expect(screen.queryByText('reworded')).not.toBeInTheDocument();
-			expect(saved().summary).toBe('As the agent wrote it.');
-		});
-
-		it('has none on a round', async () => {
-			await setup(round());
-			expect(screen.queryByText('Summary')).not.toBeInTheDocument();
-		});
-
-		it("keeps a rewording when the summary's help line is clicked", async () => {
-			await setup(review());
-			await userEvent.type(summaryBox(), ' Mine.');
-
-			await userEvent.click(
-				screen.getByText('Posted with the review. Reword it as you like.', { selector: 'span' })
-			);
-
-			expect(summaryBox()).toHaveValue('As the agent wrote it. Mine.');
-		});
-
-		it('keeps the summary box named once it is reworded', async () => {
-			await setup(review());
-			await userEvent.type(summaryBox(), ' Mine.');
-
-			expect(summaryBox().labels?.[0]?.control).toBe(summaryBox());
-		});
-	});
-
 	describe('approving', () => {
 		it('sends nothing but the verdict for a draft left as written', async () => {
 			const { onanswered } = await setup(review());
@@ -466,12 +396,10 @@ describe('CurationPage', () => {
 			await userEvent.click(keepBox(0));
 			await userEvent.type(screen.getByDisplayValue('Typo.'), ' Fixed');
 			await userEvent.click(screen.getByRole('checkbox', { name: 'Resolve the thread' }));
-			await userEvent.type(summaryBox(), ' Mine.');
 			await userEvent.click(approve());
 
 			expect(sent().curated).toEqual({
 				[REVIEW_PATH]: {
-					summary: 'As the agent wrote it. Mine.',
 					items: [
 						{ item: 'notes/0', keep: false },
 						{ item: 'notes/1', keep: true, body: 'Typo. Fixed' },
@@ -630,7 +558,6 @@ describe('CurationPage', () => {
 			expect(requestChanges()).toBeDisabled();
 			expect(requestChanges()).toHaveAttribute('aria-busy', 'false');
 			expect(feedbackBox()).toBeDisabled();
-			expect(summaryBox()).toBeDisabled();
 			expect(screen.getByDisplayValue('Typo.')).toBeDisabled();
 			expect(keepBox(0)).toBeDisabled();
 			expect(toolbarBox()).toBeDisabled();
@@ -649,20 +576,6 @@ describe('CurationPage', () => {
 
 			send.resolve(undefined as never);
 			await waitFor(() => expect(feedbackBox()).toBeEnabled());
-		});
-
-		it("holds the summary's Restore too", async () => {
-			const send = deferred<never>();
-			vi.mocked(api.pings.answer).mockReturnValue(send.promise);
-			await setup(review());
-			await userEvent.type(summaryBox(), ' Mine.');
-			await userEvent.click(approve());
-
-			try {
-				expect(restoreSummary()).toBeDisabled();
-			} finally {
-				send.resolve(undefined as never);
-			}
 		});
 
 		it('sends once', async () => {
@@ -728,9 +641,6 @@ describe('CurationPage', () => {
 			await userEvent.type(feedbackBox(), 'Softer');
 			expect(saved().feedback).toBe('Softer');
 
-			await userEvent.type(summaryBox(), '!');
-			expect(saved().summary).toBe('As the agent wrote it.!');
-
 			await userEvent.type(screen.getByDisplayValue('Typo.'), '!');
 			expect(saved().items['notes/1'].body).toBe('Typo.!');
 
@@ -745,7 +655,7 @@ describe('CurationPage', () => {
 			localStorage.setItem(
 				DRAFT,
 				JSON.stringify({
-					summary: 'Saved summary.',
+					summary: 'From before the summary went.',
 					feedback: 'Saved word.',
 					items: {
 						'notes/0': { keep: false, body: 'Charges twice.', resolve: false },
@@ -758,7 +668,6 @@ describe('CurationPage', () => {
 
 			expect(keepBox(0)).not.toBeChecked();
 			expect(screen.getByDisplayValue('Saved text.')).toBeInTheDocument();
-			expect(summaryBox()).toHaveValue('Saved summary.');
 			expect(feedbackBox()).toHaveValue('Saved word.');
 			expect(toolbarBox()).toHaveAccessibleName('1 of 2 posted');
 			expect(screen.getByText(keptInBrowser)).toBeInTheDocument();

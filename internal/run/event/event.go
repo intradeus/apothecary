@@ -702,16 +702,18 @@ func (p *ReviewCommentsLoaded) IDs() []string {
 }
 
 // ReviewPosted: post_review put a review on the subject merge request —
-// Inline notes on their lines, Folded ones (lines outside the change) in
-// the summary, Replied the threads it continued and Resolved the ones it
-// closed; Already when a retry found it all posted. ReviewID is the id its
-// markers carry.
+// Inline notes on their lines, Folded ones (lines outside the change)
+// posted as threads of their own, Skipped ones not posted at all (their file
+// is not in the change and the host has nowhere to put them), Replied the
+// threads it continued and Resolved the ones it closed; Already when a retry
+// found it all posted. ReviewID is the id its markers carry.
 type ReviewPosted struct {
 	StageID  string   `json:"stage_id,omitempty"`
 	Subject  string   `json:"subject"`
 	ReviewID string   `json:"review_id,omitempty"`
 	Inline   int      `json:"inline"`
 	Folded   int      `json:"folded,omitempty"`
+	Skipped  int      `json:"skipped,omitempty"`
 	Replied  []string `json:"replied,omitempty"`
 	Resolved []string `json:"resolved,omitempty"`
 	Already  bool     `json:"already,omitempty"`
