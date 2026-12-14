@@ -2,16 +2,19 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"apothecary/internal/adapters/fake"
+	"apothecary/internal/flow"
 	"apothecary/internal/ports/agentport"
 	"apothecary/internal/ports/envport"
 	"apothecary/internal/run"
 	"apothecary/internal/run/event"
+	"apothecary/internal/run/runcore"
 	"apothecary/internal/run/runinput"
 )
 
@@ -60,6 +63,18 @@ func (h *harness) line() []string {
 	h.e.mu.Lock()
 	defer h.e.mu.Unlock()
 	return slices.Clone(h.e.capacityLine)
+}
+
+// restart shuts h's engine down and boots another on its store and its
+// cluster, as a restart does; Recover is the caller's.
+func (h *harness) restart(t *testing.T, fl *flow.Flow) *harness {
+	t.Helper()
+	h.e.Shutdown()
+	h2 := newHarnessOn(t, func(*event.MemStore) event.Store { return h.store }, fl)
+	h2.store = h.store
+	h2.envp, h2.res.Envp = h.envp, h.envp
+	h2.runner.RunFunc = h.runner.RunFunc
+	return h2
 }
 
 func countEvents(evs []event.Event, ty event.Type) int {
@@ -372,6 +387,112 @@ func TestRecoveredWaiterAbortedBeforeItsTurnLeavesNothing(t *testing.T) {
 	}
 	if !slices.Contains(h.envp.Destroyed, left) {
 		t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+	}
+}
+
+// A run paused while it waits for capacity keeps what its last try left
+// behind: aborted while dormant — the same engine, or one booted since —
+// it records that for destruction, partial, and archive destroys it.
+func TestPausedWaiterAbortedLeavesNothing(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			capacityRetry(t, time.Hour, time.Hour)
+			fl := mustFlow(t, loopFlowDoc)
+			h, release := fullCluster(t)
+			defer close(release)
+			h.envp.LeaveOnFailure = true
+			h.start(t, "a")
+			waitUntil(t, "a's agent", func() bool { return len(h.runner.SnapshotRunCalls()) == 1 })
+			b := h.start(t, "b")
+			waitUntil(t, "b's leftovers on the record", func() bool { return runcore.Replay(h.events(t, b), nil).CapacityLeft != "" })
+			left := runcore.Replay(h.events(t, b), nil).CapacityLeft
+			if err := h.e.Pause(b); err != nil {
+				t.Fatal(err)
+			}
+			h.e.Wait(b)
+			if restart {
+				h = h.restart(t, fl)
+				if err := h.e.Recover(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := h.e.Abort(b, false); err != nil {
+				t.Fatal(err)
+			}
+			if v := h.view(t, b); !v.State.Terminal() || v.EnvID != string(left) || !v.ProvisionFailed {
+				t.Fatalf("b = %s, env %q (want %s, partial)", v.State, v.EnvID, left)
+			}
+			if err := h.e.Archive(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(h.envp.Destroyed, left) {
+				t.Errorf("archive left %s standing (destroyed %v)", left, h.envp.Destroyed)
+			}
+		})
+	}
+}
+
+// A run that reaches provisioning while others wait for capacity waits
+// behind them on the record, before it ever tries: it reads waiting, holds
+// no slot, and a boot puts it back in its place.
+func TestFollowerWaitsForCapacityOnTheRecord(t *testing.T) {
+	capacityRetry(t, time.Hour, time.Hour)
+	fl := mustFlow(t, loopFlowDoc)
+	h := newHarness(t, fl)
+	ctx := context.Background()
+	h.envp.Capacity = 1
+	if _, err := h.envp.Provision(ctx, envport.EnvSpec{RunID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, ps := range map[string][]event.Payload{
+		"r-first":  {&event.EnvRequested{}, &event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up)."}},
+		"r-second": {&event.EnvRequested{}},
+	} {
+		ps = append([]event.Payload{&event.RunCreated{TicketTitle: id, FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: id}}, ps...)
+		for _, p := range ps {
+			if _, err := h.store.Append(ctx, id, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := h.e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v := h.waitingForCapacity(t, "r-second")
+	first := h.view(t, "r-first")
+	if v.State != run.Provisioning || v.CapacityWait != capacityBehind || !v.CapacityWaitSince.After(*first.CapacityWaitSince) {
+		t.Errorf("r-second = %s, %q since %v (r-first since %v)", v.State, v.CapacityWait, v.CapacityWaitSince, first.CapacityWaitSince)
+	}
+	h.e.mu.Lock()
+	busy := h.e.busyLocked()
+	h.e.mu.Unlock()
+	if busy != 0 || !slices.Equal(h.line(), []string{"r-first", "r-second"}) {
+		t.Errorf("busy = %d (want none), line %v", busy, h.line())
+	}
+
+	h = h.restart(t, fl)
+	if err := h.e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.line(); !slices.Equal(got, []string{"r-first", "r-second"}) {
+		t.Fatalf("line after a restart = %v", got)
+	}
+	waitUntil(t, "the head's try", func() bool { return slices.Contains(h.envp.Asked(), "r-first") })
+	if n := countEvents(h.events(t, "r-second"), event.TypeEnvCapacityWait); n != 1 {
+		t.Errorf("r-second has %d capacity waits", n)
+	}
+	h.envp.SetCapacity(3)
+	h.e.capacityFreed()
+	h.e.Wait("r-first")
+	h.e.Wait("r-second")
+	asked := h.envp.Asked()
+	if second := slices.Index(asked, "r-second"); second < 0 || slices.Contains(asked[second:], "r-first") {
+		t.Errorf("asked = %v: the second tried before the first got in", asked)
+	}
+	for _, id := range []string{"r-first", "r-second"} {
+		if v := h.view(t, id); v.State != run.Completed {
+			t.Errorf("%s = %s", id, v.State)
+		}
 	}
 }
 

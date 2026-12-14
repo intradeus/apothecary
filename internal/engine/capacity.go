@@ -30,6 +30,10 @@ var (
 	capacityRetryMax = 2 * time.Minute
 )
 
+// capacityBehind is why a run waits that has not tried yet: runs before it
+// wait for room, and it tries in its turn.
+const capacityBehind = "earlier runs are waiting for room first"
+
 // capacityFreed tells the line that room may have freed: the head tries
 // again now rather than at the end of its backoff.
 func (e *Engine) capacityFreed() {
@@ -145,9 +149,17 @@ func (x *exec) provisionInLine(ctx context.Context, spec envport.EnvSpec) (envpo
 	}()
 	if e.capacityLineBusy() {
 		// Behind runs already waiting (or back on the line after a
-		// restart): its turn first.
+		// restart): its turn first. It waits for capacity as they do, on
+		// the record — the run reads waiting, holding no slot, and a boot
+		// puts it back in its place (Recover orders the line by when each
+		// began to wait). One already waiting keeps its words and its time.
 		joined = true
 		e.joinCapacityLine(x.bg, runID)
+		if x.rs.View.CapacityWait == "" {
+			if err := x.append(&event.EnvCapacityWait{Message: capacityBehind}); err != nil {
+				return x.rs.CapacityLeft, err
+			}
+		}
 		if err := e.awaitCapacity(x.ctx, runID, 0); err != nil {
 			return x.rs.CapacityLeft, err
 		}

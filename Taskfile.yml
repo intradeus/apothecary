@@ -742,6 +742,11 @@ tasks:
       - helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint >/dev/null
       - for: { var: VALUES }
         cmd: helm lint {{.CHART}} -f {{.ITEM}} && helm template lint {{.CHART}} -f {{.ITEM}} >/dev/null
+      # The engine reads nodes cluster-wide by default; with readNodes off
+      # (and no namespace or RuntimeClass of its own) the chart renders no
+      # cluster-scoped object, for an install without cluster-level RBAC.
+      - 'helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint | grep -Ex "kind: Cluster(Role|RoleBinding)" | wc -l | grep -qx 2 || { echo "the chart must grant node reads by default"; exit 1; }'
+      - '! helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint --set workspaces.readNodes=false --set workspaces.createNamespace=false | grep -Ex "kind: (Cluster.*|Namespace|RuntimeClass)" || { echo "workspaces.readNodes=false must leave the chart namespaced"; exit 1; }'
       - for: [workspaces.runtime=gvisor, 'workspaces.runtimes={gvisor}', 'workspaces.runtimes={privileged}', access.http.ingress.enabled=true, access.http.appsDomain=apps.example.com, ssh.enabled=true, engine.replicas=2, assistant.idle=soon, assistant.volumeDays=-1, workspaces.kataRuntimeClass.handler=Kata_Runtime, 'workspaces.runtime=kata,workspaces.runtimeClassName=kata-clh,workspaces.kataRuntimeClass.create=true', workspaces.usernsRuntimeClass.handler=Runc_Userns, 'workspaces.runtime=userns,workspaces.runtimeClassName=runc-other,workspaces.usernsRuntimeClass.create=true']
         cmd: '! helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint --set {{.ITEM}} >/dev/null 2>&1 || { echo "the schema must refuse {{.ITEM}}"; exit 1; }'
       - 'helm-docs -c charts -s file --skip-version-footer -l warning -d | diff -u {{.CHART}}/README.md - || { echo "charts/apothecary/README.md is stale: run task chart:docs"; exit 1; }'

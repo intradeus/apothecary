@@ -45,11 +45,13 @@ subjects:
   - kind: ServiceAccount
     name: apothecaryd
     namespace: {{ .Release.Namespace }}
+{{- if .Values.workspaces.readNodes }}
 ---
 # Reads the cluster's nodes and runtime classes: a sandbox bigger than any
 # node could ever hold fails at once rather than waiting for room. Without
-# these the engine skips that check (runs then wait for capacity instead).
-# Cluster-scoped, so named per release and namespace.
+# these (workspaces.readNodes false) the engine skips that check (runs then
+# wait for capacity instead). Cluster-scoped, so named per release and
+# namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -78,3 +80,4 @@ subjects:
   - kind: ServiceAccount
     name: apothecaryd
     namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -2046,14 +2046,26 @@ func (e *Engine) abandonDormant(ctx context.Context, runID string, archive bool)
 	if v.State.Terminal() {
 		return v, false, fmt.Errorf("run %s is already %s: %w", runID, v.State, ErrRunNotActive)
 	}
-	if err := e.AppendEvents(ctx, runID, &event.RunAbandoned{
-		StalledAt: v.CurrentStage, Reason: "aborted by user"}); err != nil {
+	// A run paused while it waited for capacity keeps what its last try
+	// left behind (env_capacity_wait's env_id): recorded, partial, as the
+	// loop's abort records it (provisionStopped), or neither archive nor
+	// the reaper would ever destroy it. It is no workspace to scrub.
+	evs, err := e.store.Events(ctx, runID, 0)
+	if err != nil {
+		return v, false, err
+	}
+	var end event.Payload = &event.RunAbandoned{StalledAt: v.CurrentStage, Reason: "aborted by user"}
+	v.State = run.Abandoned
+	if left := runcore.Replay(evs, nil).CapacityLeft; left != "" {
+		end = &event.EnvFailed{Error: "provisioning stopped: aborted by user", EnvID: string(left), Partial: true}
+		v.State = run.Failed
+	}
+	if err := e.AppendEvents(ctx, runID, end); err != nil {
 		return v, false, err
 	}
 	if archive {
 		e.settling[runID] = true
 	}
-	v.State = run.Abandoned
 	return v, false, nil
 }
 

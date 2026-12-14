@@ -49,22 +49,29 @@ not the default.
   reads no taints or affinity, so it may let through a pod that cannot be
   placed (which then waits for capacity), never the reverse. It needs to
   read nodes and runtime classes: the chart adds a ClusterRole and its
-  binding, named per release and namespace. Without them (an engine
-  outside the chart), the check is skipped and the provisioning log says
-  why.
+  binding, named per release and namespace, unless
+  `workspaces.readNodes` is false (an installer without the right to
+  create cluster-level RBAC; `task chart:lint` renders both ways). Without
+  them (that, or an engine outside the chart), the check is skipped and
+  the provisioning log says why.
 - **A run with no room waits for capacity** (`internal/engine/capacity.go`).
   It joins the capacity line, records `env_capacity_wait {message, env_id}`
   (again only when the message or what the try left behind changes) and
-  holds no concurrency slot (`busyLocked`, as for idle runs). The event
+  holds no concurrency slot (`busyLocked`, as for idle runs). A run that
+  reaches provisioning while others wait goes behind them on the record
+  too, before it tries: `env_capacity_wait` "earlier runs are waiting for
+  room first", unless it already waits. The event
   makes the run `provisioning` whatever it read before (a run played after
   a pause reads `running` until it waits again). The run's view carries
-  `capacity_wait` and `capacity_wait_since`; `env_ready`, `env_failed`,
+  `capacity_wait` and `capacity_wait_since` (the first wait's; a new
+  message keeps it); `env_ready`, `env_failed`,
   `run_paused` and the run's end clear them. There is no new run state:
   the owner chose a flag on `provisioning`.
 - **What a try left behind is the run's to destroy.** A cluster keeps the
   sandbox's claim, secret and network policy for the next try; `env_id`
   carries their id (`runcore.State.CapacityLeft`). A run aborted while it
   waits, before another try (a waiter a boot put back behind the head),
+  or while paused in its wait (`abandonDormant`, after a restart too),
   records it on a partial `env_failed`, so archive and the reaper destroy
   it.
 - **First come, first served, strictly** (the owner's choice). While anyone
@@ -101,8 +108,9 @@ not the default.
 - `run` `TestCapacityWait` (a played run waits as provisioning again);
   `engine/capacity_test.go` (no slot, wake on a destroy, backoff, FIFO,
   never fits, abort, recovery, one event per message, pause and play, a
-  recovered waiter aborted before its turn, a recovered waiter whose
-  sandbox is up); `metrics_test.go` `TestSchedulerGauges`.
+  recovered waiter aborted before its turn, a paused waiter aborted, a
+  follower on the record and in its place after a restart, a recovered
+  waiter whose sandbox is up); `metrics_test.go` `TestSchedulerGauges`.
 - Live: `TestLiveSandboxNoRoom` (`task sandbox:test:privileged`): a size
   above the largest node fails before a pod; one the largest node holds
   only empty comes back as no room in seconds, its pod gone.

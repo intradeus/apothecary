@@ -508,7 +508,10 @@ largest node. That check reads the cluster's nodes and runtime classes:
 the chart grants the engine `get`/`list` on `nodes` and `get` on
 `runtimeclasses` (a ClusterRole named per release and namespace). Without
 them the check is skipped, the provisioning log says so, and such a run
-waits for capacity instead. Any other start-up trouble (an image that
+waits for capacity instead. An installer without the right to create
+cluster-level RBAC sets `workspaces.readNodes: false`, beside
+`workspaces.createNamespace: false` and no RuntimeClass created: the
+chart then renders only namespaced objects. Any other start-up trouble (an image that
 will not pull, a container that crash-loops) still fails the run after 5
 minutes.
 

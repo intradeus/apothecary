@@ -102,6 +102,13 @@ workspaces:
   namespace: apothecary-workspaces
   # -- Create that namespace with the chart.
   createNamespace: true
+  # -- Grant the engine read of the cluster's nodes and runtime classes (a
+  # ClusterRole and its binding, named per release and namespace): a sandbox
+  # bigger than any node could hold then fails at once. False for an install
+  # without the right to create cluster-level RBAC (with `createNamespace`
+  # false and no RuntimeClass created, the chart is then namespaced): such
+  # a run waits for capacity instead.
+  readNodes: true
   # -- The namespace's Pod Security level. Gateways need NET_ADMIN, so
   # privileged even with unprivileged sandboxes.
   podSecurity: privileged
