@@ -188,9 +188,10 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 	if rs.Pos < 0 {
 		// The recorded current stage no longer exists in the (drifted) flow
 		// document. Failing honestly beats reporting a half-finished run
-		// completed, which is what falling through would do.
+		// completed, which is what falling through would do; what a try that
+		// found no room left behind is recorded with it (failEarly).
 		x.rs = rs
-		_ = x.fail(fmt.Sprintf("flow %q changed: the run's current stage no longer exists in it", fl.Name))
+		x.failEarly(fmt.Sprintf("flow %q changed: the run's current stage no longer exists in it", fl.Name))
 		return
 	}
 
@@ -235,7 +236,7 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 			}
 			continue
 		case runcore.StepGone:
-			_ = x.fail(fmt.Sprintf("flow %q changed: the run's current phase no longer exists in it", fl.Name))
+			x.failEarly(fmt.Sprintf("flow %q changed: the run's current phase no longer exists in it", fl.Name))
 			return
 		case runcore.StepChainOver:
 			// The chain is over. After `done` the run completes, whatever
@@ -423,7 +424,8 @@ func (x *exec) abandonAborted() error {
 }
 
 // failEarly fails a run its loop cannot take up: its configuration or its
-// flow is gone. What a try that found no room left behind (env_capacity_wait's
+// flow is gone, or its flow no longer holds the run's stage or phase. What a
+// try that found no room left behind (env_capacity_wait's
 // env_id) ends it instead, recorded, partial, as a failed provisioning's is,
 // with the reason as its error: else neither archive nor the reaper would ever
 // destroy it.

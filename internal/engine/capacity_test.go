@@ -440,24 +440,47 @@ func TestRecoveredWaiterAbortedWithTheArchiveBeforeProvisioning(t *testing.T) {
 	}
 }
 
-// A recovered waiter whose loop cannot take it up — its flow deleted or no
-// longer parsing, its project gone for good — fails on what its last try
-// left behind, partial, with the reason, and archive destroys it.
+// A recovered waiter whose loop cannot take it up — its flow deleted, no
+// longer parsing, or no longer holding the run's stage or phase, its project
+// gone for good — fails on what its last try left behind, partial, with the
+// reason, and archive destroys it.
 func TestRecoveredWaiterThatCannotLoadFailsOnItsLeftovers(t *testing.T) {
+	// The flow as edited after the run pinned its version: its test stage
+	// is gone.
+	const drifted = `name: loop
+version: 2
+parameters: { harness: fake, model: fake/model }
+main:
+  - { id: build, type: agent, harness: $harness, model: $model, agent: builder,
+      input: { ticket: { from: run.ticket, type: ticket } } }
+`
 	for _, c := range []struct {
 		name   string
+		seed   []event.Payload
 		fault  func(h *harness)
 		reason string
 	}{
-		{"flow deleted", func(h *harness) {
+		{"flow deleted", nil, func(h *harness) {
 			h.e.flows = funcSource(func(string) (*flow.Flow, error) { return nil, flow.ErrNotFound })
 		}, `flow "loop" not found`},
-		{"flow no longer parses", func(h *harness) {
+		{"flow no longer parses", nil, func(h *harness) {
 			h.e.flows = funcSource(func(string) (*flow.Flow, error) {
 				return nil, &flow.Error{File: "f.yaml", Line: 3, Msg: "unknown key"}
 			})
 		}, `flow "loop" no longer parses`},
-		{"project unresolvable", func(h *harness) { h.e.resolver = resolution.StaticResolver{} }, "unresolvable"},
+		{"project unresolvable", nil, func(h *harness) { h.e.resolver = resolution.StaticResolver{} }, "unresolvable"},
+		// The pinned version is gone and the current flow lost the stage
+		// the run waits to provision for.
+		{"stage removed from the flow", []event.Payload{
+			&event.PhaseStarted{Phase: flow.MainPhase},
+			&event.StageCompleted{StageID: "build"},
+			&event.StageStarted{StageID: "test", Attempt: 1},
+		}, func(h *harness) {
+			cur := mustFlow(t, drifted)
+			h.e.flows = funcSource(func(string) (*flow.Flow, error) { return cur, nil })
+		}, `flow "loop" changed: the run's current stage no longer exists in it`},
+		{"phase removed from the flow", []event.Payload{&event.PhaseStarted{Phase: "vanished"}},
+			func(*harness) {}, `flow "loop" changed`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			capacityRetry(t, time.Hour, time.Hour)
@@ -473,10 +496,11 @@ func TestRecoveredWaiterThatCannotLoadFailsOnItsLeftovers(t *testing.T) {
 			if left == "" || err == nil {
 				t.Fatalf("seeding the leftovers: %q, %v", left, err)
 			}
-			h.seed(t, "r1",
-				&event.RunCreated{TicketTitle: "r1", FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: "r1"},
-				&event.EnvRequested{},
-				&event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up).", EnvID: string(left)})
+			h.seed(t, "r1", slices.Concat(
+				[]event.Payload{&event.RunCreated{TicketTitle: "r1", FlowName: "loop", ProjectID: testProject, FlowHash: fl.Hash, Branch: "r1"}},
+				c.seed,
+				[]event.Payload{&event.EnvRequested{},
+					&event.EnvCapacityWait{Message: "0/1 nodes are available: 1 Insufficient cpu (1 sandboxes up).", EnvID: string(left)}})...)
 			resolver := h.e.resolver
 			c.fault(h)
 			v := recoverAndSettle(t, h, "r1")
