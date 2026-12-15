@@ -15,9 +15,13 @@ func TestLimits(t *testing.T) {
 	if runs, envs, sz, ok, err := s.LoadLimits(ctx); err != nil || ok || runs != 0 || envs != 0 || sz != (envport.SandboxPolicy{}) {
 		t.Fatalf("no row = %d, %d, %+v, %v, %v", runs, envs, sz, ok, err)
 	}
-	sizes := envport.SandboxPolicy{Default: envport.SandboxSize{MilliCPU: 2000, MemoryMiB: 4096}, Ceiling: envport.SandboxSize{MilliCPU: 8000, MemoryMiB: 16384}, IdleMinutes: 45}
+	sizes := envport.SandboxPolicy{Default: envport.SandboxSize{MilliCPU: 2000, MemoryMiB: 4096}, Ceiling: envport.SandboxSize{MilliCPU: 8000, MemoryMiB: 16384}, IdleMinutes: 45, CPUReservation: envport.CPUReservationShared}
 	if err := s.SaveLimits(ctx, 4, -1, envport.SandboxPolicy{}); err != nil {
 		t.Fatal(err)
+	}
+	// A policy saved with no mode reads back strict.
+	if _, _, sz, _, err := s.LoadLimits(ctx); err != nil || sz != (envport.SandboxPolicy{CPUReservation: envport.CPUReservationStrict}) {
+		t.Fatalf("no mode = %+v, %v", sz, err)
 	}
 	if err := s.SaveLimits(ctx, -1, 8, sizes); err != nil {
 		t.Fatal(err)
@@ -31,7 +35,8 @@ func TestLimits(t *testing.T) {
 		runs, envs int
 		sz         envport.SandboxPolicy
 	}{{0, 1, sizes}, {1, 0, sizes}, {-2, 1, sizes}, {1, 1, envport.SandboxPolicy{Default: envport.SandboxSize{MilliCPU: -1}}},
-		{1, 1, envport.SandboxPolicy{Ceiling: envport.SandboxSize{MemoryMiB: -1}}}, {1, 1, envport.SandboxPolicy{IdleMinutes: -1}}} {
+		{1, 1, envport.SandboxPolicy{Ceiling: envport.SandboxSize{MemoryMiB: -1}}}, {1, 1, envport.SandboxPolicy{IdleMinutes: -1}},
+		{1, 1, envport.SandboxPolicy{CPUReservation: "loose"}}} {
 		if err := s.SaveLimits(ctx, c.runs, c.envs, c.sz); err == nil {
 			t.Errorf("SaveLimits(%+v) accepted", c)
 		}

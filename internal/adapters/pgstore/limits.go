@@ -17,9 +17,10 @@ func (s *Store) LoadLimits(ctx context.Context) (int, int, envport.SandboxPolicy
 	err := s.pool.QueryRow(ctx, `
 		SELECT max_concurrent_runs, max_environments,
 		       sandbox_default_milli_cpu, sandbox_default_memory_mib, sandbox_max_milli_cpu, sandbox_max_memory_mib,
-		       sandbox_idle_minutes
+		       sandbox_idle_minutes, sandbox_cpu_reservation
 		FROM instance_limits WHERE id`).Scan(&runs, &envs,
-		&sz.Default.MilliCPU, &sz.Default.MemoryMiB, &sz.Ceiling.MilliCPU, &sz.Ceiling.MemoryMiB, &sz.IdleMinutes)
+		&sz.Default.MilliCPU, &sz.Default.MemoryMiB, &sz.Ceiling.MilliCPU, &sz.Ceiling.MemoryMiB, &sz.IdleMinutes,
+		&sz.CPUReservation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, envport.SandboxPolicy{}, false, nil
 	}
@@ -34,8 +35,8 @@ func (s *Store) SaveLimits(ctx context.Context, runs, envs int, sz envport.Sandb
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO instance_limits (id, max_concurrent_runs, max_environments,
 		  sandbox_default_milli_cpu, sandbox_default_memory_mib, sandbox_max_milli_cpu, sandbox_max_memory_mib,
-		  sandbox_idle_minutes, updated_at)
-		VALUES (true, $1, $2, $3, $4, $5, $6, $7, now())
+		  sandbox_idle_minutes, sandbox_cpu_reservation, updated_at)
+		VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (id) DO UPDATE SET
 		  max_concurrent_runs        = EXCLUDED.max_concurrent_runs,
 		  max_environments           = EXCLUDED.max_environments,
@@ -44,7 +45,9 @@ func (s *Store) SaveLimits(ctx context.Context, runs, envs int, sz envport.Sandb
 		  sandbox_max_milli_cpu      = EXCLUDED.sandbox_max_milli_cpu,
 		  sandbox_max_memory_mib     = EXCLUDED.sandbox_max_memory_mib,
 		  sandbox_idle_minutes       = EXCLUDED.sandbox_idle_minutes,
+		  sandbox_cpu_reservation    = EXCLUDED.sandbox_cpu_reservation,
 		  updated_at                 = now()`, runs, envs,
-		sz.Default.MilliCPU, sz.Default.MemoryMiB, sz.Ceiling.MilliCPU, sz.Ceiling.MemoryMiB, sz.IdleMinutes)
+		sz.Default.MilliCPU, sz.Default.MemoryMiB, sz.Ceiling.MilliCPU, sz.Ceiling.MemoryMiB, sz.IdleMinutes,
+		string(sz.CPUReservation.Normalized()))
 	return err
 }

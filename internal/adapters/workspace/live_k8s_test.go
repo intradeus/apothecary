@@ -67,6 +67,7 @@ import (
 	"testing"
 	"time"
 
+	"apothecary/internal/adapters/egressgw"
 	"apothecary/internal/adapters/kube"
 	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/livetest"
@@ -257,8 +258,11 @@ func TestLiveSandboxLifecycle(t *testing.T) {
 	}
 	switch {
 	case vm:
-		// The pod's limits size the VM.
+		// The pod's limits size the VM. Shared: a strict 4-CPU request
+		// plus the class's overhead would not fit a 4-vCPU CI node, and
+		// only the limits matter here.
 		spec.Size = envport.SandboxSize{MilliCPU: 4000, MemoryMiB: 8192}
+		spec.CPUReservation = envport.CPUReservationShared
 	case runtime == envport.RuntimeUserns:
 		// A CPU limit for apo-runc to hand the inner containers
 		// (liveUsernsNesting).
@@ -1047,5 +1051,124 @@ func liveCustomSleepWake(ctx context.Context, t *testing.T, a *Adapter, c *kube.
 	}
 	if strings.Contains(out, "user-script-again") {
 		t.Errorf("the user script ran again on a wake: %q", out)
+	}
+}
+
+// A sandbox no node has room for, on a real scheduler (the header says what
+// it needs; no image is pulled, no pod runs). One bigger than the largest
+// node fails before any pod is made, naming that node; one that fits the
+// largest node only while it is empty — another pod already holds some of
+// its CPU — comes back as no room within seconds, not after the 5-minute
+// wait, its Pending pod deleted.
+func TestLiveSandboxNoRoom(t *testing.T) {
+	c, ns := liveKube(t)
+	prefix := os.Getenv("APOTHECARY_LIVE_IMAGE_PREFIX")
+	if prefix == "" {
+		livetest.Skip(t, "APOTHECARY_LIVE_IMAGE_PREFIX unset: where this tree's images were pushed")
+	}
+	img := func(name string) string { return prefix + "/" + name + ":local" }
+	runtime := envport.RuntimePrivileged
+	if v := os.Getenv("APOTHECARY_LIVE_RUNTIME"); v != "" {
+		var err error
+		if runtime, err = envport.ParseRuntime(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ns += "-room"
+	c = &kube.Client{Kubeconfig: c.Kubeconfig, Namespace: ns}
+	admin := &kube.Client{Kubeconfig: c.Kubeconfig}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_ = exec.Command("kubectl", "--kubeconfig", c.Kubeconfig, "delete", "namespace", ns, "--wait=true").Run()
+	kubectl(t, admin, "", "create", "namespace", ns)
+	kubectl(t, admin, "", "label", "namespace", ns, "pod-security.kubernetes.io/enforce=privileged")
+	defer exec.Command("kubectl", "--kubeconfig", c.Kubeconfig, "delete", "namespace", ns, "--wait=false").Run()
+
+	a := New(Config{RunsDir: t.TempDir(), Kube: &KubeConfig{
+		Kube: c, SandboxImage: img("sandbox"), ShimImage: img("shim"), ToolsImage: img("tools"), GatewayImage: img("egress-gw"),
+		PullPolicy: livePullPolicy(), EngineURL: "http://127.0.0.1:8080", EngineNamespace: ns,
+		Storage: "emptydir", Runtime: runtime,
+	}})
+	defer a.Close()
+	a.noSandboxGuard = true // no pod of it ever runs: /tmp is never masked
+	h := a.host.(*k8sHost)
+
+	// The largest schedulable node, as the fit check reads it.
+	var nodes kube.NodeList
+	if err := admin.List(ctx, "nodes", "", &nodes); err != nil {
+		t.Fatal(err)
+	}
+	var largest kube.Node
+	for _, n := range nodes.Items {
+		if !n.Spec.Unschedulable && parseMilliCPU(n.Status.Allocatable["cpu"]) > parseMilliCPU(largest.Status.Allocatable["cpu"]) {
+			largest = n
+		}
+	}
+	nodeCPU := parseMilliCPU(largest.Status.Allocatable["cpu"])
+	if nodeCPU == 0 {
+		t.Fatalf("no schedulable node with CPU: %+v", nodes.Items)
+	}
+	// What the scheduler charges beyond the sandbox's own size: the
+	// sidecars and the runtime class's overhead.
+	probe, err := h.podManifest(ctx, "apo-room-probe", envport.EnvSpec{Size: envport.SandboxSize{MilliCPU: 1000, MemoryMiB: 512}}, egressgw.Attachment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, _ := podRequests(probe)
+	extra -= 1000
+	if class := probe.Spec.RuntimeClassName; class != "" {
+		var rc kube.RuntimeClass
+		if found, err := admin.Get(ctx, "runtimeclass", class, &rc); err == nil && found && rc.Overhead != nil {
+			extra += parseMilliCPU(rc.Overhead.PodFixed["cpu"])
+		}
+	}
+
+	provision := func(name string, milliCPU int) (time.Duration, error) {
+		start := time.Now()
+		_, err := a.Provision(ctx, envport.EnvSpec{Name: name, RunID: "01ROOM" + name, Project: "ROOM",
+			RepoURL: "git://git.invalid/repo", DefaultBranch: "main",
+			Size: envport.SandboxSize{MilliCPU: milliCPU, MemoryMiB: 512}, CPUReservation: envport.CPUReservationStrict})
+		return time.Since(start), err
+	}
+
+	// (a) More CPU than the largest node has at all: refused before a pod.
+	took, err := provision("apo-room-huge", nodeCPU+1000)
+	var full *envport.ErrNoCapacity
+	if !errors.As(err, &full) || !full.Never || !strings.Contains(full.Message, "the largest holds "+quantities(nodeCPU, parseMemoryBytes(largest.Status.Allocatable["memory"]))) {
+		t.Fatalf("too big: %v", err)
+	}
+	if took > time.Minute {
+		t.Errorf("too big took %s", took)
+	}
+	if got := kubectl(t, c, "", "get", "pod", "apo-room-huge", "--ignore-not-found", "-o", "name"); got != "" {
+		t.Errorf("a pod that never fits was made: %s", got)
+	}
+	t.Logf("too big: %v", err)
+
+	// (b) Exactly the largest node's allocatable, with another pod already
+	// holding some of its CPU there: the scheduler says Insufficient cpu.
+	filler := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata: {name: apo-room-filler}
+spec:
+  nodeName: %s
+  containers:
+    - {name: sleep, image: busybox:1.37, command: [sleep, "3600"], resources: {requests: {cpu: 100m, memory: 16Mi}}}
+`, largest.Metadata.Name)
+	kubectl(t, c, filler, "apply", "-f", "-")
+	took, err = provision("apo-room-full", nodeCPU-extra)
+	if !errors.As(err, &full) || full.Never || !strings.Contains(full.Message, "Insufficient cpu") {
+		t.Fatalf("full: %v", err)
+	}
+	if took > 90*time.Second {
+		t.Errorf("no room took %s: the wait ran towards its timeout", took)
+	}
+	t.Logf("full, after %s: %v", took.Round(time.Second), err)
+	deadline := time.Now().Add(time.Minute)
+	for kubectl(t, c, "", "get", "pod", "apo-room-full", "--ignore-not-found", "-o", "name") != "" && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Second)
+	}
+	if left := kubectl(t, c, "", "get", "pod", "apo-room-full", "--ignore-not-found", "-o", "name"); left != "" {
+		t.Errorf("the waiting pod was left: %s", left)
 	}
 }

@@ -223,8 +223,10 @@ type PodStatus struct {
 }
 
 type PodCondition struct {
-	Type   string `json:"type"`
-	Status string `json:"status"`
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 type ContainerStatus struct {
@@ -268,6 +270,19 @@ func (s PodStatus) Ready() bool {
 		}
 	}
 	return false
+}
+
+// Unschedulable is the scheduler's message when it found no node for the
+// pod (PodScheduled False, reason Unschedulable: "0/3 nodes are available:
+// 3 Insufficient cpu"); "" while the pod is scheduled or not yet tried.
+// ok tells an Unschedulable pod with no message from a schedulable one.
+func (s PodStatus) Unschedulable() (msg string, ok bool) {
+	for _, c := range s.Conditions {
+		if c.Type == "PodScheduled" && c.Status == "False" && c.Reason == "Unschedulable" {
+			return c.Message, true
+		}
+	}
+	return "", false
 }
 
 type PersistentVolumeClaim struct {
@@ -372,6 +387,46 @@ type IPBlock struct {
 type NetworkPolicyPort struct {
 	Protocol string `json:"protocol,omitempty"`
 	Port     int    `json:"port,omitempty"`
+}
+
+// --- v1 nodes, node.k8s.io/v1 ----------------------------------------------------
+
+// Node is what a fit check reads of a node: its labels, whether it is
+// cordoned, and what it can give pods.
+type Node struct {
+	Metadata ObjectMeta `json:"metadata"`
+	Spec     NodeSpec   `json:"spec"`
+	Status   NodeStatus `json:"status"`
+}
+
+type NodeSpec struct {
+	Unschedulable bool `json:"unschedulable,omitempty"`
+}
+
+type NodeStatus struct {
+	// Allocatable is what pods may request in all ("16310588Ki", "8").
+	Allocatable map[string]string `json:"allocatable,omitempty"`
+}
+
+// NodeList is `get nodes -o json`.
+type NodeList struct {
+	Items []Node `json:"items"`
+}
+
+// RuntimeClass is what a fit check reads of one: the overhead every pod of
+// the class is charged on top of its containers, and the nodes it runs on.
+type RuntimeClass struct {
+	Metadata   ObjectMeta              `json:"metadata"`
+	Overhead   *RuntimeClassOverhead   `json:"overhead,omitempty"`
+	Scheduling *RuntimeClassScheduling `json:"scheduling,omitempty"`
+}
+
+type RuntimeClassOverhead struct {
+	PodFixed map[string]string `json:"podFixed,omitempty"`
+}
+
+type RuntimeClassScheduling struct {
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
 }
 
 // --- helpers -------------------------------------------------------------------

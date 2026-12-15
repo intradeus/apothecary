@@ -364,7 +364,28 @@ describe('fleet views', () => {
 		expect(fleet.capacity).toEqual({
 			runs: { used: 2, max: 4 },
 			envs: { used: 0, max: 8 },
-			queued: 1
+			queued: 1,
+			waitingCapacity: 0
+		});
+	});
+
+	it('leaves a run waiting for capacity out of the slots and the queue, counted apart', () => {
+		fleet.limits = limits;
+		const capacityWait = { message: '0/3 nodes are available', since: '2026-10-31T12:00:00Z' };
+		fleet.runs = [
+			aRun({ id: 'a', state: 'running' }),
+			aRun({ id: 'b', state: 'provisioning', capacityWait }),
+			aRun({ id: 'c', state: 'provisioning' }),
+			aRun({ id: 'e', state: 'pending' })
+		];
+		expect(fleet.slots.map((r) => r.id)).toEqual(['a', 'c']);
+		expect(fleet.waitingCapacity.map((r) => r.id)).toEqual(['b']);
+		expect(fleet.queued.map((r) => r.id)).toEqual(['e']);
+		expect(fleet.capacity).toEqual({
+			runs: { used: 2, max: 4 },
+			envs: { used: 0, max: 8 },
+			queued: 1,
+			waitingCapacity: 1
 		});
 	});
 

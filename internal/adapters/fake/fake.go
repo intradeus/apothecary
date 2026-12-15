@@ -57,10 +57,16 @@ type EnvProvisioner struct {
 	// order (nil entries succeed) — for testing the 1-retry rule.
 	ProvisionErrs []error
 	provisions    int
-	// LeaveOnFailure makes a failing Provision leave a half-built workspace
-	// behind and return its id with the error, as a real provisioner does
-	// once it created a sandbox.
+	// LeaveOnFailure makes a failing Provision — a no room included —
+	// leave a half-built workspace behind and return its id with the
+	// error, as a real provisioner does once it created a sandbox.
 	LeaveOnFailure bool
+	// Capacity, when set, is how many workspaces may run at once: past it,
+	// Provision finds no room (envport.ErrNoCapacity), until one is
+	// destroyed or put to sleep. NeverFits: no machine could ever hold one.
+	Capacity  int
+	NeverFits bool
+	asked     []string
 	// ExecFunc scripts command execution; nil means exit 0, empty output.
 	// It runs with the env's lock NOT held; use the env's Files freely —
 	// fakes are single-writer like the engine.
@@ -203,6 +209,7 @@ func (p *EnvProvisioner) Provision(_ context.Context, spec envport.EnvSpec) (env
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.asked = append(p.asked, spec.RunID)
 	if p.provisions < len(p.ProvisionErrs) {
 		err := p.ProvisionErrs[p.provisions]
 		p.provisions++
@@ -210,13 +217,7 @@ func (p *EnvProvisioner) Provision(_ context.Context, spec envport.EnvSpec) (env
 			if !p.LeaveOnFailure {
 				return "", err
 			}
-			// A half-built workspace, as a real provisioner leaves one:
-			// one per spec name, reused by the next attempt.
-			id := envport.EnvID("left-" + spec.Name)
-			if p.envs[id] == nil {
-				p.envs[id] = &Env{ID: id, Spec: spec, Status: envport.EnvStopped, Files: map[string][]byte{}}
-			}
-			return id, err
+			return p.leaveLocked(spec), err
 		}
 	} else {
 		p.provisions++
@@ -233,10 +234,53 @@ func (p *EnvProvisioner) Provision(_ context.Context, spec envport.EnvSpec) (env
 			return id, nil
 		}
 	}
+	if p.NeverFits {
+		return "", &envport.ErrNoCapacity{Never: true, Message: "no node can hold 64 CPU / 256 GiB; the largest holds 8 CPU / 32 GiB"}
+	}
+	if p.Capacity > 0 {
+		running := 0
+		for _, e := range p.envs {
+			if e.Status == envport.EnvRunning {
+				running++
+			}
+		}
+		if running >= p.Capacity {
+			err := &envport.ErrNoCapacity{Message: fmt.Sprintf("0/1 nodes are available: 1 Insufficient cpu (%d sandboxes up).", running)}
+			if p.LeaveOnFailure {
+				return p.leaveLocked(spec), err
+			}
+			return "", err
+		}
+	}
 	p.nextID++
 	id := envport.EnvID(fmt.Sprintf("env-%d", p.nextID))
 	p.envs[id] = &Env{ID: id, Spec: spec, Status: envport.EnvRunning, Files: map[string][]byte{}}
 	return id, nil
+}
+
+// leaveLocked is the half-built workspace a failing Provision leaves, as a
+// real provisioner leaves one: one per spec name, reused by the next
+// attempt.
+func (p *EnvProvisioner) leaveLocked(spec envport.EnvSpec) envport.EnvID {
+	id := envport.EnvID("left-" + spec.Name)
+	if p.envs[id] == nil {
+		p.envs[id] = &Env{ID: id, Spec: spec, Status: envport.EnvStopped, Files: map[string][]byte{}}
+	}
+	return id
+}
+
+// SetCapacity changes Capacity while runs provision.
+func (p *EnvProvisioner) SetCapacity(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.Capacity = n
+}
+
+// Asked is the run id of every Provision call so far, in order.
+func (p *EnvProvisioner) Asked() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.asked...)
 }
 
 // Env returns the fake environment for direct inspection/seeding in tests.

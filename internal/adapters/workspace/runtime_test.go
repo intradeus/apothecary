@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,38 +87,45 @@ func TestDefinitionsNeedWhatThePortSays(t *testing.T) {
 // Memory is requested at its limit, CPU at a quarter of it (overcommitted),
 // never below a floor nor above the limit; an unset field sets nothing.
 func TestSandboxResources(t *testing.T) {
-	if r := sandboxResources(envport.SandboxSize{}, envport.SandboxSize{}); r != nil {
-		t.Errorf("unset = %+v", r)
+	type sz = envport.SandboxSize
+	type res = map[string]string
+	strict, shared := envport.CPUReservationStrict, envport.CPUReservationShared
+	for _, c := range []struct {
+		name          string
+		size, ceiling sz
+		mode          envport.CPUReservation
+		req, lim      res
+	}{
+		// Strict reserves the whole size: the scheduler places the sandbox
+		// only where all of it is free. "" is strict.
+		{"strict 8 CPUs, 14 GiB", sz{MilliCPU: 8000, MemoryMiB: 14336}, sz{}, strict,
+			res{"cpu": "8000m", "memory": "14336Mi"}, res{"cpu": "8000m", "memory": "14336Mi"}},
+		{"unset mode", sz{MilliCPU: 4000}, sz{}, "", res{"cpu": "4000m"}, res{"cpu": "4000m"}},
+		// Shared reserves a quarter of the CPU, memory in full.
+		{"shared 8 CPUs, 14 GiB", sz{MilliCPU: 8000, MemoryMiB: 14336}, sz{}, shared,
+			res{"cpu": "2000m", "memory": "14336Mi"}, res{"cpu": "8000m", "memory": "14336Mi"}},
+		{"shared 0.2 CPU keeps the floor", sz{MilliCPU: 200}, sz{}, shared, res{"cpu": "100m"}, res{"cpu": "200m"}},
+		{"shared, a request never above its limit", sz{MilliCPU: 50}, sz{}, shared, res{"cpu": "50m"}, res{"cpu": "50m"}},
+		{"memory only", sz{MemoryMiB: 512}, sz{}, strict, res{"memory": "512Mi"}, res{"memory": "512Mi"}},
+		// Under a ceiling, an unset field is limited at it and requested at
+		// a floor in both modes: a 64 GiB ceiling never asks a node for it.
+		{"strict unsized under a ceiling", sz{}, sz{MilliCPU: 16000, MemoryMiB: 65536}, strict,
+			res{"cpu": "100m", "memory": "1024Mi"}, res{"cpu": "16000m", "memory": "65536Mi"}},
+		{"shared unsized under a ceiling", sz{}, sz{MilliCPU: 16000, MemoryMiB: 65536}, shared,
+			res{"cpu": "100m", "memory": "1024Mi"}, res{"cpu": "16000m", "memory": "65536Mi"}},
+		{"sized memory, tiny CPU cap", sz{MemoryMiB: 2048}, sz{MilliCPU: 50, MemoryMiB: 512}, strict,
+			res{"cpu": "50m", "memory": "2048Mi"}, res{"cpu": "50m", "memory": "2048Mi"}},
+		{"a cap below the memory floor", sz{}, sz{MemoryMiB: 768}, strict, res{"memory": "768Mi"}, res{"memory": "768Mi"}},
+	} {
+		r := sandboxResources(c.size, c.ceiling, c.mode)
+		if r == nil || !maps.Equal(r.Requests, c.req) || !maps.Equal(r.Limits, c.lim) {
+			t.Errorf("%s = %+v, want requests %v, limits %v", c.name, r, c.req, c.lim)
+		}
 	}
-	r := sandboxResources(envport.SandboxSize{MilliCPU: 4000, MemoryMiB: 8192}, envport.SandboxSize{})
-	if r.Limits["cpu"] != "4000m" || r.Requests["cpu"] != "1000m" || r.Limits["memory"] != "8192Mi" || r.Requests["memory"] != "8192Mi" {
-		t.Errorf("4 CPUs, 8 GiB = %+v", r)
-	}
-	r = sandboxResources(envport.SandboxSize{MilliCPU: 200}, envport.SandboxSize{})
-	if r.Requests["cpu"] != "100m" || r.Limits["cpu"] != "200m" || r.Limits["memory"] != "" {
-		t.Errorf("0.2 CPU = %+v", r)
-	}
-	r = sandboxResources(envport.SandboxSize{MilliCPU: 50}, envport.SandboxSize{})
-	if r.Requests["cpu"] != "50m" {
-		t.Errorf("a request above its limit: %+v", r)
-	}
-	r = sandboxResources(envport.SandboxSize{MemoryMiB: 512}, envport.SandboxSize{})
-	if _, ok := r.Limits["cpu"]; ok || r.Limits["memory"] != "512Mi" {
-		t.Errorf("memory only = %+v", r)
-	}
-	// Under a ceiling, an unset field is limited at it and requested at a
-	// floor: a 64 GiB ceiling never asks a node for 64 GiB.
-	r = sandboxResources(envport.SandboxSize{}, envport.SandboxSize{MilliCPU: 16000, MemoryMiB: 65536})
-	if r.Limits["cpu"] != "16000m" || r.Requests["cpu"] != "100m" || r.Limits["memory"] != "65536Mi" || r.Requests["memory"] != "1024Mi" {
-		t.Errorf("capped = %+v", r)
-	}
-	r = sandboxResources(envport.SandboxSize{MemoryMiB: 2048}, envport.SandboxSize{MilliCPU: 50, MemoryMiB: 512})
-	if r.Limits["cpu"] != "50m" || r.Requests["cpu"] != "50m" || r.Limits["memory"] != "2048Mi" || r.Requests["memory"] != "2048Mi" {
-		t.Errorf("sized memory, tiny CPU cap = %+v", r)
-	}
-	r = sandboxResources(envport.SandboxSize{}, envport.SandboxSize{MemoryMiB: 768})
-	if r.Requests["memory"] != "768Mi" {
-		t.Errorf("a request above its cap: %+v", r)
+	for _, mode := range []envport.CPUReservation{strict, shared} {
+		if r := sandboxResources(envport.SandboxSize{}, envport.SandboxSize{}, mode); r != nil {
+			t.Errorf("%s, unset = %+v", mode, r)
+		}
 	}
 }
 

@@ -71,6 +71,11 @@ type State struct {
 	// EnvRequested: the run asked for its workspace once (env_requested is
 	// on the log), whatever its state is now.
 	EnvRequested bool
+	// CapacityLeft is what the run's last try for a sandbox no machine had
+	// room for left behind (env_capacity_wait's env_id), until its
+	// provisioning ends (env_ready, env_failed): a run that ends while it
+	// waits records it for destruction, even before it tries again.
+	CapacityLeft envport.EnvID
 
 	Pos int
 	Ph  StagePhase
@@ -526,12 +531,18 @@ func (rs *State) Apply(ev *event.Event) {
 	case *event.EnvReady:
 		rs.EnvID = envport.EnvID(p.EnvID)
 		rs.Links = p.Links
+		rs.CapacityLeft = ""
 	case *event.EnvFailed:
 		rs.Done = true
+		rs.CapacityLeft = ""
 		// A partial workspace is never run in: a retry provisions afresh
 		// (the same name, so the provisioner picks the leftovers up).
 		if p.EnvID != "" && !p.Partial {
 			rs.EnvID = envport.EnvID(p.EnvID)
+		}
+	case *event.EnvCapacityWait:
+		if p.EnvID != "" {
+			rs.CapacityLeft = envport.EnvID(p.EnvID)
 		}
 	case *event.SnapshotCaptured:
 		// Keeps pseudo-stage counters monotonic across restarts: the

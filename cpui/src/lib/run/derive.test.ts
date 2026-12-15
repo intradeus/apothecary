@@ -771,6 +771,13 @@ describe('describe', () => {
 		['run_archived', '', {}, 'archived', ''],
 		['env_destroyed', '', {}, 'workspace destroyed', ''],
 		[
+			'env_capacity_wait',
+			'',
+			{ message: '0/3 nodes are available: 3 Insufficient cpu.' },
+			'waiting for capacity: 0/3 nodes are available: 3 Insufficient cpu.',
+			'warn'
+		],
+		[
 			'env_slept',
 			'',
 			{ idle_minutes: 30 },

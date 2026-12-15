@@ -289,7 +289,12 @@ export default {
 		'what each run’s sandbox may use; a workshop may set its own up to the ceiling',
 	'page.limits.sizeDefault': 'Default size',
 	'page.limits.sizeDefaultHelp':
-		'What a workshop that sets no size gets. Memory is reserved on the node at its limit; CPU is a limit, reserved at a quarter of it. Empty: no size (the ceiling, if any, still limits it).',
+		'What a workshop that sets no size gets. Memory is reserved on the node at its limit; CPU as the CPU reservation below says. Empty: no size (the ceiling, if any, still limits it).',
+	'page.limits.cpuReservation': 'CPU reservation',
+	'page.limits.cpuReservationHelp':
+		'How a cluster reserves a sized sandbox’s CPU. Strict reserves all of it: a sandbox starts only on a machine with its whole size free, and a full cluster makes runs wait for capacity. Shared reserves a quarter: more sandboxes fit on a machine, which then may not have every sandbox’s CPU at once. Memory is reserved in full either way, and a sandbox with no size reserves little in both. Under kata, Kubernetes adds the runtime’s overhead (250m CPU, 320 MiB) on top.',
+	'page.limits.cpuStrict': 'Strict',
+	'page.limits.cpuShared': 'Shared',
 	'page.limits.sizeCeiling': 'Ceiling',
 	'page.limits.sizeCeilingHelp':
 		'The most any workshop may ask for; a workshop saved above it is refused, and one saved before a lower ceiling is held to it at its next sandbox. A sandbox with no size (neither its workshop’s nor a default) is limited at the ceiling without reserving it. Empty: no ceiling.',
@@ -309,6 +314,8 @@ export default {
 	'page.limits.nowRunning': 'Now: {count} running',
 	'page.limits.queued_one': '{count} run queued',
 	'page.limits.queued_other': '{count} runs queued',
+	'page.limits.capacityWait_one': '{count} run waiting for capacity',
+	'page.limits.capacityWait_other': '{count} runs waiting for capacity',
 	'page.limits.envsLabel': 'Max environments',
 	'page.limits.envsHelp':
 		'Workspaces that may exist at once, live or stopped. At the cap, new runs are refused until a run is archived or reaped.',

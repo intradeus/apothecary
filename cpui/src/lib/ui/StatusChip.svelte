@@ -13,30 +13,37 @@
 		/** Just the dot (8px) with the state in a tooltip, for dense rows. */
 		compact = false,
 		/** The run is filed away: its outcome chip gets an "archived" marker. */
-		archived = false
+		archived = false,
+		/** A provisioning run waiting for room on the cluster for its sandbox. */
+		capacityWait = false
 	}: {
 		state: RunState;
 		suffix?: boolean;
 		size?: 'sm' | 'md';
 		compact?: boolean;
 		archived?: boolean;
+		capacityWait?: boolean;
 	} = $props();
+
+	const waiting = $derived(capacityWait && state === 'provisioning');
 
 	// DESIGN 3.1: a tinted .pill per state; waiting is the solid sky .t-hot.
 	const tone = $derived(
-		(
-			{
-				pending: 'tint-muted',
-				provisioning: 'tint-running',
-				running: 'tint-running',
-				waiting_on_human: 'tint-hot',
-				in_review: 'tint-accent',
-				paused: 'tint-muted',
-				completed: 'tint-success',
-				abandoned: 'tint-warning',
-				failed: 'tint-danger'
-			} as const
-		)[state]
+		waiting
+			? 'tint-warning'
+			: (
+					{
+						pending: 'tint-muted',
+						provisioning: 'tint-running',
+						running: 'tint-running',
+						waiting_on_human: 'tint-hot',
+						in_review: 'tint-accent',
+						paused: 'tint-muted',
+						completed: 'tint-success',
+						abandoned: 'tint-warning',
+						failed: 'tint-danger'
+					} as const
+				)[state]
 	);
 	const live = $derived(
 		state === 'running' || state === 'provisioning' || state === 'waiting_on_human'
@@ -50,9 +57,8 @@
 					? t('ui.status.spoiled')
 					: ''
 	);
-	const name = $derived(
-		archived ? t('ui.status.archivedTitle', { state: stateLabel[state] }) : stateLabel[state]
-	);
+	const label = $derived(waiting ? t('ui.status.capacityWait') : stateLabel[state]);
+	const name = $derived(archived ? t('ui.status.archivedTitle', { state: label }) : label);
 </script>
 
 {#if compact}
@@ -79,7 +85,7 @@
 			<!-- Only the running/provisioning dot glows; waiting's ink dot just pulses. -->
 			<span class="live-dot" class:flat={tone !== 'tint-running'} class:pulse={live}></span>
 		{/if}
-		{stateLabel[state]}
+		{label}
 		{#if aside}<span class="display aside">· {aside}</span>{/if}
 	</span>
 	{#if archived}

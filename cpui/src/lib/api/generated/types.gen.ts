@@ -1895,6 +1895,8 @@ export type RunView = {
 	automation_id?: string;
 	branch?: string;
 	branch_base?: string;
+	capacity_wait?: string;
+	capacity_wait_since?: string;
 	checkouts?: Array<RunCheckout>;
 	configuration?: RunConfiguration;
 	created_at: string;
@@ -1979,6 +1981,7 @@ export type SshKeyRequest = {
 
 export type SandboxPolicy = {
 	ceiling: SandboxSize;
+	cpu_reservation: string;
 	default: SandboxSize;
 	idle_minutes: number;
 };

@@ -38,6 +38,8 @@ func TestSandboxPodGolden(t *testing.T) {
 			c.Runtime, c.Storage = envport.RuntimeSysbox, "emptydir"
 		}, false},
 		{"sized-sysbox-pvc", func(c *KubeConfig) { c.Runtime = envport.RuntimeSysbox }, false},
+		// Shared reserves a quarter of the sized CPU; the others are strict.
+		{"sized-shared-sysbox-pvc", func(c *KubeConfig) { c.Runtime = envport.RuntimeSysbox }, false},
 		{"capped-privileged-pvc", func(*KubeConfig) {}, false},
 		{"sized-kata-emptydir-gateway", func(c *KubeConfig) {
 			c.Runtime, c.Storage = envport.RuntimeKata, "emptydir"
@@ -70,6 +72,9 @@ func TestSandboxPodGolden(t *testing.T) {
 			spec := spec
 			if strings.HasPrefix(c.name, "sized-") {
 				spec.Size = envport.SandboxSize{MilliCPU: 4000, MemoryMiB: 8192}
+			}
+			if strings.Contains(c.name, "-shared-") {
+				spec.CPUReservation = envport.CPUReservationShared
 			}
 			if strings.HasPrefix(c.name, "capped-") {
 				spec.SizeCap = envport.SandboxSize{MilliCPU: 16000, MemoryMiB: 65536}

@@ -343,6 +343,9 @@ export function toRun(w: Wire.RunView): Run {
 		envDirty: w.env_dirty ?? false,
 		pause: w.pause_reason ? { reason: w.pause_reason, note: w.pause_note || undefined } : undefined,
 		provisionFailed: w.provision_failed ?? false,
+		capacityWait: w.capacity_wait
+			? { message: w.capacity_wait, since: w.capacity_wait_since ?? '' }
+			: undefined,
 		envDestroyError: w.env_destroy_error || undefined,
 		archivedAt: w.archived_at || undefined,
 		createdAt: w.created_at,
@@ -1553,7 +1556,8 @@ export function fromLimits(l: Limits): Wire.LimitsInfo {
 		sandbox: {
 			default: fromSandboxSize(l.sandbox?.default),
 			ceiling: fromSandboxSize(l.sandbox?.ceiling),
-			idle_minutes: l.sandbox?.idleMinutes ?? 0
+			idle_minutes: l.sandbox?.idleMinutes ?? 0,
+			cpu_reservation: l.sandbox?.cpuReservation ?? 'strict'
 		}
 	};
 }
@@ -1565,7 +1569,9 @@ export function toLimits(w: Wire.LimitsInfo): Limits {
 		sandbox: {
 			default: toSandboxSize(w.sandbox?.default),
 			ceiling: toSandboxSize(w.sandbox?.ceiling),
-			idleMinutes: w.sandbox?.idle_minutes ?? 0
+			idleMinutes: w.sandbox?.idle_minutes ?? 0,
+			// An instance that never chose reads as strict, the engine's default.
+			cpuReservation: w.sandbox?.cpu_reservation === 'shared' ? 'shared' : 'strict'
 		}
 	};
 }

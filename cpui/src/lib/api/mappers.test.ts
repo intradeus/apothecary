@@ -66,6 +66,8 @@ describe('runs', () => {
 				pause_reason: 'budget',
 				pause_note: 'budget exceeded: cost 1.20 USD > max 1.00',
 				provision_failed: true,
+				capacity_wait: '0/3 nodes are available: 3 Insufficient cpu.',
+				capacity_wait_since: AT,
 				env_destroy_error: 'delete pod: exit -1',
 				archived_at: AT,
 				idle: true,
@@ -95,6 +97,7 @@ describe('runs', () => {
 			envDirty: true,
 			pause: { reason: 'budget', note: 'budget exceeded: cost 1.20 USD > max 1.00' },
 			provisionFailed: true,
+			capacityWait: { message: '0/3 nodes are available: 3 Insufficient cpu.', since: AT },
 			envDestroyError: 'delete pod: exit -1',
 			archivedAt: AT,
 			idle: true,
@@ -115,6 +118,7 @@ describe('runs', () => {
 			envDirty: false,
 			pause: undefined,
 			provisionFailed: false,
+			capacityWait: undefined,
 			envDestroyError: undefined,
 			archivedAt: undefined,
 			phase: undefined,
@@ -2121,12 +2125,17 @@ describe('settings and limits', () => {
 			{
 				max_concurrent_runs: 3,
 				max_environments: 0,
-				sandbox: { default: unsetWire, ceiling: unsetWire, idle_minutes: 0 }
+				sandbox: {
+					default: unsetWire,
+					ceiling: unsetWire,
+					idle_minutes: 0,
+					cpu_reservation: 'strict'
+				}
 			},
 			{
 				maxConcurrentRuns: 3,
 				maxEnvironments: 0,
-				sandbox: { default: unset, ceiling: unset, idleMinutes: 0 }
+				sandbox: { default: unset, ceiling: unset, idleMinutes: 0, cpuReservation: 'strict' }
 			}
 		],
 		[
@@ -2136,7 +2145,8 @@ describe('settings and limits', () => {
 				sandbox: {
 					default: { milli_cpu: 1500, memory_mib: 4096 },
 					ceiling: { milli_cpu: 8000, memory_mib: 512 },
-					idle_minutes: 30
+					idle_minutes: 30,
+					cpu_reservation: 'shared'
 				}
 			},
 			{
@@ -2145,7 +2155,8 @@ describe('settings and limits', () => {
 				sandbox: {
 					default: { cpus: 1.5, memoryGiB: 4 },
 					ceiling: { cpus: 8, memoryGiB: 0.5 },
-					idleMinutes: 30
+					idleMinutes: 30,
+					cpuReservation: 'shared'
 				}
 			}
 		]
@@ -2154,13 +2165,19 @@ describe('settings and limits', () => {
 		expect(map.fromLimits(map.toLimits(w))).toEqual(w);
 	});
 
-	it('reads limits from an engine without sizes as none set, and sends unset as 0', () => {
+	it('reads limits from an engine without sizes as none set and strict, and sends unset as 0', () => {
 		const l = map.toLimits(wire<Wire.LimitsInfo>({ max_concurrent_runs: 1, max_environments: 1 }));
-		expect(l.sandbox).toEqual({ default: unset, ceiling: unset, idleMinutes: 0 });
+		expect(l.sandbox).toEqual({
+			default: unset,
+			ceiling: unset,
+			idleMinutes: 0,
+			cpuReservation: 'strict'
+		});
 		expect(map.fromLimits({ maxConcurrentRuns: 1, maxEnvironments: 1 }).sandbox).toEqual({
 			default: unsetWire,
 			ceiling: unsetWire,
-			idle_minutes: 0
+			idle_minutes: 0,
+			cpu_reservation: 'strict'
 		});
 	});
 

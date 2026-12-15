@@ -73,6 +73,10 @@ type exec struct {
 	// redact scrubs engine-injected secrets out of everything that leaves the
 	// workspace (PLAN5 M21). Built once per loop from the resolution.
 	redact *redact.Redactor
+	// abortLeft records that the abort ended the run failed, on what a
+	// capacity try left behind (exit): its end all the same, so an abort
+	// that asked for the archive gets it (runLoop).
+	abortLeft bool
 }
 
 func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
@@ -103,12 +107,12 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		e.mu.Unlock()
 		if aborted && !x.rs.View.State.Terminal() {
 			h.relaunch = false
-			_ = x.abandonAborted()
+			x.endAborting()
 		}
 		if x.rs.View.State.Terminal() {
 			e.ScrubWorkspaceSecrets(bg, x.rs.View)
 			e.stopRunServices(bg, x.rs)
-			if archive && x.rs.View.State == run.Abandoned {
+			if archive && (x.rs.View.State == run.Abandoned || x.abortLeft) {
 				if err := e.archive(bg, runID); err != nil {
 					e.log.ErrorContext(bg, "run loop: archiving the aborted run", logs.RunID, runID, "err", err)
 				}
@@ -130,11 +134,14 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		x.rs = runcore.Replay(evs, nil)
 		return
 	}
+	// An early exit keeps the run's replayed state without its flow: what a
+	// try that found no room left behind (CapacityLeft) is what an end here
+	// must record for destruction (failEarly, endAborting).
 	res, err := e.resolveForRun(bg, view)
 	if err != nil {
-		x.rs = &runcore.State{RunID: runID, View: view}
+		x.rs = runcore.Replay(evs, nil)
 		if errors.Is(err, resolution.ErrUnresolvable) {
-			_ = x.append(&event.RunFailed{Reason: err.Error()})
+			x.failEarly(err.Error())
 		} else {
 			e.log.ErrorContext(bg, "run loop: resolution failed; run left non-terminal for recovery", logs.RunID, runID, "err", err)
 		}
@@ -149,17 +156,17 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 
 	fl, err := e.RunFlow(bg, view)
 	if err != nil {
-		x.rs = &runcore.State{RunID: runID, View: view}
+		x.rs = runcore.Replay(evs, nil)
 		var perr *flow.Error
 		switch {
 		case errors.Is(err, flow.ErrNotFound):
-			_ = x.append(&event.RunFailed{Reason: fmt.Sprintf("flow %q not found", view.FlowName)})
+			x.failEarly(fmt.Sprintf("flow %q not found", view.FlowName))
 		case errors.As(err, &perr):
 			// The stored flow no longer parses (edited into invalid YAML, or
 			// written against an older grammar). Retrying can never fix that,
 			// and leaving the run non-terminal spins it through recovery on
 			// every boot: fail honestly with the parse error a human can act on.
-			_ = x.append(&event.RunFailed{Reason: fmt.Sprintf("flow %q no longer parses, or no longer resolves with this run's parameters: %v", view.FlowName, err)})
+			x.failEarly(fmt.Sprintf("flow %q no longer parses, or no longer resolves with this run's parameters: %v", view.FlowName, err))
 		default:
 			// Transient source error (DB blip): leave the run non-terminal
 			// so the next boot recovers it.
@@ -181,9 +188,10 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 	if rs.Pos < 0 {
 		// The recorded current stage no longer exists in the (drifted) flow
 		// document. Failing honestly beats reporting a half-finished run
-		// completed, which is what falling through would do.
+		// completed, which is what falling through would do; what a try that
+		// found no room left behind is recorded with it (failEarly).
 		x.rs = rs
-		_ = x.fail(fmt.Sprintf("flow %q changed: the run's current stage no longer exists in it", fl.Name))
+		x.failEarly(fmt.Sprintf("flow %q changed: the run's current stage no longer exists in it", fl.Name))
 		return
 	}
 
@@ -228,7 +236,7 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 			}
 			continue
 		case runcore.StepGone:
-			_ = x.fail(fmt.Sprintf("flow %q changed: the run's current phase no longer exists in it", fl.Name))
+			x.failEarly(fmt.Sprintf("flow %q changed: the run's current phase no longer exists in it", fl.Name))
 			return
 		case runcore.StepChainOver:
 			// The chain is over. After `done` the run completes, whatever
@@ -365,12 +373,7 @@ func (x *exec) exit(cause error) {
 	case errors.As(cause, &budget):
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseBudget, Note: budget.reason})
 	case errors.Is(cause, errAborted):
-		// A deliberate stop is abandonment, not failure (PLAN5 M24) — the
-		// same terminal the flow's own `abort` edge reaches. Already ended
-		// when the abort reached an end of the loop's own (commitEnd).
-		if !x.rs.View.State.Terminal() {
-			_ = x.abandonAborted()
-		}
+		x.endAborting()
 	case errors.Is(cause, errPaused):
 		_ = x.append(&event.RunPaused{StageID: x.rs.View.CurrentStage, Reason: event.PauseUser})
 	case errors.Is(cause, errWaitingOnHuman):
@@ -396,11 +399,42 @@ func (x *exec) endHolds() {
 	}
 }
 
+// endAborting ends the run an abort stopped. What a try that found no room
+// left behind is recorded, when the abort came before provisioning took it up
+// again (provisionStopped records it then): a waiter put back on the line by
+// a boot, the loop's early exits included. A deliberate stop is abandonment,
+// not failure (PLAN5 M24) — the same terminal the flow's own `abort` edge
+// reaches. Already ended when the abort reached an end of the loop's own
+// (commitEnd).
+func (x *exec) endAborting() {
+	if left := x.rs.CapacityLeft; left != "" && !x.rs.View.State.Terminal() {
+		_ = x.provisionStopped(left)
+		x.abortLeft = x.rs.View.State.Terminal()
+	}
+	if !x.rs.View.State.Terminal() {
+		_ = x.abandonAborted()
+	}
+}
+
 // abandonAborted ends the run as a person's abort does: the take-overs in
 // force end with it.
 func (x *exec) abandonAborted() error {
 	x.endHolds()
 	return x.append(&event.RunAbandoned{StalledAt: x.rs.View.CurrentStage, Reason: "aborted by user"})
+}
+
+// failEarly fails a run its loop cannot take up: its configuration or its
+// flow is gone, or its flow no longer holds the run's stage or phase. What a
+// try that found no room left behind (env_capacity_wait's
+// env_id) ends it instead, recorded, partial, as a failed provisioning's is,
+// with the reason as its error: else neither archive nor the reaper would ever
+// destroy it.
+func (x *exec) failEarly(reason string) {
+	if left := x.rs.CapacityLeft; left != "" {
+		_ = x.append(&event.EnvFailed{Error: reason, EnvID: string(left), Partial: true})
+		return
+	}
+	_ = x.append(&event.RunFailed{Reason: reason})
 }
 
 // endsRun reports whether ps holds an event that ends the run.

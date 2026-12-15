@@ -135,6 +135,13 @@ type View struct {
 	// up (or never came back). Retry provisions it again (event.RunRetried
 	// Provision).
 	ProvisionFailed bool `json:"provision_failed,omitempty"`
+	// CapacityWait is why the run waits for capacity — no machine had room
+	// for its sandbox; the scheduler's words — since CapacityWaitSince
+	// (event.EnvCapacityWait). The run stays provisioning and holds no
+	// concurrency slot; its sandbox coming up, its provisioning failing, a
+	// pause or its end clear both.
+	CapacityWait      string     `json:"capacity_wait,omitempty"`
+	CapacityWaitSince *time.Time `json:"capacity_wait_since,omitempty"`
 	// EnvDestroyError: the last destroy of EnvID failed with this (an
 	// env_destroy_failed no env_destroyed has followed). The environment is
 	// still there: it counts against the cap, and the reaper retries it.
@@ -254,11 +261,24 @@ func Apply(v *View, e *event.Event) {
 		v.EnvID = p.EnvID
 		v.ProvisionFailed = false
 		v.EnvDestroyError = ""
+		v.clearCapacityWait()
 	case *event.EnvFailed:
 		v.State = Failed
 		v.ProvisionFailed = true
 		if p.EnvID != "" {
 			v.EnvID = p.EnvID
+		}
+		v.clearCapacityWait()
+	case *event.EnvCapacityWait:
+		// A run waiting for capacity is provisioning, whatever it read
+		// before: a run played back after a pause re-enters its wait as
+		// running (its env_requested is on the log already). The wait
+		// began at the first; a changed message keeps it.
+		v.State = Provisioning
+		v.CapacityWait = p.Message
+		if v.CapacityWaitSince == nil {
+			ts := e.TS
+			v.CapacityWaitSince = &ts
 		}
 	case *event.StageStarted:
 		v.CurrentStage = p.StageID
@@ -343,12 +363,15 @@ func Apply(v *View, e *event.Event) {
 	case *event.RunCompleted:
 		v.State = Completed
 		v.Hold = nil
+		v.clearCapacityWait()
 	case *event.RunAbandoned:
 		v.State = Abandoned
 		v.Hold = nil
+		v.clearCapacityWait()
 	case *event.RunFailed:
 		v.State = Failed
 		v.Hold = nil
+		v.clearCapacityWait()
 	case *event.RunArchived:
 		// Archiving is cleanup, not an outcome: State keeps how the run
 		// ended. The first archive is when it was archived; a retry of the
@@ -403,6 +426,7 @@ func Apply(v *View, e *event.Event) {
 		// engine's own parking leaves the state the ping events set
 		// (waiting_on_human) — see event.RunPaused.
 		v.Dormant = true
+		v.clearCapacityWait()
 		if p.Reason != event.PauseWaiting {
 			v.State = Paused
 			v.PauseReason, v.PauseNote = p.Reason, p.Note
@@ -444,6 +468,8 @@ func Apply(v *View, e *event.Event) {
 	}
 	v.Facts.observe(v, e)
 }
+
+func (v *View) clearCapacityWait() { v.CapacityWait, v.CapacityWaitSince = "", nil }
 
 // housekeeping are the events that do not move a run's UpdatedAt: a
 // sandbox stopped when idle and started again is no change to the run, and

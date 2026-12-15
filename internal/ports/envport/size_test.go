@@ -167,3 +167,21 @@ func TestIdleAfter(t *testing.T) {
 		t.Error("a negative idle default is refused")
 	}
 }
+
+func TestCPUReservation(t *testing.T) {
+	for _, r := range []CPUReservation{"", CPUReservationStrict, CPUReservationShared} {
+		if err := (SandboxPolicy{CPUReservation: r}).Validate(); err != nil {
+			t.Errorf("%q refused: %v", r, err)
+		}
+	}
+	if err := (SandboxPolicy{CPUReservation: "loose"}).Validate(); err == nil || !strings.Contains(err.Error(), `"loose"`) {
+		t.Errorf("an unknown mode: %v", err)
+	}
+	var zero SandboxPolicy
+	if zero.CPUReservation.Shared() || zero.CPUReservation.Normalized() != CPUReservationStrict {
+		t.Error("the zero policy reserves strictly")
+	}
+	if !CPUReservationShared.Shared() || CPUReservationShared.Normalized() != CPUReservationShared {
+		t.Error("shared")
+	}
+}

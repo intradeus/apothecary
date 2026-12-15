@@ -10,14 +10,20 @@ export interface SandboxSize {
 	memoryGiB: number | null;
 }
 
+/** How a cluster reserves a sized sandbox's CPU: strict all of it, shared a
+ *  quarter (more sandboxes per machine, which may then be oversubscribed).
+ *  Memory is reserved in full either way. */
+export type CPUReservation = 'strict' | 'shared';
+
 /** The instance's sandbox policy: what a project that sets nothing gets, the
- *  most any project may ask for, and how long a sandbox nobody uses stays up
- *  when its project does not say. */
+ *  most any project may ask for, how long a sandbox nobody uses stays up
+ *  when its project does not say, and how its sized CPU is reserved. */
 export interface SandboxPolicy {
 	default: SandboxSize;
 	ceiling: SandboxSize;
 	/** Minutes; 0 is never. */
 	idleMinutes: number;
+	cpuReservation: CPUReservation;
 }
 
 /** A project's idle setting that keeps its sandboxes up whatever the default. */

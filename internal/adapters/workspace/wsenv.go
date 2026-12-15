@@ -245,19 +245,36 @@ func parseMilliCPU(q string) int {
 	return int(math.Ceil(f * 1000))
 }
 
-// parseMemoryMiB reads a memory quantity in Mi, Gi or Ti; a plain byte
-// count or another unit is not one sandboxResources writes.
-func parseMemoryMiB(q string) int {
-	for suffix, mul := range map[string]int{"Mi": 1, "Gi": 1 << 10, "Ti": 1 << 20} {
-		if n, ok := strings.CutSuffix(q, suffix); ok {
-			v, err := strconv.Atoi(n)
-			if err != nil || v < 0 {
-				return 0
-			}
-			return v * mul
+// parseMemoryMiB reads a memory quantity in whole MiB, rounded down
+// (parseMemoryBytes).
+func parseMemoryMiB(q string) int { return int(parseMemoryBytes(q) >> 20) }
+
+// memorySuffixes are a memory quantity's units: binary, then decimal (a
+// node reports its allocatable as "16310588Ki", a byte count, or "16G").
+var memorySuffixes = []struct {
+	suffix string
+	mul    float64
+}{
+	{"Ki", 1 << 10}, {"Mi", 1 << 20}, {"Gi", 1 << 30}, {"Ti", 1 << 40}, {"Pi", 1 << 50},
+	{"k", 1e3}, {"M", 1e6}, {"G", 1e9}, {"T", 1e12}, {"P", 1e15},
+}
+
+// parseMemoryBytes reads a memory quantity: a byte count or one in a binary
+// (Ki…Pi) or decimal (k…P) unit, fractions allowed. Anything else, or a
+// negative one, is 0.
+func parseMemoryBytes(q string) int64 {
+	num, mul := q, 1.0
+	for _, s := range memorySuffixes {
+		if n, ok := strings.CutSuffix(q, s.suffix); ok {
+			num, mul = n, s.mul
+			break
 		}
 	}
-	return 0
+	f, err := strconv.ParseFloat(num, 64)
+	if err != nil || f < 0 || math.IsInf(f, 0) || math.IsNaN(f) {
+		return 0
+	}
+	return int64(f * mul)
 }
 
 // envPrefix is the argv that sets vars over cmd's environment.

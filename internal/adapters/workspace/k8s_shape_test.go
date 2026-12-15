@@ -126,7 +126,7 @@ func TestPodShape(t *testing.T) {
 	priv, _ := lookupRuntime(envport.RuntimePrivileged)
 	sys, _ := lookupRuntime(envport.RuntimeSysbox)
 	base := kube.Pod{Spec: kube.PodSpec{Containers: []kube.Container{{Name: sandboxContainer}}}}
-	sized := kube.Pod{Spec: kube.PodSpec{Containers: []kube.Container{{Name: sandboxContainer, Resources: sandboxResources(envport.SandboxSize{MemoryMiB: 1024}, envport.SandboxSize{})}}}}
+	sized := kube.Pod{Spec: kube.PodSpec{Containers: []kube.Container{{Name: sandboxContainer, Resources: sandboxResources(envport.SandboxSize{MemoryMiB: 1024}, envport.SandboxSize{}, envport.CPUReservationStrict)}}}}
 	other := base
 	other.Spec.Hostname = "elsewhere"
 	if podShape(priv, base) != podShape(priv, other) {

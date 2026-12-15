@@ -70,7 +70,8 @@ describe('effectiveSize', () => {
 	const policy = {
 		default: { cpus: 2, memoryGiB: 4 },
 		ceiling: { cpus: 4, memoryGiB: 8 },
-		idleMinutes: 0
+		idleMinutes: 0,
+		cpuReservation: 'strict' as const
 	};
 
 	it('takes the default for an unset field', () => {
@@ -85,7 +86,8 @@ describe('effectiveSize', () => {
 		const ceilingOnly = {
 			default: unsetSize(),
 			ceiling: { cpus: null, memoryGiB: 64 },
-			idleMinutes: 0
+			idleMinutes: 0,
+			cpuReservation: 'strict' as const
 		};
 		const eff = effectiveSize(unsetSize(), ceilingOnly);
 		expect(eff).toEqual(unsetSize());
@@ -95,7 +97,12 @@ describe('effectiveSize', () => {
 
 	it('leaves everything unset without a policy', () => {
 		expect(
-			effectiveSize(unsetSize(), { default: unsetSize(), ceiling: unsetSize(), idleMinutes: 0 })
+			effectiveSize(unsetSize(), {
+				default: unsetSize(),
+				ceiling: unsetSize(),
+				idleMinutes: 0,
+				cpuReservation: 'strict'
+			})
 		).toEqual(unsetSize());
 	});
 });

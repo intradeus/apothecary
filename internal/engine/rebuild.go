@@ -179,6 +179,7 @@ func runEnvSpec(v run.View, res *resolution.Resolution, fl *flow.Flow) (envport.
 		CachesOff:              fl != nil && !fl.Cache,
 		Size:                   res.WorkspaceSize,
 		SizeCap:                res.WorkspaceSizeCap,
+		CPUReservation:         res.WorkspaceCPUReservation,
 		GitUser:                res.GitUser,
 		GitPass:                res.GitPass,
 	}, nil

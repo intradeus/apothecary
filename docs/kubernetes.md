@@ -480,9 +480,40 @@ uses the systemd cgroup driver, before relying on it.
 
 A sandbox's size (CPUs, memory) is its pod's limits: the workshop's own,
 else the instance default, never above the instance ceiling (System →
-Limits). A sized pod requests all of its memory and a quarter of its CPUs
-(at least 100m), so **the scheduler plans capacity by memory limits**, and
-CPU is shared: sandboxes mostly wait on people and agents.
+Limits). A sized pod requests all of its memory, and its CPUs as the
+instance's **CPU reservation** says (System → Limits):
+
+- **strict** (the default): all of them. The scheduler places a sandbox
+  only on a node with its whole size free, so a node is never
+  oversubscribed, and a full cluster makes runs wait for capacity.
+- **shared**: a quarter of them (at least 100m). More sandboxes fit on a
+  node, since sandboxes mostly wait on people and agents, but a node may
+  not have every sandbox's CPU at once. An instance upgraded from before
+  the setting is strict; choose shared to keep the packing it had.
+
+The scheduler plans by these requests.
+
+**When no node has room**, the sandbox's pod stays Pending, Unschedulable.
+The engine sees that within about 15 seconds (a 10-second grace: the
+scheduler may still place it), deletes the Pending pod and puts the run
+in *waiting for capacity*: still provisioning, on the run page with the
+scheduler's words ("0/3 nodes are available: 3 Insufficient cpu"),
+holding no concurrency slot. Waiting runs keep their order: while one
+waits, no newer run starts provisioning, and only the first retries, from
+every 15 seconds up to every 2 minutes, and at once when another sandbox
+is destroyed or stopped. A sandbox bigger than any node could hold even
+empty (its size, its sidecars and its runtime class's overhead, against
+each schedulable node the class may run on) fails at once, naming the
+largest node. That check reads the cluster's nodes and runtime classes:
+the chart grants the engine `get`/`list` on `nodes` and `get` on
+`runtimeclasses` (a ClusterRole named per release and namespace). Without
+them the check is skipped, the provisioning log says so, and such a run
+waits for capacity instead. An installer without the right to create
+cluster-level RBAC sets `workspaces.readNodes: false`, beside
+`workspaces.createNamespace: false` and no RuntimeClass created: the
+chart then renders only namespaced objects. Any other start-up trouble (an image that
+will not pull, a container that crash-loops) still fails the run after 5
+minutes.
 
 Under **Kata**, the RuntimeClass overhead comes on top of each pod, and the
 VM is the limit: the guest gets exactly the memory and one vCPU more than

@@ -23,7 +23,9 @@
 				runs: of(fleet.capacity.runs),
 				envs: of(fleet.capacity.envs),
 				queued: fleet.capacity.queued
-			})}</span
+			})}{#if fleet.capacity.waitingCapacity}{' · '}{t('deskhome.cap.capacityWait', {
+					count: fleet.capacity.waitingCapacity
+				})}{/if}</span
 		>
 		{#if fleet.paused}<Updated at={fleet.updatedAt} paused />{/if}
 		<span aria-hidden="true">{I.forward}</span>
@@ -53,6 +55,13 @@
 					>{t('deskhome.cap.pending', { count: fleet.capacity.queued })}</span
 				>
 			</div>
+			{#if fleet.capacity.waitingCapacity}
+				<div class="row spread nowrap">
+					<span>{t('deskhome.cap.capacityWaitLabel')}</span><span class="mono hue-warning"
+						>{fleet.capacity.waitingCapacity}</span
+					>
+				</div>
+			{/if}
 			<div class="sub truncate">
 				{#if next}{t('deskhome.cap.next')} <a href={to.run(next.id)}>{next.title}</a> · FIFO{:else}{t(
 						'deskhome.cap.none'

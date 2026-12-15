@@ -134,6 +134,10 @@ type EnvSpec struct {
 	// instance's ceiling, SandboxPolicy.Cap): a limit, never a reservation.
 	// Zero fields: no limit.
 	SizeCap SandboxSize
+	// CPUReservation is how a host that reserves resources (a cluster's
+	// scheduler) reserves Size's CPU: strict all of it, shared a share
+	// (SandboxPolicy.CPUReservation). It never reserves SizeCap.
+	CPUReservation CPUReservation
 	// Runtime is what isolates the sandbox, already chosen against the
 	// provisioner's offer (RuntimeChoice.Choose); "" is its default. Like
 	// Size, it applies when the sandbox is created.
@@ -228,12 +232,31 @@ const (
 // the run directory for one under it. The error that wraps it names which.
 var ErrOutsideCheckout = errors.New("symlink escape")
 
+// ErrNoCapacity is a sandbox no machine has room for: a cluster whose
+// scheduler found no node with the sandbox's size free (Message is its
+// words, "0/3 nodes are available: 3 Insufficient cpu"), or, with Never, a
+// size no node could hold even empty. A run waits for room on the first and
+// fails at once on the second.
+type ErrNoCapacity struct {
+	Message string
+	Never   bool
+}
+
+func (e *ErrNoCapacity) Error() string {
+	if e.Never {
+		return e.Message
+	}
+	return "no room in the cluster: " + e.Message
+}
+
 type EnvProvisioner interface {
 	// Provision blocks until the environment is ready; 1 internal retry.
 	// On failure it returns, with the error, the id of whatever it left
 	// behind — a sandbox, its volume, a checkout — or "" when it created
 	// nothing. That id names a workspace that was never ready: the caller
 	// keeps it for inspection and destroys it (Destroy), never runs in it.
+	// An *ErrNoCapacity (errors.As) is no machine with room for the
+	// sandbox, found before it waits out its start-up timeout.
 	Provision(ctx context.Context, spec EnvSpec) (EnvID, error)
 	Exec(ctx context.Context, env EnvID, cmd Command) (ExecResult, error)
 	// ReadFile, WriteFile and ListFiles paths:

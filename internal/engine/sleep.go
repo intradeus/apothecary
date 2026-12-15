@@ -197,6 +197,9 @@ func (e *Engine) sleepEnv(ctx context.Context, v run.View, sleeper envport.EnvSl
 	if err := sleeper.Sleep(ctx, envport.EnvID(v.EnvID)); err != nil {
 		return err
 	}
+	// A stopped sandbox gives its room back: the run waiting longest for
+	// capacity tries now.
+	e.capacityFreed()
 	// The exposures, the editor and the browser died with the sandbox's
 	// processes: drop them, or keep them for the wake (EnvSleepHook).
 	for _, h := range e.teardown {

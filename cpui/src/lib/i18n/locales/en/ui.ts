@@ -103,6 +103,8 @@ export default {
 	'ui.status.spoiled': 'batch spoiled',
 	'ui.status.archived': 'archived',
 	'ui.status.archivedTitle': '{state} · archived',
+	'ui.status.capacityWait': 'Waiting for capacity',
+	'ui.status.capacityWaitTitle': 'No machine has room for its sandbox yet: {message}',
 	'ui.config.secret': 'write-only secret',
 	'ui.fileLayout.label': 'Show files as',
 	'ui.fileLayout.list': 'List',

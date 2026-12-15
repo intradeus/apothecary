@@ -32,6 +32,21 @@ describe('RunTitle', () => {
 		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Fix$/);
 	});
 
+	it('says a provisioning run waits for capacity, with the scheduler’s word a desk’s extra', () => {
+		const message = '0/3 nodes are available: 3 Insufficient cpu.';
+		setup({ state: 'provisioning', capacityWait: { message, since: AT } });
+		expect(screen.getByText('Waiting for capacity')).toHaveClass('tint-warning');
+		const why = screen.getByText(message);
+		expect(why).toHaveClass('hue-warning', 'wide-only');
+		expect(why).toHaveAttribute('title', expect.stringContaining(message));
+	});
+
+	it('shows no capacity word for a provisioning run with room', () => {
+		setup({ state: 'provisioning' });
+		expect(screen.getByText('Provisioning')).toBeInTheDocument();
+		expect(screen.queryByText(/Waiting for capacity/)).not.toBeInTheDocument();
+	});
+
 	describe('the breadcrumb', () => {
 		it('starts at the desk and ends at the short id, unlinked', () => {
 			setup({ id: '01TESTRUN0000000000000ABCD' });

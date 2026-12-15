@@ -28,7 +28,8 @@ beforeEach(() => {
 		sandbox: {
 			default: { cpus: 2, memoryGiB: null },
 			ceiling: { cpus: 4, memoryGiB: 8 },
-			idleMinutes: 0
+			idleMinutes: 0,
+			cpuReservation: 'strict'
 		}
 	};
 });
