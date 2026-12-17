@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -397,17 +398,31 @@ func TestGitLabIssuesSearchMergesOverlappingScopes(t *testing.T) {
 	}
 }
 
-// filterServer answers every issues list from one fixed list, paged by
-// per_page/page, and records the queries.
+// filterServer answers every issues list from one fixed list, narrowed to
+// its issue_type when the query names one, paged by per_page/page, and
+// records the queries.
 func filterServer(t *testing.T, rows []string) (*httptest.Server, *[]url.Values) {
 	var queries []url.Values
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		queries = append(queries, q)
+		list := rows
+		if typ := q.Get("issue_type"); typ != "" {
+			list = nil
+			for _, row := range rows {
+				var it struct {
+					IssueType string `json:"issue_type"`
+				}
+				_ = json.Unmarshal([]byte(row), &it)
+				if it.IssueType == typ {
+					list = append(list, row)
+				}
+			}
+		}
 		per, _ := strconv.Atoi(q.Get("per_page"))
 		page, _ := strconv.Atoi(q.Get("page"))
-		from, to := min((page-1)*per, len(rows)), min(page*per, len(rows))
-		_, _ = w.Write([]byte("[" + strings.Join(rows[from:to], ",") + "]"))
+		from, to := min((page-1)*per, len(list)), min(page*per, len(list))
+		_, _ = w.Write([]byte("[" + strings.Join(list[from:to], ",") + "]"))
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v4/projects/{project}/issues", serve)
@@ -434,7 +449,8 @@ func TestGitLabIssuesSearchFilterParams(t *testing.T) {
 		{"one status", trackerport.TicketFilter{Statuses: []string{"Closed"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "state": {"closed"}}},
 		{"both statuses", trackerport.TicketFilter{Statuses: []string{"Open", "Closed"}}, trackerport.DoneOpen, url.Values{"scope": {"all"}, "state": {"opened"}}},
 		{"one type", trackerport.TicketFilter{Types: []string{"Incident"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "issue_type": {"incident"}}},
-		{"two types", trackerport.TicketFilter{Types: []string{"Incident", "Task"}}, trackerport.DoneAny, url.Values{"scope": {"all"}}},
+		// issue_type takes one value: one list per type, the first incident's.
+		{"two types", trackerport.TicketFilter{Types: []string{"Incident", "Task"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "issue_type": {"incident"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, queries := filterServer(t, nil)
@@ -582,17 +598,19 @@ func TestGitLabIssuesSearchUnknownStatusesAndTypes(t *testing.T) {
 	}
 }
 
-// Several types are kept in the engine; the rows it drops still move the
-// cursor, so no page repeats or skips one.
-func TestGitLabIssuesSearchTypesFilteredInTheEngine(t *testing.T) {
+// Several types are one host-filtered list each, merged newest first: the
+// pages hold every matching row once, in order, and each page reads at most
+// a page of each list.
+func TestGitLabIssuesSearchTypesAreOneListEach(t *testing.T) {
 	row := func(iid int, typ string) string {
 		return fmt.Sprintf(`{"id":%d,"iid":%d,"issue_type":%q,"updated_at":"2026-01-%02dT00:00:00Z","references":{"full":"g/p#%d"}}`, 100+iid, iid, typ, 30-iid, iid)
 	}
-	ts, _ := filterServer(t, []string{row(1, "issue"), row(2, "task"), row(3, "issue"), row(4, "incident"), row(5, "issue"), row(6, "task"), row(7, "issue")})
+	ts, queries := filterServer(t, []string{row(1, "issue"), row(2, "task"), row(3, "issue"), row(4, "incident"), row(5, "issue"), row(6, "task"), row(7, "issue")})
 	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"g/p"}})
 	q := trackerport.SearchQuery{Filter: trackerport.TicketFilter{Types: []string{"Task", "Incident"}}, Limit: 2}
 	var pages [][]string
 	for range 5 {
+		*queries = nil
 		got, err := s.Search(context.Background(), q)
 		if err != nil {
 			t.Fatal(err)
@@ -602,6 +620,13 @@ func TestGitLabIssuesSearchTypesFilteredInTheEngine(t *testing.T) {
 			keys = append(keys, it.Key)
 		}
 		pages = append(pages, keys)
+		var types []string
+		for _, query := range *queries {
+			types = append(types, query.Get("issue_type"))
+		}
+		if len(types) > 2 || slices.Contains(types, "") {
+			t.Errorf("page %d read %v", len(pages), types)
+		}
 		if got.Next == "" {
 			break
 		}
@@ -609,6 +634,20 @@ func TestGitLabIssuesSearchTypesFilteredInTheEngine(t *testing.T) {
 	}
 	if want := [][]string{{"g/p#2", "g/p#4"}, {"g/p#6"}}; !reflect.DeepEqual(pages, want) {
 		t.Errorf("pages = %v, want %v", pages, want)
+	}
+}
+
+// A type no issue has costs a call per list, not a walk through the source.
+func TestGitLabIssuesSearchSparseTypesReadOnePageEach(t *testing.T) {
+	rows := make([]string, 5000)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"id":%d,"iid":%d,"issue_type":"issue","updated_at":"2026-01-01T00:00:00Z","references":{"full":"g/p#%d"}}`, i+1, i+1, i+1)
+	}
+	ts, queries := filterServer(t, rows)
+	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"g/p"}})
+	got, err := s.Search(context.Background(), trackerport.SearchQuery{Filter: trackerport.TicketFilter{Types: []string{"Task", "Incident"}}, Limit: 25})
+	if err != nil || len(got.Tickets) != 0 || got.Next != "" || len(*queries) != 2 {
+		t.Errorf("got %+v, %v in %d calls", got, err, len(*queries))
 	}
 }
 

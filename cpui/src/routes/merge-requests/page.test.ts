@@ -160,6 +160,40 @@ describe('the merge requests page', () => {
 		expect(list().mock.calls).toEqual([['p1', undefined, drafts]]);
 	});
 
+	it('keeps a view made while the views are being read, through later writes', async () => {
+		const views = deferred<View[]>();
+		vi.mocked(api.views.list).mockReturnValue(views.promise);
+		const made = (id: string, text: string): View => ({
+			id,
+			kind: 'merge_requests',
+			name: id,
+			position: 0,
+			filters: { text }
+		});
+		vi.mocked(api.views.create).mockResolvedValueOnce(made('first', 'crash'));
+		vi.mocked(api.views.create).mockResolvedValueOnce(made('second', 'slow'));
+		visit('');
+		const save = async (name: string) => {
+			await userEvent.click(screen.getByRole('button', { name: 'New view' }));
+			const sheet = screen.getByRole('dialog');
+			await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), name);
+			await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+		};
+		await save('first');
+		// The older list answers after the view was asked for: it lands first.
+		views.resolve([]);
+		await waitFor(() => expect(page.url.search).toBe('?view=first'));
+		const tab = (name: string) => screen.getByRole('link', { name });
+		await waitFor(() => expect(tab('first')).toHaveAttribute('aria-current', 'page'));
+		await waitFor(() => expect(readWith({ q: 'crash' })).toEqual(['p1', 'p2']));
+		expect(screen.queryByText('That view no longer exists: this is All.')).not.toBeInTheDocument();
+		// A later write ends at the list the engine saved, which holds it.
+		await save('second');
+		await waitFor(() => expect(page.url.search).toBe('?view=second'));
+		expect(tab('first')).toBeInTheDocument();
+		expect(tab('second')).toHaveAttribute('aria-current', 'page');
+	});
+
 	it('lists nothing in a linked view’s place while the views cannot be read, until a retry', async () => {
 		vi.mocked(api.views.list).mockRejectedValue(new Error('down'));
 		visit('?view=scoped');

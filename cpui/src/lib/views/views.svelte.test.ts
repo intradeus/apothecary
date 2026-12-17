@@ -91,6 +91,26 @@ describe('ViewStore', () => {
 		expect(ids(s)).toEqual(['a', 'b', 'c']);
 	});
 
+	it('keeps a view created while the list is being read, the list sent first', async () => {
+		const list = deferred<View[]>();
+		vi.mocked(api.views.list).mockReturnValue(list.promise);
+		vi.mocked(api.views.create).mockResolvedValue(aView('d'));
+		const s = new ViewStore('tickets');
+		const load = s.load();
+		const made = s.create('D', {});
+		await Promise.resolve();
+		expect(api.views.create).not.toHaveBeenCalled();
+		list.resolve([aView('a')]);
+		await load;
+		expect(s.loaded).toBe(true);
+		expect((await made).id).toBe('d');
+		expect(ids(s)).toEqual(['a', 'd']);
+		// What the engine saved holds it too: a refused delete goes back to it.
+		vi.mocked(api.views.remove).mockRejectedValue(new Error('no'));
+		await expect(s.remove('d')).rejects.toThrow('no');
+		expect(ids(s)).toEqual(['a', 'd']);
+	});
+
 	it('replaces a view with what the engine saved', async () => {
 		const s = await loaded();
 		vi.mocked(api.views.update).mockResolvedValue(aView('b', { name: 'Bee' }));

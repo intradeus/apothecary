@@ -62,7 +62,7 @@ comment there.
 |assignee me / name / none|JQL `assignee`|`assignee:@me`, `assignee:x`, `no:assignee`|`scope=assigned_to_me`, `assignee_username`, `assignee_id=None`|**not applied** (warning: no assignee)|
 |project|`project = "X"`|`repo:o/n` among the integration's repositories, else warning|the project among its scopes, else warning|**not applied** (warning: internal tickets belong to no project)|
 |statuses|`status in (…)`|`state:open/closed`, one qualifier with done's (search ORs two; a contradiction is an empty page, no call), another name a warning|`state`, another name a warning (the key lookup checks the same)|SQL|
-|types|`issuetype in (…)`|`issue` is a no-op, another a warning|`issue_type` for one; several filtered in the engine (`issue_type` takes one value); an unknown one a warning|SQL|
+|types|`issuetype in (…)`|`issue` is a no-op, another a warning|`issue_type` for one; several are one list per type, merged (`issue_type` takes one value); an unknown one a warning|SQL|
 |labels|`labels = "x"` each|`label:"x"` each|`labels=a,b`|SQL|
 |done, text|JQL|qualifiers|params|SQL|
 
@@ -70,12 +70,20 @@ comment there.
 |---|---|---|
 |state|REST `pulls?state=`; merged vs closed-unmerged split in the engine (REST has no such parameter)|`state`|
 |target branch|REST `base`|`target_branch`|
-|assignee, author, reviewer, draft, labels, text|GraphQL `search(type: ISSUE)`: `assignee:` `author:` `review-requested:` `draft:` `label:` text|`assignee_username`, `author_username`, `reviewer_username`, `wip`, `labels`, `search`|
+|assignee, author, reviewer, draft, labels, text|GraphQL `search(type: ISSUE)`: `assignee:` `author:` `review-requested:` `draft:` `label:`, each text word a quoted term|`assignee_username`, `author_username`, `reviewer_username`, `wip`, `labels`, `search`|
 |approved|`review:approved` / `-review:approved` (same search)|**engine**: each listed MR's approvals (`MRApproval`); `approved_by_ids=Any` narrows the list for *yes*|
 
 The zero query (state open, nothing else) stays on GitHub's REST `pulls`,
 so the watcher and the stacked-on reads keep their rate-limit profile; the
 search path has its own budget and GitHub's 1000-result ceiling.
+
+GitHub's search is a query language, and repeated `repo:` qualifiers are
+OR-ed: a `repo:` typed in the search box would list another repository the
+integration's token reaches, to anyone who may read the workshop. So what
+the person typed is never syntax there — each text word is a quoted term,
+a user or branch value with a space, quote or parenthesis is quoted — and
+the search reads each node's repository and drops one that is not the
+bound repository's.
 
 The fakes apply every filter.
 
@@ -165,6 +173,10 @@ those workshops.
   each MR the list returned, eight at a time, and keeps those that match:
   one request per listed MR (at most 300) when the filter is set, none
   otherwise. A failed read fails the list.
+- GitLab issues of several types were once one list with the types kept in
+  the engine; a sparse type then walked the whole source, page after page,
+  for one page of results. Each type is now its own host-filtered list,
+  merged like several scopes: a page reads a page or two of each list.
 - GitLab's draft filter is sent as `wip=yes|no`, which every version
   takes; `draft=` (19.0) and `wip=` together are a 400.
 - Jira Cloud matches a named assignee by account id; a display name may not
@@ -178,9 +190,12 @@ those workshops.
 - `internal/adapters/github`: `TestIssuesSearchFilterQualifiers` (status
   and done in one state qualifier; a contradiction is no search),
   `mrlist_test.go` (REST zero query, merged/closed split, Example 2's
-  search string, mapping), `TestListMRsPagesToThreeHundred`.
+  search string, mapping; typed text and values stay terms,
+  `TestListMRsSearchKeepsToTheBoundRepository`),
+  `TestListMRsPagesToThreeHundred`.
 - `internal/adapters/gitlab`: `TestGitLabIssuesSearchFilterParams`,
-  `TestGitLabIssuesSearchTypesFilteredInTheEngine`,
+  `TestGitLabIssuesSearchTypesAreOneListEach`,
+  `TestGitLabIssuesSearchSparseTypesReadOnePageEach`,
   `TestGitLabIssuesSearchProject`, `TestGitLabIssuesSearchKeyHonoursTheFilter`,
   `TestGitLabIssuesSearchKeyWithinTheProject`,
   `TestGitLabIssuesSearchUnknownStatusesAndTypes`, `TestListMRsQueryPerFilter`,
@@ -195,7 +210,9 @@ those workshops.
   concurrent creates take distinct positions), `confstore/views_test.go`
   (validation), `pgstore` `TestViewsGoWithTheirUser`.
 - `internal/httpapi`: the views routes, and the ticket and merge request
-  lists with a view and with ad-hoc parameters.
+  lists with a view and with ad-hoc parameters;
+  `TestMergeRequestListStaysInTheWorkshopRepository` (a viewer's `repo:`
+  search on GitHub).
 - cpui: `domain/view.test.ts`, `lib/views/*.test.ts`, the filter editors'
   and the lists' tests (`MergeRequestList.test.ts`: a repository the
   workshop no longer has), and the pages' (`routes/merge-requests` and

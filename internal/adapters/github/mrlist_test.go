@@ -93,12 +93,13 @@ func gqlListStub(t *testing.T, body func(page int) string) (*httptest.Server, *[
 
 const searchNodes = `{"data":{"search":{"pageInfo":{"hasNextPage":false},"nodes":[
 	{"number":7,"url":"https://github.com/lu/greeter/pull/7","title":"Fix","body":"b","state":"OPEN","isDraft":false,
-	 "isCrossRepository":true,"reviewDecision":"APPROVED","headRefName":"fix","baseRefName":"main","headRefOid":"abc",
+	 "isCrossRepository":true,"reviewDecision":"APPROVED","repository":{"nameWithOwner":"lu/greeter"},
+	 "headRefName":"fix","baseRefName":"main","headRefOid":"abc",
 	 "author":{"login":"kim"},"assignees":{"nodes":[{"login":"alice"}]},
 	 "reviewRequests":{"nodes":[{"requestedReviewer":{"login":"bo"}},{"requestedReviewer":{}}]},
 	 "labels":{"nodes":[{"name":"bug"},{"name":"ui"}]}},
-	{"number":8,"state":"MERGED","reviewDecision":"CHANGES_REQUESTED","author":null},
-	{"number":9,"state":"CLOSED","reviewDecision":null},
+	{"number":8,"state":"MERGED","reviewDecision":"CHANGES_REQUESTED","author":null,"repository":{"nameWithOwner":"Lu/Greeter"}},
+	{"number":9,"state":"CLOSED","reviewDecision":null,"repository":{"nameWithOwner":"lu/greeter"}},
 	{}]}}}`
 
 // Example 2 — alice's open pull requests, not drafts, not approved — is one
@@ -146,7 +147,14 @@ func TestListMRsSearchQualifiers(t *testing.T) {
 		{"any approved drafts", repoport.MRQuery{State: repoport.MRListAny, Draft: repoport.TriYes, Approved: repoport.TriYes},
 			"repo:lu/greeter is:pr draft:true review:approved sort:created-desc"},
 		{"target labels text", repoport.MRQuery{Target: "main", Labels: []string{"bug", "needs review"}, Text: " flaky "},
-			`repo:lu/greeter is:pr is:open base:main label:"bug" label:"needs review" flaky sort:created-desc`},
+			`repo:lu/greeter is:pr is:open base:main label:"bug" label:"needs review" "flaky" sort:created-desc`},
+		// What the caller typed stays search terms: no qualifier, OR or
+		// parenthesis in it widens the repository or the filters.
+		{"a scope in the text", repoport.MRQuery{Text: `repo:owner/other OR (is:closed) "rustdoc`},
+			`repo:lu/greeter is:pr is:open "repo:owner/other" "OR" "(is:closed)" "rustdoc" sort:created-desc`},
+		{"a scope in the values", repoport.MRQuery{Assignee: repoport.UserMatch{Name: "kim repo:owner/other"},
+			Author: repoport.UserMatch{Name: `bo"`}, Reviewer: repoport.UserMatch{Name: "x)"}, Target: "main OR repo:owner/other"},
+			`repo:lu/greeter is:pr is:open assignee:"kim repo:owner/other" author:"bo" review-requested:"x)" base:"main OR repo:owner/other" sort:created-desc`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := adapterFor(ts).ListMRs(context.Background(), tc.q); err != nil {
@@ -172,13 +180,28 @@ func TestListMRsSearchPagesToThreeHundred(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		afters = append(afters, fmt.Sprint(b.Variables["after"]))
 		_, _ = fmt.Fprintf(w, `{"data":{"search":{"pageInfo":{"hasNextPage":true,"endCursor":"c%d"},"nodes":[%s]}}}`,
-			n, strings.TrimSuffix(strings.Repeat(`{"number":1,"state":"OPEN"},`, 100), ","))
+			n, strings.TrimSuffix(strings.Repeat(`{"number":1,"state":"OPEN","repository":{"nameWithOwner":"lu/greeter"}},`, 100), ","))
 	})
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	got, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{Text: "x"})
 	if err != nil || len(got.MRs) != 300 || calls.Load() != 3 || strings.Join(afters, ",") != "<nil>,c1,c2" {
 		t.Errorf("%d pulls in %d calls (after %v), %v", len(got.MRs), calls.Load(), afters, err)
+	}
+}
+
+// The list is the bound repository's whatever the search answers: a pull
+// request of another repository is never one of its rows.
+func TestListMRsSearchKeepsToTheBoundRepository(t *testing.T) {
+	ts, _ := gqlListStub(t, func(int) string {
+		return `{"data":{"search":{"pageInfo":{"hasNextPage":false},"nodes":[
+		{"number":5,"title":"ours","state":"OPEN","repository":{"nameWithOwner":"lu/greeter"}},
+		{"number":6,"title":"secret","state":"OPEN","repository":{"nameWithOwner":"owner/private-other"}},
+		{"number":7,"title":"unnamed","state":"OPEN"}]}}}`
+	})
+	got, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{Text: "repo:owner/private-other"})
+	if err != nil || len(got.MRs) != 1 || got.MRs[0].Ref.IID != 5 {
+		t.Errorf("got %+v, %v", got.MRs, err)
 	}
 }
 

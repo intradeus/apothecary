@@ -10,7 +10,9 @@
 // quick moves send two orders, and the second is sent once the first has
 // answered, so no answer lands after a later one's. A write asked while
 // another is in flight shows at once on top of it; once the last has
-// answered, the list is what the engine last saved.
+// answered, the list is what the engine last saved. A load takes its turn
+// in the same line: a create asked while the list is being read is sent
+// once it is in, so the older list never lands over the new view.
 
 import { api } from '$lib/api';
 import { errorMessage } from '$lib/core/errors';
@@ -33,17 +35,19 @@ export class ViewStore {
 		this.kind = kind;
 	}
 
-	/** Reads the views; a failed load's error stays until a retry answers,
-	 *  so a page waiting on a view linked does not list without it meanwhile. */
+	/** Reads the views, in turn with the writes; a failed load's error stays
+	 *  until a retry answers, so a page waiting on a view linked does not
+	 *  list without it meanwhile. */
 	async load(): Promise<void> {
-		try {
-			this.views = this.#saved = await api.views.list(this.kind);
-			this.error = '';
-		} catch (e) {
-			this.error = errorMessage(e);
-		} finally {
-			this.loaded = true;
-		}
+		await this.#write(async () => {
+			try {
+				this.views = this.#saved = await api.views.list(this.kind);
+				this.error = '';
+			} catch (e) {
+				this.error = errorMessage(e);
+			}
+		});
+		this.loaded = true;
 	}
 
 	/** The view with this id; undefined for none, or one not (or no longer) here. */

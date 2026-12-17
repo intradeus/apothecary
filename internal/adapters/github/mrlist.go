@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 
 	"apothecary/internal/ports/repoport"
 )
@@ -95,6 +96,7 @@ const searchPullsQuery = `query($q:String!,$after:String){
   search(type:ISSUE,query:$q,first:100,after:$after){
     pageInfo{hasNextPage endCursor}
     nodes{... on PullRequest{number url title body state isDraft isCrossRepository reviewDecision
+      repository{nameWithOwner}
       headRefName baseRefName headRefOid author{login}
       assignees(first:50){nodes{login}}
       reviewRequests(first:50){nodes{requestedReviewer{... on User{login}}}}
@@ -111,10 +113,13 @@ type gqlPull struct {
 	IsDraft           bool    `json:"isDraft"`
 	IsCrossRepository bool    `json:"isCrossRepository"`
 	ReviewDecision    *string `json:"reviewDecision"`
-	HeadRefName       string  `json:"headRefName"`
-	BaseRefName       string  `json:"baseRefName"`
-	HeadRefOid        string  `json:"headRefOid"`
-	Author            *struct {
+	Repository        struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+	HeadRefName string `json:"headRefName"`
+	BaseRefName string `json:"baseRefName"`
+	HeadRefOid  string `json:"headRefOid"`
+	Author      *struct {
 		Login string `json:"login"`
 	} `json:"author"`
 	Assignees struct {
@@ -135,7 +140,10 @@ type gqlPull struct {
 // pullSearch is the search qualifiers for q over the bound repository,
 // newest first. Closed is is:closed is:unmerged (GitHub's closed includes
 // merged); reviewer is review-requested:, which stops matching once that
-// reviewer has reviewed; approved is GitHub's review decision.
+// reviewer has reviewed; approved is GitHub's review decision. What the
+// caller typed — the text and every value — is search terms, never search
+// syntax: a qualifier, OR or parenthesis in it would widen the repository
+// and the filters above (repeated repo: qualifiers are OR-ed).
 func (a *Adapter) pullSearch(q repoport.MRQuery) string {
 	parts := []string{"repo:" + a.cfg.Locator, "is:pr"}
 	switch q.State {
@@ -147,13 +155,13 @@ func (a *Adapter) pullSearch(q repoport.MRQuery) string {
 		parts = append(parts, "is:closed", "is:unmerged")
 	}
 	if q.Assignee.Name != "" {
-		parts = append(parts, "assignee:"+q.Assignee.Name)
+		parts = append(parts, "assignee:"+searchValue(q.Assignee.Name))
 	}
 	if q.Author.Name != "" {
-		parts = append(parts, "author:"+q.Author.Name)
+		parts = append(parts, "author:"+searchValue(q.Author.Name))
 	}
 	if q.Reviewer.Name != "" {
-		parts = append(parts, "review-requested:"+q.Reviewer.Name)
+		parts = append(parts, "review-requested:"+searchValue(q.Reviewer.Name))
 	}
 	switch q.Draft {
 	case repoport.TriYes:
@@ -168,22 +176,36 @@ func (a *Adapter) pullSearch(q repoport.MRQuery) string {
 		parts = append(parts, "-review:approved")
 	}
 	if t := strings.TrimSpace(q.Target); t != "" {
-		parts = append(parts, "base:"+t)
+		parts = append(parts, "base:"+searchValue(t))
 	}
 	for _, l := range q.Labels {
 		parts = append(parts, labelQualifier(l))
 	}
-	if q.Text != "" {
-		parts = append(parts, q.Text)
+	// Each word of the text is one quoted term; search has no escape for a
+	// quote inside the quotes, so one is dropped.
+	for _, w := range strings.Fields(strings.ReplaceAll(q.Text, `"`, " ")) {
+		parts = append(parts, `"`+w+`"`)
 	}
 	return strings.Join(append(parts, "sort:created-desc"), " ")
+}
+
+// searchValue is a qualifier's value as one search term: as it is when it
+// holds nothing search reads as syntax, else quoted (a quote inside dropped).
+func searchValue(v string) string {
+	v = strings.TrimSpace(v)
+	if !strings.ContainsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"()`, r) }) {
+		return v
+	}
+	return `"` + strings.ReplaceAll(v, `"`, "") + `"`
 }
 
 // searchPulls runs the GraphQL search, paged to the 300 bound. Approved is
 // the review decision: APPROVED is true, any other false; GitHub says null
 // when the repository requires no review and none decided — false when the
 // query asked about approval (it is not approved), nil otherwise (the list
-// did not say).
+// did not say). A node of another repository is dropped, whatever the
+// query: the list is the bound repository's, and its numbers are this
+// repository's merge requests.
 func (a *Adapter) searchPulls(ctx context.Context, q repoport.MRQuery) ([]repoport.MRInfo, error) {
 	vars := map[string]any{"q": a.pullSearch(q)}
 	var out []repoport.MRInfo
@@ -201,7 +223,7 @@ func (a *Adapter) searchPulls(ctx context.Context, q repoport.MRQuery) ([]repopo
 			return nil, err
 		}
 		for _, p := range data.Search.Nodes {
-			if p.Number == 0 {
+			if p.Number == 0 || !strings.EqualFold(p.Repository.NameWithOwner, a.cfg.Locator) {
 				continue
 			}
 			out = append(out, p.info(q.Approved != repoport.TriAny))

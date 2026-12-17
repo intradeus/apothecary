@@ -3,7 +3,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	"apothecary/internal/account/auth"
 	"apothecary/internal/adapters/fake"
+	"apothecary/internal/adapters/github"
 	"apothecary/internal/engine"
 	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
@@ -314,6 +318,39 @@ func TestMergeRequestListFiltersReachTheHost(t *testing.T) {
 	}
 	if got := primary.take(); len(got) != 0 {
 		t.Errorf("refused lists asked the host %+v", got)
+	}
+}
+
+// A workshop viewer lists merge requests with the owner's GitHub
+// integration: what they type cannot reach past the workshop's repository,
+// neither as search syntax nor through what the search answers.
+func TestMergeRequestListStaysInTheWorkshopRepository(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	var searches []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		searches = append(searches, fmt.Sprint(b.Variables["q"]))
+		_, _ = w.Write([]byte(`{"data":{"search":{"pageInfo":{"hasNextPage":false},"nodes":[
+			{"number":5,"title":"ours","state":"OPEN","repository":{"nameWithOwner":"lu/greeter"}},
+			{"number":6,"title":"secret","body":"private","state":"OPEN","repository":{"nameWithOwner":"owner/private-other"}}]}}}`))
+	})
+	mux.HandleFunc("GET /repos/lu/greeter/pulls", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`[]`)) })
+	gh := httptest.NewServer(mux)
+	t.Cleanup(gh.Close)
+	x.res.RepoHost = github.New(github.Config{BaseURL: gh.URL, Token: "tok", Locator: "lu/greeter"})
+	viewer := x.account(t, "viewer", auth.RoleMember)
+	x.share(t, testProject, "viewer", confstore.MemberViewer)
+
+	data := x.expect(t, "viewer", viewer, "GET", "/api/projects/"+testProject+"/mrs?q="+url.QueryEscape("repo:owner/private-other"), nil, http.StatusOK)
+	if rows := decode[MRListPage](t, data).MRs; len(rows) != 1 || rows[0].MR.Ref.IID != 5 || strings.Contains(string(data), "secret") {
+		t.Errorf("rows = %s", data)
+	}
+	if want := `repo:lu/greeter is:pr is:open "repo:owner/private-other" sort:created-desc`; !slices.Contains(searches, want) {
+		t.Errorf("searches = %q, want %q", searches, want)
 	}
 }
 

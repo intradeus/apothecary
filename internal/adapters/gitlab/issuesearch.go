@@ -6,7 +6,10 @@ package gitlab
 // position in its own list, so the next page resumes every list where this
 // one stopped and skips nothing. A project inside a configured group shows
 // its issues through both scopes: a copy already listed is dropped, on this
-// page and on the next.
+// page and on the next. Several issue types are one list per scope and type
+// (issue_type takes one value), merged the same way: the host filters every
+// row, so a page reads at most a page or two of each list, however sparse
+// the types.
 
 import (
 	"context"
@@ -33,10 +36,11 @@ type searchCursor struct {
 	Keys []string  `json:"keys,omitempty"`
 }
 
-// scopeList reads one scope's list from a position, a page of the search's
-// size at a time.
+// scopeList reads one scope's list (of one issue type, when the search
+// names several) from a position, a page of the search's size at a time.
 type scopeList struct {
 	path   string
+	params url.Values
 	offset int // rows consumed
 	buf    []trackerport.SourceTicket
 	end    bool // nothing past buf
@@ -44,35 +48,39 @@ type scopeList struct {
 
 // issueMerge is one Search call over the scopes.
 type issueMerge struct {
-	s      *Issues
-	params url.Values
-	per    int
-	lists  []*scopeList
-	from   searchCursor
-	// keep drops rows the host could not filter out (nil = keep all); a
-	// dropped row still counts as consumed, so the cursor moves past it.
-	keep func(trackerport.SourceTicket) bool
+	s     *Issues
+	per   int
+	lists []*scopeList
+	from  searchCursor
 }
 
-func newIssueMerge(s *Issues, scopes []string, params url.Values, per int, cursor string) (*issueMerge, error) {
-	m := &issueMerge{s: s, params: params, per: per}
-	at := make([]int, len(scopes))
+// newIssueMerge lists each scope once, or once per issue type when types
+// names several (each list's issue_type one of them).
+func newIssueMerge(s *Issues, scopes, types []string, params url.Values, per int, cursor string) (*issueMerge, error) {
+	m := &issueMerge{s: s, per: per}
+	for _, path := range scopes {
+		if len(types) == 0 {
+			m.lists = append(m.lists, &scopeList{path: path, params: params})
+		}
+		for _, typ := range types {
+			p := maps.Clone(params)
+			p.Set("issue_type", typ)
+			m.lists = append(m.lists, &scopeList{path: path, params: p})
+		}
+	}
 	if cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(cursor)
 		if err == nil {
 			err = json.Unmarshal(raw, &m.from)
 		}
-		if err != nil || len(m.from.At) != len(scopes) {
+		if err != nil || len(m.from.At) != len(m.lists) {
 			return nil, fmt.Errorf("gitlab: bad search cursor %q", cursor)
 		}
-		at = m.from.At
-	}
-	for i, path := range scopes {
-		l := &scopeList{path: path, offset: at[i]}
-		if at[i] < 0 {
-			l.offset, l.end = 0, true
+		for i, l := range m.lists {
+			if l.offset = m.from.At[i]; l.offset < 0 {
+				l.offset, l.end = 0, true
+			}
 		}
-		m.lists = append(m.lists, l)
 	}
 	return m, nil
 }
@@ -82,7 +90,7 @@ func newIssueMerge(s *Issues, scopes []string, params url.Values, per int, curso
 // skips what was consumed.
 func (m *issueMerge) head(ctx context.Context, l *scopeList) (*trackerport.SourceTicket, error) {
 	for len(l.buf) == 0 && !l.end {
-		params := maps.Clone(m.params)
+		params := maps.Clone(l.params)
 		params.Set("page", strconv.Itoa(l.offset/m.per+1))
 		var rows []issueJSON
 		if _, err := m.s.a.api(ctx, http.MethodGet, l.path+"?"+params.Encode(), nil, &rows); err != nil {
@@ -120,7 +128,7 @@ func (m *issueMerge) page(ctx context.Context) (trackerport.SearchPage, error) {
 		var next *trackerport.SourceTicket
 		for _, l := range m.lists {
 			h, err := m.head(ctx, l)
-			for err == nil && h != nil && (seen[h.Key] || m.keep != nil && !m.keep(*h)) {
+			for err == nil && h != nil && seen[h.Key] {
 				l.pop()
 				h, err = m.head(ctx, l)
 			}

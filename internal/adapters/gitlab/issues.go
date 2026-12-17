@@ -307,7 +307,7 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	case trackerport.DoneOnly:
 		params.Set("state", "closed")
 	}
-	keep, unapplied, empty := filterParams(params, q.Filter, q.Done)
+	types, unapplied, empty := filterParams(params, q.Filter, q.Done)
 	if empty {
 		return trackerport.SearchPage{Unapplied: append(projectUnapplied, unapplied...)}, nil
 	}
@@ -326,11 +326,10 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	if len(scopes) == 0 {
 		scopes = []string{"/issues"}
 	}
-	m, err := newIssueMerge(s, scopes, params, limit, q.Cursor)
+	m, err := newIssueMerge(s, scopes, types, params, limit, q.Cursor)
 	if err != nil {
 		return trackerport.SearchPage{}, err
 	}
-	m.keep = keep
 	page, err := m.page(ctx)
 	page.Unapplied = append(projectUnapplied, unapplied...)
 	return page, err
@@ -344,9 +343,9 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 func (s *Issues) keyHit(ctx context.Context, q trackerport.SearchQuery, in issueJSON, project string) (trackerport.SearchPage, error) {
 	t := s.toTicket(in, project)
 	v := url.Values{}
-	keep, unapplied, _ := filterParams(v, q.Filter, trackerport.DoneAny)
+	types, unapplied, _ := filterParams(v, q.Filter, trackerport.DoneAny)
 	out := trackerport.SearchPage{Unapplied: unapplied}
-	if q.Done != trackerport.DoneAny && (q.Done == trackerport.DoneOnly) != t.Done || keep != nil && !keep(t) {
+	if q.Done != trackerport.DoneAny && (q.Done == trackerport.DoneOnly) != t.Done || len(types) > 0 && !slices.Contains(types, t.TypeID) {
 		return out, nil
 	}
 	if st := v.Get("state"); st != "" && st != t.StatusID {
@@ -393,12 +392,14 @@ func (s *Issues) keyHit(ctx context.Context, q trackerport.SearchQuery, in issue
 }
 
 // filterParams adds the structured filter to the issues API's query. Its
-// keep is the part the host cannot take, applied in the engine (nil = keep
-// every row); unapplied names the statuses and types GitLab does not have
-// (the rest of the selection still applies, as on GitHub); empty is a
-// filter no issue can match (its status contradicts the done filter),
-// answered without a call.
-func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.DoneFilter) (keep func(trackerport.SourceTicket) bool, unapplied []repoport.Unapplied, empty bool) {
+// types are the issue_type values to list one by one (nil = one list, of
+// v as it is): issue_type takes one value, so several are one list each,
+// merged (newIssueMerge) — an issue has one type, so no row is in two;
+// unapplied names the statuses and types GitLab does not have (the rest of
+// the selection still applies, as on GitHub); empty is a filter no issue
+// can match (its status contradicts the done filter), answered without a
+// call.
+func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.DoneFilter) (types []string, unapplied []repoport.Unapplied, empty bool) {
 	switch {
 	case f.Assignee.Me:
 		v.Set("scope", "assigned_to_me")
@@ -443,13 +444,13 @@ func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.Don
 		}
 		v.Set("state", state)
 	}
-	var types, otherTypes []string
+	var known, otherTypes []string
 	for _, t := range f.Types {
 		switch id := typeID(t); {
 		case id == "":
 			otherTypes = append(otherTypes, t)
-		case !slices.Contains(types, id):
-			types = append(types, id)
+		case !slices.Contains(known, id):
+			known = append(known, id)
 		}
 	}
 	if len(otherTypes) > 0 {
@@ -457,15 +458,13 @@ func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.Don
 			Reason: fmt.Sprintf("GitLab has no issue type %s", strings.Join(otherTypes, ", "))})
 	}
 	switch {
-	case len(types) == 1:
-		v.Set("issue_type", types[0])
-	case len(types) > 1:
-		// issue_type takes one value: the host has no such parameter for
-		// several, so the engine keeps the rows of any listed type.
+	case len(known) == 1:
+		v.Set("issue_type", known[0])
+	case len(known) > 1:
 		v.Del("issue_type")
-		keep = func(t trackerport.SourceTicket) bool { return slices.Contains(types, t.TypeID) }
+		types = known
 	}
-	return keep, unapplied, false
+	return types, unapplied, false
 }
 
 // typeID is a type name's (or id's) issue_type; "" when none is known.
