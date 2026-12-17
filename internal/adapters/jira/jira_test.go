@@ -415,6 +415,72 @@ func TestSearchBareNumberObeysTicketFilter(t *testing.T) {
 	}
 }
 
+// A bare number under a view's project is tried in that project, however
+// long ago it was active: the recent projects are not probed. The hit is
+// still re-checked through JQL with every filter, so one another filter
+// excludes is no hit; a project outside the configured filter is not even
+// fetched (Fetch keeps to the configured scope).
+func TestSearchBareNumberUsesSelectedProject(t *testing.T) {
+	var fetched, jqls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/rest/api/3/project/search"):
+			w.Write([]byte(`{"values":[{"key":"A"},{"key":"B"},{"key":"C"},{"key":"D"},{"key":"E"},{"key":"F"},{"key":"G"},{"key":"H"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/rest/api/3/issue/"):
+			key := strings.TrimPrefix(r.URL.Path, "/rest/api/3/issue/")
+			fetched = append(fetched, key)
+			w.Write([]byte(`{"key":"` + key + `","fields":{"summary":"` + key + `"}}`))
+		default:
+			var body struct{ JQL string }
+			json.NewDecoder(r.Body).Decode(&body)
+			jqls = append(jqls, body.JQL)
+			// ZED-12 is TODO; ZED-13 is not; nothing is in ABC.
+			if strings.Contains(body.JQL, `key in ("ZED-12")`) && !strings.HasPrefix(body.JQL, "(project = ABC)") {
+				w.Write([]byte(`{"issues":[{"key":"ZED-12","fields":{}}]}`))
+				return
+			}
+			w.Write([]byte(`{"issues":[]}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	todoInZed := trackerport.TicketFilter{Project: "zed", Statuses: []string{"TODO"}}
+	for _, tc := range []struct {
+		name, jql, text string
+		want, fetched   []string
+		firstJQL        string
+	}{
+		{name: "#12", text: "#12", want: []string{"ZED-12"}, fetched: []string{"ZED-12"},
+			firstJQL: `(key in ("ZED-12")) AND project = "zed" AND status in ("TODO") ORDER BY updated DESC`},
+		{name: "excluded by status", text: "13", fetched: []string{"ZED-13"},
+			firstJQL: `(key in ("ZED-13")) AND project = "zed" AND status in ("TODO") ORDER BY updated DESC`},
+		{name: "outside the configured scope", jql: "project = ABC", text: "12",
+			firstJQL: `(project = ABC) AND (text ~ "12*") AND project = "zed" AND status in ("TODO") ORDER BY updated DESC`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetched, jqls = nil, nil
+			c := New(Config{BaseURL: srv.URL, Email: "a@b.c", Token: "tok", JQL: tc.jql})
+			page, err := c.Search(ctx, trackerport.SearchQuery{Text: tc.text, Filter: todoInZed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, tk := range page.Tickets {
+				got = append(got, tk.Key)
+			}
+			if !reflect.DeepEqual(got, tc.want) || page.Unapplied != nil {
+				t.Errorf("page = %+v, want %v", page, tc.want)
+			}
+			if !reflect.DeepEqual(fetched, tc.fetched) {
+				t.Errorf("fetched %v, want %v", fetched, tc.fetched)
+			}
+			if len(jqls) == 0 || jqls[0] != tc.firstJQL {
+				t.Errorf("jqls = %q, want %q first", jqls, tc.firstJQL)
+			}
+		})
+	}
+}
+
 // Labels walks GET /label by startAt until isLast.
 func TestLabelsPages(t *testing.T) {
 	var starts []string

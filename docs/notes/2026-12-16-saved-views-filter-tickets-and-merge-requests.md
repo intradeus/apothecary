@@ -39,11 +39,15 @@ as a username, and read at query time:
 - tickets: pushed into the tracker's own current-user construct, so the
   tracker answers who the credential is: Jira `assignee = currentUser()`,
   GitHub `assignee:@me`, GitLab `scope=assigned_to_me`; the fake compares
-  with its configured `User`. GitLab answers a search for one issue's key
-  by reading that issue, so there it checks the issue's assignees against
-  the token's user (`Whoami`) itself; a Whoami failure fails the search.
-  Within a project filter, a short key (`#5`) is that project's issue and
-  a key of another project matches nothing;
+  with its configured `User`. GitLab and GitHub answer a search for one
+  issue's key by reading that issue (search text `#5` would match every
+  issue mentioning it), so there the adapter checks the issue against the
+  filter itself, *me* against the token's user (`Whoami`); a Whoami
+  failure fails the search. Within a project filter, a short key (`#5`)
+  is that project's issue and a key of another project matches nothing.
+  Jira resolves a bare number (`12`, `#12`) in the filter's project when
+  it names one by key, else in the configured or recently active
+  projects, and re-asks JQL with every filter whether the hits match;
 - merge requests: `engine/mrs.Service.ListMRs` asks the integration's
   `RepoHost.Whoami` and puts the login in every field that said *me*
   (assignee, author, reviewer), so adapters only ever see usernames. A

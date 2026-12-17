@@ -167,9 +167,11 @@ func parseTime(s string) time.Time {
 const searchCap = 1000
 
 // Search runs GitHub's issue search over the configured repositories, one
-// page (the cursor is the page number) at a time: an issue key with no
-// filter looks the issue up directly, anything else is a search whose
-// qualifiers come from the filter (searchQualifiers) and the done filter,
+// page (the cursor is the page number) at a time. An issue key looks the
+// issue up directly — search has no exact-number qualifier, and "#5" as
+// search text matches every issue that mentions it — and the hit is then
+// checked against the filter here (keyHit). Anything else is a search whose
+// qualifiers come from the filter (issueFilter) and the done filter,
 // followed by the text; empty text is no text clause — nothing is implied
 // (no "assigned to me" any more). Pull requests (which the issues API also
 // returns) are dropped.
@@ -186,20 +188,17 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 		}
 		page = n
 	}
+	f := s.issueFilter(sq.Filter, sq.Done)
 	query := strings.TrimSpace(sq.Text)
-	if issueKeyRe.MatchString(query) && page == 1 && filterZero(sq.Filter) {
-		if t, err := s.Fetch(ctx, query); err == nil {
-			var out trackerport.SearchPage
-			if sq.Done == trackerport.DoneAny || (sq.Done == trackerport.DoneOnly) == t.Done {
-				out.Tickets = []trackerport.SourceTicket{t}
-			}
-			return out, nil
+	if issueKeyRe.MatchString(query) && page == 1 {
+		if it, repo, err := s.fetchIssue(ctx, query); err == nil {
+			return s.keyHit(ctx, it, repo, f)
 		}
 	}
-	q, unapplied, empty := s.searchQualifiers(sq.Filter, sq.Done)
-	if empty {
-		return trackerport.SearchPage{Unapplied: unapplied}, nil
+	if f.empty {
+		return trackerport.SearchPage{Unapplied: f.unapplied}, nil
 	}
+	q := f.qualifiers()
 	if query != "" {
 		q += " " + query
 	}
@@ -211,7 +210,7 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 	if _, err := s.a.api(ctx, http.MethodGet, p, nil, &out); err != nil {
 		return trackerport.SearchPage{}, err
 	}
-	res := trackerport.SearchPage{Unapplied: unapplied}
+	res := trackerport.SearchPage{Unapplied: f.unapplied}
 	for _, it := range out.Items {
 		if it.PullRequest != nil {
 			continue
@@ -224,14 +223,33 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 	return res, nil
 }
 
-// filterZero: the filter narrows nothing.
-func filterZero(f trackerport.TicketFilter) bool {
-	return f.Assignee.IsZero() && f.Project == "" && len(f.Statuses) == 0 && len(f.Types) == 0 && len(f.Labels) == 0
+// keyHit is the page of an issue looked up by its key: the issue when it
+// passes the filter, else none, with the filter's Unapplied either way.
+// GitHub has no endpoint that checks one issue against search qualifiers,
+// so the engine checks the fields search would have matched; Me is the
+// token's login (Whoami), asked only when the filter holds it.
+func (s *Issues) keyHit(ctx context.Context, it issueJSON, repo string, f issueFilter) (trackerport.SearchPage, error) {
+	out := trackerport.SearchPage{Unapplied: f.unapplied}
+	if f.empty {
+		return out, nil
+	}
+	me := ""
+	if f.assignee.Me {
+		login, err := s.a.Whoami(ctx)
+		if err != nil {
+			return trackerport.SearchPage{}, err
+		}
+		me = login
+	}
+	if f.matches(it, repo, me) {
+		out.Tickets = []trackerport.SourceTicket{toTicket(it, repo)}
+	}
+	return out, nil
 }
 
-// searchQualifiers turns the filter and the done filter into search
-// qualifiers, after "is:issue" and the repository scope, and names what
-// search cannot express:
+// issueFilter is a ticket filter and a done filter as GitHub can apply
+// them, worked out once for both a search (qualifiers) and a key lookup
+// (matches):
 //   - Project narrows the scope to that repository when it is one of the
 //     source's (any "owner/name" when the source lists none — the token's
 //     reach is its scope); another is Unapplied, the whole scope searched.
@@ -244,30 +262,27 @@ func filterZero(f trackerport.TicketFilter) bool {
 //   - Types: an issue has the one type "issue", so a selection holding it
 //     is every issue (no clause); one without it is Unapplied.
 //   - Labels: one label:"x" each (all must be on the issue).
-func (s *Issues) searchQualifiers(f trackerport.TicketFilter, done trackerport.DoneFilter) (q string, unapplied []repoport.Unapplied, empty bool) {
-	q = "is:issue"
-	scope := s.repos
+type issueFilter struct {
+	scope     []string // the repositories searched; none is all the token sees
+	project   string   // the one repository Project narrowed to, if it did
+	assignee  repoport.UserMatch
+	state     string // "open", "closed", or "" for either
+	labels    []string
+	unapplied []repoport.Unapplied
+	empty     bool // nothing can match
+}
+
+func (s *Issues) issueFilter(f trackerport.TicketFilter, done trackerport.DoneFilter) issueFilter {
+	out := issueFilter{scope: s.repos, assignee: f.Assignee}
 	if p := strings.TrimSpace(f.Project); p != "" {
 		switch {
-		case len(s.repos) == 0 && issueRepoRe.MatchString(p):
-			scope = []string{p}
-		case slices.ContainsFunc(s.repos, func(r string) bool { return strings.EqualFold(r, p) }):
-			scope = []string{p}
+		case len(s.repos) == 0 && issueRepoRe.MatchString(p),
+			slices.ContainsFunc(s.repos, func(r string) bool { return strings.EqualFold(r, p) }):
+			out.scope, out.project = []string{p}, p
 		default:
-			unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterProject,
+			out.unapplied = append(out.unapplied, repoport.Unapplied{Filter: repoport.FilterProject,
 				Reason: fmt.Sprintf("%s is not a repository of this ticket source; every one of its repositories is searched", p)})
 		}
-	}
-	for _, r := range scope {
-		q += " repo:" + r
-	}
-	switch a := f.Assignee; {
-	case a.Me:
-		q += " assignee:@me"
-	case a.None:
-		q += " no:assignee"
-	case a.Name != "":
-		q += " assignee:" + strings.TrimPrefix(strings.TrimSpace(a.Name), "@")
 	}
 	var open, closed bool
 	var other []string
@@ -282,41 +297,106 @@ func (s *Issues) searchQualifiers(f trackerport.TicketFilter, done trackerport.D
 		}
 	}
 	if len(other) > 0 {
-		unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterStatus,
+		out.unapplied = append(out.unapplied, repoport.Unapplied{Filter: repoport.FilterStatus,
 			Reason: fmt.Sprintf("GitHub issues are open or closed, never %s", strings.Join(other, ", "))})
 	}
-	state := ""
 	if open != closed {
-		state = "open"
+		out.state = "open"
 		if closed {
-			state = "closed"
+			out.state = "closed"
 		}
 	}
 	switch done {
 	case trackerport.DoneOpen:
-		if state == "closed" {
-			return "", unapplied, true
-		}
-		state = "open"
+		out.empty = out.state == "closed"
+		out.state = "open"
 	case trackerport.DoneOnly:
-		if state == "open" {
-			return "", unapplied, true
-		}
-		state = "closed"
-	}
-	if state != "" {
-		q += " state:" + state
+		out.empty = out.state == "open"
+		out.state = "closed"
 	}
 	if len(f.Types) > 0 && !slices.ContainsFunc(f.Types, func(t string) bool {
 		return strings.EqualFold(t, issueType.ID) || strings.EqualFold(t, issueType.Name)
 	}) {
-		unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterType,
+		out.unapplied = append(out.unapplied, repoport.Unapplied{Filter: repoport.FilterType,
 			Reason: fmt.Sprintf("GitHub issues have the one type %q, never %s", issueType.Name, strings.Join(f.Types, ", "))})
 	}
 	for _, l := range f.Labels {
+		if l = strings.TrimSpace(l); l != "" {
+			out.labels = append(out.labels, l)
+		}
+	}
+	return out
+}
+
+// qualifiers is the search query of the filter, "is:issue" and the
+// repository scope first.
+func (f issueFilter) qualifiers() string {
+	q := "is:issue"
+	for _, r := range f.scope {
+		q += " repo:" + r
+	}
+	switch a := f.assignee; {
+	case a.Me:
+		q += " assignee:@me"
+	case a.None:
+		q += " no:assignee"
+	case a.Name != "":
+		q += " assignee:" + strings.TrimPrefix(strings.TrimSpace(a.Name), "@")
+	}
+	if f.state != "" {
+		q += " state:" + f.state
+	}
+	for _, l := range f.labels {
 		q += " " + labelQualifier(l)
 	}
-	return q, unapplied, false
+	return q
+}
+
+// matches reports whether the issue of repo passes the filter the way its
+// search qualifiers would (logins and labels match without case, as on
+// GitHub); me is the login Assignee Me stands for. What is Unapplied
+// narrows nothing here either.
+func (f issueFilter) matches(it issueJSON, repo, me string) bool {
+	if f.empty || (f.project != "" && !strings.EqualFold(repo, f.project)) {
+		return false
+	}
+	if f.state != "" && it.State != f.state {
+		return false
+	}
+	// assignees is every assignee (assignee only the first), as search reads it.
+	var logins []string
+	for _, a := range it.Assignees {
+		logins = append(logins, a.Login)
+	}
+	assigned := func(login string) bool {
+		return slices.ContainsFunc(logins, func(l string) bool { return strings.EqualFold(l, login) })
+	}
+	switch a := f.assignee; {
+	case a.Me:
+		if !assigned(me) {
+			return false
+		}
+	case a.None:
+		if len(logins) > 0 {
+			return false
+		}
+	case a.Name != "":
+		if !assigned(strings.TrimPrefix(strings.TrimSpace(a.Name), "@")) {
+			return false
+		}
+	}
+	names := make([]string, len(it.Labels))
+	for i, x := range it.Labels {
+		names[i] = x.Name
+	}
+	for _, l := range f.labels {
+		// As labelQualifier searches it: a quote inside the name is dropped.
+		l = strings.ReplaceAll(l, `"`, "")
+		if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, l) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // issueRepoRe is an "owner/name" repository.
@@ -355,21 +435,30 @@ func (s *Issues) Labels(ctx context.Context) ([]string, error) {
 // new key. 404 (no such issue, or the token cannot see it) and 410 (the
 // issue was deleted) wrap trackerport.ErrTicketNotFound.
 func (s *Issues) Fetch(ctx context.Context, key string) (trackerport.SourceTicket, error) {
-	repo, n, err := s.parseKey(key)
+	it, repo, err := s.fetchIssue(ctx, key)
 	if err != nil {
 		return trackerport.SourceTicket{}, err
+	}
+	return toTicket(it, repo), nil
+}
+
+// fetchIssue is Fetch's issue as GitHub returns it, and its repository.
+func (s *Issues) fetchIssue(ctx context.Context, key string) (issueJSON, string, error) {
+	repo, n, err := s.parseKey(key)
+	if err != nil {
+		return issueJSON{}, "", err
 	}
 	var it issueJSON
 	if status, err := s.a.api(ctx, http.MethodGet, issuePath(repo, n), nil, &it); err != nil {
 		if status == http.StatusNotFound || status == http.StatusGone {
-			return trackerport.SourceTicket{}, fmt.Errorf("%w: %w", trackerport.ErrTicketNotFound, err)
+			return issueJSON{}, "", fmt.Errorf("%w: %w", trackerport.ErrTicketNotFound, err)
 		}
-		return trackerport.SourceTicket{}, err
+		return issueJSON{}, "", err
 	}
 	if it.PullRequest != nil {
-		return trackerport.SourceTicket{}, fmt.Errorf("github: %s#%d is a pull request, not an issue", repo, n)
+		return issueJSON{}, "", fmt.Errorf("github: %s#%d is a pull request, not an issue", repo, n)
 	}
-	return toTicket(it, repoOf(it, repo)), nil
+	return it, repoOf(it, repo), nil
 }
 
 // issueType is the one type a GitHub issue has.

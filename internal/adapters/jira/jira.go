@@ -286,11 +286,12 @@ func parseTime(s string) time.Time {
 //
 // A BARE ISSUE NUMBER ("2624") is resolved first, the way Jira's own quick
 // search does it: JQL has no way to match a key by its number half, so the
-// candidate keys are built from the project(s) in scope and looked up
-// directly. Those lead the first page; whatever the text search also finds
-// follows. Under a ticket filter the hits are re-checked through JQL (`key
-// in (…)` is safe there: every key in it exists), since only Jira can tell
-// whether an issue is assigned to currentUser().
+// candidate keys are built from the filter's project, else the project(s)
+// in scope, and looked up directly (numberHits). Those lead the first page;
+// whatever the text search also finds follows. Under a ticket filter the
+// hits are re-checked through JQL (`key in (…)` is safe there: every key in
+// it exists), since only Jira can tell whether an issue is assigned to
+// currentUser().
 func (c *Client) Search(ctx context.Context, q trackerport.SearchQuery) (trackerport.SearchPage, error) {
 	limit := q.Limit
 	if limit <= 0 || limit > 100 {
@@ -335,10 +336,20 @@ func doneMatches(f trackerport.DoneFilter, done bool) bool {
 }
 
 // numberHits is byNumber narrowed to the query's done and ticket filters.
-// The done state is on the fetched issue; a ticket filter is re-asked of
-// Jira, and a failure there drops the hits (best-effort, like byNumber).
+// The candidate projects are the filter's own project when it names one by
+// its key (a view scoped to a project outside the recent ones still finds
+// its tickets by number), else the ones in scope (scopeProjects). The done
+// state is on the fetched issue; a ticket filter — the project's included,
+// with the configured filter ANDed by buildJQL — is re-asked of Jira, and a
+// failure there drops the hits (best-effort, like byNumber).
 func (c *Client) numberHits(ctx context.Context, number string, q trackerport.SearchQuery) []trackerport.SourceTicket {
-	hits := c.byNumber(ctx, number)
+	var projects []string
+	if p := strings.TrimSpace(q.Filter.Project); projectKeyRe.MatchString(p) {
+		projects = []string{strings.ToUpper(p)}
+	} else {
+		projects = c.scopeProjects(ctx)
+	}
+	hits := c.byNumber(ctx, projects, number)
 	if len(hits) == 0 {
 		return nil
 	}
@@ -465,13 +476,12 @@ func issueNumber(query string) string {
 	return q
 }
 
-// byNumber resolves a bare issue number against the projects in scope. JQL
+// byNumber resolves a bare issue number against the candidate projects. JQL
 // cannot match a key by its number half, and `key in (…)` errors outright on a
 // key that doesn't exist — so each candidate is fetched directly and a 404 is
 // simply "not that project". Best-effort: errors yield no hits rather than
 // failing the search the operator asked for.
-func (c *Client) byNumber(ctx context.Context, number string) []trackerport.SourceTicket {
-	projects := c.scopeProjects(ctx)
+func (c *Client) byNumber(ctx context.Context, projects []string, number string) []trackerport.SourceTicket {
 	var (
 		mu   sync.Mutex
 		wg   sync.WaitGroup
@@ -546,6 +556,9 @@ func (c *Client) scopeProjects(ctx context.Context) []string {
 // maxNumberProbes caps how many projects a bare number is tried against — one
 // GET each, so this is the latency budget of an interactive search box.
 const maxNumberProbes = 8
+
+// projectKeyRe is a Jira project key ("ABC", "ZED_2"), as a key's first half.
+var projectKeyRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 var (
 	projectEqRe = regexp.MustCompile(`(?i)\bproject\s*=\s*"?([A-Za-z][A-Za-z0-9_]*)"?`)
