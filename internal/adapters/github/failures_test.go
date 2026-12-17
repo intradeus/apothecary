@@ -1099,7 +1099,8 @@ func TestIssuesSearchFailuresAndScope(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
 		q, perPage = r.URL.Query().Get("q"), r.URL.Query().Get("per_page")
-		_, _ = w.Write([]byte(`{"items":[{"number":9,"title":"no repo url","updated_at":"not a time"}]}`))
+		_, _ = w.Write([]byte(`{"items":[{"number":9,"title":"no updated time","updated_at":"not a time","repository_url":"https://api.github.com/repos/lu/a"},
+			{"number":10,"title":"no repository, so none of the source's"}]}`))
 	})
 	mux.HandleFunc("GET /repos/lu/a/issues/404", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) })
 	ts := httptest.NewServer(mux)
@@ -1122,7 +1123,7 @@ func TestIssuesSearchFailuresAndScope(t *testing.T) {
 	if err != nil || len(page.Tickets) != 1 || perPage != "10" || q != "is:issue repo:lu/a #404" {
 		t.Fatalf("got %+v, %v, q %q per_page %s", page, err, q, perPage)
 	}
-	if got := page.Tickets[0]; got.Key != "#9" || !got.Updated.IsZero() || got.Assignee != "" {
+	if got := page.Tickets[0]; got.Key != "lu/a#9" || !got.Updated.IsZero() || got.Assignee != "" {
 		t.Errorf("sparse issue = %+v", got)
 	}
 

@@ -70,11 +70,17 @@ func (s *Issues) parseKey(key string) (repo string, n int, err error) {
 	// A key names an issue of the source, never any repository the token
 	// can read: a workshop's viewer reads the source with its owner's
 	// token, and must not reach the owner's other repositories through it.
-	if len(s.repos) > 0 && !slices.ContainsFunc(s.repos, func(r string) bool { return strings.EqualFold(r, repo) }) {
+	if !s.holds(repo) {
 		return "", 0, fmt.Errorf("github: %s is not a repository of this ticket source: %w", repo, trackerport.ErrTicketNotFound)
 	}
 	n, _ = strconv.Atoi(m[2])
 	return repo, n, nil
+}
+
+// holds reports whether repo is one of the source's repositories; a source
+// listing none holds every repository the token sees.
+func (s *Issues) holds(repo string) bool {
+	return len(s.repos) == 0 || slices.ContainsFunc(s.repos, func(r string) bool { return strings.EqualFold(r, repo) })
 }
 
 func issuePath(repo string, n int) string { return fmt.Sprintf("/repos/%s/issues/%d", repo, n) }
@@ -221,7 +227,15 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 		if it.PullRequest != nil {
 			continue
 		}
-		res.Tickets = append(res.Tickets, toTicket(it, repoOf(it, "")))
+		// An issue of another repository is dropped, whatever the query:
+		// the text is GitHub search syntax, and a repo: qualifier in it is
+		// OR-ed with the source's own, which would read the owner's other
+		// repositories with their token.
+		repo := repoOf(it, "")
+		if !s.holds(repo) {
+			continue
+		}
+		res.Tickets = append(res.Tickets, toTicket(it, repo))
 	}
 	if end := page * limit; len(out.Items) == limit && end < min(out.TotalCount, searchCap) {
 		res.Next = strconv.Itoa(page + 1)
@@ -337,7 +351,8 @@ func (s *Issues) issueFilter(f trackerport.TicketFilter, done trackerport.DoneFi
 }
 
 // qualifiers is the search query of the filter, "is:issue" and the
-// repository scope first.
+// repository scope first. A login is one search term (searchValue): one
+// holding a qualifier would widen the scope.
 func (f issueFilter) qualifiers() string {
 	q := "is:issue"
 	for _, r := range f.scope {
@@ -349,7 +364,7 @@ func (f issueFilter) qualifiers() string {
 	case a.None:
 		q += " no:assignee"
 	case a.Name != "":
-		q += " assignee:" + strings.TrimPrefix(strings.TrimSpace(a.Name), "@")
+		q += " assignee:" + searchValue(strings.TrimPrefix(strings.TrimSpace(a.Name), "@"))
 	}
 	if f.state != "" {
 		q += " state:" + f.state

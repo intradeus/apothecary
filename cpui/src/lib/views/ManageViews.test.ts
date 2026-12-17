@@ -1,11 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import type { View } from '$lib/domain/view';
+import type * as confirm from '$lib/ui/confirm.svelte';
 import { confirmDialog } from '$lib/ui/confirm.svelte';
+import ConfirmHost from '$lib/ui/ConfirmHost.svelte';
 import { toast } from '$lib/ui/toast.svelte';
-import { asPhone } from '$test/helpers';
+import { asPhone, deferred } from '$test/helpers';
 import ManageViews from './ManageViews.svelte';
 import { ViewStore } from './views.svelte';
 
@@ -20,7 +22,12 @@ vi.mock('$lib/api', () => ({
 		}
 	}
 }));
-vi.mock('$lib/ui/confirm.svelte', () => ({ confirmDialog: vi.fn() }));
+// confirmDialog is a stand-in; the rest of the module (the state the real
+// ConfirmHost reads) is real, for a test that asks through the real one.
+vi.mock('$lib/ui/confirm.svelte', async (actual) => ({
+	...(await actual<typeof confirm>()),
+	confirmDialog: vi.fn()
+}));
 vi.mock('$lib/ui/toast.svelte', () => ({ toast: vi.fn() }));
 
 const aView = (id: string, name: string): View => ({
@@ -135,6 +142,80 @@ describe('ManageViews', () => {
 		expect(mine).toHaveValue('Mine');
 	});
 
+	// A rename answering after more was typed takes none of it back, and
+	// leaving the field then saves what was typed.
+	it('keeps a name typed while a rename is pending, then saves it', async () => {
+		const s = await store();
+		const first = deferred<View>();
+		vi.mocked(api.views.update)
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce(aView('b', 'Second unsaved'));
+		render(ManageViews, { store: s, open: true });
+		const review = field('Review');
+		await userEvent.clear(review);
+		await userEvent.type(review, 'First pending{Enter}');
+		await userEvent.clear(review);
+		await userEvent.type(review, 'Second unsaved');
+
+		first.resolve(aView('b', 'First pending'));
+		await waitFor(() => expect(s.views[1].name).toBe('First pending'));
+		expect(review).toHaveValue('Second unsaved');
+		expect(review).toHaveFocus();
+
+		await userEvent.tab();
+		await waitFor(() => expect(s.views[1].name).toBe('Second unsaved'));
+		expect(api.views.update).toHaveBeenLastCalledWith(
+			'b',
+			expect.objectContaining({ name: 'Second unsaved' })
+		);
+		expect(review).toHaveValue('Second unsaved');
+	});
+
+	it('keeps a name typed while a rename is pending when that rename is refused', async () => {
+		const s = await store();
+		const first = deferred<View>();
+		vi.mocked(api.views.update)
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce(aView('b', 'Second unsaved'));
+		render(ManageViews, { store: s, open: true });
+		const review = field('Review');
+		await userEvent.clear(review);
+		await userEvent.type(review, 'First pending{Enter}');
+		await userEvent.clear(review);
+		await userEvent.type(review, 'Second unsaved');
+
+		first.reject(new Error('name taken'));
+		expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save the view');
+		expect(review).toHaveValue('Second unsaved');
+
+		await userEvent.tab();
+		await waitFor(() => expect(s.views[1].name).toBe('Second unsaved'));
+		expect(api.views.update).toHaveBeenLastCalledWith(
+			'b',
+			expect.objectContaining({ name: 'Second unsaved' })
+		);
+		expect(review).toHaveValue('Second unsaved');
+	});
+
+	it('saves a name typed back to the old one while a rename is pending', async () => {
+		const s = await store();
+		const first = deferred<View>();
+		vi.mocked(api.views.update)
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce(aView('b', 'Review'));
+		render(ManageViews, { store: s, open: true });
+		const review = field('Review');
+		await userEvent.clear(review);
+		await userEvent.type(review, 'First pending{Enter}');
+		await userEvent.clear(review);
+		await userEvent.type(review, 'Review{Enter}');
+		first.resolve(aView('b', 'First pending'));
+
+		await waitFor(() => expect(api.views.update).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(s.views[1].name).toBe('Review'));
+		expect(review).toHaveValue('Review');
+	});
+
 	it('deletes a view once confirmed', async () => {
 		const s = await store();
 		const ondeleted = vi.fn();
@@ -162,6 +243,33 @@ describe('ManageViews', () => {
 		expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t delete the view');
 		expect(names()).toEqual(['Mine', 'Review', 'Old']);
 		expect(ondeleted).not.toHaveBeenCalled();
+	});
+
+	// The question rises over the sheet that asked it: a confirmation's
+	// layer (--z-confirm) is above a sheet's (--z-drawer), and a press on
+	// Cancel leaves the list as it was.
+	it('asks over the sheet on a phone, through the real dialog', async () => {
+		asPhone();
+		const real = await vi.importActual<typeof confirm>('$lib/ui/confirm.svelte');
+		vi.mocked(confirmDialog).mockImplementation(real.confirmDialog);
+		vi.mocked(api.views.remove).mockResolvedValue(undefined);
+		render(ConfirmHost);
+		render(ManageViews, { store: await store(), open: true });
+		const list = screen.getByRole('dialog', { name: 'Manage views' });
+
+		await userEvent.click(button('Delete Review'));
+		let question = await screen.findByRole('dialog', { name: 'Delete this view?' });
+		expect(question.closest('.scrim')).toHaveClass('confirm');
+		await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(question).not.toBeInTheDocument());
+		expect(list).toBeInTheDocument();
+		expect(names()).toEqual(['Mine', 'Review', 'Old']);
+
+		await userEvent.click(button('Delete Review'));
+		question = await screen.findByRole('dialog', { name: 'Delete this view?' });
+		await userEvent.click(within(question).getByRole('button', { name: 'Delete view' }));
+		await waitFor(() => expect(names()).toEqual(['Mine', 'Old']));
+		expect(api.views.remove).toHaveBeenCalledWith('b');
 	});
 
 	it('says how to make a view when there is none', async () => {

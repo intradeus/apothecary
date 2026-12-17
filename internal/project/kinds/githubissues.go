@@ -18,7 +18,7 @@ Statuses and types: an issue is open or closed (closed is done), and that is thi
 
 What the ticket search box accepts:
 • owner/repo#123 — that exact issue (a bare #123 works when exactly one repository is listed below).
-• any other words — GitHub's issue search over the listed repositories (its own query syntax works: "label:bug").
+• any other words — GitHub's issue search over the listed repositories (its own query syntax works: "label:bug"); an issue of a repository not listed is never shown.
 • nothing — every issue of the listed repositories; a view's filters narrow it (assignee — me is the token's account —, repository, labels, state).
 The list's open/done filter adds state:open or state:closed. GitHub's search serves at most 1000 results a query.
 

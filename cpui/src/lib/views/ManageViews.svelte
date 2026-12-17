@@ -41,13 +41,35 @@
 		}
 	}
 
-	async function rename(v: View, input: HTMLInputElement) {
-		const name = input.value.trim();
-		if (name === v.name) return;
-		// A blank name is no name: the field goes back to the one it had.
-		const ok =
-			!!name && (await attempt(t('views.saveError'), () => store.update(v.id, name, v.filters)));
-		if (!ok) input.value = v.name;
+	// A name typed and not yet settled, per view: the field shows it over
+	// the view's name, so a rename that answers late (or fails) never takes
+	// back what was typed since it was sent. edits counts each view's
+	// keystrokes, for a rename to tell; sending is the name last sent, for
+	// a name typed back to the view's own while it is pending.
+	let drafts = $state<Record<string, string>>({});
+	const edits = new Map<string, number>();
+	const sending = new Map<string, { name: string }>();
+
+	function typed(id: string, value: string) {
+		drafts[id] = value;
+		edits.set(id, (edits.get(id) ?? 0) + 1);
+	}
+
+	async function rename(v: View) {
+		const id = v.id;
+		const name = (drafts[id] ?? v.name).trim();
+		const at = edits.get(id);
+		// Settled: unless typed in since, the field shows the view's name, the
+		// new one once saved; a blank or refused name the one it had.
+		const settle = () => {
+			if (edits.get(id) === at) delete drafts[id];
+		};
+		if (!name || name === (sending.get(id)?.name ?? v.name)) return settle();
+		const mine = { name };
+		sending.set(id, mine);
+		await attempt(t('views.saveError'), () => store.update(id, name, v.filters));
+		if (sending.get(id) === mine) sending.delete(id);
+		settle();
 	}
 
 	async function remove(v: View) {
@@ -84,12 +106,13 @@
 						<li>
 							<input
 								type="text"
-								value={v.name}
+								value={drafts[v.id] ?? v.name}
 								aria-label={t('views.manage.nameOf', { name: v.name })}
 								autocomplete="off"
 								enterkeyhint="done"
 								onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-								onchange={(e) => rename(v, e.currentTarget)}
+								oninput={(e) => typed(v.id, e.currentTarget.value)}
+								onchange={() => rename(v)}
 							/>
 							<button
 								type="button"

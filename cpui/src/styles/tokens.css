@@ -58,6 +58,7 @@
 	--z-pop: 30; /* popovers, the review composer */
 	--z-modal: 50; /* modal scrims */
 	--z-drawer: 55; /* the mobile drawer */
+	--z-confirm: 58; /* a confirmation (ConfirmHost), over the sheet or dialog that asked it */
 	--z-palette: 60; /* the command palette, above everything */
 	--z-dropdown: 65; /* an open dropdown list, portaled above whatever opened it */
 

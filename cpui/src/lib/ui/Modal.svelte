@@ -19,6 +19,7 @@
 		children,
 		footer,
 		initial,
+		confirm = false,
 		onclose
 	}: {
 		open: boolean;
@@ -34,6 +35,9 @@
 		/** What to focus first (trap's `initial`): by default the first field,
 		 *  else the last button. */
 		initial?: () => HTMLElement | null | undefined;
+		/** A confirmation (ConfirmHost): it stacks over every sheet, since a
+		 *  sheet may be what asked it (--z-confirm). */
+		confirm?: boolean;
 		onclose?: () => void;
 	} = $props();
 
@@ -47,6 +51,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="scrim"
+		class:confirm
 		use:portal
 		transition:scrim
 		onpointerdown={(e) => e.target === e.currentTarget && close()}
@@ -78,6 +83,9 @@
 		align-items: center;
 		justify-content: center;
 		padding: 16px;
+	}
+	.scrim.confirm {
+		z-index: var(--z-confirm);
 	}
 	.dlg {
 		width: var(--w);

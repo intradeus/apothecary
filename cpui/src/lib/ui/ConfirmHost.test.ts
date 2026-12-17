@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,6 +37,17 @@ describe('ConfirmHost', () => {
 		expect(screen.getByText('stops').tagName).toBe('B');
 		expect(action()).toBeInTheDocument();
 		expect(cancel()).toBeInTheDocument();
+	});
+
+	// A sheet's own Delete asks through the host: the question must be
+	// above that sheet (a bottom sheet on a phone covers it otherwise).
+	it('stacks over every sheet and modal', async () => {
+		await ask();
+		expect(screen.getByRole('dialog').closest('.scrim')).toHaveClass('confirm');
+		const tokens = readFileSync(resolve(import.meta.dirname, '../../styles/tokens.css'), 'utf8');
+		const z = (name: string) => Number(new RegExp(`--z-${name}:\\s*(\\d+)`).exec(tokens)?.[1]);
+		expect(z('confirm')).toBeGreaterThan(z('drawer'));
+		expect(z('confirm')).toBeGreaterThan(z('modal'));
 	});
 
 	it('answers yes from the action and closes', async () => {

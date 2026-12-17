@@ -208,6 +208,36 @@ func TestTicketListWarnings(t *testing.T) {
 	}
 }
 
+// A workshop viewer lists tickets with the owner's GitHub Issues
+// integration: a named assignee holding search syntax stays one login, and
+// an issue the search answers from a repository the source does not list
+// is dropped.
+func TestTicketListStaysInTheSourceRepositories(t *testing.T) {
+	x := newTrackerEnv(t)
+	var searches []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		searches = append(searches, r.URL.Query().Get("q"))
+		_, _ = w.Write([]byte(`{"total_count":2,"items":[
+			{"id":1005,"number":5,"title":"ours","state":"open","repository_url":"https://api.github.com/repos/lu/greeter"},
+			{"id":2006,"number":6,"title":"secret","body":"private","state":"open","repository_url":"https://api.github.com/repos/owner/private-other"}]}`))
+	})
+	gh := httptest.NewServer(mux)
+	t.Cleanup(gh.Close)
+	x.srv.Live = tickets.NewLive(x.srv.Conf, stubSources{src: github.NewIssues(github.IssuesConfig{BaseURL: gh.URL, Token: "tok", Repos: []string{"lu/greeter"}})})
+	viewer := x.account(t, "viewer", auth.RoleMember)
+	x.share(t, testProject, "viewer", confstore.MemberViewer)
+
+	data := x.expect(t, "viewer", viewer, "GET", "/api/projects/"+testProject+"/tickets?assignee="+url.QueryEscape("alice repo:owner/private-other"), nil, http.StatusOK)
+	page := decode[TicketPage](t, data)
+	if len(page.Tickets) != 1 || page.Tickets[0].Key != "lu/greeter#5" || strings.Contains(string(data), "secret") || strings.Contains(string(data), "private") {
+		t.Errorf("page = %s", data)
+	}
+	if want := `is:issue repo:lu/greeter assignee:"alice repo:owner/private-other" state:open`; !slices.Contains(searches, want) {
+		t.Errorf("searches = %q, want %q", searches, want)
+	}
+}
+
 // The labels a ticket filter may name: a remote tracker's list, the
 // internal tracker's in use.
 func TestTicketLabels(t *testing.T) {

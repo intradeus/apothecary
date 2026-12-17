@@ -349,6 +349,9 @@ func TestIssuesSearchFilterQualifiers(t *testing.T) {
 			want: "is:issue repo:lu/a assignee:@me"},
 		{name: "login", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "ann"}},
 			want: "is:issue repo:lu/a assignee:ann"},
+		// A login is one term: one holding a qualifier cannot widen the scope.
+		{name: "login holding a qualifier", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "alice repo:owner/private-other"}},
+			want: `is:issue repo:lu/a assignee:"alice repo:owner/private-other"`},
 		{name: "unassigned", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}},
 			want: "is:issue repo:lu/a no:assignee"},
 		{name: "labels", repos: []string{"lu/a"}, text: "crash", filter: trackerport.TicketFilter{Labels: []string{"bug", "good first issue"}},

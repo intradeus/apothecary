@@ -1,10 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { createRawSnippet } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import type { View, ViewFilters } from '$lib/domain/view';
+import type * as confirm from '$lib/ui/confirm.svelte';
 import { confirmDialog } from '$lib/ui/confirm.svelte';
+import ConfirmHost from '$lib/ui/ConfirmHost.svelte';
 import { toast } from '$lib/ui/toast.svelte';
 import { asPhone, deferred } from '$test/helpers';
 import ViewSheet from './ViewSheet.svelte';
@@ -21,7 +23,12 @@ vi.mock('$lib/api', () => ({
 		}
 	}
 }));
-vi.mock('$lib/ui/confirm.svelte', () => ({ confirmDialog: vi.fn() }));
+// confirmDialog is a stand-in; the rest of the module (the state the real
+// ConfirmHost reads) is real, for a test that asks through the real one.
+vi.mock('$lib/ui/confirm.svelte', async (actual) => ({
+	...(await actual<typeof confirm>()),
+	confirmDialog: vi.fn()
+}));
 vi.mock('$lib/ui/toast.svelte', () => ({ toast: vi.fn() }));
 
 const aView = (over: Partial<View> = {}): View => ({
@@ -194,6 +201,38 @@ describe('ViewSheet', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
 		expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t delete the view');
 		expect(s.views).toHaveLength(1);
+	});
+
+	// The question rises over the sheet that asked it: a confirmation's
+	// layer (--z-confirm) is above a sheet's (--z-drawer). Cancel leaves the
+	// editor as it was, its edits kept.
+	it('asks over the sheet on a phone, through the real dialog', async () => {
+		asPhone();
+		const real = await vi.importActual<typeof confirm>('$lib/ui/confirm.svelte');
+		vi.mocked(confirmDialog).mockImplementation(real.confirmDialog);
+		vi.mocked(api.views.remove).mockResolvedValue(undefined);
+		const v = aView();
+		const s = await store([v]);
+		const ondeleted = vi.fn();
+		render(ConfirmHost);
+		render(ViewSheet, { store: s, open: true, view: v, filters: v.filters, editor, ondeleted });
+		await userEvent.clear(nameField());
+		await userEvent.type(nameField(), 'Renamed');
+
+		await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		let question = await screen.findByRole('dialog', { name: 'Delete this view?' });
+		expect(question.closest('.scrim')).toHaveClass('confirm');
+		await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(question).not.toBeInTheDocument());
+		expect(screen.getByRole('dialog', { name: 'Edit view' })).toBeInTheDocument();
+		expect(nameField()).toHaveValue('Renamed');
+		expect(api.views.remove).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		question = await screen.findByRole('dialog', { name: 'Delete this view?' });
+		await userEvent.click(within(question).getByRole('button', { name: 'Delete view' }));
+		await waitFor(() => expect(ondeleted).toHaveBeenCalledWith('v1'));
+		expect(api.views.remove).toHaveBeenCalledWith('v1');
 	});
 
 	it('closes from its close button', async () => {
