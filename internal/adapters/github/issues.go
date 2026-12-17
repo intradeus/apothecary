@@ -190,8 +190,14 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 	}
 	f := s.issueFilter(sq.Filter, sq.Done)
 	query := strings.TrimSpace(sq.Text)
-	if issueKeyRe.MatchString(query) && page == 1 {
-		if it, repo, err := s.fetchIssue(ctx, query); err == nil {
+	if m := issueKeyRe.FindStringSubmatch(query); m != nil && page == 1 {
+		// A short key ("#5", "5") names its issue in the one repository the
+		// project filter narrowed to, as it does in a one-repository source.
+		key := query
+		if m[1] == "" && f.project != "" {
+			key = f.project + "#" + m[2]
+		}
+		if it, repo, err := s.fetchIssue(ctx, key); err == nil {
 			return s.keyHit(ctx, it, repo, f)
 		}
 	}
@@ -275,9 +281,11 @@ type issueFilter struct {
 func (s *Issues) issueFilter(f trackerport.TicketFilter, done trackerport.DoneFilter) issueFilter {
 	out := issueFilter{scope: s.repos, assignee: f.Assignee}
 	if p := strings.TrimSpace(f.Project); p != "" {
+		if i := slices.IndexFunc(s.repos, func(r string) bool { return strings.EqualFold(r, p) }); i >= 0 {
+			p = s.repos[i] // the source's own spelling
+		}
 		switch {
-		case len(s.repos) == 0 && issueRepoRe.MatchString(p),
-			slices.ContainsFunc(s.repos, func(r string) bool { return strings.EqualFold(r, p) }):
+		case len(s.repos) == 0 && issueRepoRe.MatchString(p), slices.Contains(s.repos, p):
 			out.scope, out.project = []string{p}, p
 		default:
 			out.unapplied = append(out.unapplied, repoport.Unapplied{Filter: repoport.FilterProject,
