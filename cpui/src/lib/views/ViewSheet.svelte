@@ -42,22 +42,51 @@
 	} = $props();
 
 	// The form, started over each time the sheet opens: before it renders,
-	// so the editor never starts from the last one's filters.
+	// so the editor never starts from the last one's filters. Each opening
+	// is a session of its own: a save or delete still pending from an
+	// earlier one (the sheet closes while it waits) neither disables, nor
+	// closes, nor errs into, nor navigates away from the editor open now.
 	let name = $state('');
 	let draft = $state.raw<ViewFilters>({});
 	let tried = $state(false);
 	let busy = $state(false);
 	let failed = $state<{ cause: string; detail: string } | null>(null);
+	let session = 0;
 
 	$effect.pre(() => {
 		if (!open) return;
 		untrack(() => {
+			session++;
 			name = view?.name ?? '';
 			draft = filters;
 			tried = false;
+			busy = false;
 			failed = null;
 		});
 	});
+
+	/** A write's outcome, for the session that made it: done, it closes
+	 *  the sheet and tells the page, unless another session has opened
+	 *  since; refused, it shows in the sheet while that session is still
+	 *  open, and as a toast once it is not. Either way the store holds
+	 *  what the engine answered. */
+	async function write<T>(cause: string, run: () => Promise<T>, done: (r: T) => void) {
+		const mine = session;
+		busy = true;
+		failed = null;
+		try {
+			const r = await run();
+			if (mine === session) {
+				open = false;
+				done(r);
+			}
+		} catch (err) {
+			if (mine === session && open) failed = { cause, detail: errorMessage(err) };
+			else toast(`${cause}: ${errorMessage(err)}`, { tone: 'bad' });
+		} finally {
+			if (mine === session) busy = false;
+		}
+	}
 
 	/** Opened on All with filters set: they are what gets saved. */
 	const saveAs = $derived(!view && !filtersEmpty(store.kind, filters));
@@ -76,20 +105,16 @@
 		e.preventDefault();
 		tried = true;
 		if (nameProblem || busy) return;
-		busy = true;
-		failed = null;
-		try {
-			const saved = view
-				? await store.update(view.id, name.trim(), draft)
-				: await store.create(name.trim(), draft);
-			toast(t('views.saved', { name: saved.name }), { tone: 'ok' });
-			open = false;
-			onsaved?.(saved);
-		} catch (err) {
-			failed = { cause: t('views.saveError'), detail: errorMessage(err) };
-		} finally {
-			busy = false;
-		}
+		const id = view?.id;
+		const n = name.trim();
+		await write(
+			t('views.saveError'),
+			() => (id ? store.update(id, n, draft) : store.create(n, draft)),
+			(saved) => {
+				toast(t('views.saved', { name: saved.name }), { tone: 'ok' });
+				onsaved?.(saved);
+			}
+		);
 	}
 
 	async function remove({ id, name: was }: View) {
@@ -100,18 +125,14 @@
 			tone: 'danger'
 		});
 		if (!ok) return;
-		busy = true;
-		failed = null;
-		try {
-			await store.remove(id);
-			toast(t('views.deleted', { name: was }), { tone: 'ok' });
-			open = false;
-			ondeleted?.(id);
-		} catch (err) {
-			failed = { cause: t('views.deleteError'), detail: errorMessage(err) };
-		} finally {
-			busy = false;
-		}
+		await write(
+			t('views.deleteError'),
+			() => store.remove(id),
+			() => {
+				toast(t('views.deleted', { name: was }), { tone: 'ok' });
+				ondeleted?.(id);
+			}
+		);
 	}
 </script>
 

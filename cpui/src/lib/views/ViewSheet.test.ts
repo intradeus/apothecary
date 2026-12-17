@@ -213,6 +213,91 @@ describe('ViewSheet', () => {
 		expect(nameField()).toHaveValue('');
 	});
 
+	it('keeps a save pending from an earlier opening out of the editor open now', async () => {
+		const s = await store([]);
+		const onsaved = vi.fn();
+		const d = deferred<View>();
+		vi.mocked(api.views.create).mockReturnValue(d.promise);
+		const { rerender } = render(ViewSheet, { store: s, open: true, filters: {}, editor, onsaved });
+		await userEvent.type(nameField(), 'First');
+		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+		await rerender({ open: true });
+		await userEvent.type(nameField(), 'Second unsaved view');
+		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+		d.resolve(aView({ id: 'v7', name: 'First' }));
+
+		await waitFor(() => expect(s.views.map((v) => v.id)).toEqual(['v7']));
+		expect(sheet()).toBeInTheDocument();
+		expect(nameField()).toHaveValue('Second unsaved view');
+		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+		expect(onsaved).not.toHaveBeenCalled();
+	});
+
+	it('toasts a save refused after its sheet closed, not into the next one', async () => {
+		const s = await store([]);
+		const d = deferred<View>();
+		vi.mocked(api.views.create).mockReturnValue(d.promise);
+		const { rerender } = render(ViewSheet, { store: s, open: true, filters: {}, editor });
+		await userEvent.type(nameField(), 'Dup');
+		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+		await rerender({ open: true });
+		d.reject(new Error('a view named Dup exists'));
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith('Couldn’t save the view: a view named Dup exists', {
+				tone: 'bad'
+			})
+		);
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+	});
+
+	it('still goes to a view saved after its sheet closed, when none opened since', async () => {
+		const s = await store([]);
+		const onsaved = vi.fn();
+		const d = deferred<View>();
+		vi.mocked(api.views.create).mockReturnValue(d.promise);
+		render(ViewSheet, { store: s, open: true, filters: {}, editor, onsaved });
+		await userEvent.type(nameField(), 'Mine');
+		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+		d.resolve(aView({ id: 'v9', name: 'Mine' }));
+		await waitFor(() =>
+			expect(onsaved).toHaveBeenCalledWith(expect.objectContaining({ id: 'v9' }))
+		);
+	});
+
+	it('keeps a delete pending from an earlier opening out of the editor open now', async () => {
+		const v1 = aView();
+		const v2 = aView({ id: 'v2', name: 'Other', position: 1 });
+		const s = await store([v1, v2]);
+		const ondeleted = vi.fn();
+		const d = deferred<void>();
+		vi.mocked(confirmDialog).mockResolvedValue(true);
+		vi.mocked(api.views.remove).mockReturnValue(d.promise);
+		const props = { store: s, filters: v1.filters, editor, ondeleted };
+		const { rerender } = render(ViewSheet, { ...props, open: true, view: v1 });
+		await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+		await rerender({ ...props, open: true, view: v2, filters: v2.filters });
+		expect(nameField()).toHaveValue('Other');
+		expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+		d.resolve();
+
+		await waitFor(() => expect(s.views.map((v) => v.id)).toEqual(['v2']));
+		expect(sheet()).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+		expect(ondeleted).not.toHaveBeenCalled();
+	});
+
 	it('rises from the bottom on a phone, its actions finger-sized', async () => {
 		asPhone();
 		const v = aView();
