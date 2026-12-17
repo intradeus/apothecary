@@ -22,6 +22,7 @@
 		type ViewFilters
 	} from '$lib/domain/view';
 	import { t } from '$lib/i18n/index.svelte';
+	import Callout from '$lib/ui/Callout.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
@@ -63,19 +64,24 @@
 
 	const ready = $derived(fleet.updatedAt !== null);
 	const onlyRepo = $derived(viewFilters.repo === PRIMARY ? '' : (viewFilters.repo ?? null));
+	const inScope = $derived(fleet.projects.filter((p) => !projectId || p.id === projectId));
+	// The workshops that no longer have the repository the view names
+	// (removed or renamed since it was saved): each is read as if the view
+	// named none, and the notice says so; the view itself is left as saved.
+	const repoGone = $derived(
+		onlyRepo ? inScope.filter((p) => !p.repos.some((r) => r.name === onlyRepo)) : []
+	);
 	// Every published repository of each workshop in scope (one without a
 	// locator has no merge requests), or the one the view names.
 	const sources = $derived<Source[]>(
-		fleet.projects
-			.filter((p) => !projectId || p.id === projectId)
-			.flatMap((p) =>
-				onlyRepo !== null
-					? [{ projectId: p.id, repo: onlyRepo }]
-					: [
-							{ projectId: p.id, repo: '' },
-							...p.repos.filter((r) => r.locator).map((r) => ({ projectId: p.id, repo: r.name }))
-						]
-			)
+		inScope.flatMap((p) =>
+			onlyRepo !== null && !repoGone.includes(p)
+				? [{ projectId: p.id, repo: onlyRepo }]
+				: [
+						{ projectId: p.id, repo: '' },
+						...p.repos.filter((r) => r.locator).map((r) => ({ projectId: p.id, repo: r.name }))
+					]
+		)
 	);
 	const params = $derived(mrParams({ ...viewFilters, text: searched || viewFilters.text }));
 	// What is read, as a value: the same sources and query read nothing new.
@@ -129,6 +135,14 @@
 			: t('page.mr.loadError', { workshop: fleet.projectName(f.projectId) });
 </script>
 
+{#if ready && repoGone.length}
+	<Callout hue="warning">
+		{t('filters.repoGone', {
+			repo: onlyRepo ?? '',
+			workshops: repoGone.map((p) => p.name).join(', ')
+		})}
+	</Callout>
+{/if}
 {#each failures as f (`${f.projectId}/${f.repo}`)}
 	<ErrorCard cause={failureName(f)} detail={f.error} onretry={reload} />
 {/each}

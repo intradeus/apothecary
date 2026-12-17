@@ -258,12 +258,12 @@ func (s *Issues) uploads(body string, projectID int) (string, []trackerport.Sour
 }
 
 // Search lists one page of issues over the configured projects and groups:
-// an issue key looks the issue up directly, anything else (empty too) is a
-// text search with a few GitLab-style filters lifted out (searchParams);
-// the done filter is the state, and the structured filter (filterParams)
-// adds its parameters. The scopes' lists, each most recently updated first,
-// are merged into pages of at most the limit (issueMerge); the cursor is
-// opaque.
+// an issue key looks the issue up directly (keyHit), anything else (empty
+// too) is a text search with a few GitLab-style filters lifted out
+// (searchParams); the done filter is the state, and the structured filter
+// (filterParams) adds its parameters. The scopes' lists, each most recently
+// updated first, are merged into pages of at most the limit (issueMerge);
+// the cursor is opaque.
 func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (trackerport.SearchPage, error) {
 	limit := q.Limit
 	if limit <= 0 || limit > 100 {
@@ -271,12 +271,10 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	}
 	query := strings.TrimSpace(q.Text)
 	if issueKeyRe.MatchString(query) && q.Cursor == "" && q.Filter.Project == "" {
-		if t, err := s.Fetch(ctx, query); err == nil {
-			var out trackerport.SearchPage
-			if (q.Done == trackerport.DoneAny || (q.Done == trackerport.DoneOnly) == t.Done) && filterKeeps(q.Filter, t) {
-				out.Tickets = []trackerport.SourceTicket{t}
+		if project, iid, err := s.parseKey(query); err == nil {
+			if it, err := s.get(ctx, project, iid); err == nil {
+				return s.keyHit(ctx, q, it, project)
 			}
-			return out, nil
 		}
 	}
 	params := searchParams(query)
@@ -286,18 +284,18 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	case trackerport.DoneOnly:
 		params.Set("state", "closed")
 	}
-	keep, empty := filterParams(params, q.Filter, q.Done)
+	keep, unapplied, empty := filterParams(params, q.Filter, q.Done)
 	if empty {
-		return trackerport.SearchPage{}, nil
+		return trackerport.SearchPage{Unapplied: unapplied}, nil
 	}
 	params.Set("per_page", strconv.Itoa(limit))
 	var scopes []string
-	var unapplied []repoport.Unapplied
+	var projectUnapplied []repoport.Unapplied
 	if p := strings.Trim(strings.TrimSuffix(strings.TrimSpace(q.Filter.Project), ".git"), "/"); p != "" {
 		if s.inScope(p) {
 			scopes = []string{projectPath(p) + "/issues"}
 		} else {
-			unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterProject,
+			projectUnapplied = append(projectUnapplied, repoport.Unapplied{Filter: repoport.FilterProject,
 				Reason: fmt.Sprintf("%s is not one of this integration's projects or groups", p)})
 		}
 	}
@@ -318,15 +316,73 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	}
 	m.keep = keep
 	page, err := m.page(ctx)
-	page.Unapplied = unapplied
+	page.Unapplied = append(projectUnapplied, unapplied...)
 	return page, err
+}
+
+// keyHit answers a search for one issue's key with that issue when it
+// passes the done filter and the structured filter — the same filter the
+// list query takes (filterParams), checked against the issue itself. *me*
+// is the token's user (Whoami), and an assignee matches any of the issue's
+// assignees, as the list's scope=assigned_to_me and assignee_username do.
+func (s *Issues) keyHit(ctx context.Context, q trackerport.SearchQuery, in issueJSON, project string) (trackerport.SearchPage, error) {
+	t := s.toTicket(in, project)
+	v := url.Values{}
+	keep, unapplied, _ := filterParams(v, q.Filter, trackerport.DoneAny)
+	out := trackerport.SearchPage{Unapplied: unapplied}
+	if q.Done != trackerport.DoneAny && (q.Done == trackerport.DoneOnly) != t.Done || keep != nil && !keep(t) {
+		return out, nil
+	}
+	if st := v.Get("state"); st != "" && st != t.StatusID {
+		return out, nil
+	}
+	if it := v.Get("issue_type"); it != "" && it != t.TypeID {
+		return out, nil
+	}
+	var assignees []string
+	for _, a := range in.Assignees {
+		assignees = append(assignees, a.Username)
+	}
+	if in.Assignee != nil && !slices.Contains(assignees, in.Assignee.Username) {
+		assignees = append(assignees, in.Assignee.Username)
+	}
+	assigned := func(name string) bool {
+		return slices.ContainsFunc(assignees, func(a string) bool { return strings.EqualFold(a, name) })
+	}
+	switch a := q.Filter.Assignee; {
+	case a.Me:
+		me, err := s.a.Whoami(ctx)
+		if err != nil {
+			return trackerport.SearchPage{}, err
+		}
+		if !assigned(me) {
+			return out, nil
+		}
+	case a.None:
+		if len(assignees) > 0 {
+			return out, nil
+		}
+	case a.Name != "":
+		if !assigned(strings.TrimPrefix(a.Name, "@")) {
+			return out, nil
+		}
+	}
+	for _, l := range q.Filter.Labels {
+		if !slices.Contains(t.Labels, l) {
+			return out, nil
+		}
+	}
+	out.Tickets = []trackerport.SourceTicket{t}
+	return out, nil
 }
 
 // filterParams adds the structured filter to the issues API's query. Its
 // keep is the part the host cannot take, applied in the engine (nil = keep
-// every row); empty is a filter no issue can match (its status contradicts
-// the done filter), answered without a call.
-func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.DoneFilter) (keep func(trackerport.SourceTicket) bool, empty bool) {
+// every row); unapplied names the statuses and types GitLab does not have
+// (the rest of the selection still applies, as on GitHub); empty is a
+// filter no issue can match (its status contradicts the done filter),
+// answered without a call.
+func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.DoneFilter) (keep func(trackerport.SourceTicket) bool, unapplied []repoport.Unapplied, empty bool) {
 	switch {
 	case f.Assignee.Me:
 		v.Set("scope", "assigned_to_me")
@@ -344,15 +400,22 @@ func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.Don
 		v.Set("labels", strings.Join(labels, ","))
 	}
 	// The status list is the fixed opened/closed pair: one of them is the
-	// state, both are no state at all.
+	// state, both are no state at all; any other name is no GitLab status.
 	var open, closed bool
+	var otherStatuses []string
 	for _, st := range f.Statuses {
 		switch strings.ToLower(strings.TrimSpace(st)) {
 		case "open", "opened":
 			open = true
 		case "closed":
 			closed = true
+		default:
+			otherStatuses = append(otherStatuses, st)
 		}
+	}
+	if len(otherStatuses) > 0 {
+		unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterStatus,
+			Reason: fmt.Sprintf("GitLab issues are opened or closed, never %s", strings.Join(otherStatuses, ", "))})
 	}
 	if open != closed {
 		state := "opened"
@@ -360,15 +423,22 @@ func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.Don
 			state = "closed"
 		}
 		if (done == trackerport.DoneOpen && closed) || (done == trackerport.DoneOnly && open) {
-			return nil, true
+			return nil, unapplied, true
 		}
 		v.Set("state", state)
 	}
-	var types []string
+	var types, otherTypes []string
 	for _, t := range f.Types {
-		if id := typeID(t); id != "" && !slices.Contains(types, id) {
+		switch id := typeID(t); {
+		case id == "":
+			otherTypes = append(otherTypes, t)
+		case !slices.Contains(types, id):
 			types = append(types, id)
 		}
+	}
+	if len(otherTypes) > 0 {
+		unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterType,
+			Reason: fmt.Sprintf("GitLab has no issue type %s", strings.Join(otherTypes, ", "))})
 	}
 	switch {
 	case len(types) == 1:
@@ -379,31 +449,7 @@ func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.Don
 		v.Del("issue_type")
 		keep = func(t trackerport.SourceTicket) bool { return slices.Contains(types, t.TypeID) }
 	}
-	return keep, false
-}
-
-// filterKeeps applies the filter to one ticket looked up by key.
-func filterKeeps(f trackerport.TicketFilter, t trackerport.SourceTicket) bool {
-	v := url.Values{}
-	keep, empty := filterParams(v, f, trackerport.DoneAny)
-	if empty || (keep != nil && !keep(t)) {
-		return false
-	}
-	if st := v.Get("state"); st != "" && st != t.StatusID {
-		return false
-	}
-	if it := v.Get("issue_type"); it != "" && it != t.TypeID {
-		return false
-	}
-	if f.Assignee.None && t.Assignee != "" || f.Assignee.Name != "" && !strings.EqualFold(strings.TrimPrefix(f.Assignee.Name, "@"), t.Assignee) {
-		return false
-	}
-	for _, l := range f.Labels {
-		if !slices.Contains(t.Labels, l) {
-			return false
-		}
-	}
-	return true
+	return keep, unapplied, false
 }
 
 // typeID is a type name's (or id's) issue_type; "" when none is known.

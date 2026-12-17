@@ -25,7 +25,11 @@ one sub-tab per view; the tab is in the URL (`?view=<id>`).
 kind in `confstore` and never queried in SQL, so a filter added later needs
 no migration and no table per filter. Ordering is `position`, rewritten
 whole by a reorder that must name exactly the person's views of that kind,
-the pattern of `ReplaceTrackerStatuses`. Views are per person, like flows
+the pattern of `ReplaceTrackerStatuses`. A create appends at the next
+position; creates and reorders of one person's views of a kind take a
+transaction-scoped advisory lock on (person, kind), so concurrent creates
+never share a position (row locks cannot cover the first view, where there
+is no row yet). Views are per person, like flows
 (`2026-12-03-flows-belong-to-a-person.md`): `/api/me/views`, and another
 person's view is not found.
 
@@ -35,7 +39,9 @@ as a username, and read at query time:
 - tickets: pushed into the tracker's own current-user construct, so the
   tracker answers who the credential is: Jira `assignee = currentUser()`,
   GitHub `assignee:@me`, GitLab `scope=assigned_to_me`; the fake compares
-  with its configured `User`;
+  with its configured `User`. GitLab answers a search for one issue's key
+  by reading that issue, so there it checks the issue's assignees against
+  the token's user (`Whoami`) itself; a Whoami failure fails the search;
 - merge requests: `engine/mrs.Service.ListMRs` asks the integration's
   `RepoHost.Whoami` and puts the login in every field that said *me*
   (assignee, author, reviewer), so adapters only ever see usernames. A
@@ -49,8 +55,8 @@ comment there.
 |---|---|---|---|---|
 |assignee me / name / none|JQL `assignee`|`assignee:@me`, `assignee:x`, `no:assignee`|`scope=assigned_to_me`, `assignee_username`, `assignee_id=None`|**not applied** (warning: no assignee)|
 |project|`project = "X"`|`repo:o/n` among the integration's repositories, else warning|the project among its scopes, else warning|**not applied** (warning: internal tickets belong to no project)|
-|statuses|`status in (…)`|`state:open/closed`, another name a warning|`state`|SQL|
-|types|`issuetype in (…)`|`issue` is a no-op, another a warning|`issue_type` for one; several filtered in the engine (`issue_type` takes one value)|SQL|
+|statuses|`status in (…)`|`state:open/closed`, another name a warning|`state`, another name a warning (the key lookup checks the same)|SQL|
+|types|`issuetype in (…)`|`issue` is a no-op, another a warning|`issue_type` for one; several filtered in the engine (`issue_type` takes one value); an unknown one a warning|SQL|
 |labels|`labels = "x"` each|`label:"x"` each|`labels=a,b`|SQL|
 |done, text|JQL|qualifiers|params|SQL|
 
@@ -96,6 +102,13 @@ remote tracker now has no assignee clause.
 comment would have a view switch be: the tabs must be linkable
 (`?view=`) and scroll horizontally on a phone.
 
+**A view's workshop or repository may be gone** (deleted, or a repository
+renamed). The view is left as saved; the page falls back and says so: a
+gone workshop reads the picker's workshop (or every one), and a workshop
+that has no repository of the view's name is read as if the view named
+none, every repository of it, with a notice naming the repository and
+those workshops.
+
 **Known limits.**
 
 - GitHub's "reviewer" is `review-requested:`, which stops matching once the
@@ -119,17 +132,19 @@ comment would have a view switch be: the tabs must be linkable
   search string, mapping), `TestListMRsPagesToThreeHundred`.
 - `internal/adapters/gitlab`: `TestGitLabIssuesSearchFilterParams`,
   `TestGitLabIssuesSearchTypesFilteredInTheEngine`,
-  `TestGitLabIssuesSearchProject`, `TestListMRsQueryPerFilter`.
+  `TestGitLabIssuesSearchProject`, `TestGitLabIssuesSearchKeyHonoursTheFilter`,
+  `TestGitLabIssuesSearchUnknownStatusesAndTypes`, `TestListMRsQueryPerFilter`.
 - `internal/adapters/fake`: `TestSearchFilters`, `TestListMRsFilters`.
 - `internal/engine/mrs`: `TestListResolvesMeThroughWhoami`,
   `TestListFailsWhenMeCannotBeResolved`.
 - `internal/project/automation`: `TestEmptyQueryFiresOnlyOnMyIssues`.
 - `internal/project/tickets/live_test.go`: list cache keys distinct for
   every filter field; the internal tracker's unapplied assignee and project.
-- `internal/project/confstore/conftest/views.go` (Mem and Postgres),
-  `confstore/views_test.go` (validation), `pgstore`
-  `TestViewsGoWithTheirUser`.
+- `internal/project/confstore/conftest/views.go` (Mem and Postgres; 16
+  concurrent creates take distinct positions), `confstore/views_test.go`
+  (validation), `pgstore` `TestViewsGoWithTheirUser`.
 - `internal/httpapi`: the views routes, and the ticket and merge request
   lists with a view and with ad-hoc parameters.
 - cpui: `domain/view.test.ts`, `lib/views/*.test.ts`, the filter editors'
-  and the lists' tests.
+  and the lists' tests (`MergeRequestList.test.ts`: a repository the
+  workshop no longer has).

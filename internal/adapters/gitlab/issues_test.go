@@ -461,6 +461,127 @@ func TestGitLabIssuesSearchFilterParams(t *testing.T) {
 	}
 }
 
+// A key looked up directly passes the same filter as a listed issue: *me*
+// is the token's user, matched against every assignee, never skipped.
+func TestGitLabIssuesSearchKeyHonoursTheFilter(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, me string
+		f        trackerport.TicketFilter
+		found    bool
+	}{
+		{"me, assigned", "lu", trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}, true},
+		{"me, a co-assignee", "kim", trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}, true},
+		{"me, not assigned", "someone-else", trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}, false},
+		{"named", "x", trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "@KIM"}}, true},
+		{"another name", "x", trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "jo"}}, false},
+		{"unassigned", "x", trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}}, false},
+		{"label", "x", trackerport.TicketFilter{Labels: []string{"bug"}}, true},
+		{"missing label", "x", trackerport.TicketFilter{Labels: []string{"bug", "p1"}}, false},
+		{"status", "x", trackerport.TicketFilter{Statuses: []string{"Open"}}, true},
+		{"other status", "x", trackerport.TicketFilter{Statuses: []string{"Closed"}}, false},
+		{"type", "x", trackerport.TicketFilter{Types: []string{"Issue"}}, true},
+		{"other type", "x", trackerport.TicketFilter{Types: []string{"Task"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			whoami := 0
+			mux.HandleFunc("GET /api/v4/user", func(w http.ResponseWriter, _ *http.Request) {
+				whoami++
+				_, _ = fmt.Fprintf(w, `{"username":%q}`, tc.me)
+			})
+			mux.HandleFunc("GET /api/v4/projects/{project}/issues/5", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"iid":5,"state":"opened","issue_type":"issue","labels":["bug"],"references":{"full":"lu/greeter#5"},
+					"assignee":{"username":"lu"},"assignees":[{"username":"lu"},{"username":"kim"}]}`))
+			})
+			listed := 0
+			mux.HandleFunc("GET /api/v4/projects/{project}/issues", func(w http.ResponseWriter, _ *http.Request) {
+				listed++
+				_, _ = w.Write([]byte(`[]`))
+			})
+			ts := httptest.NewServer(mux)
+			defer ts.Close()
+			s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"lu/greeter"}})
+			got, err := s.Search(ctx, trackerport.SearchQuery{Text: "lu/greeter#5", Filter: tc.f})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found := len(got.Tickets) == 1; found != tc.found || listed != 0 {
+				t.Errorf("found = %v (listed %d), want %v", found, listed, tc.found)
+			}
+			if wantWhoami := tc.f.Assignee.Me; (whoami > 0) != wantWhoami {
+				t.Errorf("whoami called %d times", whoami)
+			}
+		})
+	}
+	// *me* unresolved is an error, never an unfiltered hit.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v4/user", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) })
+	mux.HandleFunc("GET /api/v4/projects/{project}/issues/5", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"iid":5,"state":"opened","references":{"full":"lu/greeter#5"},"assignee":{"username":"x"}}`))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"lu/greeter"}})
+	if got, err := s.Search(ctx, trackerport.SearchQuery{Text: "#5", Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}}); err == nil || len(got.Tickets) != 0 {
+		t.Errorf("unresolved me = %+v, %v", got, err)
+	}
+}
+
+// A status or type GitLab does not have is named unapplied, on the list
+// and on a key alike; what it does have in the same selection still holds.
+func TestGitLabIssuesSearchUnknownStatusesAndTypes(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		f         trackerport.TicketFilter
+		want      url.Values // the list's state and issue_type
+		unapplied []string
+		keyFound  bool // issue 5: opened, an issue
+	}{
+		{"unknown status", trackerport.TicketFilter{Statuses: []string{"TODO"}}, url.Values{}, []string{repoport.FilterStatus}, true},
+		{"known and unknown status", trackerport.TicketFilter{Statuses: []string{"TODO", "Closed"}}, url.Values{"state": {"closed"}}, []string{repoport.FilterStatus}, false},
+		{"unknown type", trackerport.TicketFilter{Types: []string{"Bug"}}, url.Values{}, []string{repoport.FilterType}, true},
+		{"known and unknown type", trackerport.TicketFilter{Types: []string{"Bug", "Task"}}, url.Values{"issue_type": {"task"}}, []string{repoport.FilterType}, false},
+		{"both unknown", trackerport.TicketFilter{Statuses: []string{"TODO"}, Types: []string{"Bug"}}, url.Values{}, []string{repoport.FilterStatus, repoport.FilterType}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, queries := glIssuesStub(t)
+			s := NewIssues(IssuesConfig{BaseURL: srv.URL, Token: "tok", Projects: []string{"lu/greeter"}})
+			unapplied := func(page trackerport.SearchPage) []string {
+				var names []string
+				for _, u := range page.Unapplied {
+					if u.Reason == "" {
+						t.Errorf("%s has no reason", u.Filter)
+					}
+					names = append(names, u.Filter)
+				}
+				return names
+			}
+			list, err := s.Search(ctx, trackerport.SearchQuery{Filter: tc.f})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := url.Values{}
+			for _, k := range []string{"state", "issue_type"} {
+				if v := (*queries)[0].Get(k); v != "" {
+					got.Set(k, v)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) || !reflect.DeepEqual(unapplied(list), tc.unapplied) {
+				t.Errorf("list: query %v, unapplied %+v", got, list.Unapplied)
+			}
+			key, err := s.Search(ctx, trackerport.SearchQuery{Text: "#5", Filter: tc.f})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found := len(key.Tickets) == 1; found != tc.keyFound || !reflect.DeepEqual(unapplied(key), tc.unapplied) {
+				t.Errorf("key: found %v, unapplied %+v", found, key.Unapplied)
+			}
+		})
+	}
+}
+
 // Several types are kept in the engine; the rows it drops still move the
 // cursor, so no page repeats or skips one.
 func TestGitLabIssuesSearchTypesFilteredInTheEngine(t *testing.T) {

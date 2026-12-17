@@ -20,6 +20,7 @@ const row = (over: Partial<MergeRequestRow['mr']> = {}, rest: Partial<MergeReque
 const answer = (mrs: MergeRequestRow[], warnings: Unapplied[] = []) =>
 	Promise.resolve({ mrs, warnings });
 const list = () => vi.mocked(api.projects.mergeRequestList);
+const site = { name: 'site', url: 'https://x/site', locator: 'o/site', defaultBranch: 'main' };
 
 beforeEach(() => {
 	vi.resetAllMocks();
@@ -97,15 +98,57 @@ describe('MergeRequestList', () => {
 	});
 
 	it("keeps to the view's repository, the primary as no repo at all", async () => {
+		fleet.projects = [aWorkshop({ id: 'p1', name: 'shop', repos: [site] })];
 		const { rerender } = render(MergeRequestList, {
 			projectId: 'p1',
 			viewFilters: { repo: 'site' }
 		});
 		await waitFor(() => expect(list()).toHaveBeenCalledWith('p1', 'site', {}));
+		expect(screen.queryByText(/is no longer in/)).not.toBeInTheDocument();
 		list().mockClear();
 		await rerender({ viewFilters: { repo: 'repo' } });
 		await waitFor(() => expect(list()).toHaveBeenCalledWith('p1', undefined, {}));
 		expect(list()).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads every repository of a workshop that no longer has the view’s, and says so', async () => {
+		// p1 renamed site to web; p2 never had it.
+		fleet.projects = [
+			aWorkshop({ id: 'p1', name: 'shop', repos: [{ ...site, name: 'web' }] }),
+			aWorkshop({ id: 'p2', name: 'docs' })
+		];
+		const viewFilters = { repo: 'site', mrs: { state: 'merged' as const } };
+		render(MergeRequestList, { viewFilters });
+		expect(
+			await screen.findByText(
+				'The view’s repository site is no longer in shop, docs: this is every repository there.'
+			)
+		).toBeInTheDocument();
+		await waitFor(() => expect(list()).toHaveBeenCalledTimes(3));
+		expect(list().mock.calls).toEqual([
+			['p1', undefined, { state: 'merged' }],
+			['p1', 'web', { state: 'merged' }],
+			['p2', undefined, { state: 'merged' }]
+		]);
+		expect(viewFilters.repo).toBe('site');
+	});
+
+	it('names only the workshops missing the view’s repository', async () => {
+		fleet.projects = [
+			aWorkshop({ id: 'p1', name: 'shop', repos: [site] }),
+			aWorkshop({ id: 'p2', name: 'docs' })
+		];
+		render(MergeRequestList, { viewFilters: { repo: 'site' } });
+		expect(
+			await screen.findByText(
+				'The view’s repository site is no longer in docs: this is every repository there.'
+			)
+		).toBeInTheDocument();
+		await waitFor(() => expect(list()).toHaveBeenCalledTimes(2));
+		expect(list().mock.calls.map((c) => c.slice(0, 2))).toEqual([
+			['p1', 'site'],
+			['p2', undefined]
+		]);
 	});
 
 	it("sends the view's query to the repository host", async () => {
@@ -254,6 +297,7 @@ describe('MergeRequestList', () => {
 	});
 
 	it('names the repository too when it is not the primary', async () => {
+		fleet.projects = [aWorkshop({ id: 'p1', name: 'shop', repos: [site] })];
 		list().mockImplementation(() => Promise.reject(new Error('gone')));
 		render(MergeRequestList, { projectId: 'p1', viewFilters: { repo: 'site' } });
 		expect(

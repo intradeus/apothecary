@@ -45,19 +45,39 @@ func (s *Store) GetView(ctx context.Context, userID, id string) (confstore.View,
 	return v, err
 }
 
-// CreateView appends the view after the person's others of its kind.
+// lockViews serializes, until tx ends, the writes that number one person's
+// views of a kind: a create's append and a reorder. An advisory lock, not
+// row locks: it holds with no view yet, where there is no row to lock.
+func lockViews(ctx context.Context, tx pgx.Tx, userID, kind string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "views "+userID+" "+kind)
+	return err
+}
+
+// CreateView appends the view after the person's others of its kind, under
+// lockViews so two creates never take the same position.
 func (s *Store) CreateView(ctx context.Context, v confstore.View) (confstore.View, error) {
 	filters, err := json.Marshal(v.Filters)
 	if err != nil {
 		return v, err
 	}
-	out, err := scanSavedView(s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return v, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockViews(ctx, tx, v.UserID, v.Kind); err != nil {
+		return v, err
+	}
+	out, err := scanSavedView(tx.QueryRow(ctx, `
 		INSERT INTO views (id, user_id, kind, name, position, filters, created_at, updated_at)
 		VALUES ($1, $2, $3, $4,
 			(SELECT COALESCE(max(position) + 1, 0) FROM views WHERE user_id=$2 AND kind=$3),
 			$5, $6, $7)
 		RETURNING `+viewCols, v.ID, v.UserID, v.Kind, v.Name, filters, v.CreatedAt, v.UpdatedAt))
-	return out, viewWriteErr(v.Name, err)
+	if err != nil {
+		return out, viewWriteErr(v.Name, err)
+	}
+	return out, tx.Commit(ctx)
 }
 
 func (s *Store) UpdateView(ctx context.Context, v confstore.View) error {
@@ -76,15 +96,18 @@ func (s *Store) UpdateView(ctx context.Context, v confstore.View) error {
 	return nil
 }
 
-// ReorderViews renumbers in one transaction, the person's rows of kind
-// locked so a concurrent create or delete cannot slip between the check
-// and the writes.
+// ReorderViews renumbers in one transaction under lockViews, so a
+// concurrent create cannot append between the check and the writes, and
+// with the person's rows of kind locked against a concurrent delete.
 func (s *Store) ReorderViews(ctx context.Context, userID, kind string, ids []string, at time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockViews(ctx, tx, userID, kind); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT id FROM views WHERE user_id=$1 AND kind=$2 FOR UPDATE`, userID, kind)
 	have, err := collect(rows, err, func(row pgx.Row) (string, error) {
 		var id string

@@ -63,5 +63,7 @@ export default {
 	'filters.viewsError': 'Couldn’t read your views: {error}',
 	'filters.viewGone': 'That view no longer exists: this is All.',
 	'filters.workshopGone': 'The view’s workshop no longer exists: this is {name}.',
-	'filters.workshopGoneAll': 'The view’s workshop no longer exists: this is every workshop.'
+	'filters.workshopGoneAll': 'The view’s workshop no longer exists: this is every workshop.',
+	'filters.repoGone':
+		'The view’s repository {repo} is no longer in {workshops}: this is every repository there.'
 };

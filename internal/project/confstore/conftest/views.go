@@ -1,6 +1,8 @@
 package conftest
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
 	"apothecary/internal/ports/repoport"
@@ -47,6 +49,35 @@ func views(t *testing.T, open opener) {
 		same(t, "tickets", viewIDs(t, s, "u1", tk), []string{"a", "b"})
 		same(t, "both", viewIDs(t, s, "u1", ""), []string{"m", "a", "b"})
 		same(t, "u2", viewIDs(t, s, "u2", ""), []string{"x"})
+	})
+
+	t.Run("concurrent creates take distinct positions, in a stable order", func(t *testing.T) {
+		s := viewStore(t, open)
+		const n = 16
+		out := make([]confstore.View, n)
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				out[i], errs[i] = s.CreateView(ctx, view(fmt.Sprintf("v%02d", i), "u1", tk, fmt.Sprintf("V%02d", i), i))
+			}()
+		}
+		close(start)
+		wg.Wait()
+		byPosition := make([]string, n)
+		for i, v := range out {
+			ok(t, errs[i])
+			if v.Position < 0 || v.Position >= n || byPosition[v.Position] != "" {
+				t.Fatalf("%s took position %d, held by %q", v.ID, v.Position, byPosition[min(max(v.Position, 0), n-1)])
+			}
+			byPosition[v.Position] = v.ID
+		}
+		same(t, "listed by the positions taken", viewIDs(t, s, "u1", tk), byPosition)
+		same(t, "the same on a reload", viewIDs(t, s, "u1", tk), byPosition)
 	})
 
 	t.Run("roundtrip keeps every field", func(t *testing.T) {
