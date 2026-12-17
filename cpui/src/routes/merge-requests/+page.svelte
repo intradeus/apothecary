@@ -46,10 +46,11 @@
 	// Open is what All lists; a view may ask for merged, closed or any.
 	const open = $derived(!view?.filters.mrs?.state);
 
-	// A view naming a workshop opens on it; another tab keeps the picker's.
+	// A view naming a workshop opens on it; another tab keeps the workshop
+	// picked, never the one shown for none (a view's own).
 	const href = (id?: string) =>
 		to.mergeRequests({
-			project: views.byId(id)?.filters.workshop ? undefined : projectFilter || undefined,
+			project: views.byId(id)?.filters.workshop ? undefined : asked || undefined,
 			view: id
 		});
 	const go = (url: string) =>

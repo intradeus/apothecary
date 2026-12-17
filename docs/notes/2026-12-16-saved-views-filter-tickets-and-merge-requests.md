@@ -41,7 +41,9 @@ as a username, and read at query time:
   GitHub `assignee:@me`, GitLab `scope=assigned_to_me`; the fake compares
   with its configured `User`. GitLab answers a search for one issue's key
   by reading that issue, so there it checks the issue's assignees against
-  the token's user (`Whoami`) itself; a Whoami failure fails the search;
+  the token's user (`Whoami`) itself; a Whoami failure fails the search.
+  Within a project filter, a short key (`#5`) is that project's issue and
+  a key of another project matches nothing;
 - merge requests: `engine/mrs.Service.ListMRs` asks the integration's
   `RepoHost.Whoami` and puts the login in every field that said *me*
   (assignee, author, reviewer), so adapters only ever see usernames. A
@@ -106,9 +108,24 @@ comment would have a view switch be: the tabs must be linkable
 **The picker overrides a view's workshop**, All included: on Merge
 requests, All picked on a view that names a workshop is `?project=*`
 (`EVERY_WORKSHOP`), since an absent `project` means "the view's". The
-view's other filters still apply. **Save as view** sits on All once it has
-a search or a picked workshop and opens the sheet with them; on Tickets
-the first workshop, shown when none is picked, is not saved.
+view's other filters still apply. A tab's link keeps only the workshop
+picked (`?project=`): never the one shown for none, the first on Tickets
+or a view's own, which would become a filter on the next tab. **Save as
+view** sits on All once it has a search or a picked workshop and opens the
+sheet with them; on Tickets the first workshop, shown when none is picked,
+is not saved.
+
+**Label filters take labels with spaces**: their `TagInput` splits on
+commas and line breaks only (`words`). A label typed is checked against
+the integration's list only when that list covers what the view reads: on
+Merge requests, the labels of every repository the view reads, of the
+workshop it names; the page's workshop, standing in for any, only
+suggests.
+
+**View writes go one at a time** (`ViewStore`): a move asked while another
+is in flight shows at once and is sent once the first answers, so a late
+answer never puts back an older order; after the last, the list is what
+the engine saved.
 
 **A view's workshop or repository may be gone** (deleted, or a repository
 renamed). The view is left as saved; the page falls back and says so: a
@@ -148,6 +165,7 @@ those workshops.
 - `internal/adapters/gitlab`: `TestGitLabIssuesSearchFilterParams`,
   `TestGitLabIssuesSearchTypesFilteredInTheEngine`,
   `TestGitLabIssuesSearchProject`, `TestGitLabIssuesSearchKeyHonoursTheFilter`,
+  `TestGitLabIssuesSearchKeyWithinTheProject`,
   `TestGitLabIssuesSearchUnknownStatusesAndTypes`, `TestListMRsQueryPerFilter`,
   `TestListMRsApprovalIsReadPerMergeRequest` (mixed approved/unapproved).
 - `internal/adapters/fake`: `TestSearchFilters`, `TestListMRsFilters`.
@@ -165,4 +183,5 @@ those workshops.
   and the lists' tests (`MergeRequestList.test.ts`: a repository the
   workshop no longer has), and the pages' (`routes/merge-requests` and
   `routes/tickets` `page.test.ts`: All over a view's workshop, Save as view,
-  each kept through a reload).
+  each kept through a reload; the tabs' links and what All saves after
+  going through a view's tab).

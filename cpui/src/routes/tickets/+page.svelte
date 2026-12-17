@@ -52,10 +52,11 @@
 		fleet.projects.map((p) => ({ value: p.id, label: p.name }))
 	);
 
-	// A view naming a workshop opens on it; another tab keeps the picker's.
+	// A view naming a workshop opens on it; another tab keeps the workshop
+	// picked, never the one shown for none (the first, or a view's own).
 	const href = (id?: string) =>
 		to.tickets({
-			project: views.byId(id)?.filters.workshop ? undefined : project?.id,
+			project: views.byId(id)?.filters.workshop ? undefined : asked || undefined,
 			view: id
 		});
 	const go = (url: string) =>

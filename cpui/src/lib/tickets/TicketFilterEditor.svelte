@@ -197,6 +197,7 @@
 		<span class="field-label">{t('filters.labels')}</span>
 		<TagInput
 			mono={false}
+			words
 			placeholder={t('filters.labels.type')}
 			validate={knownLabel}
 			bind:values={() => tf.labels ?? [], (v) => setTickets({ labels: v })}

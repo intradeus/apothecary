@@ -182,6 +182,22 @@ describe('TicketFilterEditor', () => {
 		expect(screen.queryByRole('combobox', { name: 'Add a label' })).not.toBeInTheDocument();
 	});
 
+	it.each([
+		['listed', ['help wanted']],
+		['not listed', []]
+	])('keeps the spaces of a label, typed or pasted, its labels %s', async (_, listed) => {
+		vi.mocked(api.projects.ticketLabels).mockResolvedValue(listed);
+		const props = setup();
+		await waitFor(() => expect(api.projects.ticketLabels).toHaveBeenCalled());
+		const box = screen.getByPlaceholderText('Type a label…');
+		await userEvent.type(box, 'help wanted{Enter}');
+		expect(props.filters).toEqual({ tickets: { labels: ['help wanted'] } });
+		await userEvent.click(box);
+		await userEvent.paste('help wanted, help wanted\n');
+		expect(props.filters).toEqual({ tickets: { labels: ['help wanted'] } });
+		expect(screen.queryByText(/not one of the labels/)).not.toBeInTheDocument();
+	});
+
 	it('on a phone, every control is a target the touch rules give min-height: var(--hit)', async () => {
 		asPhone();
 		const { container } = render(TicketFilterEditor, {

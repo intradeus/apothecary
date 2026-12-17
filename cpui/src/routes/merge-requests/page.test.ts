@@ -102,6 +102,16 @@ describe('the merge requests page', () => {
 		expect(page.url.search).toBe('');
 	});
 
+	it('takes no view’s own workshop to All, where it would be a filter to save', async () => {
+		visit('?view=scoped');
+		await waitFor(() => expect(list()).toHaveBeenLastCalledWith('p1', undefined, drafts));
+		const all = screen.getByRole('link', { name: 'All' });
+		expect(all).toHaveAttribute('href', '/merge-requests');
+		at(all.getAttribute('href')!);
+		await waitFor(() => expect(readWith({})).toEqual(['p1', 'p2']));
+		expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument();
+	});
+
 	it('saves All’s search and workshop as a view, which reads the same after a reload', async () => {
 		const saved: View = {
 			id: 'new',

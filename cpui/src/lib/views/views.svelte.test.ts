@@ -130,6 +130,72 @@ describe('ViewStore', () => {
 		expect(ids(s)).toEqual(['c', 'a', 'b']);
 	});
 
+	it('sends a second move once the first has answered, and ends at the last order', async () => {
+		const s = await loaded();
+		const first = deferred<View[]>();
+		const second = deferred<View[]>();
+		vi.mocked(api.views.reorder)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		const one = s.move('a', 1);
+		const two = s.move('a', 1);
+		expect(ids(s)).toEqual(['b', 'c', 'a']);
+		expect(api.views.reorder).toHaveBeenCalledTimes(1);
+		expect(api.views.reorder).toHaveBeenLastCalledWith('tickets', ['b', 'a', 'c']);
+		first.resolve([aView('b'), aView('a'), aView('c')]);
+		await one;
+		expect(ids(s)).toEqual(['b', 'c', 'a']);
+		await vi.waitFor(() =>
+			expect(api.views.reorder).toHaveBeenLastCalledWith('tickets', ['b', 'c', 'a'])
+		);
+		second.resolve([aView('b'), aView('c'), aView('a')]);
+		await two;
+		expect(ids(s)).toEqual(['b', 'c', 'a']);
+	});
+
+	it('keeps a later order the engine saved when an earlier one is refused', async () => {
+		const s = await loaded();
+		const first = deferred<View[]>();
+		const second = deferred<View[]>();
+		vi.mocked(api.views.reorder)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		const one = s.move('a', 1);
+		const two = s.move('a', 1);
+		first.reject(new Error('stale'));
+		await expect(one).rejects.toThrow('stale');
+		expect(ids(s)).toEqual(['b', 'c', 'a']);
+		second.resolve([aView('b'), aView('c'), aView('a')]);
+		await two;
+		expect(ids(s)).toEqual(['b', 'c', 'a']);
+	});
+
+	it('goes back to the last saved order when a later move is refused', async () => {
+		const s = await loaded();
+		const first = deferred<View[]>();
+		const second = deferred<View[]>();
+		vi.mocked(api.views.reorder)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		const one = s.move('a', 1);
+		const two = s.move('a', 1);
+		first.resolve([aView('b'), aView('a'), aView('c')]);
+		await one;
+		second.reject(new Error('stale'));
+		await expect(two).rejects.toThrow('stale');
+		expect(ids(s)).toEqual(['b', 'a', 'c']);
+	});
+
+	it('goes back to the order it had when every move is refused', async () => {
+		const s = await loaded();
+		vi.mocked(api.views.reorder).mockRejectedValue(new Error('stale'));
+		const one = s.move('a', 1);
+		const two = s.move('a', 1);
+		await expect(one).rejects.toThrow('stale');
+		await expect(two).rejects.toThrow('stale');
+		expect(ids(s)).toEqual(['a', 'b', 'c']);
+	});
+
 	it('moves nothing past either end, nor a view it does not have', async () => {
 		const s = await loaded();
 		await s.move('a', -1);

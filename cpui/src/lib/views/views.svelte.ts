@@ -5,6 +5,12 @@
 // them; a create or a rename waits for the engine, which trims, checks and
 // may refuse the name (a duplicate is a 409). A refused write throws after
 // putting the list back, for the caller to show where it was asked.
+//
+// Writes go to the engine one at a time, in the order they were asked: two
+// quick moves send two orders, and the second is sent once the first has
+// answered, so no answer lands after a later one's. A write asked while
+// another is in flight shows at once on top of it; once the last has
+// answered, the list is what the engine last saved.
 
 import { api } from '$lib/api';
 import { errorMessage } from '$lib/core/errors';
@@ -17,6 +23,11 @@ export class ViewStore {
 	loaded = $state(false);
 	/** Why the last load failed; '' when it did not. */
 	error = $state('');
+	/** The list as the engine last saved it: where a refused write goes back to. */
+	#saved: View[] = [];
+	/** The writes asked and not yet answered, and the last of them. */
+	#pending = 0;
+	#last: Promise<unknown> = Promise.resolve();
 
 	constructor(kind: ViewKind) {
 		this.kind = kind;
@@ -25,7 +36,7 @@ export class ViewStore {
 	async load(): Promise<void> {
 		this.error = '';
 		try {
-			this.views = await api.views.list(this.kind);
+			this.views = this.#saved = await api.views.list(this.kind);
 		} catch (e) {
 			this.error = errorMessage(e);
 		} finally {
@@ -38,29 +49,43 @@ export class ViewStore {
 		return id ? this.views.find((v) => v.id === id) : undefined;
 	}
 
-	/** Saves a new view, last of its kind. */
-	async create(name: string, filters: ViewFilters): Promise<View> {
-		const v = await api.views.create({ kind: this.kind, name, filters });
-		this.views = [...this.views, v];
-		return v;
+	/** Sends a write once those asked before it have answered; the last to
+	 *  answer leaves the list as the engine saved it. */
+	#write<T>(send: () => Promise<T>): Promise<T> {
+		const run = (this.#pending ? this.#last.then(send) : send()).finally(() => {
+			if (--this.#pending === 0) this.views = this.#saved;
+		});
+		this.#pending++;
+		this.#last = run.catch(() => {});
+		return run;
 	}
 
-	async update(id: string, name: string, filters: ViewFilters): Promise<View> {
-		const v = await api.views.update(id, { name, filters });
-		this.views = this.views.map((x) => (x.id === id ? v : x));
-		return v;
+	/** Saves a new view, last of its kind. */
+	create(name: string, filters: ViewFilters): Promise<View> {
+		return this.#write(async () => {
+			const v = await api.views.create({ kind: this.kind, name, filters });
+			this.#saved = [...this.#saved, v];
+			this.views = [...this.views, v];
+			return v;
+		});
+	}
+
+	update(id: string, name: string, filters: ViewFilters): Promise<View> {
+		return this.#write(async () => {
+			const v = await api.views.update(id, { name, filters });
+			this.#saved = this.#saved.map((x) => (x.id === id ? v : x));
+			this.views = this.views.map((x) => (x.id === id ? v : x));
+			return v;
+		});
 	}
 
 	/** Puts the views in this order: every one of them, each once. */
-	async reorder(ids: string[]): Promise<void> {
-		const before = this.views;
-		this.views = ids.flatMap((id) => before.filter((v) => v.id === id));
-		try {
-			this.views = await api.views.reorder(this.kind, ids);
-		} catch (e) {
-			this.views = before;
-			throw e;
-		}
+	reorder(ids: string[]): Promise<void> {
+		const shown = this.views;
+		this.views = ids.flatMap((id) => shown.filter((v) => v.id === id));
+		return this.#write(async () => {
+			this.#saved = await api.views.reorder(this.kind, ids);
+		});
 	}
 
 	/** Moves a view one place up (-1) or down (1); nothing past either end. */
@@ -73,14 +98,11 @@ export class ViewStore {
 		await this.reorder(ids);
 	}
 
-	async remove(id: string): Promise<void> {
-		const before = this.views;
-		this.views = before.filter((v) => v.id !== id);
-		try {
+	remove(id: string): Promise<void> {
+		this.views = this.views.filter((v) => v.id !== id);
+		return this.#write(async () => {
 			await api.views.remove(id);
-		} catch (e) {
-			this.views = before;
-			throw e;
-		}
+			this.#saved = this.#saved.filter((v) => v.id !== id);
+		});
 	}
 }

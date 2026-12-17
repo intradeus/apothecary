@@ -645,6 +645,52 @@ func TestGitLabIssuesSearchProject(t *testing.T) {
 	}
 }
 
+// A key searched within a project filter is looked up in that project: a
+// short key is the filter's project's issue, a key of another project
+// matches nothing, and a project outside the source is named unapplied.
+func TestGitLabIssuesSearchKeyWithinTheProject(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, text, project string
+		got                 []string // the issues looked up
+		found, unapplied    bool
+	}{
+		{"its project's key", "gitlab-org/cli#8884", "gitlab-org/cli", []string{"/api/v4/projects/gitlab-org%2Fcli/issues/8884"}, true, false},
+		{"case and .git", "GitLab-Org/CLI#8884", "gitlab-org/cli.git", []string{"/api/v4/projects/GitLab-Org%2FCLI/issues/8884"}, true, false},
+		{"short key", "#8884", "gitlab-org/cli", []string{"/api/v4/projects/gitlab-org%2Fcli/issues/8884"}, true, false},
+		{"bare number", "8884", "g/sub", []string{"/api/v4/projects/g%2Fsub/issues/8884"}, true, false},
+		{"another project's key", "g/sub#8884", "gitlab-org/cli", nil, false, false},
+		{"a project outside the source", "gitlab-org/cli#8884", "other/x", []string{"/api/v4/projects/gitlab-org%2Fcli/issues/8884"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			listed := 0
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /api/v4/projects/{project}/issues/{iid}", func(w http.ResponseWriter, r *http.Request) {
+				got = append(got, r.URL.EscapedPath())
+				_, _ = fmt.Fprintf(w, `{"iid":8884,"state":"opened","references":{"full":"%s#8884"}}`, r.PathValue("project"))
+			})
+			mux.HandleFunc("GET /api/v4/projects/{project}/issues", func(w http.ResponseWriter, _ *http.Request) {
+				listed++
+				_, _ = w.Write([]byte(`[]`))
+			})
+			ts := httptest.NewServer(mux)
+			defer ts.Close()
+			s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"gitlab-org/cli"}, Groups: []string{"g"}})
+			page, err := s.Search(ctx, trackerport.SearchQuery{Text: tc.text, Filter: trackerport.TicketFilter{Project: tc.project}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.got) || (len(page.Tickets) == 1) != tc.found || listed != 0 {
+				t.Errorf("looked up %v, found %d, listed %d", got, len(page.Tickets), listed)
+			}
+			if un := len(page.Unapplied) == 1 && page.Unapplied[0].Filter == repoport.FilterProject; un != tc.unapplied || !tc.unapplied && page.Unapplied != nil {
+				t.Errorf("unapplied = %+v", page.Unapplied)
+			}
+		})
+	}
+}
+
 func TestGitLabIssuesLabels(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v4/projects/a%2Fone/labels", func(w http.ResponseWriter, r *http.Request) {

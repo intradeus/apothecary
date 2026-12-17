@@ -107,13 +107,37 @@ describe('MRFilterEditor', () => {
 		expect(props.filters).toEqual({ text: 'login', mrs: { target: 'main' } });
 	});
 
-	it("suggests the repository's labels", async () => {
-		const props = setup();
+	it("suggests the labels of the view's repositories, and takes only those", async () => {
+		const props = setup({ workshop: 'p1' });
 		await userEvent.click(await screen.findByRole('combobox', { name: 'Add a label' }));
 		await userEvent.click(screen.getByRole('option', { name: 'ready' }));
-		expect(props.filters).toEqual({ mrs: { labels: ['ready'] } });
+		expect(props.filters).toEqual({ workshop: 'p1', mrs: { labels: ['ready'] } });
 		await userEvent.type(screen.getByPlaceholderText('Type a label…'), 'other{Enter}');
 		expect(screen.getByText(/other: not one of the labels it lists/)).toBeInTheDocument();
+	});
+
+	it('reads the labels of every repository the view reads', async () => {
+		vi.mocked(api.projects.mrLabels).mockImplementation(async (_id, repo) =>
+			repo === 'docs' ? ['backend'] : ['bug']
+		);
+		const props = setup({ workshop: 'p1' });
+		await waitFor(() => expect(api.projects.mrLabels).toHaveBeenCalledWith('p1', 'docs'));
+		expect(api.projects.mrLabels).toHaveBeenCalledWith('p1', undefined);
+		await userEvent.click(await screen.findByRole('combobox', { name: 'Add a label' }));
+		expect(screen.getAllByRole('option').map((o) => o.textContent?.trim())).toEqual([
+			'bug',
+			'backend'
+		]);
+		await userEvent.keyboard('{Escape}');
+		await userEvent.type(screen.getByPlaceholderText('Type a label…'), 'backend{Enter}');
+		expect(props.filters).toEqual({ workshop: 'p1', mrs: { labels: ['backend'] } });
+	});
+
+	it("takes any label on the page's workshop, whose labels only suggest", async () => {
+		const props = setup();
+		expect(await screen.findByRole('combobox', { name: 'Add a label' })).toBeInTheDocument();
+		await userEvent.type(screen.getByPlaceholderText('Type a label…'), 'other{Enter}');
+		expect(props.filters).toEqual({ mrs: { labels: ['other'] } });
 	});
 
 	it('takes any label when the labels cannot be read, and says why', async () => {
@@ -122,6 +146,33 @@ describe('MRFilterEditor', () => {
 		expect(await screen.findByText('Couldn’t read the labels: no token')).toBeInTheDocument();
 		await userEvent.type(screen.getByPlaceholderText('Type a label…'), 'urgent{Enter}');
 		expect(props.filters).toEqual({ mrs: { labels: ['urgent'] } });
+	});
+
+	it("takes any label when one repository's labels cannot be read", async () => {
+		vi.mocked(api.projects.mrLabels).mockImplementation(async (_id, repo) => {
+			if (repo === 'docs') throw new Error('no token');
+			return ['bug'];
+		});
+		const props = setup({ workshop: 'p1' });
+		expect(await screen.findByText('Couldn’t read the labels: no token')).toBeInTheDocument();
+		await userEvent.type(screen.getByPlaceholderText('Type a label…'), 'site-only{Enter}');
+		expect(props.filters).toEqual({ workshop: 'p1', mrs: { labels: ['site-only'] } });
+	});
+
+	it.each([
+		['listed', ['help wanted']],
+		['not listed', []]
+	])('keeps the spaces of a label, typed or pasted, its labels %s', async (_, listed) => {
+		vi.mocked(api.projects.mrLabels).mockResolvedValue(listed);
+		const props = setup({ workshop: 'p1' });
+		await waitFor(() => expect(api.projects.mrLabels).toHaveBeenCalledTimes(2));
+		const box = screen.getByPlaceholderText('Type a label…');
+		await userEvent.type(box, 'help wanted{Enter}');
+		expect(props.filters).toEqual({ workshop: 'p1', mrs: { labels: ['help wanted'] } });
+		await userEvent.click(box);
+		await userEvent.paste('help wanted, help wanted\n');
+		expect(props.filters).toEqual({ workshop: 'p1', mrs: { labels: ['help wanted'] } });
+		expect(screen.queryByText(/not one of the labels/)).not.toBeInTheDocument();
 	});
 
 	it('on a phone, every control is a target the touch rules give min-height: var(--hit)', async () => {

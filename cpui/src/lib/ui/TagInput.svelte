@@ -3,27 +3,33 @@
 	import { I } from '$lib/design/icons';
 	// Domain / tag list input (DESIGN 4.14): chips with ×; paste splits on
 	// whitespace and commas; Enter or comma commits; Backspace on empty pops.
+	// With words, a value keeps its spaces: paste splits on commas and line
+	// breaks only (labels, which may hold spaces).
 	let {
 		values = $bindable([]),
 		placeholder,
 		mono = true,
+		words = false,
 		validate
 	}: {
 		values: string[];
 		placeholder?: string;
 		mono?: boolean;
+		/** Values may hold spaces: only commas and line breaks separate them. */
+		words?: boolean;
 		/** Return an error message to refuse a value. */
 		validate?: (v: string) => string | null;
 	} = $props();
 
 	let draft = $state('');
 	let err = $state('');
+	const separator = $derived(words ? /[\n\r,]+/ : /[\s,]+/);
 
 	function add(raw: string) {
 		err = '';
 		const next = [...values];
 		for (const v of raw
-			.split(/[\s,]+/)
+			.split(separator)
 			.map((s) => s.trim())
 			.filter(Boolean)) {
 			const bad = validate?.(v);
@@ -48,7 +54,7 @@
 
 	function paste(e: ClipboardEvent) {
 		const t = e.clipboardData?.getData('text') ?? '';
-		if (/[\s,]/.test(t.trim())) {
+		if (separator.test(t.trim())) {
 			e.preventDefault();
 			add(t);
 		}

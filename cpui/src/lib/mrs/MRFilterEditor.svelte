@@ -26,8 +26,8 @@
 	}: {
 		filters: ViewFilters;
 		onchange: (f: ViewFilters) => void;
-		/** The page's workshop ('' = every one): whose repository the labels
-		 *  come from while the filters name none. */
+		/** The page's workshop ('' = every one): whose repositories the label
+		 *  suggestions come from while the filters name none. */
 		projectId?: string;
 	} = $props();
 
@@ -36,26 +36,45 @@
 	const uid = `mfe-${++seq}`;
 	const mf = $derived<MRFilter>(filters.mrs ?? {});
 	const workshop = $derived(fleet.projectById.get(filters.workshop || projectId));
+	// The repositories the view reads, as MergeRequestList does: the one it
+	// names ('' = the primary), or every published one when it names none
+	// or one the workshop no longer has. As a value, so that an edit to
+	// another filter reads nothing again.
+	const scope = $derived.by(() => {
+		if (!workshop) return '[]';
+		if (filters.repo === 'repo') return '[""]';
+		if (filters.repo && workshop.repos.some((r) => r.name === filters.repo))
+			return JSON.stringify([filters.repo]);
+		return JSON.stringify(['', ...workshop.repos.filter((r) => r.locator).map((r) => r.name)]);
+	});
 	let known = $state<string[]>([]);
+	// The labels are every one the view can match: those of each repository
+	// it reads, of the workshop it names. The page's workshop stands in for
+	// any (a view naming none reads whichever the page picks), so its labels
+	// are only suggestions; so are they when a repository's could not be read.
+	let complete = $state(false);
 	let loadError = $state('');
-	// A later repository's labels win over an earlier one's landing late.
+	// A later scope's labels win over an earlier one's landing late.
 	let reads = 0;
 
-	async function read(id: string, repo: string) {
+	async function read(id: string, repos: string[], named: boolean) {
 		const mine = ++reads;
 		loadError = '';
 		known = [];
+		complete = false;
 		if (!id) return;
-		try {
-			const got = await api.projects.mrLabels(id, repo || undefined);
-			if (mine === reads) known = uniqueValues(got);
-		} catch (e) {
-			if (mine === reads) loadError = errorMessage(e);
-		}
+		const got = await Promise.allSettled(
+			repos.map((repo) => api.projects.mrLabels(id, repo || undefined))
+		);
+		if (mine !== reads) return;
+		known = uniqueValues(got.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])));
+		const failed = got.find((r) => r.status === 'rejected');
+		loadError = failed?.status === 'rejected' ? errorMessage(failed.reason) : '';
+		complete = named && !failed;
 	}
 
 	$effect(() => {
-		void read(workshop?.id ?? '', filters.repo ?? '');
+		void read(workshop?.id ?? '', JSON.parse(scope) as string[], !!filters.workshop);
 	});
 
 	const workshops = $derived<SelectOption[]>([
@@ -105,9 +124,10 @@
 		set({ mrs: tidy({ ...mf, ...patch }) });
 	}
 	const addLabel = (l: string) => setMRs({ labels: uniqueValues([...(mf.labels ?? []), l]) });
-	// With the repository's labels known, a label is one of them; without, any.
+	// With every label the view can match known, a label is one of them;
+	// otherwise, any.
 	const knownLabel = (v: string) =>
-		known.length && !known.includes(v) ? t('filters.labels.unknown') : null;
+		complete && known.length && !known.includes(v) ? t('filters.labels.unknown') : null;
 </script>
 
 <div class="fe">
@@ -212,6 +232,7 @@
 		<span class="field-label">{t('filters.labels')}</span>
 		<TagInput
 			mono={false}
+			words
 			placeholder={t('filters.labels.type')}
 			validate={knownLabel}
 			bind:values={() => mf.labels ?? [], (v) => setMRs({ labels: v })}

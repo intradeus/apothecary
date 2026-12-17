@@ -102,4 +102,47 @@ describe('the tickets page', () => {
 			'page'
 		);
 	});
+
+	it('keeps the first workshop, shown when none is picked, out of the tabs and what All saves', async () => {
+		const view = (id: string, workshop?: string): View => ({
+			id,
+			kind: 'tickets',
+			name: id,
+			position: 0,
+			filters: { workshop, text: 'x' }
+		});
+		vi.mocked(api.views.list).mockResolvedValue([view('mine'), view('docs-view', 'p2')]);
+		vi.mocked(api.views.create).mockResolvedValue({ ...view('new'), filters: { text: 'crash' } });
+		visit('');
+		const tab = (name: string) => screen.getByRole('link', { name });
+		await waitFor(() => expect(tab('mine')).toHaveAttribute('href', '/tickets?view=mine'));
+		at(tab('mine').getAttribute('href')!);
+		await waitFor(() => expect(tickets()).toHaveBeenLastCalledWith('p1', { done: 'any', q: 'x' }));
+		expect(tab('All')).toHaveAttribute('href', '/tickets');
+		// A view's own workshop shows in the picker, and is not taken to All.
+		at(tab('docs-view').getAttribute('href')!);
+		await waitFor(() => expect(tickets()).toHaveBeenLastCalledWith('p2', { done: 'any', q: 'x' }));
+		expect(tab('All')).toHaveAttribute('href', '/tickets');
+		at(tab('All').getAttribute('href')!);
+		await waitFor(() => expect(tickets()).toHaveBeenLastCalledWith('p1', { done: 'any' }));
+		expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument();
+
+		await userEvent.type(screen.getByRole('searchbox'), 'crash{Enter}');
+		await userEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+		const sheet = screen.getByRole('dialog');
+		await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), 'Crashes');
+		await userEvent.click(within(sheet).getByRole('button', { name: 'Save as view' }));
+		expect(api.views.create).toHaveBeenCalledWith({
+			kind: 'tickets',
+			name: 'Crashes',
+			filters: { text: 'crash' }
+		});
+
+		// A workshop picked is kept on every tab that names none.
+		at('/tickets?project=p2');
+		await waitFor(() =>
+			expect(tab('mine')).toHaveAttribute('href', '/tickets?project=p2&view=mine')
+		);
+		expect(tab('docs-view')).toHaveAttribute('href', '/tickets?view=docs-view');
+	});
 });

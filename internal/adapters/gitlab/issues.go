@@ -258,22 +258,45 @@ func (s *Issues) uploads(body string, projectID int) (string, []trackerport.Sour
 }
 
 // Search lists one page of issues over the configured projects and groups:
-// an issue key looks the issue up directly (keyHit), anything else (empty
-// too) is a text search with a few GitLab-style filters lifted out
-// (searchParams); the done filter is the state, and the structured filter
-// (filterParams) adds its parameters. The scopes' lists, each most recently
-// updated first, are merged into pages of at most the limit (issueMerge);
-// the cursor is opaque.
+// an issue key looks the issue up directly (keyHit), within the project
+// filter when there is one; anything else (empty too) is a text search with
+// a few GitLab-style filters lifted out (searchParams); the done filter is
+// the state, and the structured filter (filterParams) adds its parameters.
+// The scopes' lists, each most recently updated first, are merged into
+// pages of at most the limit (issueMerge); the cursor is opaque.
 func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (trackerport.SearchPage, error) {
 	limit := q.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
 	query := strings.TrimSpace(q.Text)
-	if issueKeyRe.MatchString(query) && q.Cursor == "" && q.Filter.Project == "" {
-		if project, iid, err := s.parseKey(query); err == nil {
-			if it, err := s.get(ctx, project, iid); err == nil {
-				return s.keyHit(ctx, q, it, project)
+	// The project filter scopes the search when the source covers it; one
+	// it does not is named unapplied, and the search covers the source.
+	project := strings.Trim(strings.TrimSuffix(strings.TrimSpace(q.Filter.Project), ".git"), "/")
+	var projectUnapplied []repoport.Unapplied
+	if project != "" && !s.inScope(project) {
+		projectUnapplied = append(projectUnapplied, repoport.Unapplied{Filter: repoport.FilterProject,
+			Reason: fmt.Sprintf("%s is not one of this integration's projects or groups", project)})
+		project = ""
+	}
+	if m := issueKeyRe.FindStringSubmatch(query); m != nil && q.Cursor == "" {
+		key := query
+		if project != "" {
+			switch {
+			case m[1] == "":
+				// A short key (#5, 5) is an issue of the filter's project.
+				key = project + "#" + m[2]
+			case !strings.EqualFold(m[1], project):
+				// A key of another project is no issue of the filter's.
+				_, unapplied, _ := filterParams(url.Values{}, q.Filter, trackerport.DoneAny)
+				return trackerport.SearchPage{Unapplied: unapplied}, nil
+			}
+		}
+		if keyProject, iid, err := s.parseKey(key); err == nil {
+			if it, err := s.get(ctx, keyProject, iid); err == nil {
+				page, err := s.keyHit(ctx, q, it, keyProject)
+				page.Unapplied = append(projectUnapplied, page.Unapplied...)
+				return page, err
 			}
 		}
 	}
@@ -286,20 +309,13 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	}
 	keep, unapplied, empty := filterParams(params, q.Filter, q.Done)
 	if empty {
-		return trackerport.SearchPage{Unapplied: unapplied}, nil
+		return trackerport.SearchPage{Unapplied: append(projectUnapplied, unapplied...)}, nil
 	}
 	params.Set("per_page", strconv.Itoa(limit))
 	var scopes []string
-	var projectUnapplied []repoport.Unapplied
-	if p := strings.Trim(strings.TrimSuffix(strings.TrimSpace(q.Filter.Project), ".git"), "/"); p != "" {
-		if s.inScope(p) {
-			scopes = []string{projectPath(p) + "/issues"}
-		} else {
-			projectUnapplied = append(projectUnapplied, repoport.Unapplied{Filter: repoport.FilterProject,
-				Reason: fmt.Sprintf("%s is not one of this integration's projects or groups", p)})
-		}
-	}
-	if scopes == nil {
+	if project != "" {
+		scopes = []string{projectPath(project) + "/issues"}
+	} else {
 		for _, p := range s.projects {
 			scopes = append(scopes, projectPath(p)+"/issues")
 		}
