@@ -337,11 +337,13 @@ func TestIssuesSearchFilterQualifiers(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
+	const noCall = "(no search)"
 	for _, tc := range []struct {
 		name      string
 		repos     []string
 		text      string
 		filter    trackerport.TicketFilter
+		done      trackerport.DoneFilter
 		want      string
 		unapplied []string
 	}{
@@ -373,10 +375,21 @@ func TestIssuesSearchFilterQualifiers(t *testing.T) {
 		// A key with a filter is searched, not looked up around the filter.
 		{name: "key with a filter", repos: []string{"lu/a"}, text: "#5", filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}},
 			want: "is:issue repo:lu/a no:assignee #5"},
+		// Status and done are AND-ed into one state: two state qualifiers
+		// are OR-ed by search, and a contradiction matches nothing.
+		{name: "open and done open", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"open"}}, done: trackerport.DoneOpen,
+			want: "is:issue repo:lu/a state:open"},
+		{name: "both statuses and done", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"open", "closed"}}, done: trackerport.DoneOnly,
+			want: "is:issue repo:lu/a state:closed"},
+		{name: "done open alone", repos: []string{"lu/a"}, done: trackerport.DoneOpen, want: "is:issue repo:lu/a state:open"},
+		{name: "closed but done open", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"closed"}}, done: trackerport.DoneOpen,
+			want: noCall},
+		{name: "open but done only", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"open", "Triage"}}, done: trackerport.DoneOnly,
+			want: noCall, unapplied: []string{repoport.FilterStatus}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			q = ""
-			page, err := issuesFor(srv, tc.repos...).Search(ctx, trackerport.SearchQuery{Text: tc.text, Filter: tc.filter})
+			q = noCall
+			page, err := issuesFor(srv, tc.repos...).Search(ctx, trackerport.SearchQuery{Text: tc.text, Filter: tc.filter, Done: tc.done})
 			if err != nil {
 				t.Fatal(err)
 			}

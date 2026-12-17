@@ -26,7 +26,8 @@
 		cols,
 		filters,
 		action,
-		empty
+		empty,
+		search = $bindable('')
 	}: {
 		projectId: string;
 		/** The active view's filters; none on All, which shows everything the
@@ -40,6 +41,9 @@
 		/** The page's main action, at the row's end beside Refresh where the
 		 * header leaves it out (a phone: mark it .phone-only). */
 		action?: Snippet;
+		/** The search the list shows (sent on Enter): the page reads it, to
+		 *  save as a view what the list was filtered on. */
+		search?: string;
 	} = $props();
 
 	let tickets = $state<TicketRow[] | null>(null);
@@ -48,14 +52,13 @@
 	let error = $state('');
 	let busy = $state<'' | 'load' | 'more'>('');
 	let q = $state('');
-	let applied = $state(''); // the search the list shows
 	// A later load wins: an earlier answer landing after it is dropped.
 	let seq = 0;
 
-	const params = $derived(ticketParams({ ...viewFilters, text: applied || viewFilters.text }));
+	const params = $derived(ticketParams({ ...viewFilters, text: search || viewFilters.text }));
 	// What is read, as a value: a view handed over again unchanged reads nothing.
 	const asked = $derived(JSON.stringify([projectId, params]));
-	const filtered = $derived(!!applied || !filtersEmpty('tickets', viewFilters));
+	const filtered = $derived(!!search || !filtersEmpty('tickets', viewFilters));
 
 	async function load(more = false, refresh = false) {
 		const mine = ++seq;
@@ -90,7 +93,7 @@
 	});
 	// Clearing the box shows everything again without an Enter.
 	$effect(() => {
-		if (!q.trim()) untrack(() => (applied = ''));
+		if (!q.trim()) untrack(() => (search = ''));
 	});
 </script>
 
@@ -100,7 +103,7 @@
 		bind:value={q}
 		placeholder={t('tickets.list.search')}
 		label={t('tickets.list.search')}
-		onenter={(v) => (applied = v.trim())}
+		onenter={(v) => (search = v.trim())}
 	/>
 	<span class="spacer"></span>
 	<!-- A phone: its glyph alone, a square at the row's height. -->

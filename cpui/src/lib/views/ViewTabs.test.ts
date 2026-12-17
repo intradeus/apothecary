@@ -16,7 +16,9 @@ const aView = (id: string, name: string): View => ({
 
 const views = [aView('v1', 'My TODO'), aView('v2', 'To review')];
 
-const props = (over: Partial<{ views: View[]; active: string; onedit: () => void }> = {}) => ({
+const props = (
+	over: Partial<{ views: View[]; active: string; onedit: () => void; onsaveas: () => void }> = {}
+) => ({
 	views,
 	active: '',
 	href: (view?: string) => to.tickets({ project: 'p1', view }),
@@ -84,6 +86,17 @@ describe('ViewTabs', () => {
 	it('has no edit button where the page does not ask for one', () => {
 		render(ViewTabs, props({ active: 'v1' }));
 		expect(screen.queryByRole('button', { name: 'Edit view' })).not.toBeInTheDocument();
+	});
+
+	it('saves All’s filters as a view, only on All and only when the page asks', async () => {
+		const onsaveas = vi.fn();
+		const { rerender } = render(ViewTabs, props({ onsaveas }));
+		await userEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+		expect(onsaveas).toHaveBeenCalledOnce();
+		await rerender({ active: 'v1' });
+		expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument();
+		await rerender({ active: '', onsaveas: undefined });
+		expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument();
 	});
 
 	it('keeps its actions finger-sized on a phone, outside the scrolling strip', () => {

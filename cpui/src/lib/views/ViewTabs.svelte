@@ -2,8 +2,9 @@
 	// A page's saved views as sub-tabs: All, then the person's views in
 	// their order, each a link to the page with its `?view=` (All has
 	// none). The strip scrolls sideways when it runs out of room, the
-	// active tab kept in sight (Tabs' keepInView); Edit (the active view),
-	// New view and Manage sit at its end, outside the scroll.
+	// active tab kept in sight (Tabs' keepInView); Edit (the active view) or
+	// Save as view (All's filters, when the page has some), New view and
+	// Manage sit at its end, outside the scroll.
 	import { I } from '$lib/design/icons';
 	import type { View } from '$lib/domain/view';
 	import { t } from '$lib/i18n/index.svelte';
@@ -15,7 +16,8 @@
 		href,
 		onnew,
 		onmanage,
-		onedit
+		onedit,
+		onsaveas
 	}: {
 		views: View[];
 		/** The `?view=` in the URL; '' = All. */
@@ -26,6 +28,9 @@
 		onmanage: () => void;
 		/** Edit the active view; its button shows only on a view's tab. */
 		onedit?: () => void;
+		/** Save what the page filters on as a new view; its button shows
+		 *  only on All, and only when the page passes it. */
+		onsaveas?: () => void;
 	} = $props();
 
 	const items = $derived<TabItem<string>[]>([
@@ -43,6 +48,9 @@
 		<button type="button" class="btn-ghost" aria-label={t('views.edit')} onclick={onedit}
 			>{t('views.editShort')}</button
 		>
+	{/if}
+	{#if onsaveas && !active}
+		<button type="button" class="btn-ghost" onclick={onsaveas}>{t('views.saveAs')}</button>
 	{/if}
 	<button
 		type="button"

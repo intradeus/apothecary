@@ -1,0 +1,140 @@
+import { render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+import { api } from '$lib/api';
+import { fleet } from '$lib/app/fleet.svelte';
+import type { View } from '$lib/domain/view';
+import { aWorkshop, choose } from '$test/fixtures/app.svelte';
+import Page from './+page.svelte';
+
+// The route's URL as SvelteKit's page state holds it; goto moves it, as a
+// navigation would. vi.mock is hoisted above the imports, so its factory
+// loads the rune fixture itself.
+vi.mock('$app/state', async () => {
+	const { bindable } = await import('$test/fixtures/app.svelte');
+	return { page: bindable({ params: {}, url: new URL('http://localhost/merge-requests') }) };
+});
+vi.mock('$lib/api', () => ({
+	api: {
+		views: { list: vi.fn(), create: vi.fn(), update: vi.fn(), reorder: vi.fn(), remove: vi.fn() },
+		projects: { mergeRequestList: vi.fn(), mrLabels: vi.fn() }
+	}
+}));
+vi.mock('$lib/ui/toast.svelte', () => ({ toast: vi.fn() }));
+
+const scoped: View = {
+	id: 'scoped',
+	kind: 'merge_requests',
+	name: 'Shop drafts',
+	position: 0,
+	filters: { workshop: 'p1', mrs: { draft: 'no' } }
+};
+const list = () => vi.mocked(api.projects.mergeRequestList);
+const drafts = { draft: 'no' };
+/** The workshops read with these params (a page reads All's until its
+ *  views have loaded). */
+const readWith = (params: object) =>
+	[
+		...new Set(
+			list()
+				.mock.calls.filter(([, , p]) => JSON.stringify(p) === JSON.stringify(params))
+				.map(([id]) => id)
+		)
+	].sort();
+
+/** Moves the page to this URL, as a navigation (goto) does. */
+function at(url: string) {
+	page.url = new URL(url, 'http://localhost') as typeof page.url;
+}
+
+function visit(query: string) {
+	at(`/merge-requests${query}`);
+	return render(Page);
+}
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	fleet.projects = [aWorkshop({ id: 'p1', name: 'shop' }), aWorkshop({ id: 'p2', name: 'docs' })];
+	fleet.updatedAt = 1;
+	vi.mocked(goto).mockImplementation(async (url) => at(String(url)));
+	vi.mocked(api.views.list).mockResolvedValue([scoped]);
+	list().mockResolvedValue({ mrs: [], warnings: [] });
+	vi.mocked(api.projects.mrLabels).mockResolvedValue([]);
+});
+afterEach(() => {
+	fleet.projects = [];
+	fleet.updatedAt = null;
+});
+
+describe('the merge requests page', () => {
+	it('picks All over a view’s workshop, keeping the view’s other filters, also on a reload', async () => {
+		const { unmount } = visit('?view=scoped');
+		await waitFor(() => expect(list()).toHaveBeenLastCalledWith('p1', undefined, drafts));
+
+		list().mockClear();
+		await choose('Filter by workshop', 'All workshops');
+		expect(page.url.pathname + page.url.search).toBe('/merge-requests?project=*&view=scoped');
+		await waitFor(() => expect(readWith(drafts)).toEqual(['p1', 'p2']));
+
+		unmount();
+		list().mockClear();
+		render(Page);
+		await waitFor(() => expect(readWith(drafts)).toEqual(['p1', 'p2']));
+		expect(screen.getByRole('combobox', { name: 'Filter by workshop' })).toHaveTextContent(
+			'All workshops'
+		);
+		expect(screen.getByRole('link', { name: 'Shop drafts' })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+	});
+
+	it('goes back to the view’s workshop from another one, and to All with no view', async () => {
+		visit('?view=scoped');
+		await choose('Filter by workshop', 'docs');
+		expect(page.url.search).toBe('?project=p2&view=scoped');
+		await waitFor(() => expect(list()).toHaveBeenLastCalledWith('p2', undefined, drafts));
+
+		at('/merge-requests?project=p2');
+		await choose('Filter by workshop', 'All workshops');
+		expect(page.url.search).toBe('');
+	});
+
+	it('saves All’s search and workshop as a view, which reads the same after a reload', async () => {
+		const saved: View = {
+			id: 'new',
+			kind: 'merge_requests',
+			name: 'Shop fixes',
+			position: 1,
+			filters: { workshop: 'p1', text: 'fix' }
+		};
+		vi.mocked(api.views.create).mockResolvedValue(saved);
+		const { unmount } = visit('');
+		// Nothing filtered yet: only a blank new view is offered.
+		expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument();
+
+		await choose('Filter by workshop', 'shop');
+		await userEvent.type(screen.getByRole('searchbox'), 'fix');
+		await userEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+		expect(screen.getByRole('dialog')).toHaveAccessibleName('Save these filters as a view');
+		await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Shop fixes');
+		await userEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'Save as view' })
+		);
+
+		expect(api.views.create).toHaveBeenCalledWith({
+			kind: 'merge_requests',
+			name: 'Shop fixes',
+			filters: { workshop: 'p1', text: 'fix' }
+		});
+		await waitFor(() => expect(page.url.search).toBe('?view=new'));
+
+		unmount();
+		list().mockClear();
+		vi.mocked(api.views.list).mockResolvedValue([scoped, saved]);
+		render(Page);
+		await waitFor(() => expect(readWith({ q: 'fix' })).toEqual(['p1']));
+	});
+});

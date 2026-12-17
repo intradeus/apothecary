@@ -2,13 +2,14 @@
      to no workshop, so the list needs one picked (?project=, else the
      active view's, else the first). The person's saved views are tabs
      beside All (?view=); a view's workshop applies to the picker until the
-     picker is changed. -->
+     picker is changed. On All, the search and the workshop picked save as
+     a view. -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { to } from '$lib/core/urls';
 	import { fleet } from '$lib/app/fleet.svelte';
-	import type { View } from '$lib/domain/view';
+	import { filtersEmpty, tidy, type View, type ViewFilters } from '$lib/domain/view';
 	import NewWorkshopLink from '$lib/workshop/NewWorkshopLink.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import NewTicketLink from '$lib/tickets/NewTicketLink.svelte';
@@ -66,12 +67,20 @@
 
 	let sheetOpen = $state(false);
 	let manageOpen = $state(false);
-	// The view the sheet edits; none = a new one.
+	// The view the sheet edits; none = a new one, from `startFrom`.
 	let editing = $state<View | undefined>();
-	function openSheet(v?: View) {
+	let startFrom = $state<ViewFilters>({});
+	function openSheet(v?: View, from: ViewFilters = {}) {
 		editing = v;
+		startFrom = v?.filters ?? from;
 		sheetOpen = true;
 	}
+	// The search the list shows, and what All lists as a view's filters: it
+	// and the workshop picked (the first, shown when none is, is no choice).
+	let search = $state('');
+	const allFilters = $derived<ViewFilters>(
+		tidy({ workshop: fleet.projectById.has(asked) ? asked : '', text: search }) ?? {}
+	);
 	const ondeleted = (id: string) => id === viewId && go(href());
 </script>
 
@@ -121,6 +130,9 @@
 			onnew={() => openSheet()}
 			onmanage={() => (manageOpen = true)}
 			onedit={() => openSheet(view)}
+			onsaveas={filtersEmpty('tickets', allFilters)
+				? undefined
+				: () => openSheet(undefined, allFilters)}
 		/>
 		{#if views.error}
 			<Callout hue="warning">{t('filters.viewsError', { error: views.error })}</Callout>
@@ -130,7 +142,7 @@
 		{:else if workshopGone}
 			<Callout hue="warning">{t('filters.workshopGone', { name: project.name })}</Callout>
 		{/if}
-		<TicketList projectId={project.id} viewFilters={view?.filters}>
+		<TicketList projectId={project.id} viewFilters={view?.filters} bind:search>
 			{#snippet filters()}
 				<span class="sel">
 					<Select
@@ -148,7 +160,7 @@
 			store={views}
 			bind:open={sheetOpen}
 			view={editing}
-			filters={editing?.filters ?? {}}
+			filters={startFrom}
 			onsaved={(v) => go(href(v.id))}
 			{ondeleted}
 		>

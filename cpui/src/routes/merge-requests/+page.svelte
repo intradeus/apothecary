@@ -2,13 +2,15 @@
      tickets — every workshop's open ones on All. A row opens its page,
      where a run is started on it. ?project= keeps to one workshop; the
      person's saved views are tabs beside All (?view=), and a view's
-     workshop applies to the picker until the picker is changed. -->
+     workshop applies to the picker until the picker is changed — to All
+     as well (?project=*). On All, the search and the workshop picked save
+     as a view. -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { to } from '$lib/core/urls';
+	import { EVERY_WORKSHOP, to } from '$lib/core/urls';
 	import { fleet } from '$lib/app/fleet.svelte';
-	import type { View } from '$lib/domain/view';
+	import { filtersEmpty, tidy, type View, type ViewFilters } from '$lib/domain/view';
 	import { t } from '$lib/i18n/index.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
@@ -38,7 +40,9 @@
 	const workshopGone = $derived(
 		!asked && !!viewWorkshop && fleet.updatedAt !== null && !fleet.projectById.has(viewWorkshop)
 	);
-	const projectFilter = $derived(asked || (workshopGone ? '' : viewWorkshop));
+	const projectFilter = $derived(
+		asked === EVERY_WORKSHOP ? '' : asked || (workshopGone ? '' : viewWorkshop)
+	);
 	// Open is what All lists; a view may ask for merged, closed or any.
 	const open = $derived(!view?.filters.mrs?.state);
 
@@ -51,18 +55,24 @@
 	const go = (url: string) =>
 		void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
 
+	// All picked over a view's own workshop is said, or the view's comes back.
 	function setProject(id: string) {
-		go(to.mergeRequests({ project: id || undefined, view: view?.id }));
+		const project = id || (viewWorkshop ? EVERY_WORKSHOP : undefined);
+		go(to.mergeRequests({ project, view: view?.id }));
 	}
 
 	let sheetOpen = $state(false);
 	let manageOpen = $state(false);
-	// The view the sheet edits; none = a new one.
+	// The view the sheet edits; none = a new one, from `startFrom`.
 	let editing = $state<View | undefined>();
-	function openSheet(v?: View) {
+	let startFrom = $state<ViewFilters>({});
+	function openSheet(v?: View, from: ViewFilters = {}) {
 		editing = v;
+		startFrom = v?.filters ?? from;
 		sheetOpen = true;
 	}
+	// What All lists, as a view's filters: the search and the workshop.
+	const allFilters = $derived<ViewFilters>(tidy({ workshop: projectFilter, text: q.trim() }) ?? {});
 	const ondeleted = (id: string) => id === viewId && go(href());
 </script>
 
@@ -93,6 +103,9 @@
 		onnew={() => openSheet()}
 		onmanage={() => (manageOpen = true)}
 		onedit={() => openSheet(view)}
+		onsaveas={filtersEmpty('merge_requests', allFilters)
+			? undefined
+			: () => openSheet(undefined, allFilters)}
 	/>
 	{#if views.error}
 		<Callout hue="warning">{t('filters.viewsError', { error: views.error })}</Callout>
@@ -120,7 +133,7 @@
 		store={views}
 		bind:open={sheetOpen}
 		view={editing}
-		filters={editing?.filters ?? {}}
+		filters={startFrom}
 		onsaved={(v) => go(href(v.id))}
 		{ondeleted}
 	>

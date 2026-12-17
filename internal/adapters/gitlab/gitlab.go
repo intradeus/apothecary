@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"apothecary/internal/platform/shell"
@@ -667,8 +668,9 @@ func (a *Adapter) GetMR(ctx context.Context, iid int) (repoport.MRInfo, error) {
 }
 
 // ListMRs lists the merge requests the query matches, newest first, up to
-// 300. Every filter is a merge_requests parameter. Users are names (the
-// engine resolves @me); a None match, or a Me reaching here, is not applied.
+// 300. Every filter but approval is a merge_requests parameter. Users are
+// names (the engine resolves @me); a None match, or a Me reaching here, is
+// not applied.
 func (a *Adapter) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRList, error) {
 	var res repoport.MRList
 	v := url.Values{"order_by": {"created_at"}, "sort": {"desc"}, "per_page": {"100"}}
@@ -699,19 +701,19 @@ func (a *Adapter) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRL
 			v.Set(u.param, strings.TrimPrefix(u.m.Name, "@"))
 		}
 	}
-	// The draft filter is draft=yes|no on current GitLab and wip=yes|no (its
-	// deprecated name) on older hosts: both are sent, so either applies it.
+	// wip=yes|no is the draft filter every GitLab version takes; draft=
+	// (19.0, its new name) is refused together with it, so wip alone is sent.
 	if q.Draft != repoport.TriAny {
-		v.Set("draft", string(q.Draft))
 		v.Set("wip", string(q.Draft))
 	}
-	// approved=yes|no came with GitLab 17.5 (behind a feature flag at
-	// first); an older host ignores it, so Approved is only set when asked.
-	var approved *bool
-	if q.Approved != repoport.TriAny {
-		v.Set("approved", string(q.Approved))
-		yes := q.Approved == repoport.TriYes
-		approved = &yes
+	// Approved means what MRApproval means: the approval rules are met and
+	// someone approved. No list parameter says that (approved=yes|no sits
+	// behind a feature flag, approved_by_ids is "anyone approved"), so the
+	// engine reads each listed MR's approvals. approved_by_ids=Any narrows
+	// the list for yes: an MR nobody approved is not approved. For no it
+	// cannot narrow: None would drop an MR one approval short of its rules.
+	if q.Approved == repoport.TriYes {
+		v.Set("approved_by_ids", "Any")
 	}
 	if q.Target != "" {
 		v.Set("target_branch", q.Target)
@@ -729,18 +731,55 @@ func (a *Adapter) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRL
 			return repoport.MRList{}, err
 		}
 		for i := range ms {
-			info := ms[i].info()
-			if approved != nil {
-				b := *approved
-				info.Approved = &b
-			}
-			res.MRs = append(res.MRs, info)
+			res.MRs = append(res.MRs, ms[i].info())
 		}
 		if len(ms) < 100 {
 			break
 		}
 	}
+	if q.Approved == repoport.TriAny {
+		return res, nil
+	}
+	if err := a.approvals(ctx, res.MRs); err != nil {
+		return repoport.MRList{}, err
+	}
+	want := q.Approved == repoport.TriYes
+	kept := res.MRs[:0]
+	for _, m := range res.MRs {
+		if *m.Approved == want {
+			kept = append(kept, m)
+		}
+	}
+	res.MRs = kept
 	return res, nil
+}
+
+// approvals sets each MR's Approved from its approvals (MRApproval), a few
+// requests at a time; the first failure fails them all.
+func (a *Adapter) approvals(ctx context.Context, mrs []repoport.MRInfo) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg    sync.WaitGroup
+		once  sync.Once
+		first error
+	)
+	slots := make(chan struct{}, 8)
+	for i := range mrs {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			ap, err := a.MRApproval(ctx, mrs[i].Ref)
+			if err != nil {
+				once.Do(func() { first = fmt.Errorf("approval of !%d: %w", mrs[i].Ref.IID, err); cancel() })
+				return
+			}
+			mrs[i].Approved = &ap.Approved
+		}()
+	}
+	wg.Wait()
+	return first
 }
 
 // Labels lists the project's labels (LabelLister), every page.

@@ -1,0 +1,105 @@
+import { render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+import { api } from '$lib/api';
+import { fleet } from '$lib/app/fleet.svelte';
+import type { View } from '$lib/domain/view';
+import { aWorkshop, choose } from '$test/fixtures/app.svelte';
+import Page from './+page.svelte';
+
+// The route's URL as SvelteKit's page state holds it; goto moves it, as a
+// navigation would. vi.mock is hoisted above the imports, so its factory
+// loads the rune fixture itself.
+vi.mock('$app/state', async () => {
+	const { bindable } = await import('$test/fixtures/app.svelte');
+	return { page: bindable({ params: {}, url: new URL('http://localhost/tickets') }) };
+});
+vi.mock('$lib/api', () => ({
+	api: {
+		views: { list: vi.fn(), create: vi.fn(), update: vi.fn(), reorder: vi.fn(), remove: vi.fn() },
+		projects: {
+			tickets: vi.fn(),
+			ticketStatuses: vi.fn(),
+			ticketTypes: vi.fn(),
+			ticketLabels: vi.fn()
+		}
+	}
+}));
+vi.mock('$lib/ui/toast.svelte', () => ({ toast: vi.fn() }));
+
+const tickets = () => vi.mocked(api.projects.tickets);
+
+/** Moves the page to this URL, as a navigation (goto) does. */
+function at(url: string) {
+	page.url = new URL(url, 'http://localhost') as typeof page.url;
+}
+
+function visit(query: string) {
+	at(`/tickets${query}`);
+	return render(Page);
+}
+
+beforeEach(() => {
+	vi.resetAllMocks();
+	fleet.projects = [aWorkshop({ id: 'p1', name: 'shop' }), aWorkshop({ id: 'p2', name: 'docs' })];
+	fleet.updatedAt = 1;
+	vi.mocked(goto).mockImplementation(async (url) => at(String(url)));
+	vi.mocked(api.views.list).mockResolvedValue([]);
+	tickets().mockResolvedValue({ tickets: [], next: '', warnings: [] });
+	vi.mocked(api.projects.ticketStatuses).mockResolvedValue({ statuses: [], readOnly: true });
+	vi.mocked(api.projects.ticketTypes).mockResolvedValue([]);
+	vi.mocked(api.projects.ticketLabels).mockResolvedValue([]);
+});
+afterEach(() => {
+	fleet.projects = [];
+	fleet.updatedAt = null;
+});
+
+describe('the tickets page', () => {
+	it('saves All’s search and workshop as a view, which reads the same after a reload', async () => {
+		const saved: View = {
+			id: 'new',
+			kind: 'tickets',
+			name: 'Docs crashes',
+			position: 0,
+			filters: { workshop: 'p2', text: 'crash' }
+		};
+		vi.mocked(api.views.create).mockResolvedValue(saved);
+		const { unmount } = visit('');
+		await waitFor(() => expect(tickets()).toHaveBeenCalledWith('p1', { done: 'any' }));
+		// The first workshop, shown when none is picked, is no filter.
+		expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument();
+
+		await choose('Workshop', 'docs');
+		await userEvent.type(screen.getByRole('searchbox'), 'crash{Enter}');
+		await waitFor(() =>
+			expect(tickets()).toHaveBeenLastCalledWith('p2', { done: 'any', q: 'crash' })
+		);
+		await userEvent.click(screen.getByRole('button', { name: 'Save as view' }));
+		const sheet = screen.getByRole('dialog');
+		expect(sheet).toHaveAccessibleName('Save these filters as a view');
+		await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), 'Docs crashes');
+		await userEvent.click(within(sheet).getByRole('button', { name: 'Save as view' }));
+
+		expect(api.views.create).toHaveBeenCalledWith({
+			kind: 'tickets',
+			name: 'Docs crashes',
+			filters: { workshop: 'p2', text: 'crash' }
+		});
+		await waitFor(() => expect(page.url.search).toBe('?view=new'));
+
+		unmount();
+		tickets().mockClear();
+		vi.mocked(api.views.list).mockResolvedValue([saved]);
+		render(Page);
+		await waitFor(() =>
+			expect(tickets()).toHaveBeenLastCalledWith('p2', { done: 'any', q: 'crash' })
+		);
+		expect(screen.getByRole('link', { name: 'Docs crashes' })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+	});
+});

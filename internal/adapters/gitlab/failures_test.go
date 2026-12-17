@@ -662,29 +662,26 @@ func TestListMRsPagesToThreeHundred(t *testing.T) {
 }
 
 func TestListMRsQueryPerFilter(t *testing.T) {
-	yes, no := true, false
 	for _, tc := range []struct {
 		name      string
 		q         repoport.MRQuery
 		want      url.Values // beyond order_by/sort/per_page/page
-		approved  *bool
 		unapplied []string
 	}{
-		{"assignee", repoport.MRQuery{Assignee: repoport.UserMatch{Name: "lu"}}, url.Values{"state": {"opened"}, "assignee_username": {"lu"}}, nil, nil},
-		{"reviewer", repoport.MRQuery{Reviewer: repoport.UserMatch{Name: "@rev"}}, url.Values{"state": {"opened"}, "reviewer_username": {"rev"}}, nil, nil},
-		{"author", repoport.MRQuery{Author: repoport.UserMatch{Name: "au"}}, url.Values{"state": {"opened"}, "author_username": {"au"}}, nil, nil},
-		{"draft", repoport.MRQuery{Draft: repoport.TriYes}, url.Values{"state": {"opened"}, "draft": {"yes"}, "wip": {"yes"}}, nil, nil},
-		{"not draft", repoport.MRQuery{Draft: repoport.TriNo}, url.Values{"state": {"opened"}, "draft": {"no"}, "wip": {"no"}}, nil, nil},
-		{"approved no", repoport.MRQuery{Approved: repoport.TriNo}, url.Values{"state": {"opened"}, "approved": {"no"}}, &no, nil},
-		{"approved yes", repoport.MRQuery{Approved: repoport.TriYes}, url.Values{"state": {"opened"}, "approved": {"yes"}}, &yes, nil},
-		{"merged", repoport.MRQuery{State: repoport.MRListMerged}, url.Values{"state": {"merged"}}, nil, nil},
-		{"closed", repoport.MRQuery{State: repoport.MRListClosed}, url.Values{"state": {"closed"}}, nil, nil},
-		{"any", repoport.MRQuery{State: repoport.MRListAny}, url.Values{"state": {"all"}}, nil, nil},
-		{"target", repoport.MRQuery{Target: "release/1"}, url.Values{"state": {"opened"}, "target_branch": {"release/1"}}, nil, nil},
-		{"labels", repoport.MRQuery{Labels: []string{"bug", "p1"}}, url.Values{"state": {"opened"}, "labels": {"bug,p1"}}, nil, nil},
-		{"search", repoport.MRQuery{Text: " fix it "}, url.Values{"state": {"opened"}, "search": {"fix it"}}, nil, nil},
+		{"assignee", repoport.MRQuery{Assignee: repoport.UserMatch{Name: "lu"}}, url.Values{"state": {"opened"}, "assignee_username": {"lu"}}, nil},
+		{"reviewer", repoport.MRQuery{Reviewer: repoport.UserMatch{Name: "@rev"}}, url.Values{"state": {"opened"}, "reviewer_username": {"rev"}}, nil},
+		{"author", repoport.MRQuery{Author: repoport.UserMatch{Name: "au"}}, url.Values{"state": {"opened"}, "author_username": {"au"}}, nil},
+		// draft= and wip= together are a 400 ("mutually exclusive").
+		{"draft", repoport.MRQuery{Draft: repoport.TriYes}, url.Values{"state": {"opened"}, "wip": {"yes"}}, nil},
+		{"not draft", repoport.MRQuery{Draft: repoport.TriNo}, url.Values{"state": {"opened"}, "wip": {"no"}}, nil},
+		{"merged", repoport.MRQuery{State: repoport.MRListMerged}, url.Values{"state": {"merged"}}, nil},
+		{"closed", repoport.MRQuery{State: repoport.MRListClosed}, url.Values{"state": {"closed"}}, nil},
+		{"any", repoport.MRQuery{State: repoport.MRListAny}, url.Values{"state": {"all"}}, nil},
+		{"target", repoport.MRQuery{Target: "release/1"}, url.Values{"state": {"opened"}, "target_branch": {"release/1"}}, nil},
+		{"labels", repoport.MRQuery{Labels: []string{"bug", "p1"}}, url.Values{"state": {"opened"}, "labels": {"bug,p1"}}, nil},
+		{"search", repoport.MRQuery{Text: " fix it "}, url.Values{"state": {"opened"}, "search": {"fix it"}}, nil},
 		{"none and unresolved me", repoport.MRQuery{Assignee: repoport.UserMatch{None: true}, Reviewer: repoport.UserMatch{Me: true}},
-			url.Values{"state": {"opened"}}, nil, []string{repoport.FilterAssignee, repoport.FilterReviewer}},
+			url.Values{"state": {"opened"}}, []string{repoport.FilterAssignee, repoport.FilterReviewer}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got url.Values
@@ -705,8 +702,8 @@ func TestListMRsQueryPerFilter(t *testing.T) {
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("query = %v, want %v", got, tc.want)
 			}
-			if a := res.MRs[0].Approved; (a == nil) != (tc.approved == nil) || a != nil && *a != *tc.approved {
-				t.Errorf("approved = %v, want %v", a, tc.approved)
+			if a := res.MRs[0].Approved; a != nil {
+				t.Errorf("approved set unasked: %v", *a)
 			}
 			var filters []string
 			for _, u := range res.Unapplied {
@@ -716,6 +713,70 @@ func TestListMRsQueryPerFilter(t *testing.T) {
 				t.Errorf("unapplied = %v, want %v", res.Unapplied, tc.unapplied)
 			}
 		})
+	}
+}
+
+// No list parameter is GitLab's approval: approved=yes|no sits behind a
+// feature flag (a host without it answers every MR), so each listed MR's
+// approvals decide, by MRApproval's rule.
+func TestListMRsApprovalIsReadPerMergeRequest(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name     string
+		approved repoport.Tri
+		param    url.Values
+		want     []int
+		mark     *bool
+	}{
+		{"approved", repoport.TriYes, url.Values{"approved_by_ids": {"Any"}}, []int{1}, &yes},
+		{"not approved", repoport.TriNo, url.Values{}, []int{2, 3, 4}, &no},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got url.Values
+			mux := http.NewServeMux()
+			// The host ignores the approval parameter: all four come back.
+			mux.HandleFunc("GET "+proj+"/merge_requests", func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Query()
+				_, _ = w.Write([]byte(`[{"iid":1,"state":"opened"},{"iid":2,"state":"opened"},{"iid":3,"state":"opened"},{"iid":4,"state":"opened"}]`))
+			})
+			for iid, body := range map[int]string{
+				1: `{"approved":true,"approved_by":[{"user":{"username":"rev"}}]}`,
+				2: `{"approved":false,"approved_by":[{"user":{"username":"rev"}}]}`, // one approval short of its rules
+				3: `{"approved":true,"approved_by":[]}`,                             // no rules, nobody approved
+				4: `{"approved":false,"approved_by":[]}`,
+			} {
+				mux.HandleFunc(fmt.Sprintf("GET %s/merge_requests/%d/approvals", proj, iid), func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+			}
+			ts := httptest.NewServer(mux)
+			defer ts.Close()
+			res, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{Approved: tc.approved})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range []string{"order_by", "sort", "per_page", "page", "state"} {
+				got.Del(k)
+			}
+			if !reflect.DeepEqual(got, tc.param) {
+				t.Errorf("query = %v, want %v", got, tc.param)
+			}
+			var iids []int
+			for _, m := range res.MRs {
+				iids = append(iids, m.Ref.IID)
+				if m.Approved == nil || *m.Approved != *tc.mark {
+					t.Errorf("!%d approved = %v, want %v", m.Ref.IID, m.Approved, *tc.mark)
+				}
+			}
+			if !reflect.DeepEqual(iids, tc.want) || res.Unapplied != nil {
+				t.Errorf("listed %v (unapplied %v), want %v", iids, res.Unapplied, tc.want)
+			}
+		})
+	}
+	ts := answer(t, map[string]reply{
+		"GET " + proj + "/merge_requests":             {body: `[{"iid":1,"state":"opened"}]`},
+		"GET " + proj + "/merge_requests/1/approvals": {500, `boom`},
+	})
+	if got, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{Approved: repoport.TriNo}); err == nil || got.MRs != nil {
+		t.Errorf("approvals failure = %+v, %v", got, err)
 	}
 }
 

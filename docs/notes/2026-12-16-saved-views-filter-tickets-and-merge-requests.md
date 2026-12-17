@@ -55,7 +55,7 @@ comment there.
 |---|---|---|---|---|
 |assignee me / name / none|JQL `assignee`|`assignee:@me`, `assignee:x`, `no:assignee`|`scope=assigned_to_me`, `assignee_username`, `assignee_id=None`|**not applied** (warning: no assignee)|
 |project|`project = "X"`|`repo:o/n` among the integration's repositories, else warning|the project among its scopes, else warning|**not applied** (warning: internal tickets belong to no project)|
-|statuses|`status in (…)`|`state:open/closed`, another name a warning|`state`, another name a warning (the key lookup checks the same)|SQL|
+|statuses|`status in (…)`|`state:open/closed`, one qualifier with done's (search ORs two; a contradiction is an empty page, no call), another name a warning|`state`, another name a warning (the key lookup checks the same)|SQL|
 |types|`issuetype in (…)`|`issue` is a no-op, another a warning|`issue_type` for one; several filtered in the engine (`issue_type` takes one value); an unknown one a warning|SQL|
 |labels|`labels = "x"` each|`label:"x"` each|`labels=a,b`|SQL|
 |done, text|JQL|qualifiers|params|SQL|
@@ -64,7 +64,8 @@ comment there.
 |---|---|---|
 |state|REST `pulls?state=`; merged vs closed-unmerged split in the engine (REST has no such parameter)|`state`|
 |target branch|REST `base`|`target_branch`|
-|assignee, author, reviewer, draft, approved, labels, text|GraphQL `search(type: ISSUE)`: `assignee:` `author:` `review-requested:` `draft:` `review:approved` / `-review:approved` `label:` text|`assignee_username`, `author_username`, `reviewer_username`, `draft` and `wip`, `approved`, `labels`, `search`|
+|assignee, author, reviewer, draft, labels, text|GraphQL `search(type: ISSUE)`: `assignee:` `author:` `review-requested:` `draft:` `label:` text|`assignee_username`, `author_username`, `reviewer_username`, `wip`, `labels`, `search`|
+|approved|`review:approved` / `-review:approved` (same search)|**engine**: each listed MR's approvals (`MRApproval`); `approved_by_ids=Any` narrows the list for *yes*|
 
 The zero query (state open, nothing else) stays on GitHub's REST `pulls`,
 so the watcher and the stacked-on reads keep their rate-limit profile; the
@@ -102,6 +103,13 @@ remote tracker now has no assignee clause.
 comment would have a view switch be: the tabs must be linkable
 (`?view=`) and scroll horizontally on a phone.
 
+**The picker overrides a view's workshop**, All included: on Merge
+requests, All picked on a view that names a workshop is `?project=*`
+(`EVERY_WORKSHOP`), since an absent `project` means "the view's". The
+view's other filters still apply. **Save as view** sits on All once it has
+a search or a picked workshop and opens the sheet with them; on Tickets
+the first workshop, shown when none is picked, is not saved.
+
 **A view's workshop or repository may be gone** (deleted, or a repository
 renamed). The view is left as saved; the page falls back and says so: a
 gone workshop reads the picker's workshop (or every one), and a workshop
@@ -115,10 +123,16 @@ those workshops.
   reviewer has reviewed; GitLab's `reviewer_username` keeps matching.
   GitHub's `review:approved` is its review decision, close to but not the
   same as `MRApproval`'s rule.
-- GitLab's `approved` filter came with 17.5 (behind a feature flag at
-  first): an older host ignores it and the list is unfiltered on approval,
-  which the engine cannot detect. The draft filter is sent both as `draft`
-  and as its older name `wip`.
+- GitLab has no list parameter for approval as `MRApproval` reads it (the
+  rules met and someone approved). `approved=yes|no` sits behind a feature
+  flag that gitlab.com leaves off, so the host answers every MR to it;
+  `approved_by_ids=Any|None` is "anyone approved", and None would drop an
+  MR one approval short of its rules. So the adapter reads the approvals of
+  each MR the list returned, eight at a time, and keeps those that match:
+  one request per listed MR (at most 300) when the filter is set, none
+  otherwise. A failed read fails the list.
+- GitLab's draft filter is sent as `wip=yes|no`, which every version
+  takes; `draft=` (19.0) and `wip=` together are a 400.
 - Jira Cloud matches a named assignee by account id; a display name may not
   match.
 
@@ -127,13 +141,15 @@ those workshops.
 - `internal/adapters/jira`: `TestJQLTicketFilter` (one case per filter,
   Example 1, `jql:` in parentheses, escaping), `TestJQL` (no assignee
   clause for an empty search).
-- `internal/adapters/github`: `TestIssuesSearchFilterQualifiers`,
+- `internal/adapters/github`: `TestIssuesSearchFilterQualifiers` (status
+  and done in one state qualifier; a contradiction is no search),
   `mrlist_test.go` (REST zero query, merged/closed split, Example 2's
   search string, mapping), `TestListMRsPagesToThreeHundred`.
 - `internal/adapters/gitlab`: `TestGitLabIssuesSearchFilterParams`,
   `TestGitLabIssuesSearchTypesFilteredInTheEngine`,
   `TestGitLabIssuesSearchProject`, `TestGitLabIssuesSearchKeyHonoursTheFilter`,
-  `TestGitLabIssuesSearchUnknownStatusesAndTypes`, `TestListMRsQueryPerFilter`.
+  `TestGitLabIssuesSearchUnknownStatusesAndTypes`, `TestListMRsQueryPerFilter`,
+  `TestListMRsApprovalIsReadPerMergeRequest` (mixed approved/unapproved).
 - `internal/adapters/fake`: `TestSearchFilters`, `TestListMRsFilters`.
 - `internal/engine/mrs`: `TestListResolvesMeThroughWhoami`,
   `TestListFailsWhenMeCannotBeResolved`.
@@ -147,4 +163,6 @@ those workshops.
   lists with a view and with ad-hoc parameters.
 - cpui: `domain/view.test.ts`, `lib/views/*.test.ts`, the filter editors'
   and the lists' tests (`MergeRequestList.test.ts`: a repository the
-  workshop no longer has).
+  workshop no longer has), and the pages' (`routes/merge-requests` and
+  `routes/tickets` `page.test.ts`: All over a view's workshop, Save as view,
+  each kept through a reload).

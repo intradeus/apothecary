@@ -196,12 +196,9 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 			return out, nil
 		}
 	}
-	q, unapplied := s.searchQualifiers(sq.Filter)
-	switch sq.Done {
-	case trackerport.DoneOpen:
-		q += " state:open"
-	case trackerport.DoneOnly:
-		q += " state:closed"
+	q, unapplied, empty := s.searchQualifiers(sq.Filter, sq.Done)
+	if empty {
+		return trackerport.SearchPage{Unapplied: unapplied}, nil
 	}
 	if query != "" {
 		q += " " + query
@@ -232,21 +229,23 @@ func filterZero(f trackerport.TicketFilter) bool {
 	return f.Assignee.IsZero() && f.Project == "" && len(f.Statuses) == 0 && len(f.Types) == 0 && len(f.Labels) == 0
 }
 
-// searchQualifiers turns the filter into search qualifiers, after "is:issue"
-// and the repository scope, and names what search cannot express:
+// searchQualifiers turns the filter and the done filter into search
+// qualifiers, after "is:issue" and the repository scope, and names what
+// search cannot express:
 //   - Project narrows the scope to that repository when it is one of the
 //     source's (any "owner/name" when the source lists none — the token's
 //     reach is its scope); another is Unapplied, the whole scope searched.
 //   - Assignee: Me is GitHub's own @me, None no:assignee.
-//   - Statuses are GitHub's fixed open/closed pair: one is a state
-//     qualifier, both are every issue (no clause); a name that is neither
-//     is no GitHub status and Unapplied.
+//   - Statuses are GitHub's fixed open/closed pair: one is a state, both
+//     are every issue; a name that is neither is no GitHub status and
+//     Unapplied. That state and done's are intersected into at most one
+//     state qualifier (two are OR-ed by search); empty is a status that
+//     contradicts done, which no issue matches.
 //   - Types: an issue has the one type "issue", so a selection holding it
 //     is every issue (no clause); one without it is Unapplied.
 //   - Labels: one label:"x" each (all must be on the issue).
-func (s *Issues) searchQualifiers(f trackerport.TicketFilter) (string, []repoport.Unapplied) {
-	var unapplied []repoport.Unapplied
-	q := "is:issue"
+func (s *Issues) searchQualifiers(f trackerport.TicketFilter, done trackerport.DoneFilter) (q string, unapplied []repoport.Unapplied, empty bool) {
+	q = "is:issue"
 	scope := s.repos
 	if p := strings.TrimSpace(f.Project); p != "" {
 		switch {
@@ -270,29 +269,43 @@ func (s *Issues) searchQualifiers(f trackerport.TicketFilter) (string, []repopor
 	case a.Name != "":
 		q += " assignee:" + strings.TrimPrefix(strings.TrimSpace(a.Name), "@")
 	}
-	if len(f.Statuses) > 0 {
-		var open, closed bool
-		var other []string
-		for _, st := range f.Statuses {
-			switch {
-			case strings.EqualFold(st, "open"):
-				open = true
-			case strings.EqualFold(st, "closed"):
-				closed = true
-			default:
-				other = append(other, st)
-			}
-		}
+	var open, closed bool
+	var other []string
+	for _, st := range f.Statuses {
 		switch {
-		case open && !closed:
-			q += " state:open"
-		case closed && !open:
-			q += " state:closed"
+		case strings.EqualFold(st, "open"):
+			open = true
+		case strings.EqualFold(st, "closed"):
+			closed = true
+		default:
+			other = append(other, st)
 		}
-		if len(other) > 0 {
-			unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterStatus,
-				Reason: fmt.Sprintf("GitHub issues are open or closed, never %s", strings.Join(other, ", "))})
+	}
+	if len(other) > 0 {
+		unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterStatus,
+			Reason: fmt.Sprintf("GitHub issues are open or closed, never %s", strings.Join(other, ", "))})
+	}
+	state := ""
+	if open != closed {
+		state = "open"
+		if closed {
+			state = "closed"
 		}
+	}
+	switch done {
+	case trackerport.DoneOpen:
+		if state == "closed" {
+			return "", unapplied, true
+		}
+		state = "open"
+	case trackerport.DoneOnly:
+		if state == "open" {
+			return "", unapplied, true
+		}
+		state = "closed"
+	}
+	if state != "" {
+		q += " state:" + state
 	}
 	if len(f.Types) > 0 && !slices.ContainsFunc(f.Types, func(t string) bool {
 		return strings.EqualFold(t, issueType.ID) || strings.EqualFold(t, issueType.Name)
@@ -303,7 +316,7 @@ func (s *Issues) searchQualifiers(f trackerport.TicketFilter) (string, []repopor
 	for _, l := range f.Labels {
 		q += " " + labelQualifier(l)
 	}
-	return q, unapplied
+	return q, unapplied, false
 }
 
 // issueRepoRe is an "owner/name" repository.

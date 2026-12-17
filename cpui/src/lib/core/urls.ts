@@ -46,6 +46,10 @@ export type SystemSection =
 	| 'observability'
 	| 'assistant';
 
+/** `?project=` saying "every workshop" where a saved view names one: the
+ *  picker's All chosen over the view's workshop. No workshop id is "*". */
+export const EVERY_WORKSHOP = '*';
+
 /** Route builders. */
 export const to = {
 	desk: () => '/',
@@ -76,7 +80,8 @@ export const to = {
 	// Merge requests, the other thing runs start on: across workshops, and
 	// one of them — where a run is started on it. A repo other than the
 	// primary is a query parameter.
-	/** The merge requests page, scoped as `tickets` is. */
+	/** The merge requests page, scoped as `tickets` is; `project` may be
+	 *  EVERY_WORKSHOP, All picked over a view's own workshop. */
 	mergeRequests: (opts?: { project?: string; view?: string }) =>
 		`/merge-requests${q({ project: opts?.project, view: opts?.view })}`,
 	mergeRequest: (projectId: string, iid: number, repo?: string) =>
