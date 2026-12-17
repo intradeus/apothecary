@@ -48,14 +48,18 @@ describe('ViewStore', () => {
 		expect(s.error).toBe('');
 	});
 
-	it('keeps why a load failed, and is loaded all the same', async () => {
+	it('keeps why a load failed, and is loaded all the same, until a retry answers', async () => {
 		vi.mocked(api.views.list).mockRejectedValue(new Error('down'));
 		const s = new ViewStore('tickets');
 		await s.load();
 		expect(s.error).toBe('down');
 		expect(s.loaded).toBe(true);
-		vi.mocked(api.views.list).mockResolvedValue([aView('a')]);
-		await s.load();
+		const retry = deferred<View[]>();
+		vi.mocked(api.views.list).mockReturnValue(retry.promise);
+		const done = s.load();
+		expect(s.error).toBe('down');
+		retry.resolve([aView('a')]);
+		await done;
 		expect(s.error).toBe('');
 	});
 

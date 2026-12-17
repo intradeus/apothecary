@@ -61,6 +61,7 @@ export default {
 
 	// The pages.
 	'filters.viewsError': 'Couldn’t read your views: {error}',
+	'filters.viewLoadError': 'Couldn’t read the view this link opens',
 	'filters.viewGone': 'That view no longer exists: this is All.',
 	'filters.workshopGone': 'The view’s workshop no longer exists: this is {name}.',
 	'filters.workshopGoneAll': 'The view’s workshop no longer exists: this is every workshop.',

@@ -33,10 +33,12 @@ export class ViewStore {
 		this.kind = kind;
 	}
 
+	/** Reads the views; a failed load's error stays until a retry answers,
+	 *  so a page waiting on a view linked does not list without it meanwhile. */
 	async load(): Promise<void> {
-		this.error = '';
 		try {
 			this.views = this.#saved = await api.views.list(this.kind);
+			this.error = '';
 		} catch (e) {
 			this.error = errorMessage(e);
 		} finally {

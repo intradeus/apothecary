@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -7,6 +8,7 @@ import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import type { View } from '$lib/domain/view';
 import { aWorkshop, choose } from '$test/fixtures/app.svelte';
+import { deferred } from '$test/helpers';
 import Page from './+page.svelte';
 
 // The route's URL as SvelteKit's page state holds it; goto moves it, as a
@@ -144,5 +146,42 @@ describe('the tickets page', () => {
 			expect(tab('mine')).toHaveAttribute('href', '/tickets?project=p2&view=mine')
 		);
 		expect(tab('docs-view')).toHaveAttribute('href', '/tickets?view=docs-view');
+	});
+
+	it('reads a linked view’s tickets only once the views are, its first read already filtered', async () => {
+		const mine: View = {
+			id: 'mine',
+			kind: 'tickets',
+			name: 'Mine',
+			position: 0,
+			filters: { workshop: 'p2', done: 'open', tickets: { assignee: { me: true } } }
+		};
+		const views = deferred<View[]>();
+		vi.mocked(api.views.list).mockReturnValue(views.promise);
+		visit('?view=mine');
+		await tick();
+		expect(tickets()).not.toHaveBeenCalled();
+		views.resolve([mine]);
+		await waitFor(() => expect(tickets()).toHaveBeenCalled());
+		expect(tickets().mock.calls).toEqual([['p2', { done: 'open', assignee: '@me' }]]);
+	});
+
+	it('lists nothing in a linked view’s place while the views cannot be read, until a retry', async () => {
+		vi.mocked(api.views.list).mockRejectedValue(new Error('down'));
+		visit('?view=mine');
+		expect(await screen.findByText('Couldn’t read the view this link opens')).toBeInTheDocument();
+		expect(tickets()).not.toHaveBeenCalled();
+		vi.mocked(api.views.list).mockResolvedValue([
+			{ id: 'mine', kind: 'tickets', name: 'Mine', position: 0, filters: { text: 'x' } }
+		]);
+		await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
+		await waitFor(() => expect(tickets()).toHaveBeenCalledWith('p1', { done: 'any', q: 'x' }));
+		expect(tickets()).toHaveBeenCalledTimes(1);
+	});
+
+	it('lists All for a linked view that is not there, and says so', async () => {
+		visit('?view=gone');
+		expect(await screen.findByText('That view no longer exists: this is All.')).toBeInTheDocument();
+		await waitFor(() => expect(tickets()).toHaveBeenCalledWith('p1', { done: 'any' }));
 	});
 });

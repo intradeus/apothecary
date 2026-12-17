@@ -13,8 +13,10 @@
 	import { filtersEmpty, tidy, type View, type ViewFilters } from '$lib/domain/view';
 	import { t } from '$lib/i18n/index.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
+	import ErrorCard from '$lib/ui/ErrorCard.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import SearchInput from '$lib/ui/SearchInput.svelte';
+	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import MergeRequestList from '$lib/mrs/MergeRequestList.svelte';
 	import MRFilterEditor from '$lib/mrs/MRFilterEditor.svelte';
 	import WorkshopFilter from '$lib/shell/WorkshopFilter.svelte';
@@ -34,6 +36,11 @@
 	const view = $derived(views.byId(viewId));
 	// An id with no view of this person's behind it (deleted, mistyped): All.
 	const viewGone = $derived(!!viewId && views.loaded && !views.error && !view);
+	// A linked view is listed once the views are read, so the first reads
+	// already carry its workshop and filters; while they cannot be read,
+	// nothing is listed in its place.
+	const viewPending = $derived(!!viewId && !views.loaded);
+	const viewFailed = $derived(!!viewId && views.loaded && !!views.error);
 	const viewWorkshop = $derived(view?.filters.workshop ?? '');
 	const asked = $derived(page.url.searchParams.get('project') ?? '');
 	// The view's workshop is gone, and no picked one stands in for it.
@@ -108,7 +115,7 @@
 			? undefined
 			: () => openSheet(undefined, allFilters)}
 	/>
-	{#if views.error}
+	{#if views.error && !viewFailed}
 		<Callout hue="warning">{t('filters.viewsError', { error: views.error })}</Callout>
 	{/if}
 	{#if viewGone}
@@ -120,16 +127,26 @@
 		<SearchInput bind:value={q} placeholder={t('filters.mrs.search')} />
 		<WorkshopFilter value={projectFilter} onchange={setProject} />
 	</div>
-	<MergeRequestList
-		projectId={projectFilter}
-		viewFilters={view?.filters}
-		query={q}
-		bind:count
-		onclear={() => {
-			q = '';
-			go(to.mergeRequests());
-		}}
-	/>
+	{#if viewPending}
+		<Skeleton pane lines={6} />
+	{:else if viewFailed}
+		<ErrorCard
+			cause={t('filters.viewLoadError')}
+			detail={views.error}
+			onretry={() => void views.load()}
+		/>
+	{:else}
+		<MergeRequestList
+			projectId={projectFilter}
+			viewFilters={view?.filters}
+			query={q}
+			bind:count
+			onclear={() => {
+				q = '';
+				go(to.mergeRequests());
+			}}
+		/>
+	{/if}
 	<ViewSheet
 		store={views}
 		bind:open={sheetOpen}

@@ -117,9 +117,15 @@
 		return () => clearTimeout(timer);
 	});
 
+	// A new query shows nothing of the last one's (its rows, failures and
+	// warnings) until it answers; the periodic read of the same query
+	// leaves the list as it is until then.
 	$effect(() => {
 		void asked;
 		if (!ready) return;
+		items = null;
+		failures = [];
+		warnings = [];
 		void reload();
 		const timer = setInterval(() => !document.hidden && reload(), 30_000);
 		return () => clearInterval(timer);

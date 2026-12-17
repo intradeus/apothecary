@@ -35,6 +35,11 @@
 	const view = $derived(views.byId(viewId));
 	// An id with no view of this person's behind it (deleted, mistyped): All.
 	const viewGone = $derived(!!viewId && views.loaded && !views.error && !view);
+	// A linked view is listed once the views are read, so the first read
+	// already carries its workshop and filters; while they cannot be read,
+	// nothing is listed in its place.
+	const viewPending = $derived(!!viewId && !views.loaded);
+	const viewFailed = $derived(!!viewId && views.loaded && !!views.error);
 	const viewWorkshop = $derived(view?.filters.workshop ?? '');
 	const asked = $derived(page.url.searchParams.get('project') ?? '');
 	// The view's workshop is gone, and no picked one stands in for it.
@@ -135,7 +140,7 @@
 				? undefined
 				: () => openSheet(undefined, allFilters)}
 		/>
-		{#if views.error}
+		{#if views.error && !viewFailed}
 			<Callout hue="warning">{t('filters.viewsError', { error: views.error })}</Callout>
 		{/if}
 		{#if viewGone}
@@ -143,20 +148,30 @@
 		{:else if workshopGone}
 			<Callout hue="warning">{t('filters.workshopGone', { name: project.name })}</Callout>
 		{/if}
-		<TicketList projectId={project.id} viewFilters={view?.filters} bind:search>
-			{#snippet filters()}
-				<span class="sel">
-					<Select
-						label={t('page.tickets.workshop')}
-						{options}
-						value={project.id}
-						onchange={setProject}
-					/>
-				</span>
-			{/snippet}
-			{#snippet empty()}{@render newTicket('')}{/snippet}
-			{#snippet action()}{@render newTicket('page-action phone-only')}{/snippet}
-		</TicketList>
+		{#if viewPending}
+			<Skeleton pane lines={6} />
+		{:else if viewFailed}
+			<ErrorCard
+				cause={t('filters.viewLoadError')}
+				detail={views.error}
+				onretry={() => void views.load()}
+			/>
+		{:else}
+			<TicketList projectId={project.id} viewFilters={view?.filters} bind:search>
+				{#snippet filters()}
+					<span class="sel">
+						<Select
+							label={t('page.tickets.workshop')}
+							{options}
+							value={project.id}
+							onchange={setProject}
+						/>
+					</span>
+				{/snippet}
+				{#snippet empty()}{@render newTicket('')}{/snippet}
+				{#snippet action()}{@render newTicket('page-action phone-only')}{/snippet}
+			</TicketList>
+		{/if}
 		<ViewSheet
 			store={views}
 			bind:open={sheetOpen}

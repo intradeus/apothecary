@@ -73,8 +73,12 @@
 		complete = named && !failed;
 	}
 
+	// Read on the values alone: a new filters object (every edit, every key
+	// typed in a name) with the same scope reads nothing again.
+	const workshopId = $derived(workshop?.id ?? '');
+	const named = $derived(!!filters.workshop);
 	$effect(() => {
-		void read(workshop?.id ?? '', JSON.parse(scope) as string[], !!filters.workshop);
+		void read(workshopId, JSON.parse(scope) as string[], named);
 	});
 
 	const workshops = $derived<SelectOption[]>([

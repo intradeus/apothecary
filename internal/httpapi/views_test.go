@@ -345,3 +345,29 @@ func TestListTicketsToolTakesLists(t *testing.T) {
 		t.Errorf("tool page = %v %s", err, res.Content[0].Text)
 	}
 }
+
+// Clearing a saved view's filter reads the same through list_tickets as on
+// the URL: an empty argument, an empty list too, is present and replaces
+// the view's field; a null one is no argument and leaves it.
+func TestListTicketsToolClearsAViewsFilters(t *testing.T) {
+	x := newTrackerEnv(t)
+	log := &searchLog{TicketSource: x.src}
+	x.srv.Live = tickets.NewLive(x.srv.Conf, stubSources{src: log})
+	v := x.newView(t, nil, confstore.ViewKindTickets, "Alice's", confstore.ViewFilters{Text: "remote",
+		Tickets: trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "alice"}, Statuses: []string{"To Do"}, Labels: []string{"x"}}})
+	want := trackerport.SearchQuery{Filter: trackerport.TicketFilter{Statuses: []string{"To Do"}}}
+
+	x.page(t, "?refresh=1&view="+v.ID+"&q=&assignee=&label=")
+	if got := log.last(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("over HTTP, the tracker got %+v, want %+v", got, want)
+	}
+	log.got = nil
+	res := x.mcpTool(t, nil, "list_tickets", map[string]any{"id": testProject, "refresh": "1", "view": v.ID,
+		"q": "", "assignee": "", "label": []string{}, "status": nil})
+	if res.IsError {
+		t.Fatalf("list_tickets = %+v", res)
+	}
+	if got := log.last(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("through MCP, the tracker got %+v, want %+v", got, want)
+	}
+}

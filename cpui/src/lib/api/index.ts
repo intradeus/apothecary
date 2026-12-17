@@ -233,6 +233,11 @@ const ticketBody = (t: TicketDraft): Wire.TicketRequest => ({
 /** `refresh=1` reads the tracker now rather than the cached copy. */
 const refreshQuery = (refresh?: boolean) => (refresh ? { refresh: '1' as const } : undefined);
 
+/** A list filter as its query param: an empty list is still said, as the
+ *  param with one empty value (none, over what a view saved), since the
+ *  query serializer leaves an empty array off the wire. */
+const listQuery = (vs: string[]) => (vs.length ? vs : ['']);
+
 // Empty optionals stay off the wire: the engine reads an absent probe as
 // "up once started", and the name check is the engine's.
 const serviceBody = (s: ServiceConfig): Wire.ServiceConfig => {
@@ -1228,13 +1233,13 @@ export const projects = {
 					path: { id },
 					query: {
 						...(query.view ? { view: query.view } : {}),
-						...(query.q ? { q: query.q } : {}),
+						...(query.q !== undefined ? { q: query.q } : {}),
 						...(query.done ? { done: query.done } : {}),
-						...(query.assignee ? { assignee: query.assignee } : {}),
-						...(query.project ? { project: query.project } : {}),
-						...(query.status?.length ? { status: query.status } : {}),
-						...(query.type?.length ? { type: query.type } : {}),
-						...(query.label?.length ? { label: query.label } : {}),
+						...(query.assignee !== undefined ? { assignee: query.assignee } : {}),
+						...(query.project !== undefined ? { project: query.project } : {}),
+						...(query.status ? { status: listQuery(query.status) } : {}),
+						...(query.type ? { type: listQuery(query.type) } : {}),
+						...(query.label ? { label: listQuery(query.label) } : {}),
 						...(query.cursor ? { cursor: query.cursor } : {}),
 						...(query.limit ? { limit: query.limit } : {}),
 						...refreshQuery(query.refresh)
@@ -1279,7 +1284,11 @@ export const projects = {
 		repo?: string,
 		params: MRFilterParams & { view?: string } = {}
 	): Promise<{ mrs: MergeRequestRow[]; warnings: Unapplied[] }> => {
-		const query = { ...(repo ? { repo } : {}), ...params };
+		const query = {
+			...(repo ? { repo } : {}),
+			...params,
+			...(params.label ? { label: listQuery(params.label) } : {})
+		};
 		const page = await unwrap(
 			gen.listProjectMrs({
 				path: { id },

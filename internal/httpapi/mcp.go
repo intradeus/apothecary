@@ -713,6 +713,8 @@ func (s *Server) runTool(ctx context.Context, outer *http.Request, t *mcpTool, a
 		raw := args[name]
 		switch {
 		case slices.Contains(t.params, name):
+		case (t.lists[name] || t.query[name]) && string(raw) == "null":
+			// Null is no argument; an empty one is present, as on the URL.
 		case t.lists[name]:
 			vs, ok := stringsArg(raw)
 			if !ok {
@@ -723,14 +725,17 @@ func (s *Server) runTool(ctx context.Context, outer *http.Request, t *mcpTool, a
 					q.Add(name, v)
 				}
 			}
+			// An empty list is the parameter with no value: none of them,
+			// over what a view saved.
+			if !q.Has(name) {
+				q.Set(name, "")
+			}
 		case t.query[name]:
 			v, ok := stringArg(raw)
 			if !ok {
 				return fail("argument %s must be a string or a number", name)
 			}
-			if v != "" {
-				q.Set(name, v)
-			}
+			q.Set(name, v)
 		case t.bodyFields[name]:
 			body[name] = raw
 		case name == t.wholeBody && t.wholeBody != "":

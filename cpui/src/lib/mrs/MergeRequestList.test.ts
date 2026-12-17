@@ -1,10 +1,11 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import type { MergeRequestRow } from '$lib/domain';
-import type { Unapplied } from '$lib/domain/view';
+import type { Unapplied, ViewFilters } from '$lib/domain/view';
 import { aWorkshop, bindable } from '$test/fixtures/app.svelte';
 import { anOpenMr } from '$test/fixtures/run-components';
 import { deferred } from '$test/helpers';
@@ -215,6 +216,52 @@ describe('MergeRequestList', () => {
 		slow.resolve({ mrs: [row({ iid: 3, title: 'Stale' })], warnings: [] });
 		await Promise.resolve();
 		expect(screen.queryByText('Stale')).not.toBeInTheDocument();
+	});
+
+	it.each([
+		['a view', { viewFilters: { mrs: { state: 'merged' } } }, 2],
+		['a workshop', { projectId: 'p2' }, 1]
+	] as const)(
+		'shows nothing of the last query while %s’s reads, nor its warnings and failures',
+		async (_, next, rows) => {
+			const w = { filter: 'draft', reason: 'the host has no drafts' };
+			list().mockImplementation((id) =>
+				id === 'p1'
+					? answer([row({ iid: 1, title: 'Old open' })], [w])
+					: Promise.reject(new Error('no token'))
+			);
+			const props = bindable<{ count: number; projectId?: string; viewFilters?: ViewFilters }>({
+				count: 0
+			});
+			render(MergeRequestList, props);
+			expect(await screen.findByText('Old open')).toBeInTheDocument();
+			expect(screen.getByText(/the host has no drafts/)).toBeInTheDocument();
+			expect(screen.getByText('no token')).toBeInTheDocument();
+			expect(props.count).toBe(1);
+
+			const pending = deferred<{ mrs: MergeRequestRow[]; warnings: Unapplied[] }>();
+			list().mockImplementation(() => pending.promise);
+			Object.assign(props, next);
+			await tick();
+			expect(screen.queryByText('Old open')).not.toBeInTheDocument();
+			expect(screen.queryByText(/the host has no drafts/)).not.toBeInTheDocument();
+			expect(screen.queryByText('no token')).not.toBeInTheDocument();
+			expect(props.count).toBe(0);
+
+			pending.resolve({ mrs: [row({ iid: 9, title: 'New one' })], warnings: [] });
+			expect(await screen.findAllByRole('link', { name: '!9 New one' })).toHaveLength(rows);
+		}
+	);
+
+	it('keeps the list in view while the same query is read again', async () => {
+		vi.useFakeTimers();
+		render(MergeRequestList, { projectId: 'p1' });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(screen.getByText('Add keys')).toBeInTheDocument();
+		list().mockImplementation(() => new Promise(() => {}));
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(list()).toHaveBeenCalledTimes(2);
+		expect(screen.getByText('Add keys')).toBeInTheDocument();
 	});
 
 	it('says when nothing matches, and clears on request', async () => {

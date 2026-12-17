@@ -175,6 +175,20 @@ describe('MRFilterEditor', () => {
 		expect(screen.queryByText(/not one of the labels/)).not.toBeInTheDocument();
 	});
 
+	it('reads the labels again for a new scope only, not for another filter or a name typed', async () => {
+		setup({ workshop: 'p1' });
+		await waitFor(() => expect(api.projects.mrLabels).toHaveBeenCalledTimes(2));
+		await pick('State', 'Merged');
+		await pick('Draft', 'Ready');
+		await pick('Approved', 'Not approved');
+		await pick('Author', 'Someone');
+		await userEvent.type(screen.getByLabelText('Username'), 'bob');
+		expect(api.projects.mrLabels).toHaveBeenCalledTimes(2);
+		await choose('Repository', 'docs');
+		await waitFor(() => expect(api.projects.mrLabels).toHaveBeenCalledTimes(3));
+		expect(api.projects.mrLabels).toHaveBeenLastCalledWith('p1', 'docs');
+	});
+
 	it('on a phone, every control is a target the touch rules give min-height: var(--hit)', async () => {
 		asPhone();
 		const { container } = render(MRFilterEditor, {

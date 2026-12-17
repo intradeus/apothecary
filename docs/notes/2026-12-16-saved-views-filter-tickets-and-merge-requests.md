@@ -119,6 +119,19 @@ view** sits on All once it has a search or a picked workshop and opens the
 sheet with them; on Tickets the first workshop, shown when none is picked,
 is not saved.
 
+**A linked view lists nothing until the views are read**: a page opened on
+`?view=` waits for the person's views, so the first read already carries
+the view's workshop and filters. When the views cannot be read, the list's
+place holds an error with a retry, never All. A view that is not there
+lists All under a notice.
+
+**A present parameter replaces the view's field, an empty one included**:
+`?view=v&label=&q=` clears the view's labels and text. The MCP tools keep
+that: an empty string, or an empty list, is a present empty parameter, and
+null is no argument. The UI's API wrapper does the same: undefined is
+absent, `''` and `[]` are sent (an empty list as one empty value, because
+the generated query serializer leaves `[]` off).
+
 **Label filters take labels with spaces**: their `TagInput` splits on
 commas and line breaks only (`words`). A label typed is checked against
 the integration's list only when that list covers what the view reads: on

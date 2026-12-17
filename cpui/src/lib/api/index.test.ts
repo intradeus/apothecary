@@ -842,10 +842,16 @@ describe('what each call sends', () => {
 			});
 		});
 
-		it('sends no empty list filter', async () => {
+		it('says a filter cleared over a view’s, and leaves one not given off', async () => {
 			const fn = reply('listWorkshopTickets', answer({ tickets: null, next: '' }));
-			await projects.tickets('p', { status: [], type: [], label: [], assignee: '' });
-			expect(fn).toHaveBeenCalledWith({ path: { id: 'p' }, query: {} });
+			await projects.tickets('p', { view: 'v1', q: '', label: [], assignee: '' });
+			// An empty list goes as one empty value: the serializer drops [].
+			expect(fn).toHaveBeenCalledWith({
+				path: { id: 'p' },
+				query: { view: 'v1', q: '', label: [''], assignee: '' }
+			});
+			await projects.tickets('p', { view: 'v1' });
+			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { view: 'v1' } });
 		});
 
 		it('reads the source’s labels', async () => {
@@ -1080,6 +1086,12 @@ describe('what each call sends', () => {
 			});
 			await projects.mergeRequestList('p', undefined, { q: 'retry' });
 			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { q: 'retry' } });
+			// Cleared over the view's: an empty list is still said.
+			await projects.mergeRequestList('p', undefined, { view: 'v1', q: '', label: [] });
+			expect(fn).toHaveBeenLastCalledWith({
+				path: { id: 'p' },
+				query: { view: 'v1', q: '', label: [''] }
+			});
 		});
 
 		it('reads the repository host’s labels, by repository only when told', async () => {

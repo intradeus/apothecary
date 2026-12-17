@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -7,6 +8,7 @@ import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import type { View } from '$lib/domain/view';
 import { aWorkshop, choose } from '$test/fixtures/app.svelte';
+import { deferred } from '$test/helpers';
 import Page from './+page.svelte';
 
 // The route's URL as SvelteKit's page state holds it; goto moves it, as a
@@ -33,8 +35,7 @@ const scoped: View = {
 };
 const list = () => vi.mocked(api.projects.mergeRequestList);
 const drafts = { draft: 'no' };
-/** The workshops read with these params (a page reads All's until its
- *  views have loaded). */
+/** The workshops read with these params. */
 const readWith = (params: object) =>
 	[
 		...new Set(
@@ -146,5 +147,33 @@ describe('the merge requests page', () => {
 		vi.mocked(api.views.list).mockResolvedValue([scoped, saved]);
 		render(Page);
 		await waitFor(() => expect(readWith({ q: 'fix' })).toEqual(['p1']));
+	});
+
+	it('reads a linked view’s merge requests only once the views are, its first read already filtered', async () => {
+		const views = deferred<View[]>();
+		vi.mocked(api.views.list).mockReturnValue(views.promise);
+		visit('?view=scoped');
+		await tick();
+		expect(list()).not.toHaveBeenCalled();
+		views.resolve([scoped]);
+		await waitFor(() => expect(list()).toHaveBeenCalled());
+		expect(list().mock.calls).toEqual([['p1', undefined, drafts]]);
+	});
+
+	it('lists nothing in a linked view’s place while the views cannot be read, until a retry', async () => {
+		vi.mocked(api.views.list).mockRejectedValue(new Error('down'));
+		visit('?view=scoped');
+		expect(await screen.findByText('Couldn’t read the view this link opens')).toBeInTheDocument();
+		expect(list()).not.toHaveBeenCalled();
+		vi.mocked(api.views.list).mockResolvedValue([scoped]);
+		await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
+		await waitFor(() => expect(list()).toHaveBeenCalled());
+		expect(list().mock.calls).toEqual([['p1', undefined, drafts]]);
+	});
+
+	it('lists All for a linked view that is not there, and says so', async () => {
+		visit('?view=gone');
+		expect(await screen.findByText('That view no longer exists: this is All.')).toBeInTheDocument();
+		await waitFor(() => expect(readWith({})).toEqual(['p1', 'p2']));
 	});
 });
