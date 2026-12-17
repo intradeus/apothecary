@@ -205,6 +205,21 @@ describe('the merge requests page', () => {
 		expect(list().mock.calls).toEqual([['p1', undefined, drafts]]);
 	});
 
+	it('lists a view saved after the views could not be read, its filters and all', async () => {
+		vi.mocked(api.views.list).mockRejectedValue(new Error('down'));
+		vi.mocked(api.views.create).mockResolvedValue({ ...scoped, id: 'review-fresh', name: 'Fresh' });
+		visit('');
+		await waitFor(() => expect(readWith({})).toEqual(['p1', 'p2']));
+		await userEvent.click(screen.getByRole('button', { name: 'New view' }));
+		const sheet = screen.getByRole('dialog');
+		await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), 'Fresh');
+		await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(page.url.search).toBe('?view=review-fresh'));
+		await waitFor(() => expect(readWith(drafts)).toEqual(['p1']));
+		expect(screen.getByRole('link', { name: 'Fresh' })).toHaveAttribute('aria-current', 'page');
+		expect(screen.queryByText('Couldn’t read the view this link opens')).not.toBeInTheDocument();
+	});
+
 	it('lists All for a linked view that is not there, and says so', async () => {
 		visit('?view=gone');
 		expect(await screen.findByText('That view no longer exists: this is All.')).toBeInTheDocument();

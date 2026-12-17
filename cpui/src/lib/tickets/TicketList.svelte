@@ -124,18 +124,27 @@
 	<ErrorCard cause={t('tickets.list.loadError')} detail={error} onretry={() => load()} />
 {:else if !tickets}
 	<Skeleton pane lines={6} />
-{:else if tickets.length === 0 && filtered}
-	<UnappliedNotice {warnings} />
-	<EmptyState compact title={t('tickets.list.noMatch')} text={t('filters.tickets.noMatchText')} />
-{:else if tickets.length === 0}
+{:else if tickets.length === 0 && !next && !filtered}
 	<EmptyState title={t('filters.tickets.empty')} text={t('filters.tickets.emptyText')}>
 		{@render empty?.()}
 	</EmptyState>
 {:else}
 	<UnappliedNotice {warnings} />
-	<section class="pane">
-		<TicketTable {projectId} {tickets} {cols} />
-	</section>
+	{#if tickets.length}
+		<section class="pane">
+			<TicketTable {projectId} {tickets} {cols} />
+		</section>
+	{:else if next}
+		<!-- A page the tracker filtered to nothing is no answer yet: the
+		     next one may match. -->
+		<EmptyState
+			compact
+			title={t('tickets.list.noMatchYet')}
+			text={t('tickets.list.noMatchYetText')}
+		/>
+	{:else}
+		<EmptyState compact title={t('tickets.list.noMatch')} text={t('filters.tickets.noMatchText')} />
+	{/if}
 	{#if error}<ErrorCard
 			cause={t('tickets.list.loadError')}
 			detail={error}

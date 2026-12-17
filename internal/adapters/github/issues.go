@@ -223,6 +223,7 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 		return trackerport.SearchPage{}, err
 	}
 	res := trackerport.SearchPage{Unapplied: f.unapplied}
+	me := "" // the token's login, asked once an Assignee Me result needs it
 	for _, it := range out.Items {
 		if it.PullRequest != nil {
 			continue
@@ -234,6 +235,21 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 		repo := repoOf(it, "")
 		if !s.holds(repo) {
 			continue
+		}
+		// Text widens the filter the same way (a repo: or state: of its own
+		// is OR-ed with the filter's), so with text each issue is checked
+		// against the filter too: the filters AND, whatever was typed.
+		if query != "" {
+			if f.assignee.Me && me == "" {
+				login, err := s.a.Whoami(ctx)
+				if err != nil {
+					return trackerport.SearchPage{}, err
+				}
+				me = login
+			}
+			if !f.matches(it, repo, me) {
+				continue
+			}
 		}
 		res.Tickets = append(res.Tickets, toTicket(it, repo))
 	}

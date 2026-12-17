@@ -38,9 +38,10 @@
 	const viewGone = $derived(!!viewId && views.loaded && !views.error && !view);
 	// A linked view is listed once the views are read, so the first reads
 	// already carry its workshop and filters; while they cannot be read,
-	// nothing is listed in its place.
+	// nothing is listed in its place, unless the view is known all the same
+	// (one saved here since).
 	const viewPending = $derived(!!viewId && !views.loaded);
-	const viewFailed = $derived(!!viewId && views.loaded && !!views.error);
+	const viewFailed = $derived(!!viewId && views.loaded && !!views.error && !view);
 	const viewWorkshop = $derived(view?.filters.workshop ?? '');
 	const asked = $derived(page.url.searchParams.get('project') ?? '');
 	// The view's workshop is gone, and no picked one stands in for it.

@@ -407,6 +407,40 @@ func TestIssuesSearchFilterQualifiers(t *testing.T) {
 	}
 }
 
+// Text is GitHub search syntax, and a repo: or state: in it is OR-ed with
+// the filter's own: what such a search answers is checked against the
+// filter, so the filters still AND (Me is the token's login).
+func TestIssuesSearchTextCannotWidenTheFilter(t *testing.T) {
+	var q string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query().Get("q")
+		_, _ = w.Write([]byte(`{"items":[
+			{"number":1,"state":"open","assignees":[{"login":"lu"}],"repository_url":"https://api.github.com/repos/lu/a"},
+			{"number":2,"state":"closed","assignees":[{"login":"lu"}],"repository_url":"https://api.github.com/repos/lu/b"},
+			{"number":3,"state":"closed","assignees":[{"login":"lu"}],"repository_url":"https://api.github.com/repos/lu/a"},
+			{"number":4,"state":"open","assignees":[{"login":"kim"}],"repository_url":"https://api.github.com/repos/lu/a"}]}`))
+	})
+	mux.HandleFunc("GET /user", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"login":"Lu"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	page, err := issuesFor(srv, "lu/a", "lu/b").Search(context.Background(), trackerport.SearchQuery{
+		Text: "repo:lu/b state:closed", Done: trackerport.DoneOpen,
+		Filter: trackerport.TicketFilter{Project: "lu/a", Assignee: repoport.UserMatch{Me: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "is:issue repo:lu/a assignee:@me state:open repo:lu/b state:closed"; q != want {
+		t.Errorf("q = %q, want %q", q, want)
+	}
+	if len(page.Tickets) != 1 || page.Tickets[0].Key != "lu/a#1" {
+		t.Errorf("tickets = %+v, want lu/a#1 alone", page.Tickets)
+	}
+}
+
 // A key is looked up exactly under a filter too (search would match every
 // issue mentioning "#5"), and the issue is kept only when it passes the
 // filter, Me being the token's login; what GitHub cannot apply is still

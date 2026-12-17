@@ -215,6 +215,29 @@ describe('the tickets page', () => {
 		expect(tickets()).toHaveBeenCalledTimes(1);
 	});
 
+	it('lists a view saved after the views could not be read, its filters and all', async () => {
+		vi.mocked(api.views.list).mockRejectedValue(new Error('down'));
+		vi.mocked(api.views.create).mockResolvedValue({
+			id: 'fresh',
+			kind: 'tickets',
+			name: 'Fresh',
+			position: 0,
+			filters: { done: 'open', text: 'crash' }
+		});
+		visit('');
+		await waitFor(() => expect(tickets()).toHaveBeenCalledWith('p1', { done: 'any' }));
+		await userEvent.click(screen.getByRole('button', { name: 'New view' }));
+		const sheet = screen.getByRole('dialog');
+		await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), 'Fresh');
+		await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(page.url.search).toBe('?view=fresh'));
+		await waitFor(() =>
+			expect(tickets()).toHaveBeenLastCalledWith('p1', { done: 'open', q: 'crash' })
+		);
+		expect(screen.getByRole('link', { name: 'Fresh' })).toHaveAttribute('aria-current', 'page');
+		expect(screen.queryByText('Couldn’t read the view this link opens')).not.toBeInTheDocument();
+	});
+
 	it('lists All for a linked view that is not there, and says so', async () => {
 		visit('?view=gone');
 		expect(await screen.findByText('That view no longer exists: this is All.')).toBeInTheDocument();

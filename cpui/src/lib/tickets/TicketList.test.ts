@@ -198,6 +198,39 @@ describe('TicketList', () => {
 		expect(await screen.findByText('No tickets match')).toBeInTheDocument();
 	});
 
+	it('reads on past a page the tracker filtered to nothing, to the tickets that match', async () => {
+		list()
+			.mockResolvedValueOnce(page([], '2'))
+			.mockResolvedValueOnce(page(['A-7'], '3'))
+			.mockResolvedValueOnce(page([]));
+		setup({ viewFilters: { tickets: { project: 'lu/a' }, text: 'repo:lu/b' } });
+		expect(await screen.findByText('No matches yet')).toBeInTheDocument();
+		expect(screen.queryByText('No tickets match')).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		expect(await screen.findByRole('link', { name: 'Title A-7' })).toBeInTheDocument();
+		expect(list()).toHaveBeenLastCalledWith('p1', expect.objectContaining({ cursor: '2' }));
+		expect(screen.queryByText('No matches yet')).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		await waitFor(() =>
+			expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+		);
+		expect(screen.getByRole('link', { name: 'Title A-7' })).toBeInTheDocument();
+	});
+
+	it('says when no page past an empty one could be read, and lets it be asked again', async () => {
+		list()
+			.mockResolvedValueOnce(page([], '2'))
+			.mockRejectedValueOnce(new Error('down'))
+			.mockResolvedValueOnce(page(['A-7']));
+		setup({ viewFilters: { done: 'done' } });
+		await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+		expect(await screen.findByText('down')).toBeInTheDocument();
+		expect(screen.getByText('No matches yet')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		expect(await screen.findByRole('link', { name: 'Title A-7' })).toBeInTheDocument();
+		expect(list()).toHaveBeenLastCalledWith('p1', expect.objectContaining({ cursor: '2' }));
+	});
+
 	it('says when nothing matches the search', async () => {
 		list().mockResolvedValue(page([]));
 		setup();

@@ -21,6 +21,8 @@ export default {
 	'tickets.list.search': 'Search the tracker',
 	'tickets.list.loadError': 'Couldn’t read the tickets',
 	'tickets.list.noMatch': 'No tickets match',
+	'tickets.list.noMatchYet': 'No matches yet',
+	'tickets.list.noMatchYetText': 'The tracker has more tickets to look through.',
 	'tickets.list.more': 'Load more',
 	'tickets.status': 'Status in its tracker: {name}',
 	'tickets.statusDone': 'Status in its tracker: {name} (done)',
