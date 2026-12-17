@@ -110,6 +110,9 @@ import type {
 	CreateMyTokenData,
 	CreateMyTokenErrors,
 	CreateMyTokenResponses,
+	CreateMyViewData,
+	CreateMyViewErrors,
+	CreateMyViewResponses,
 	CreateProjectData,
 	CreateProjectErrors,
 	CreateProjectResponses,
@@ -164,6 +167,9 @@ import type {
 	DeleteMyTokenData,
 	DeleteMyTokenErrors,
 	DeleteMyTokenResponses,
+	DeleteMyViewData,
+	DeleteMyViewErrors,
+	DeleteMyViewResponses,
 	DeleteProjectData,
 	DeleteProjectErrors,
 	DeleteProjectResponses,
@@ -497,6 +503,9 @@ import type {
 	ListMyTokensData,
 	ListMyTokensErrors,
 	ListMyTokensResponses,
+	ListMyViewsData,
+	ListMyViewsErrors,
+	ListMyViewsResponses,
 	ListNoticesData,
 	ListNoticesErrors,
 	ListNoticesResponses,
@@ -515,6 +524,9 @@ import type {
 	ListProjectHarnessModelsData,
 	ListProjectHarnessModelsErrors,
 	ListProjectHarnessModelsResponses,
+	ListProjectMrLabelsData,
+	ListProjectMrLabelsErrors,
+	ListProjectMrLabelsResponses,
 	ListProjectMrsData,
 	ListProjectMrsErrors,
 	ListProjectMrsResponses,
@@ -575,6 +587,9 @@ import type {
 	ListWorkshopTicketCommentsData,
 	ListWorkshopTicketCommentsErrors,
 	ListWorkshopTicketCommentsResponses,
+	ListWorkshopTicketLabelsData,
+	ListWorkshopTicketLabelsErrors,
+	ListWorkshopTicketLabelsResponses,
 	ListWorkshopTicketsData,
 	ListWorkshopTicketsErrors,
 	ListWorkshopTicketsResponses,
@@ -656,6 +671,9 @@ import type {
 	RenameCredentialData,
 	RenameCredentialErrors,
 	RenameCredentialResponses,
+	ReorderMyViewsData,
+	ReorderMyViewsErrors,
+	ReorderMyViewsResponses,
 	RepollPingData,
 	RepollPingErrors,
 	RepollPingResponses,
@@ -806,6 +824,9 @@ import type {
 	UpdateMemberErrors,
 	UpdateMemberResponses,
 	UpdateMeResponses,
+	UpdateMyViewData,
+	UpdateMyViewErrors,
+	UpdateMyViewResponses,
 	UpdateProjectData,
 	UpdateProjectErrors,
 	UpdateProjectResponses,
@@ -3664,6 +3685,141 @@ export const listMyTokenCalls = <ThrowOnError extends boolean = false>(
 	});
 
 /**
+ * One's saved views of the tickets and merge requests pages, by kind then in their order
+ */
+export const listMyViews = <ThrowOnError extends boolean = false>(
+	options?: Options<ListMyViewsData, ThrowOnError>
+): RequestResult<ListMyViewsResponses, ListMyViewsErrors, ThrowOnError> =>
+	(options?.client ?? client).get<ListMyViewsResponses, ListMyViewsErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/views',
+		...options
+	});
+
+/**
+ * Save a view, last of its kind
+ *
+ * kind is tickets or merge_requests; the name (at most 80 characters) is unique among one's views of that kind (409). Filters combine with AND, each optional: a tickets view takes text, done and tickets; a merge requests view text, repo and mrs; a field of the other kind is 400. workshop is the page's workshop the view opens on; the list it reads is still the one of the workshop it is opened in.
+ */
+export const createMyView = <ThrowOnError extends boolean = false>(
+	options: Options<CreateMyViewData, ThrowOnError>
+): RequestResult<CreateMyViewResponses, CreateMyViewErrors, ThrowOnError> =>
+	(options.client ?? client).post<CreateMyViewResponses, CreateMyViewErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/views',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Delete a view; the rest keep their order
+ *
+ * Another person's view is 404.
+ */
+export const deleteMyView = <ThrowOnError extends boolean = false>(
+	options: Options<DeleteMyViewData, ThrowOnError>
+): RequestResult<DeleteMyViewResponses, DeleteMyViewErrors, ThrowOnError> =>
+	(options.client ?? client).delete<DeleteMyViewResponses, DeleteMyViewErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/views/{id}',
+		...options
+	});
+
+/**
+ * Rename a view and replace its filters
+ *
+ * Its kind and place stay (a kind in the body is ignored). Another person's view is 404.
+ */
+export const updateMyView = <ThrowOnError extends boolean = false>(
+	options: Options<UpdateMyViewData, ThrowOnError>
+): RequestResult<UpdateMyViewResponses, UpdateMyViewErrors, ThrowOnError> =>
+	(options.client ?? client).put<UpdateMyViewResponses, UpdateMyViewErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/views/{id}',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Put one's views of a kind in order
+ *
+ * ids names every one of one's views of kind, each once (else 400). Answers them in their new order.
+ */
+export const reorderMyViews = <ThrowOnError extends boolean = false>(
+	options: Options<ReorderMyViewsData, ThrowOnError>
+): RequestResult<ReorderMyViewsResponses, ReorderMyViewsErrors, ThrowOnError> =>
+	(options.client ?? client).put<ReorderMyViewsResponses, ReorderMyViewsErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/views/order',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
  * One's undismissed notices, newest first
  */
 export const listNotices = <ThrowOnError extends boolean = false>(
@@ -4969,9 +5125,38 @@ export const leaveProject = <ThrowOnError extends boolean = false>(
 	});
 
 /**
- * Open merge requests of a project's repository, with the runs on each
+ * The labels a project repository's merge requests can be filtered by
  *
- * The repository's open merge requests, newest first: each with its author and head, and the runs that went through it here — how many have it in their data (started on it, or opened it) and the newest. What a run of a flow started on merge requests (operates_on: merge_request) may be started on.
+ * Its repository host's list; none from a host that cannot list them.
+ */
+export const listProjectMrLabels = <ThrowOnError extends boolean = false>(
+	options: Options<ListProjectMrLabelsData, ThrowOnError>
+): RequestResult<ListProjectMrLabelsResponses, ListProjectMrLabelsErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListProjectMrLabelsResponses,
+		ListProjectMrLabelsErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/mr-labels',
+		...options
+	});
+
+/**
+ * Merge requests of a project's repository, open ones unless filtered, with the runs on each
+ *
+ * The repository's merge requests matching the filters, newest first: each with its author, head, assignees, reviewers and labels, what it is stacked on among the open ones, and the runs that went through it here — how many have it in their data (started on it, or opened it) and the newest. The filters combine with AND and go to the repository host as its own query; @me is the host's own account. One the host cannot apply is left out and named in warnings. view reads one of the caller's saved merge request views (its repository when repo is absent); a filter parameter that is present replaces the view's. What a run of a flow started on merge requests (operates_on: merge_request) may be started on.
  */
 export const listProjectMrs = <ThrowOnError extends boolean = false>(
 	options: Options<ListProjectMrsData, ThrowOnError>
@@ -5239,6 +5424,35 @@ export const listProjectSkillsets = <ThrowOnError extends boolean = false>(
 	});
 
 /**
+ * The labels a workshop's tickets can be filtered by
+ *
+ * The internal tracker's labels in use, or a remote tracker's list (none from one that cannot list them), sorted; read by anyone who reads the workshop's tickets. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
+ */
+export const listWorkshopTicketLabels = <ThrowOnError extends boolean = false>(
+	options: Options<ListWorkshopTicketLabelsData, ThrowOnError>
+): RequestResult<ListWorkshopTicketLabelsResponses, ListWorkshopTicketLabelsErrors, ThrowOnError> =>
+	(options.client ?? client).get<
+		ListWorkshopTicketLabelsResponses,
+		ListWorkshopTicketLabelsErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/projects/{id}/ticket-labels',
+		...options
+	});
+
+/**
  * The statuses a workshop's tickets move through, in order
  *
  * Its ticket source's list, as listTrackerStatuses gives it, read by anyone who reads the workshop's tickets: the source is its owner's. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
@@ -5303,7 +5517,7 @@ export const listWorkshopTicketTypes = <ThrowOnError extends boolean = false>(
 /**
  * One page of a workshop's tickets, read live from its ticket source
  *
- * Each row carries its local record's id, base branch and active run (in any workshop) when the issue has a record. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
+ * Each row carries its local record's id, base branch and active run (in any workshop) when the issue has a record. The filters combine with AND and go to the tracker as its own query; one it cannot apply (an assignee or a project on the internal tracker, which has neither) is left out and named in warnings. view reads one of the caller's saved views; a filter parameter that is present replaces the view's. Without a view, done is open unless given. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
  */
 export const listWorkshopTickets = <ThrowOnError extends boolean = false>(
 	options: Options<ListWorkshopTicketsData, ThrowOnError>

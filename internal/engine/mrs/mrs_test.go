@@ -79,18 +79,18 @@ func TestReadsReachTheNamedRepository(t *testing.T) {
 	r.res.res.RepoHosts = map[string]repoport.RepoHost{"web": other}
 
 	// "" is the primary.
-	list, err := r.svc.ListMRs(ctx, project, "")
+	list, err := r.svc.ListMRs(ctx, project, "", repoport.MRQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Title != "primary mr" {
+	if len(list.MRs) != 1 || list.MRs[0].Title != "primary mr" {
 		t.Errorf("primary list = %+v", list)
 	}
-	list, err = r.svc.ListMRs(ctx, project, "web")
+	list, err = r.svc.ListMRs(ctx, project, "web", repoport.MRQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Title != "web mr" {
+	if len(list.MRs) != 1 || list.MRs[0].Title != "web mr" {
 		t.Errorf("web list = %+v", list)
 	}
 
@@ -115,10 +115,102 @@ func TestReadsReachTheNamedRepository(t *testing.T) {
 	r.res.balanced(t)
 }
 
+// queryHost records the query ListMRs was handed, and fails Whoami when
+// whoami is set.
+type queryHost struct {
+	*fake.RepoHost
+	got    []repoport.MRQuery
+	whoami error
+}
+
+func (h *queryHost) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRList, error) {
+	h.got = append(h.got, q)
+	return h.RepoHost.ListMRs(ctx, q)
+}
+
+func (h *queryHost) Whoami(ctx context.Context) (string, error) {
+	if h.whoami != nil {
+		return "", h.whoami
+	}
+	return h.RepoHost.Whoami(ctx)
+}
+
+// *me* is the integration's account, read when the list is: the adapter
+// sees its login in every field that said me, and a query without me
+// reaches it as it was.
+func TestListResolvesMeThroughWhoami(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	host := &queryHost{RepoHost: &fake.RepoHost{User: "bot"}}
+	r.res.res.RepoHost = host
+	q := repoport.MRQuery{
+		Assignee: repoport.UserMatch{Me: true}, Author: repoport.UserMatch{Me: true},
+		Reviewer: repoport.UserMatch{Me: true}, Draft: repoport.TriNo, Labels: []string{"x"},
+	}
+	if _, err := r.svc.ListMRs(ctx, project, "", q); err != nil {
+		t.Fatal(err)
+	}
+	bot := repoport.UserMatch{Name: "bot"}
+	want := repoport.MRQuery{Assignee: bot, Author: bot, Reviewer: bot, Draft: repoport.TriNo, Labels: []string{"x"}}
+	if !reflect.DeepEqual(host.got[0], want) {
+		t.Errorf("adapter saw %+v, want %+v", host.got[0], want)
+	}
+	plain := repoport.MRQuery{Reviewer: repoport.UserMatch{Name: "carol"}, State: repoport.MRListMerged}
+	if _, err := r.svc.ListMRs(ctx, project, "", plain); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(host.got[1], plain) {
+		t.Errorf("adapter saw %+v, want %+v", host.got[1], plain)
+	}
+	r.res.balanced(t)
+}
+
+// A host that cannot say who it is fails a list that asks for me, naming
+// the repository; one that does not ask never asks the host.
+func TestListFailsWhenMeCannotBeResolved(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	host := &queryHost{RepoHost: &fake.RepoHost{}, whoami: errors.New("token revoked")}
+	r.res.res.RepoHost = host
+	_, err := r.svc.ListMRs(ctx, project, "", repoport.MRQuery{Author: repoport.UserMatch{Me: true}})
+	if err == nil || !strings.Contains(err.Error(), "token revoked") || !strings.Contains(err.Error(), event.PrimaryCheckoutName) {
+		t.Errorf("err = %v", err)
+	}
+	if len(host.got) != 0 {
+		t.Errorf("the adapter was asked: %+v", host.got)
+	}
+	if _, err := r.svc.ListMRs(ctx, project, "", repoport.MRQuery{}); err != nil {
+		t.Errorf("no me: %v", err)
+	}
+	r.res.balanced(t)
+}
+
+// Labels is the host's label list; a host that lists none answers none.
+func TestLabelsComeFromTheHost(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.res.res.RepoHost = struct{ repoport.RepoHost }{&fake.RepoHost{}}
+	if got, err := r.svc.Labels(ctx, project, ""); err != nil || got != nil {
+		t.Errorf("labels of a host without them = %v, %v", got, err)
+	}
+	r.res.res.RepoHost = &fake.RepoHost{LabelList: []string{"bug", "ui"}}
+	if got, err := r.svc.Labels(ctx, project, ""); err != nil || !reflect.DeepEqual(got, []string{"bug", "ui"}) {
+		t.Errorf("labels = %v, %v", got, err)
+	}
+	r.res.res.RepoHost = nil
+	if _, err := r.svc.Labels(ctx, project, "web"); err == nil || !strings.Contains(err.Error(), `"web"`) {
+		t.Errorf("unreached repository: %v", err)
+	}
+	r.res.balanced(t)
+}
+
 func TestReadsNameTheRepositoryNoIntegrationReaches(t *testing.T) {
 	ctx := context.Background()
 	calls := map[string]func(s *Service, repo string) error{
-		"list": func(s *Service, repo string) error { _, err := s.ListMRs(ctx, project, repo); return err },
+		"list": func(s *Service, repo string) error {
+			_, err := s.ListMRs(ctx, project, repo, repoport.MRQuery{})
+			return err
+		},
 		"mr":   func(s *Service, repo string) error { _, err := s.MR(ctx, project, repo, 1); return err },
 		"user": func(s *Service, repo string) error { _, err := s.RepoHostUser(ctx, project, repo); return err },
 	}
@@ -281,11 +373,11 @@ func (h *failingHost) MRThreads(ctx context.Context, mr repoport.MRRef) ([]repop
 	return h.RepoHost.MRThreads(ctx, mr)
 }
 
-func (h *failingHost) ListMRs(ctx context.Context) ([]repoport.MRInfo, error) {
+func (h *failingHost) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRList, error) {
 	if h.list != nil {
-		return nil, h.list
+		return repoport.MRList{}, h.list
 	}
-	return h.RepoHost.ListMRs(ctx)
+	return h.RepoHost.ListMRs(ctx, q)
 }
 
 // Whatever the host fails to answer lands on that merge request's Error, as
@@ -393,7 +485,7 @@ type countingHost struct {
 	lists atomic.Int32
 }
 
-func (h *countingHost) ListMRs(ctx context.Context) ([]repoport.MRInfo, error) {
+func (h *countingHost) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRList, error) {
 	h.lists.Add(1)
-	return h.failingHost.ListMRs(ctx)
+	return h.failingHost.ListMRs(ctx, q)
 }

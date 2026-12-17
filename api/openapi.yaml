@@ -2781,6 +2781,13 @@ components:
       type: object
     MRInfo:
       properties:
+        approved:
+          nullable: true
+          type: boolean
+        assignees:
+          items:
+            type: string
+          type: array
         author:
           type: string
         body:
@@ -2793,8 +2800,16 @@ components:
           type: string
         head_ref:
           type: string
+        labels:
+          items:
+            type: string
+          type: array
         ref:
           $ref: '#/components/schemas/MRRef'
+        reviewers:
+          items:
+            type: string
+          type: array
         source:
           type: string
         state:
@@ -2812,6 +2827,22 @@ components:
         - state
         - target
         - title
+      type: object
+    MRListPage:
+      properties:
+        mrs:
+          items:
+            $ref: '#/components/schemas/MRRow'
+          nullable: true
+          type: array
+        warnings:
+          items:
+            $ref: '#/components/schemas/Unapplied'
+          nullable: true
+          type: array
+      required:
+        - mrs
+        - warnings
       type: object
     MRLive:
       properties:
@@ -2853,6 +2884,29 @@ components:
         - repo
         - state
         - url
+      type: object
+    MRQuery:
+      properties:
+        approved:
+          type: string
+        assignee:
+          $ref: '#/components/schemas/UserMatch'
+        author:
+          $ref: '#/components/schemas/UserMatch'
+        draft:
+          type: string
+        labels:
+          items:
+            type: string
+          type: array
+        reviewer:
+          $ref: '#/components/schemas/UserMatch'
+        state:
+          type: string
+        target:
+          type: string
+        text:
+          type: string
       type: object
     MRRef:
       properties:
@@ -5618,6 +5672,25 @@ components:
         - links
         - source
       type: object
+    TicketFilter:
+      properties:
+        assignee:
+          $ref: '#/components/schemas/UserMatch'
+        labels:
+          items:
+            type: string
+          type: array
+        project:
+          type: string
+        statuses:
+          items:
+            type: string
+          type: array
+        types:
+          items:
+            type: string
+          type: array
+      type: object
     TicketLabelsRequest:
       properties:
         labels:
@@ -5650,9 +5723,15 @@ components:
             $ref: '#/components/schemas/TicketRow'
           nullable: true
           type: array
+        warnings:
+          items:
+            $ref: '#/components/schemas/Unapplied'
+          nullable: true
+          type: array
       required:
         - next
         - tickets
+        - warnings
       type: object
     TicketRecord:
       properties:
@@ -6060,6 +6139,16 @@ components:
         - subject
         - why
       type: object
+    Unapplied:
+      properties:
+        filter:
+          type: string
+        reason:
+          type: string
+      required:
+        - filter
+        - reason
+      type: object
     UpdateFlowRequest:
       properties:
         layout: {}
@@ -6145,6 +6234,15 @@ components:
         - handle
         - password
       type: object
+    UserMatch:
+      properties:
+        me:
+          type: boolean
+        name:
+          type: string
+        none:
+          type: boolean
+      type: object
     UserUpdateRequest:
       properties:
         disabled:
@@ -6221,6 +6319,76 @@ components:
         - hash
         - name
         - skill_id
+      type: object
+    View:
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        filters:
+          $ref: '#/components/schemas/ViewFilters'
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        position:
+          type: integer
+        updated_at:
+          format: date-time
+          type: string
+        user_id:
+          type: string
+      required:
+        - created_at
+        - filters
+        - id
+        - kind
+        - name
+        - position
+        - updated_at
+        - user_id
+      type: object
+    ViewFilters:
+      properties:
+        done:
+          type: string
+        mrs:
+          $ref: '#/components/schemas/MRQuery'
+        repo:
+          type: string
+        text:
+          type: string
+        tickets:
+          $ref: '#/components/schemas/TicketFilter'
+        workshop:
+          type: string
+      type: object
+    ViewOrder:
+      properties:
+        ids:
+          items:
+            type: string
+          nullable: true
+          type: array
+        kind:
+          type: string
+      required:
+        - ids
+        - kind
+      type: object
+    ViewRequest:
+      properties:
+        filters:
+          $ref: '#/components/schemas/ViewFilters'
+        kind:
+          type: string
+        name:
+          type: string
+      required:
+        - filters
+        - name
       type: object
     WorkshopRef:
       properties:
@@ -11107,6 +11275,238 @@ paths:
       tags:
         - auth
       x-apothecary-action: account:read
+  /api/me/views:
+    get:
+      operationId: listMyViews
+      parameters:
+        - description: tickets or merge_requests; absent = both
+          in: query
+          name: kind
+          schema:
+            enum:
+              - tickets
+              - merge_requests
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/View'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: One's saved views of the tickets and merge requests pages, by kind then in their order
+      tags:
+        - auth
+      x-apothecary-action: account:read
+    post:
+      description: 'kind is tickets or merge_requests; the name (at most 80 characters) is unique among one''s views of that kind (409). Filters combine with AND, each optional: a tickets view takes text, done and tickets; a merge requests view text, repo and mrs; a field of the other kind is 400. workshop is the page''s workshop the view opens on; the list it reads is still the one of the workshop it is opened in.'
+      operationId: createMyView
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ViewRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/View'
+          description: Created
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Save a view, last of its kind
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+  /api/me/views/{id}:
+    delete:
+      description: Another person's view is 404.
+      operationId: deleteMyView
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Delete a view; the rest keep their order
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+    put:
+      description: Its kind and place stay (a kind in the body is ignored). Another person's view is 404.
+      operationId: updateMyView
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ViewRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/View'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Rename a view and replace its filters
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+  /api/me/views/order:
+    put:
+      description: ids names every one of one's views of kind, each once (else 400). Answers them in their new order.
+      operationId: reorderMyViews
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ViewOrder'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/View'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Put one's views of a kind in order
+      tags:
+        - auth
+      x-apothecary-action: account:manage
   /api/notices:
     get:
       operationId: listNotices
@@ -13418,10 +13818,10 @@ paths:
       tags:
         - projects
       x-apothecary-action: project:leave
-  /api/projects/{id}/mrs:
+  /api/projects/{id}/mr-labels:
     get:
-      description: 'The repository''s open merge requests, newest first: each with its author and head, and the runs that went through it here — how many have it in their data (started on it, or opened it) and the newest. What a run of a flow started on merge requests (operates_on: merge_request) may be started on.'
-      operationId: listProjectMRs
+      description: Its repository host's list; none from a host that cannot list them.
+      operationId: listProjectMRLabels
       parameters:
         - in: path
           name: id
@@ -13439,7 +13839,7 @@ paths:
             application/json:
               schema:
                 items:
-                  $ref: '#/components/schemas/MRRow'
+                  type: string
                 nullable: true
                 type: array
           description: OK
@@ -13466,7 +13866,119 @@ paths:
       security:
         - session: []
         - personalToken: []
-      summary: Open merge requests of a project's repository, with the runs on each
+      summary: The labels a project repository's merge requests can be filtered by
+      tags:
+        - projects
+      x-apothecary-action: project:read
+  /api/projects/{id}/mrs:
+    get:
+      description: 'The repository''s merge requests matching the filters, newest first: each with its author, head, assignees, reviewers and labels, what it is stacked on among the open ones, and the runs that went through it here — how many have it in their data (started on it, or opened it) and the newest. The filters combine with AND and go to the repository host as its own query; @me is the host''s own account. One the host cannot apply is left out and named in warnings. view reads one of the caller''s saved merge request views (its repository when repo is absent); a filter parameter that is present replaces the view''s. What a run of a flow started on merge requests (operates_on: merge_request) may be started on.'
+      operationId: listProjectMRs
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: 'the repository: "repo" (the default) for the primary, an extra repository''s name'
+          in: query
+          name: repo
+          schema:
+            type: string
+        - description: 'one of the caller''s saved views of this list (GET /api/me/views): its filters, which the other parameters override; another person''s is 404, one of the other list 400'
+          in: query
+          name: view
+          schema:
+            type: string
+        - description: open, merged, closed or any; absent = the view's, else open
+          in: query
+          name: state
+          schema:
+            enum:
+              - open
+              - merged
+              - closed
+              - any
+            type: string
+        - description: 'whom the merge request is assigned to: @me (the integration''s own account) or a username; empty = anyone (present: replaces the view''s)'
+          in: query
+          name: assignee
+          schema:
+            type: string
+        - description: 'who opened it: @me (the integration''s own account) or a username; empty = anyone (present: replaces the view''s)'
+          in: query
+          name: author
+          schema:
+            type: string
+        - description: 'who is asked to review it: @me (the integration''s own account) or a username; empty = anyone (present: replaces the view''s)'
+          in: query
+          name: reviewer
+          schema:
+            type: string
+        - description: 'yes: drafts only, no: no drafts; empty = either (present: replaces the view''s)'
+          in: query
+          name: draft
+          schema:
+            enum:
+              - "yes"
+              - "no"
+            type: string
+        - description: 'yes: approved only, no: not approved; empty = either (present: replaces the view''s)'
+          in: query
+          name: approved
+          schema:
+            enum:
+              - "yes"
+              - "no"
+            type: string
+        - description: 'the branch it merges into (present: replaces the view''s)'
+          in: query
+          name: target
+          schema:
+            type: string
+        - description: 'a label; repeat for more, every one must be on it (present: replaces the view''s)'
+          in: query
+          name: label
+          schema:
+            items:
+              type: string
+            type: array
+        - description: 'free text (present: replaces the view''s)'
+          in: query
+          name: q
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MRListPage'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Merge requests of a project's repository, open ones unless filtered, with the runs on each
       tags:
         - projects
       x-apothecary-action: project:read
@@ -13933,6 +14445,60 @@ paths:
       tags:
         - configurations
       x-apothecary-action: project:author
+  /api/projects/{id}/ticket-labels:
+    get:
+      description: The internal tracker's labels in use, or a remote tracker's list (none from one that cannot list them), sorted; read by anyone who reads the workshop's tickets. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
+      operationId: listWorkshopTicketLabels
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: 1 = read the tracker now rather than the cached copy
+          in: query
+          name: refresh
+          schema:
+            enum:
+              - "1"
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  type: string
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: The labels a workshop's tickets can be filtered by
+      tags:
+        - tickets
+      x-apothecary-action: ticket:read
   /api/projects/{id}/ticket-statuses:
     get:
       description: 'Its ticket source''s list, as listTrackerStatuses gives it, read by anyone who reads the workshop''s tickets: the source is its owner''s. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.'
@@ -14037,7 +14603,7 @@ paths:
       x-apothecary-action: ticket:read
   /api/projects/{id}/tickets:
     get:
-      description: Each row carries its local record's id, base branch and active run (in any workshop) when the issue has a record. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
+      description: Each row carries its local record's id, base branch and active run (in any workshop) when the issue has a record. The filters combine with AND and go to the tracker as its own query; one it cannot apply (an assignee or a project on the internal tracker, which has neither) is left out and named in warnings. view reads one of the caller's saved views; a filter parameter that is present replaces the view's. Without a view, done is open unless given. A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.
       operationId: listWorkshopTickets
       parameters:
         - in: path
@@ -14045,12 +14611,17 @@ paths:
           required: true
           schema:
             type: string
-        - description: free-text query
+        - description: 'one of the caller''s saved views of this list (GET /api/me/views): its filters, which the other parameters override; another person''s is 404, one of the other list 400'
+          in: query
+          name: view
+          schema:
+            type: string
+        - description: 'free text (present: replaces the view''s)'
           in: query
           name: q
           schema:
             type: string
-        - description: open (default), done or any
+        - description: open, done or any; absent = the view's, else open
           in: query
           name: done
           schema:
@@ -14059,6 +14630,37 @@ paths:
               - done
               - any
             type: string
+        - description: 'whom the ticket is assigned to: @me (the integration''s own account), @none, or a username; empty = anyone (present: replaces the view''s)'
+          in: query
+          name: assignee
+          schema:
+            type: string
+        - description: 'the tracker''s project: a Jira project key, a GitHub owner/repo, a GitLab project path (present: replaces the view''s)'
+          in: query
+          name: project
+          schema:
+            type: string
+        - description: 'a status name (ticket-statuses); repeat for more, any of them (present: replaces the view''s)'
+          in: query
+          name: status
+          schema:
+            items:
+              type: string
+            type: array
+        - description: 'a type name (ticket-types); repeat for more, any of them (present: replaces the view''s)'
+          in: query
+          name: type
+          schema:
+            items:
+              type: string
+            type: array
+        - description: 'a label; repeat for more, every one must be on it (present: replaces the view''s)'
+          in: query
+          name: label
+          schema:
+            items:
+              type: string
+            type: array
         - description: the previous page's next
           in: query
           name: cursor

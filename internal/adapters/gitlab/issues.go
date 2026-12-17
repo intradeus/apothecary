@@ -258,21 +258,22 @@ func (s *Issues) uploads(body string, projectID int) (string, []trackerport.Sour
 }
 
 // Search lists one page of issues over the configured projects and groups:
-// an issue key looks the issue up directly, empty means "assigned to me",
-// anything else is a text search with a few GitLab-style filters lifted out
-// (searchParams); the done filter is the state. The scopes' lists, each most
-// recently updated first, are merged into pages of at most the limit
-// (issueMerge); the cursor is opaque.
+// an issue key looks the issue up directly, anything else (empty too) is a
+// text search with a few GitLab-style filters lifted out (searchParams);
+// the done filter is the state, and the structured filter (filterParams)
+// adds its parameters. The scopes' lists, each most recently updated first,
+// are merged into pages of at most the limit (issueMerge); the cursor is
+// opaque.
 func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (trackerport.SearchPage, error) {
 	limit := q.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
 	query := strings.TrimSpace(q.Text)
-	if issueKeyRe.MatchString(query) && q.Cursor == "" {
+	if issueKeyRe.MatchString(query) && q.Cursor == "" && q.Filter.Project == "" {
 		if t, err := s.Fetch(ctx, query); err == nil {
 			var out trackerport.SearchPage
-			if q.Done == trackerport.DoneAny || (q.Done == trackerport.DoneOnly) == t.Done {
+			if (q.Done == trackerport.DoneAny || (q.Done == trackerport.DoneOnly) == t.Done) && filterKeeps(q.Filter, t) {
 				out.Tickets = []trackerport.SourceTicket{t}
 			}
 			return out, nil
@@ -285,13 +286,28 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	case trackerport.DoneOnly:
 		params.Set("state", "closed")
 	}
+	keep, empty := filterParams(params, q.Filter, q.Done)
+	if empty {
+		return trackerport.SearchPage{}, nil
+	}
 	params.Set("per_page", strconv.Itoa(limit))
 	var scopes []string
-	for _, p := range s.projects {
-		scopes = append(scopes, projectPath(p)+"/issues")
+	var unapplied []repoport.Unapplied
+	if p := strings.Trim(strings.TrimSuffix(strings.TrimSpace(q.Filter.Project), ".git"), "/"); p != "" {
+		if s.inScope(p) {
+			scopes = []string{projectPath(p) + "/issues"}
+		} else {
+			unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterProject,
+				Reason: fmt.Sprintf("%s is not one of this integration's projects or groups", p)})
+		}
 	}
-	for _, g := range s.groups {
-		scopes = append(scopes, "/groups/"+url.PathEscape(g)+"/issues")
+	if scopes == nil {
+		for _, p := range s.projects {
+			scopes = append(scopes, projectPath(p)+"/issues")
+		}
+		for _, g := range s.groups {
+			scopes = append(scopes, "/groups/"+url.PathEscape(g)+"/issues")
+		}
 	}
 	if len(scopes) == 0 {
 		scopes = []string{"/issues"}
@@ -300,19 +316,138 @@ func (s *Issues) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	if err != nil {
 		return trackerport.SearchPage{}, err
 	}
-	return m.page(ctx)
+	m.keep = keep
+	page, err := m.page(ctx)
+	page.Unapplied = unapplied
+	return page, err
+}
+
+// filterParams adds the structured filter to the issues API's query. Its
+// keep is the part the host cannot take, applied in the engine (nil = keep
+// every row); empty is a filter no issue can match (its status contradicts
+// the done filter), answered without a call.
+func filterParams(v url.Values, f trackerport.TicketFilter, done trackerport.DoneFilter) (keep func(trackerport.SourceTicket) bool, empty bool) {
+	switch {
+	case f.Assignee.Me:
+		v.Set("scope", "assigned_to_me")
+	case f.Assignee.None:
+		v.Del("assignee_username")
+		v.Set("assignee_id", "None")
+	case f.Assignee.Name != "":
+		v.Set("assignee_username", strings.TrimPrefix(f.Assignee.Name, "@"))
+	}
+	if len(f.Labels) > 0 {
+		labels := f.Labels
+		if have := v.Get("labels"); have != "" {
+			labels = append(strings.Split(have, ","), labels...)
+		}
+		v.Set("labels", strings.Join(labels, ","))
+	}
+	// The status list is the fixed opened/closed pair: one of them is the
+	// state, both are no state at all.
+	var open, closed bool
+	for _, st := range f.Statuses {
+		switch strings.ToLower(strings.TrimSpace(st)) {
+		case "open", "opened":
+			open = true
+		case "closed":
+			closed = true
+		}
+	}
+	if open != closed {
+		state := "opened"
+		if closed {
+			state = "closed"
+		}
+		if (done == trackerport.DoneOpen && closed) || (done == trackerport.DoneOnly && open) {
+			return nil, true
+		}
+		v.Set("state", state)
+	}
+	var types []string
+	for _, t := range f.Types {
+		if id := typeID(t); id != "" && !slices.Contains(types, id) {
+			types = append(types, id)
+		}
+	}
+	switch {
+	case len(types) == 1:
+		v.Set("issue_type", types[0])
+	case len(types) > 1:
+		// issue_type takes one value: the host has no such parameter for
+		// several, so the engine keeps the rows of any listed type.
+		v.Del("issue_type")
+		keep = func(t trackerport.SourceTicket) bool { return slices.Contains(types, t.TypeID) }
+	}
+	return keep, false
+}
+
+// filterKeeps applies the filter to one ticket looked up by key.
+func filterKeeps(f trackerport.TicketFilter, t trackerport.SourceTicket) bool {
+	v := url.Values{}
+	keep, empty := filterParams(v, f, trackerport.DoneAny)
+	if empty || (keep != nil && !keep(t)) {
+		return false
+	}
+	if st := v.Get("state"); st != "" && st != t.StatusID {
+		return false
+	}
+	if it := v.Get("issue_type"); it != "" && it != t.TypeID {
+		return false
+	}
+	if f.Assignee.None && t.Assignee != "" || f.Assignee.Name != "" && !strings.EqualFold(strings.TrimPrefix(f.Assignee.Name, "@"), t.Assignee) {
+		return false
+	}
+	for _, l := range f.Labels {
+		if !slices.Contains(t.Labels, l) {
+			return false
+		}
+	}
+	return true
+}
+
+// typeID is a type name's (or id's) issue_type; "" when none is known.
+func typeID(name string) string {
+	name = strings.TrimSpace(name)
+	for _, t := range issueTypes {
+		if strings.EqualFold(t.Name, name) || strings.EqualFold(t.ID, name) {
+			return t.ID
+		}
+	}
+	return ""
+}
+
+// Labels lists the labels of the configured projects and groups
+// (trackerport.TicketLabels), de-duplicated and sorted. A source that lists
+// neither has no labels endpoint to read: none.
+func (s *Issues) Labels(ctx context.Context) ([]string, error) {
+	var paths []string
+	for _, p := range s.projects {
+		paths = append(paths, projectPath(p))
+	}
+	for _, g := range s.groups {
+		paths = append(paths, "/groups/"+url.PathEscape(g))
+	}
+	var out []string
+	for _, p := range paths {
+		ls, err := s.a.labels(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ls...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 // searchParams turns the search box into the issues API's query: the words
 // GitLab's own filter bar takes — ~label, label:x, state:opened|closed|all,
 // is:open|closed, assignee:@me|name, author:@me|name, milestone:x, type:x —
 // become their parameters (one word each), the rest is the text search.
+// The scope is all: the global /issues endpoint otherwise lists only the
+// issues the token's user created.
 func searchParams(query string) url.Values {
 	v := url.Values{"order_by": {"updated_at"}, "sort": {"desc"}, "scope": {"all"}}
-	if query == "" {
-		v.Set("scope", "assigned_to_me")
-		return v
-	}
 	var labels, text []string
 	for _, w := range strings.Fields(query) {
 		if l, ok := strings.CutPrefix(w, "~"); ok && l != "" {

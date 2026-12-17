@@ -371,6 +371,54 @@ func trackers(t *testing.T, open opener) {
 		is(t, "in use", err, confstore.ErrReferenced)
 		names(t, "in use", err, "web2")
 	})
+
+	t.Run("an internal tracker's list narrows by status, type and label names", func(t *testing.T) {
+		s := seeded(t, open)
+		ok(t, s.UpsertIntegration(ctx, confstore.StoredIntegration{ID: "i8", UserID: "u1", Port: confstore.PortTicketSource,
+			Kind: confstore.KindInternal, Name: "internal", Config: map[string]any{}, Sealed: []byte{1}, CreatedAt: at(0), UpdatedAt: at(0)}))
+		ok(t, s.ReplaceTrackerStatuses(ctx, "i8", []confstore.TrackerStatus{
+			{ID: "todo", IntegrationID: "i8", RemoteID: "todo", Name: "To do"},
+			{ID: "doing", IntegrationID: "i8", RemoteID: "doing", Name: "Doing", Position: 1},
+			{ID: "done", IntegrationID: "i8", RemoteID: "done", Name: "Done", Position: 2, IsDone: true},
+		}, nil))
+		ok(t, s.ReplaceTrackerTypes(ctx, "i8", []confstore.TrackerType{
+			{ID: "bug", IntegrationID: "i8", RemoteID: "bug", Name: "Bug", ChangeType: trackerport.ChangeFix},
+			{ID: "story", IntegrationID: "i8", RemoteID: "story", Name: "Story", ChangeType: trackerport.ChangeFeat, Position: 1},
+		}, nil))
+		add := func(id, source, status, typ string, n int, labels ...string) {
+			k := ticket(id, source, "u1", n)
+			k.StatusID, k.TypeID, k.Labels = status, typ, labels
+			ok(t, s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}))
+		}
+		add("a1", "i8", "todo", "bug", 1, "ui", "p1")
+		add("a2", "i8", "doing", "story", 2, "ui")
+		add("a3", "i8", "done", "bug", 3, "api")
+		add("a4", "i8", "", "", 4)
+		add("b1", "i9", "", "", 5, "elsewhere")
+		list := func(q confstore.InternalTicketQuery) []string {
+			t.Helper()
+			rows, err := s.ListInternalTickets(ctx, "i8", q)
+			ok(t, err)
+			return ids(rows, func(r confstore.Ticket) string { return r.ID })
+		}
+		same(t, "a status", list(confstore.InternalTicketQuery{Statuses: []string{"Doing"}}), []string{"a2"})
+		same(t, "any of two statuses", list(confstore.InternalTicketQuery{Statuses: []string{"To do", "Done"}}), []string{"a3", "a1"})
+		same(t, "a status matches by name only", list(confstore.InternalTicketQuery{Statuses: []string{"todo"}}), []string{})
+		same(t, "a type", list(confstore.InternalTicketQuery{Types: []string{"Bug"}}), []string{"a3", "a1"})
+		same(t, "a label", list(confstore.InternalTicketQuery{Labels: []string{"ui"}}), []string{"a2", "a1"})
+		same(t, "every label", list(confstore.InternalTicketQuery{Labels: []string{"ui", "p1"}}), []string{"a1"})
+		same(t, "clauses combine", list(confstore.InternalTicketQuery{Types: []string{"Bug"}, Done: trackerport.DoneOpen, Labels: []string{"ui"}}),
+			[]string{"a1"})
+		same(t, "empty lists narrow nothing", list(confstore.InternalTicketQuery{Statuses: []string{}, Labels: []string{}}),
+			[]string{"a4", "a3", "a2", "a1"})
+
+		labels, err := s.InternalTicketLabels(ctx, "i8")
+		ok(t, err)
+		same(t, "labels, distinct and sorted", labels, []string{"api", "p1", "ui"})
+		labels, err = s.InternalTicketLabels(ctx, "i7")
+		ok(t, err)
+		same(t, "none", len(labels), 0)
+	})
 }
 
 func records(t *testing.T, svc *confstore.Service, sourceID string, remoteIDs ...string) map[string]confstore.Ticket {

@@ -19,10 +19,10 @@ Statuses and types: an issue is open or closed (closed is done), and that is thi
 What the ticket search box accepts:
 • owner/repo#123 — that exact issue (a bare #123 works when exactly one repository is listed below).
 • any other words — GitHub's issue search over the listed repositories (its own query syntax works: "label:bug").
-• nothing — issues assigned to you.
+• nothing — every issue of the listed repositories; a view's filters narrow it (assignee — me is the token's account —, repository, labels, state).
 The list's open/done filter adds state:open or state:closed. GitHub's search serves at most 1000 results a query.
 
-Reads: GET /user (Test), GET /search/issues (the list, a page at a time, and tracker_query automations), GET /repos/{owner}/{repo}/issues/{n} (one issue), GET /repos/{owner}/{repo}/issues/{n}/comments.
+Reads: GET /user (Test), GET /search/issues (the list, a page at a time, and tracker_query automations), GET /repos/{owner}/{repo}/issues/{n} (one issue), GET /repos/{owner}/{repo}/issues/{n}/comments, GET /repos/{owner}/{repo}/labels (the labels a view's filter offers).
 
 Writes happen ONLY when a flow runs a tracker action on a ticket from here (or you change its status, labels or comments in apothecary):
 • ticket_transition — PATCH the issue's state: "to" takes open (reopens) or closed (closes as completed) verbatim, or a string parameter a configuration sets; an issue already there is left alone (Projects v2 columns are not reachable through the issue itself).

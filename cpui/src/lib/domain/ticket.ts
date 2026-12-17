@@ -4,6 +4,7 @@
 // small local record (the Ticket below) is kept, for runs to point at.
 
 import type { Attachment } from './files';
+import type { Unapplied } from './view';
 
 /** What a ticket is (ports.ChangeType); its base branch is named after it,
  *  and a flow's `run_if: run.ticket.change_type == fix` reads it. */
@@ -75,20 +76,31 @@ export interface TicketDetail extends TicketRow {
 export type TicketDoneFilter = 'open' | 'done' | 'any';
 
 /** One page of a workshop's list. next is the cursor of the page after it;
- *  '' on the last. */
+ *  '' on the last. warnings names each filter the source could not apply
+ *  (the list shows what was). */
 export interface TicketPage {
 	tickets: TicketRow[];
 	next: string;
+	warnings: Unapplied[];
 }
 
 /** What a workshop's list asks its source for. refresh reads the tracker
- *  now rather than the cached copy. */
+ *  now rather than the cached copy. view is one of the caller's tickets
+ *  views; a filter set beside it replaces the view's value for that filter.
+ *  assignee is '@me', '@none' or a name; statuses and types are names, any
+ *  of them; every label must be on the ticket. */
 export interface TicketQuery {
 	q?: string;
 	done?: TicketDoneFilter;
 	cursor?: string;
 	limit?: number;
 	refresh?: boolean;
+	view?: string;
+	assignee?: string;
+	project?: string;
+	status?: string[];
+	type?: string[];
+	label?: string[];
 }
 
 /** A ticket's local record: what runs, comments, attachments and links

@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -639,20 +640,118 @@ func TestListMRsPagesToThreeHundred(t *testing.T) {
 	})
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
-	got, err := adapterFor(ts).ListMRs(context.Background())
-	if err != nil || len(got) != 300 || calls.Load() != 3 {
-		t.Errorf("%d in %d calls, %v", len(got), calls.Load(), err)
+	got, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{})
+	if err != nil || len(got.MRs) != 300 || calls.Load() != 3 || got.Unapplied != nil {
+		t.Errorf("%d in %d calls, %v", len(got.MRs), calls.Load(), err)
 	}
-	if !strings.Contains(query, "state=opened") || !strings.Contains(query, "order_by=created_at") {
-		t.Errorf("query = %q", query)
+	// The zero query is every open merge request, newest first.
+	if want := "order_by=created_at&page=3&per_page=100&sort=desc&state=opened"; query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+	if got.MRs[0].Approved != nil {
+		t.Errorf("approved set unasked: %v", *got.MRs[0].Approved)
 	}
 	short := answer(t, map[string]reply{"GET " + proj + "/merge_requests": {body: `[{"iid":1}]`}})
-	if got, err := adapterFor(short).ListMRs(context.Background()); err != nil || len(got) != 1 {
+	if got, err := adapterFor(short).ListMRs(context.Background(), repoport.MRQuery{}); err != nil || len(got.MRs) != 1 {
 		t.Errorf("short = %+v, %v", got, err)
 	}
 	down := answer(t, map[string]reply{"GET " + proj + "/merge_requests": {500, `boom`}})
-	if got, err := adapterFor(down).ListMRs(context.Background()); err == nil || got != nil {
+	if got, err := adapterFor(down).ListMRs(context.Background(), repoport.MRQuery{}); err == nil || got.MRs != nil {
 		t.Errorf("failure = %+v, %v", got, err)
+	}
+}
+
+func TestListMRsQueryPerFilter(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name      string
+		q         repoport.MRQuery
+		want      url.Values // beyond order_by/sort/per_page/page
+		approved  *bool
+		unapplied []string
+	}{
+		{"assignee", repoport.MRQuery{Assignee: repoport.UserMatch{Name: "lu"}}, url.Values{"state": {"opened"}, "assignee_username": {"lu"}}, nil, nil},
+		{"reviewer", repoport.MRQuery{Reviewer: repoport.UserMatch{Name: "@rev"}}, url.Values{"state": {"opened"}, "reviewer_username": {"rev"}}, nil, nil},
+		{"author", repoport.MRQuery{Author: repoport.UserMatch{Name: "au"}}, url.Values{"state": {"opened"}, "author_username": {"au"}}, nil, nil},
+		{"draft", repoport.MRQuery{Draft: repoport.TriYes}, url.Values{"state": {"opened"}, "draft": {"yes"}, "wip": {"yes"}}, nil, nil},
+		{"not draft", repoport.MRQuery{Draft: repoport.TriNo}, url.Values{"state": {"opened"}, "draft": {"no"}, "wip": {"no"}}, nil, nil},
+		{"approved no", repoport.MRQuery{Approved: repoport.TriNo}, url.Values{"state": {"opened"}, "approved": {"no"}}, &no, nil},
+		{"approved yes", repoport.MRQuery{Approved: repoport.TriYes}, url.Values{"state": {"opened"}, "approved": {"yes"}}, &yes, nil},
+		{"merged", repoport.MRQuery{State: repoport.MRListMerged}, url.Values{"state": {"merged"}}, nil, nil},
+		{"closed", repoport.MRQuery{State: repoport.MRListClosed}, url.Values{"state": {"closed"}}, nil, nil},
+		{"any", repoport.MRQuery{State: repoport.MRListAny}, url.Values{"state": {"all"}}, nil, nil},
+		{"target", repoport.MRQuery{Target: "release/1"}, url.Values{"state": {"opened"}, "target_branch": {"release/1"}}, nil, nil},
+		{"labels", repoport.MRQuery{Labels: []string{"bug", "p1"}}, url.Values{"state": {"opened"}, "labels": {"bug,p1"}}, nil, nil},
+		{"search", repoport.MRQuery{Text: " fix it "}, url.Values{"state": {"opened"}, "search": {"fix it"}}, nil, nil},
+		{"none and unresolved me", repoport.MRQuery{Assignee: repoport.UserMatch{None: true}, Reviewer: repoport.UserMatch{Me: true}},
+			url.Values{"state": {"opened"}}, nil, []string{repoport.FilterAssignee, repoport.FilterReviewer}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got url.Values
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET "+proj+"/merge_requests", func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Query()
+				_, _ = w.Write([]byte(`[{"iid":1,"state":"opened"}]`))
+			})
+			ts := httptest.NewServer(mux)
+			defer ts.Close()
+			res, err := adapterFor(ts).ListMRs(context.Background(), tc.q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range []string{"order_by", "sort", "per_page", "page"} {
+				got.Del(k)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("query = %v, want %v", got, tc.want)
+			}
+			if a := res.MRs[0].Approved; (a == nil) != (tc.approved == nil) || a != nil && *a != *tc.approved {
+				t.Errorf("approved = %v, want %v", a, tc.approved)
+			}
+			var filters []string
+			for _, u := range res.Unapplied {
+				filters = append(filters, u.Filter)
+			}
+			if !reflect.DeepEqual(filters, tc.unapplied) {
+				t.Errorf("unapplied = %v, want %v", res.Unapplied, tc.unapplied)
+			}
+		})
+	}
+}
+
+func TestListMRsMapsPeopleAndLabels(t *testing.T) {
+	ts := answer(t, map[string]reply{"GET " + proj + "/merge_requests": {body: `[{"iid":1,"state":"opened",
+		"assignees":[{"username":"a1"},{"username":"a2"}],"reviewers":[{"username":"r1"}],"labels":["bug","p1"]}]`}})
+	got, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{})
+	if err != nil || len(got.MRs) != 1 {
+		t.Fatal(got, err)
+	}
+	m := got.MRs[0]
+	if !reflect.DeepEqual(m.Assignees, []string{"a1", "a2"}) || !reflect.DeepEqual(m.Reviewers, []string{"r1"}) || !reflect.DeepEqual(m.Labels, []string{"bug", "p1"}) {
+		t.Errorf("mapped = %+v", m)
+	}
+}
+
+func TestLabelsPages(t *testing.T) {
+	var pages []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+proj+"/labels", func(w http.ResponseWriter, r *http.Request) {
+		pages = append(pages, r.URL.Query().Get("page"))
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(repeat(100, `{"name":"x"}`)))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"name":"last"}]`))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	got, err := adapterFor(ts).Labels(context.Background())
+	if err != nil || len(got) != 101 || got[100] != "last" || !reflect.DeepEqual(pages, []string{"1", "2"}) {
+		t.Errorf("labels = %d %v, pages %v", len(got), err, pages)
+	}
+	down := answer(t, map[string]reply{"GET " + proj + "/labels": {500, `boom`}})
+	if got, err := adapterFor(down).Labels(context.Background()); err == nil || got != nil {
+		t.Errorf("failure = %v, %v", got, err)
 	}
 }
 
@@ -986,7 +1085,7 @@ func TestSearchParams(t *testing.T) {
 		query string
 		want  map[string]string
 	}{
-		{"", map[string]string{"scope": "assigned_to_me"}},
+		{"", map[string]string{"scope": "all"}},
 		{"flaky test", map[string]string{"scope": "all", "search": "flaky test"}},
 		{"~bug label:~p1 labels:x", map[string]string{"scope": "all", "labels": "bug,p1,x"}},
 		{"state:open", map[string]string{"scope": "all", "state": "opened"}},

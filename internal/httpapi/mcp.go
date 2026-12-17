@@ -135,6 +135,9 @@ type mcpTool struct {
 	def    mcpToolDef
 	params []string        // path parameters, in pattern order
 	query  map[string]bool // query parameter names
+	// lists are the repeated query parameters: an argument that is an
+	// array of strings, each value its own name=value.
+	lists map[string]bool
 	// bodyFields are the body's top-level properties, flattened into the
 	// arguments; wholeBody names the one argument that is the body when
 	// it is not an object.
@@ -183,7 +186,7 @@ func buildMCPCatalog(routes []Route) ([]*mcpTool, error) {
 // newMCPTool reflects a route's arguments into one flat JSON Schema
 // object: its path parameters, its query parameters and its body's fields.
 func newMCPTool(rt Route) (*mcpTool, error) {
-	t := &mcpTool{route: rt, query: map[string]bool{}, bodyFields: map[string]bool{}}
+	t := &mcpTool{route: rt, query: map[string]bool{}, lists: map[string]bool{}, bodyFields: map[string]bool{}}
 	props := map[string]any{}
 	var required []string
 	add := func(name string, schema map[string]any, need bool) error {
@@ -217,6 +220,12 @@ func newMCPTool(rt Route) (*mcpTool, error) {
 		if len(q.Enum) > 0 {
 			s["enum"] = slices.Clone(q.Enum)
 		}
+		t.query[q.Name] = true
+		// A repeated parameter is a list of its values.
+		if q.Repeated {
+			t.lists[q.Name] = true
+			s = map[string]any{"type": "array", "items": s}
+		}
 		doc := q.Doc
 		if d := rt.Tool.Args[q.Name]; d != "" {
 			doc = d
@@ -224,7 +233,6 @@ func newMCPTool(rt Route) (*mcpTool, error) {
 		if doc != "" {
 			s["description"] = doc
 		}
-		t.query[q.Name] = true
 		if err := add(q.Name, s, false); err != nil {
 			return nil, err
 		}
@@ -705,6 +713,16 @@ func (s *Server) runTool(ctx context.Context, outer *http.Request, t *mcpTool, a
 		raw := args[name]
 		switch {
 		case slices.Contains(t.params, name):
+		case t.lists[name]:
+			vs, ok := stringsArg(raw)
+			if !ok {
+				return fail("argument %s must be a string or a list of strings", name)
+			}
+			for _, v := range vs {
+				if v != "" {
+					q.Add(name, v)
+				}
+			}
 		case t.query[name]:
 			v, ok := stringArg(raw)
 			if !ok {
@@ -793,6 +811,16 @@ func stringArg(raw json.RawMessage) (string, bool) {
 		return strconv.FormatBool(b), true
 	}
 	return "", false
+}
+
+// stringsArg reads a repeated argument: a list of strings, or one scalar.
+func stringsArg(raw json.RawMessage) ([]string, bool) {
+	var vs []string
+	if json.Unmarshal(raw, &vs) == nil {
+		return vs, true
+	}
+	v, ok := stringArg(raw)
+	return []string{v}, ok
 }
 
 // toolResult turns the route's answer into a tool result: its JSON as

@@ -29,6 +29,9 @@ type Param struct {
 	// Type is the OpenAPI scalar: "string" (default) or "integer".
 	Type string
 	Enum []string
+	// Repeated: the parameter is a list, given once per value
+	// (?label=a&label=b).
+	Repeated bool
 }
 
 // Route is one endpoint.
@@ -123,6 +126,7 @@ func (s *Server) routes() []Route {
 		s.authRoutes(),
 		s.cliLoginRoutes(),
 		s.userRoutes(),
+		s.viewRoutes(),
 		s.runRoutes(),
 		s.egressRoutes(),
 		s.workspaceRoutes(),

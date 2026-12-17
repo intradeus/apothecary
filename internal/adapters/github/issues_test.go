@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 )
 
@@ -83,7 +84,7 @@ func TestIssuesSearchAndFetch(t *testing.T) {
 	if _, err := s.Search(ctx, trackerport.SearchQuery{Done: trackerport.DoneOpen, Limit: 10}); err != nil {
 		t.Fatal(err)
 	}
-	if (*queries)[1] != "is:issue repo:lu/greeter state:open assignee:@me" {
+	if (*queries)[1] != "is:issue repo:lu/greeter state:open" {
 		t.Errorf("empty query = %q", (*queries)[1])
 	}
 	// A key looks the issue up directly; a bare number uses the one repo.
@@ -318,5 +319,113 @@ func TestIssuesRateLimited(t *testing.T) {
 	}
 	if err := s.a.graphql(ctx, "query{viewer{login}}", nil, nil); !errors.As(err, &rl) || rl.RetryAfter < 80*time.Second || rl.RetryAfter > 90*time.Second {
 		t.Errorf("RATE_LIMITED = %v (%+v)", err, rl)
+	}
+}
+
+// Each filter becomes its search qualifier; nothing is implied without one;
+// what search cannot express comes back Unapplied, the rest still applied.
+func TestIssuesSearchFilterQualifiers(t *testing.T) {
+	var q string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /search/issues", func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query().Get("q")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	})
+	mux.HandleFunc("GET /repos/lu/a/issues/5", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(issueJSONBody))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		repos     []string
+		text      string
+		filter    trackerport.TicketFilter
+		want      string
+		unapplied []string
+	}{
+		{name: "none", repos: []string{"lu/a", "lu/b"}, want: "is:issue repo:lu/a repo:lu/b"},
+		{name: "me", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}},
+			want: "is:issue repo:lu/a assignee:@me"},
+		{name: "login", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "ann"}},
+			want: "is:issue repo:lu/a assignee:ann"},
+		{name: "unassigned", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}},
+			want: "is:issue repo:lu/a no:assignee"},
+		{name: "labels", repos: []string{"lu/a"}, text: "crash", filter: trackerport.TicketFilter{Labels: []string{"bug", "good first issue"}},
+			want: `is:issue repo:lu/a label:"bug" label:"good first issue" crash`},
+		{name: "one status", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"Closed"}},
+			want: "is:issue repo:lu/a state:closed"},
+		{name: "both statuses", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"Open", "Closed"}},
+			want: "is:issue repo:lu/a"},
+		{name: "no such status", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Statuses: []string{"open", "Triage"}},
+			want: "is:issue repo:lu/a state:open", unapplied: []string{repoport.FilterStatus}},
+		{name: "project of the source", repos: []string{"lu/a", "lu/b"}, filter: trackerport.TicketFilter{Project: "lu/b"},
+			want: "is:issue repo:lu/b"},
+		{name: "any project when the source lists none", filter: trackerport.TicketFilter{Project: "kim/x"},
+			want: "is:issue repo:kim/x"},
+		{name: "project outside", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Project: "kim/x"},
+			want: "is:issue repo:lu/a", unapplied: []string{repoport.FilterProject}},
+		{name: "issue type", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Types: []string{"Issue"}},
+			want: "is:issue repo:lu/a"},
+		{name: "other type", repos: []string{"lu/a"}, filter: trackerport.TicketFilter{Types: []string{"Bug"}},
+			want: "is:issue repo:lu/a", unapplied: []string{repoport.FilterType}},
+		// A key with a filter is searched, not looked up around the filter.
+		{name: "key with a filter", repos: []string{"lu/a"}, text: "#5", filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}},
+			want: "is:issue repo:lu/a no:assignee #5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q = ""
+			page, err := issuesFor(srv, tc.repos...).Search(ctx, trackerport.SearchQuery{Text: tc.text, Filter: tc.filter})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if q != tc.want {
+				t.Errorf("q = %q, want %q", q, tc.want)
+			}
+			var got []string
+			for _, u := range page.Unapplied {
+				if u.Reason == "" {
+					t.Errorf("unapplied %s gives no reason", u.Filter)
+				}
+				got = append(got, u.Filter)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.unapplied, ",") {
+				t.Errorf("unapplied = %+v, want %v", page.Unapplied, tc.unapplied)
+			}
+		})
+	}
+}
+
+func TestIssuesLabels(t *testing.T) {
+	var pages []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/lu/a/labels", func(w http.ResponseWriter, r *http.Request) {
+		pages = append(pages, r.URL.Query().Get("page"))
+		if r.URL.Query().Get("page") == "1" {
+			var names []string
+			for i := range 100 {
+				names = append(names, fmt.Sprintf(`{"name":"l%03d"}`, i))
+			}
+			_, _ = w.Write([]byte("[" + strings.Join(names, ",") + "]"))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"name":"bug"}]`))
+	})
+	mux.HandleFunc("GET /repos/lu/b/labels", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"name":"bug"},{"name":"area/ui"}]`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	got, err := issuesFor(srv, "lu/a", "lu/b").Labels(context.Background())
+	if err != nil || len(got) != 102 || got[0] != "area/ui" || got[1] != "bug" || got[2] != "l000" || strings.Join(pages, ",") != "1,2" {
+		t.Errorf("labels = %v (pages %v), %v", got, pages, err)
+	}
+	if got, err := issuesFor(srv).Labels(context.Background()); err != nil || len(got) != 0 {
+		t.Errorf("no repositories = %v, %v", got, err)
+	}
+	down := answer(t, map[string]reply{"GET /repos/lu/a/labels": {status: 500, body: `boom`}})
+	if got, err := issuesFor(down, "lu/a").Labels(context.Background()); err == nil || got != nil {
+		t.Errorf("failure = %v, %v", got, err)
 	}
 }

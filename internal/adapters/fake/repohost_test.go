@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,8 +43,8 @@ func TestMRInfoAndListing(t *testing.T) {
 	}
 	third := f.AddOpenMR("bob", "Closed", "x", "main", "h3")
 	f.SetMRState(third.IID, repoport.MRClosed)
-	list, err := f.ListMRs(bgCtx)
-	if err != nil || len(list) != 2 || list[0].Ref.IID != other.IID || list[1].Ref.IID != ref.IID {
+	list, err := f.ListMRs(bgCtx, repoport.MRQuery{})
+	if err != nil || len(list.MRs) != 2 || list.MRs[0].Ref.IID != other.IID || list.MRs[1].Ref.IID != ref.IID {
 		t.Errorf("list = %+v, %v (newest open first)", list, err)
 	}
 	if _, err := f.GetMR(bgCtx, 99); err == nil {
@@ -54,13 +55,102 @@ func TestMRInfoAndListing(t *testing.T) {
 	}
 }
 
+// mrFixture: 1 open mine (assigned bot, reviewed by bot, label ui), 2 open
+// alice's draft (assigned carol, labels ui+bug, approved), 3 merged, 4
+// closed, 5 open dave's to "release" titled "Hotfix".
+func mrFixture() *RepoHost {
+	f := &RepoHost{User: "bot"}
+	f.MRs = []*MR{
+		{Ref: repoport.MRRef{IID: 1}, Title: "Mine", Body: "body", Target: "main", State: repoport.MROpen,
+			Assignees: []string{"bot"}, Reviewers: []string{"bot"}, Labels: []string{"ui"}},
+		{Ref: repoport.MRRef{IID: 2}, Title: "Theirs", Author: "alice", Target: "main", State: repoport.MROpen, Draft: true,
+			Assignees: []string{"carol"}, Labels: []string{"UI", "bug"}, ApprovedBy: []string{"erin"}},
+		{Ref: repoport.MRRef{IID: 3}, Title: "Old", Author: "alice", Target: "main", State: repoport.MRMerged},
+		{Ref: repoport.MRRef{IID: 4}, Title: "Gone", Author: "bob", Target: "main", State: repoport.MRClosed},
+		{Ref: repoport.MRRef{IID: 5}, Title: "Hotfix", Body: "urgent", Author: "dave", Target: "release", State: repoport.MROpen,
+			Reviewers: []string{"carol"}},
+	}
+	return f
+}
+
+func TestListMRsFilters(t *testing.T) {
+	f := mrFixture()
+	cases := []struct {
+		name string
+		q    repoport.MRQuery
+		want string
+	}{
+		{"zero = open", repoport.MRQuery{}, "5,2,1"},
+		{"merged", repoport.MRQuery{State: repoport.MRListMerged}, "3"},
+		{"closed", repoport.MRQuery{State: repoport.MRListClosed}, "4"},
+		{"any", repoport.MRQuery{State: repoport.MRListAny}, "5,4,3,2,1"},
+		{"assignee name", repoport.MRQuery{Assignee: repoport.UserMatch{Name: "Carol"}}, "2"},
+		{"assignee me = whoami", repoport.MRQuery{Assignee: repoport.UserMatch{Me: true}}, "1"},
+		{"author (empty = whoami)", repoport.MRQuery{Author: repoport.UserMatch{Name: "bot"}}, "1"},
+		{"author me", repoport.MRQuery{Author: repoport.UserMatch{Me: true}, State: repoport.MRListAny}, "1"},
+		{"reviewer", repoport.MRQuery{Reviewer: repoport.UserMatch{Name: "carol"}}, "5"},
+		{"draft yes", repoport.MRQuery{Draft: repoport.TriYes}, "2"},
+		{"draft no", repoport.MRQuery{Draft: repoport.TriNo}, "5,1"},
+		{"approved yes", repoport.MRQuery{Approved: repoport.TriYes}, "2"},
+		{"approved no", repoport.MRQuery{Approved: repoport.TriNo}, "5,1"},
+		{"target", repoport.MRQuery{Target: "release"}, "5"},
+		{"label", repoport.MRQuery{Labels: []string{"ui"}}, "2,1"},
+		{"labels all-of", repoport.MRQuery{Labels: []string{"ui", "bug"}}, "2"},
+		{"text title", repoport.MRQuery{Text: "hotFIX"}, "5"},
+		{"text body", repoport.MRQuery{Text: "urgent"}, "5"},
+		{"AND", repoport.MRQuery{Labels: []string{"ui"}, Draft: repoport.TriNo, Approved: repoport.TriNo, Assignee: repoport.UserMatch{Me: true}}, "1"},
+		{"AND none", repoport.MRQuery{Labels: []string{"bug"}, Draft: repoport.TriNo}, ""},
+		{"AND state", repoport.MRQuery{State: repoport.MRListAny, Author: repoport.UserMatch{Name: "alice"}, Text: "old"}, "3"},
+	}
+	for _, c := range cases {
+		got, err := f.ListMRs(bgCtx, c.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, m := range got.MRs {
+			ids = append(ids, strconv.Itoa(m.Ref.IID))
+		}
+		if strings.Join(ids, ",") != c.want || len(got.Unapplied) != 0 {
+			t.Errorf("%s: %v (unapplied %v), want %s", c.name, ids, got.Unapplied, c.want)
+		}
+	}
+	// A None match cannot be asked of a merge request list: reported, not applied.
+	got, _ := f.ListMRs(bgCtx, repoport.MRQuery{Reviewer: repoport.UserMatch{None: true}})
+	if len(got.MRs) != 3 || len(got.Unapplied) != 1 || got.Unapplied[0].Filter != repoport.FilterReviewer {
+		t.Errorf("none = %+v", got)
+	}
+}
+
+func TestMRInfoCarriesListFields(t *testing.T) {
+	f := mrFixture()
+	got, _ := f.GetMR(bgCtx, 2)
+	if got.Approved == nil || !*got.Approved || got.Assignees[0] != "carol" || len(got.Labels) != 2 || got.Reviewers != nil {
+		t.Errorf("info = %+v", got)
+	}
+	if got, _ := f.GetMR(bgCtx, 1); got.Approved == nil || *got.Approved || got.Reviewers[0] != "bot" {
+		t.Errorf("info = %+v", got)
+	}
+}
+
+func TestRepoHostLabels(t *testing.T) {
+	f := mrFixture()
+	if got, _ := f.Labels(bgCtx); strings.Join(got, ",") != "UI,bug,ui" {
+		t.Errorf("labels = %v", got)
+	}
+	f.LabelList = []string{"x"}
+	if got, _ := f.Labels(bgCtx); strings.Join(got, ",") != "x" {
+		t.Errorf("set labels = %v", got)
+	}
+}
+
 func TestMRStateErrFailsEveryRead(t *testing.T) {
 	f, ref := repoWithMR(t)
 	boom := errors.New("host down")
 	f.SetMRStateErr(boom)
 	ops := map[string]func() error{
 		"get":      func() error { _, err := f.GetMR(bgCtx, 1); return err },
-		"list":     func() error { _, err := f.ListMRs(bgCtx); return err },
+		"list":     func() error { _, err := f.ListMRs(bgCtx, repoport.MRQuery{}); return err },
 		"status":   func() error { _, err := f.MRStatus(bgCtx, ref); return err },
 		"checks":   func() error { _, err := f.MRChecks(bgCtx, ref, "h"); return err },
 		"failures": func() error { _, err := f.CIFailures(bgCtx, ref, "h"); return err },

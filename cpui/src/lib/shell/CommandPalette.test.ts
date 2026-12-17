@@ -8,7 +8,7 @@ import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import { prefs } from '$lib/app/prefs.svelte';
 import { session } from '$lib/app/session.svelte';
-import type { Me } from '$lib/domain';
+import type { Me, TicketPage } from '$lib/domain';
 import { aPing, aProject, aRun, aTicketRow } from '$test/fixtures';
 import { bindable } from '$test/fixtures/app.svelte';
 import { asPhone } from '$test/helpers';
@@ -34,7 +34,7 @@ const selected = () => screen.getByRole('option', { selected: true });
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '' });
+	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '', warnings: [] });
 	vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
 	vi.mocked(api.integrations.list).mockResolvedValue([]);
 	fleet.reset();
@@ -201,7 +201,8 @@ describe('CommandPalette, filtering', () => {
 		fleet.projects = [aProject({ id: 'p1', name: 'billing' }), aProject({ id: 'p2' })];
 		vi.mocked(api.projects.tickets).mockResolvedValue({
 			tickets: [aTicketRow({ key: 'PROJ-7', title: 'Imported' })],
-			next: ''
+			next: '',
+			warnings: []
 		});
 		setup();
 		await userEvent.type(search(), 'proj-7');
@@ -229,13 +230,13 @@ describe('CommandPalette, filtering', () => {
 
 	it('drops an answer the query has moved past', async () => {
 		fleet.projects = [aProject({ id: 'p1' })];
-		let answer: (v: { tickets: ReturnType<typeof aTicketRow>[]; next: string }) => void = () => {};
+		let answer: (v: TicketPage) => void = () => {};
 		vi.mocked(api.projects.tickets).mockReturnValueOnce(new Promise((r) => (answer = r)));
 		setup();
 		await userEvent.type(search(), 'old');
 		await waitFor(() => expect(api.projects.tickets).toHaveBeenCalledTimes(1));
 		await userEvent.type(search(), 'er');
-		answer({ tickets: [aTicketRow({ title: 'Stale old' })], next: '' });
+		answer({ tickets: [aTicketRow({ title: 'Stale old' })], next: '', warnings: [] });
 		await waitFor(() => expect(api.projects.tickets).toHaveBeenCalledTimes(2));
 		expect(screen.queryByRole('option', { name: /Stale/ })).not.toBeInTheDocument();
 	});
@@ -325,7 +326,8 @@ describe('CommandPalette, doing things', () => {
 			Promise.resolve({
 				tickets:
 					query?.q === 'Write docs' ? [aTicketRow({ key: 'PROJ-1', title: 'Write docs' })] : [],
-				next: ''
+				next: '',
+				warnings: []
 			})
 		);
 		setup();

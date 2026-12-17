@@ -742,6 +742,10 @@ type MR struct {
 	// merge request from another repository.
 	Author string
 	Fork   bool
+	// Assignees / Reviewers are who the merge request is assigned to and
+	// who is asked to review it.
+	Assignees []string
+	Reviewers []string
 	// DiffLines, when set, are the lines of each file a review note may go
 	// on (nil: any line); Reviews what PostReview posted.
 	DiffLines map[string][]int
@@ -790,6 +794,8 @@ type RepoHost struct {
 	// fails it when set.
 	Uploads   []Upload
 	UploadErr error
+	// LabelList is the list LabelLister serves (nil = the labels on MRs).
+	LabelList []string
 }
 
 // Upload is one file a fake repository host or tracker was given to host.
@@ -842,10 +848,19 @@ func (f *RepoHost) Reset() {
 func (f *RepoHost) AddOpenMR(author, title, source, target, head string) repoport.MRRef {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.nextID++
-	ref := repoport.MRRef{IID: f.nextID, URL: fmt.Sprintf("https://gitlab.local/mr/%d", f.nextID)}
+	ref := f.newRef()
 	f.MRs = append(f.MRs, &MR{Ref: ref, Branch: source, Target: target, Title: title, Author: author, State: repoport.MROpen, HeadSHA: head})
 	return ref
+}
+
+// newRef numbers a new merge request after every one it holds (MRs may be
+// seeded directly); the caller holds mu.
+func (f *RepoHost) newRef() repoport.MRRef {
+	for _, m := range f.MRs {
+		f.nextID = max(f.nextID, m.Ref.IID)
+	}
+	f.nextID++
+	return repoport.MRRef{IID: f.nextID, URL: fmt.Sprintf("https://gitlab.local/mr/%d", f.nextID)}
 }
 
 func (f *RepoHost) info(m *MR) repoport.MRInfo {
@@ -853,8 +868,10 @@ func (f *RepoHost) info(m *MR) repoport.MRInfo {
 	if author == "" {
 		author = f.whoami()
 	}
+	approved := len(m.ApprovedBy) > 0
 	return repoport.MRInfo{Ref: m.Ref, Title: m.Title, Body: m.Body, Author: author, State: m.State, Draft: m.Draft,
-		Source: m.Branch, Target: m.Target, Head: m.HeadSHA, HeadRef: fmt.Sprintf("refs/merge-requests/%d/head", m.Ref.IID), Fork: m.Fork}
+		Source: m.Branch, Target: m.Target, Head: m.HeadSHA, HeadRef: fmt.Sprintf("refs/merge-requests/%d/head", m.Ref.IID), Fork: m.Fork,
+		Assignees: slices.Clone(m.Assignees), Reviewers: slices.Clone(m.Reviewers), Labels: slices.Clone(m.Labels), Approved: &approved}
 }
 
 func (f *RepoHost) whoami() string {
@@ -877,19 +894,84 @@ func (f *RepoHost) GetMR(_ context.Context, iid int) (repoport.MRInfo, error) {
 	return f.info(m), nil
 }
 
-func (f *RepoHost) ListMRs(_ context.Context) ([]repoport.MRInfo, error) {
+// ListMRs applies every MRQuery field (AND), newest first. A Me match is
+// whoami() (the engine resolves it before an adapter sees it); a None
+// match is Unapplied, as on the real hosts.
+func (f *RepoHost) ListMRs(_ context.Context, q repoport.MRQuery) (repoport.MRList, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.MRStateErr != nil {
-		return nil, f.MRStateErr
+		return repoport.MRList{}, f.MRStateErr
 	}
-	var out []repoport.MRInfo
-	for i := len(f.MRs) - 1; i >= 0; i-- {
-		if m := f.MRs[i]; m.State == repoport.MROpen {
-			out = append(out, f.info(m))
+	var list repoport.MRList
+	for _, u := range []struct {
+		name string
+		m    repoport.UserMatch
+	}{{repoport.FilterAssignee, q.Assignee}, {repoport.FilterAuthor, q.Author}, {repoport.FilterReviewer, q.Reviewer}} {
+		if u.m.None {
+			list.Unapplied = append(list.Unapplied, repoport.Unapplied{Filter: u.name, Reason: "a merge request list cannot ask for nobody"})
 		}
 	}
-	return out, nil
+	text := strings.ToLower(strings.TrimSpace(q.Text))
+	for i := len(f.MRs) - 1; i >= 0; i-- {
+		m := f.MRs[i]
+		info := f.info(m)
+		switch {
+		case !mrState(q.State, m.State),
+			!f.user(q.Assignee, info.Assignees),
+			!f.user(q.Author, []string{info.Author}),
+			!f.user(q.Reviewer, info.Reviewers),
+			q.Draft == repoport.TriYes && !m.Draft, q.Draft == repoport.TriNo && m.Draft,
+			q.Approved == repoport.TriYes && len(m.ApprovedBy) == 0, q.Approved == repoport.TriNo && len(m.ApprovedBy) > 0,
+			q.Target != "" && m.Target != q.Target,
+			!hasAllFold(m.Labels, q.Labels),
+			text != "" && !strings.Contains(strings.ToLower(m.Title+" "+m.Body), text):
+			continue
+		}
+		list.MRs = append(list.MRs, info)
+	}
+	return list, nil
+}
+
+func mrState(want repoport.MRStateFilter, s repoport.MRState) bool {
+	switch want {
+	case repoport.MRListAny:
+		return true
+	case repoport.MRListMerged:
+		return s == repoport.MRMerged
+	case repoport.MRListClosed:
+		return s == repoport.MRClosed
+	default:
+		return s == repoport.MROpen
+	}
+}
+
+// user: m matches one of who (zero m matches anything; None is reported
+// Unapplied, not filtered); the caller holds mu.
+func (f *RepoHost) user(m repoport.UserMatch, who []string) bool {
+	switch {
+	case m.Me:
+		return anyFold(who, f.whoami())
+	case m.Name != "":
+		return anyFold(who, m.Name)
+	}
+	return true
+}
+
+// Labels serves LabelList, else the distinct labels on its merge requests
+// (sorted).
+func (f *RepoHost) Labels(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.LabelList != nil {
+		return slices.Clone(f.LabelList), nil
+	}
+	var out []string
+	for _, m := range f.MRs {
+		out = append(out, m.Labels...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 func (f *RepoHost) Whoami(context.Context) (string, error) {
@@ -917,8 +999,7 @@ func (f *RepoHost) CreateDraftMR(_ context.Context, repo repoport.RepoRef, branc
 	if target == "" {
 		target = repo.DefaultBranch
 	}
-	f.nextID++
-	ref := repoport.MRRef{IID: f.nextID, URL: fmt.Sprintf("https://gitlab.local/mr/%d", f.nextID)}
+	ref := f.newRef()
 	f.MRs = append(f.MRs, &MR{Ref: ref, Repo: repo, Branch: branch, Target: target, Title: title, Body: body, State: repoport.MROpen, HeadSHA: f.NewHead})
 	return ref, nil
 }
@@ -1359,8 +1440,8 @@ func (c *Channel) Sent() []notifyport.Notification {
 // with a human's comments; Comment appends there (and to Posted).
 // RemoteStatuses/RemoteTypes are the lists TicketMetadata serves (nil =
 // DefaultStatuses/DefaultTypes); a Transition to a listed status's name also
-// sets the ticket's StatusID. WriteErr fails every write when set; Err fails
-// everything.
+// sets the ticket's StatusID. Search applies every TicketFilter field (see
+// matches). WriteErr fails every write when set; Err fails everything.
 type TicketSource struct {
 	mu      sync.Mutex
 	Tickets []trackerport.SourceTicket
@@ -1379,6 +1460,11 @@ type TicketSource struct {
 	WriteErr       error
 	// Attached are the files Attach hosted, in order.
 	Attached []Upload
+	// User is who the integration is: an Assignee Me filter matches it.
+	User string
+	// RemoteLabels is the list TicketLabels serves (nil = the labels on
+	// Tickets).
+	RemoteLabels []string
 
 	commentSeq int
 }
@@ -1427,6 +1513,9 @@ func (s *TicketSource) Search(_ context.Context, sq trackerport.SearchQuery) (tr
 		if q != "" && !strings.Contains(hay, q) {
 			continue
 		}
+		if !s.matches(t, sq.Filter) {
+			continue
+		}
 		t.Done = s.done(t)
 		if sq.Done == trackerport.DoneOpen && t.Done || sq.Done == trackerport.DoneOnly && !t.Done {
 			continue
@@ -1446,6 +1535,75 @@ func (s *TicketSource) Search(_ context.Context, sq trackerport.SearchQuery) (tr
 		page.Tickets = append(page.Tickets, t)
 	}
 	return page, nil
+}
+
+// matches applies every TicketFilter field (AND); the caller holds mu.
+// Assignee Me is User; Project is the key's prefix before the last "-"
+// ("ABC" of "ABC-1"); statuses/types match by name, case-insensitively
+// (a ticket with only a StatusID/TypeID resolves it through the lists).
+func (s *TicketSource) matches(t trackerport.SourceTicket, f trackerport.TicketFilter) bool {
+	switch {
+	case f.Assignee.None && t.Assignee != "",
+		f.Assignee.Me && !strings.EqualFold(t.Assignee, s.User),
+		f.Assignee.Name != "" && !strings.EqualFold(t.Assignee, f.Assignee.Name):
+		return false
+	}
+	if f.Project != "" {
+		i := strings.LastIndex(t.Key, "-")
+		if i < 0 || !strings.EqualFold(t.Key[:i], f.Project) {
+			return false
+		}
+	}
+	if len(f.Statuses) > 0 && !anyFold(f.Statuses, s.statusName(t)) {
+		return false
+	}
+	if len(f.Types) > 0 && !anyFold(f.Types, s.typeName(t)) {
+		return false
+	}
+	return hasAllFold(t.Labels, f.Labels)
+}
+
+func (s *TicketSource) statusName(t trackerport.SourceTicket) string {
+	if t.Status != "" || t.StatusID == "" {
+		return t.Status
+	}
+	for _, st := range s.statuses() {
+		if st.ID == t.StatusID {
+			return st.Name
+		}
+	}
+	return ""
+}
+
+func (s *TicketSource) typeName(t trackerport.SourceTicket) string {
+	if t.Type != "" || t.TypeID == "" {
+		return t.Type
+	}
+	types := s.RemoteTypes
+	if types == nil {
+		types = DefaultTypes
+	}
+	for _, ty := range types {
+		if ty.ID == t.TypeID {
+			return ty.Name
+		}
+	}
+	return ""
+}
+
+// anyFold: v is one of set, case-insensitively.
+func anyFold(set []string, v string) bool {
+	return slices.ContainsFunc(set, func(x string) bool { return strings.EqualFold(x, v) })
+}
+
+// hasAllFold: every want is in have, case-insensitively.
+func hasAllFold(have, want []string) bool {
+	for _, w := range want {
+		if !anyFold(have, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // done: the ticket says so, or its status (by id, else name) is in a done
@@ -1533,6 +1691,24 @@ func (s *TicketSource) statuses() []trackerport.RemoteStatus {
 		return s.RemoteStatuses
 	}
 	return DefaultStatuses
+}
+
+// Labels serves RemoteLabels, else the distinct labels on Tickets (sorted).
+func (s *TicketSource) Labels(context.Context) ([]string, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.RemoteLabels != nil {
+		return slices.Clone(s.RemoteLabels), nil
+	}
+	var out []string
+	for _, t := range s.Tickets {
+		out = append(out, t.Labels...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 // Types serves RemoteTypes (DefaultTypes when nil).
@@ -1798,6 +1974,7 @@ func (r ReadOnlyTicketSource) Fetch(ctx context.Context, key string) (trackerpor
 func (r ReadOnlyTicketSource) OpenAttachment(ctx context.Context, a trackerport.SourceAttachment) (io.ReadCloser, error) {
 	return r.Src.OpenAttachment(ctx, a)
 }
+func (r ReadOnlyTicketSource) Labels(ctx context.Context) ([]string, error) { return r.Src.Labels(ctx) }
 
 // Compile-time port conformance.
 var (
@@ -1810,6 +1987,9 @@ var (
 	_ trackerport.TicketWriter        = (*TicketSource)(nil)
 	_ trackerport.TicketAttacher      = (*TicketSource)(nil)
 	_ trackerport.TicketMetadata      = (*TicketSource)(nil)
+	_ trackerport.TicketLabels        = (*TicketSource)(nil)
+	_ trackerport.TicketLabels        = ReadOnlyTicketSource{}
+	_ repoport.LabelLister            = (*RepoHost)(nil)
 	_ trackerport.TicketByRemoteID    = (*TicketSource)(nil)
 	_ trackerport.TicketSource        = ReadOnlyTicketSource{}
 )

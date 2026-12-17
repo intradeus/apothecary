@@ -21,10 +21,10 @@ Statuses and types: an issue is open or closed (closed is done), and that is thi
 What the ticket search box accepts:
 • group/project#123 — that exact issue (a bare #123 works when exactly one project is listed below).
 • any other words — a text search over the listed projects and groups, with GitLab's filter words lifted out, one word each: ~bug or label:bug, is:open / is:closed, assignee:@me or assignee:name, author:name, milestone:v1, type:incident.
-• nothing — issues assigned to you.
+• nothing — every issue of the listed projects and groups; a view's filters narrow it (assignee — me is the token's account —, project, labels, state, type).
 The list's open/done filter sets the state, over any typed is:/state: word.
 
-Reads: GET /api/v4/user (Test), GET /api/v4/projects/:id/issues, /groups/:id/issues or /issues (the list, a page at a time, and tracker_query automations), GET /api/v4/projects/:id/issues/:iid (one issue), GET /api/v4/projects/:id/issues/:iid/notes (comments), and GET /api/v4/projects/:id/uploads/:secret/:filename for each file the description links (GitLab 17.4+; a file that cannot be downloaded is skipped with a warning and its link kept).
+Reads: GET /api/v4/user (Test), GET /api/v4/projects/:id/issues, /groups/:id/issues or /issues (the list, a page at a time, and tracker_query automations), GET /api/v4/projects/:id/issues/:iid (one issue), GET /api/v4/projects/:id/issues/:iid/notes (comments), GET /api/v4/projects/:id/labels and /groups/:id/labels (the labels a view's filter offers), and GET /api/v4/projects/:id/uploads/:secret/:filename for each file the description links (GitLab 17.4+; a file that cannot be downloaded is skipped with a warning and its link kept).
 
 Writes happen ONLY when a flow runs a tracker action on a ticket from here (or you change its status, labels or comments in apothecary):
 • ticket_transition — PUT the issue's state_event: "to" takes opened (or open; reopens) or closed (closes) verbatim, or a string parameter a configuration sets; an issue already there is left alone.

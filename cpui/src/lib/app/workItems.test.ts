@@ -35,7 +35,8 @@ describe('WORK_ITEMS', () => {
 	it('offers a workshop’s live tickets, each to its page there', async () => {
 		vi.mocked(api.projects.tickets).mockResolvedValue({
 			tickets: [aTicketRow({ key: 'PROJ-1', title: 'Fix login' })],
-			next: ''
+			next: '',
+			warnings: []
 		});
 		expect(await workItem('ticket').options('p1')).toEqual([
 			{ value: 'PROJ-1', label: 'Fix login', detail: 'PROJ-1', href: '/w/p1/tickets/PROJ-1' }

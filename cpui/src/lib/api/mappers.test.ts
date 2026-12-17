@@ -896,14 +896,17 @@ describe('tickets', () => {
 		});
 	});
 
-	it('reads a page, the last one with no next', () => {
-		expect(map.toTicketPage({ tickets: [row], next: 'c2' })).toEqual({
+	it('reads a page, the last one with no next, its warnings never null', () => {
+		const warning = { filter: 'assignee', reason: 'the internal tracker has no assignee' };
+		expect(map.toTicketPage({ tickets: [row], next: 'c2', warnings: [warning] })).toEqual({
 			tickets: [domainRow],
-			next: 'c2'
+			next: 'c2',
+			warnings: [warning]
 		});
-		expect(map.toTicketPage(wire<Wire.TicketPage>({ tickets: null }))).toEqual({
+		expect(map.toTicketPage(wire<Wire.TicketPage>({ tickets: null, warnings: null }))).toEqual({
 			tickets: [],
-			next: ''
+			next: '',
+			warnings: []
 		});
 	});
 
@@ -3198,5 +3201,119 @@ describe('the runtime offer', () => {
 		expect(
 			map.toRuntimeOffer({ offered: false, default: '', approved: null, error: 'bad' })
 		).toEqual({ offered: false, default: '', approved: [], error: 'bad' });
+	});
+});
+
+describe('views', () => {
+	const at = { created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z' };
+
+	it('reads a tickets view, its filters as set', () => {
+		expect(
+			map.toView({
+				...at,
+				id: 'v1',
+				user_id: 'u1',
+				kind: 'tickets',
+				name: 'My TODO',
+				position: 2,
+				filters: {
+					workshop: 'w1',
+					text: 'login',
+					done: 'open',
+					tickets: {
+						assignee: { me: true },
+						project: 'ABC',
+						statuses: ['To Do'],
+						types: ['Bug'],
+						labels: ['ui']
+					}
+				}
+			})
+		).toEqual({
+			id: 'v1',
+			kind: 'tickets',
+			name: 'My TODO',
+			position: 2,
+			filters: {
+				workshop: 'w1',
+				text: 'login',
+				done: 'open',
+				tickets: {
+					assignee: { me: true },
+					project: 'ABC',
+					statuses: ['To Do'],
+					types: ['Bug'],
+					labels: ['ui']
+				}
+			}
+		});
+	});
+
+	it('reads a merge requests view, every person match and tri-state', () => {
+		const v = map.toView({
+			...at,
+			id: 'v2',
+			user_id: 'u1',
+			kind: 'merge_requests',
+			name: 'To review',
+			position: 0,
+			filters: {
+				repo: 'docs',
+				mrs: {
+					state: 'merged',
+					assignee: { name: 'ada' },
+					author: { none: true },
+					reviewer: { me: true },
+					draft: 'no',
+					approved: 'yes',
+					target: 'main',
+					labels: ['bug']
+				}
+			}
+		});
+		expect(v.kind).toBe('merge_requests');
+		expect(v.filters).toEqual({
+			repo: 'docs',
+			done: '',
+			mrs: {
+				state: 'merged',
+				assignee: { name: 'ada' },
+				author: { none: true },
+				reviewer: { me: true },
+				draft: 'no',
+				approved: 'yes',
+				target: 'main',
+				labels: ['bug']
+			}
+		});
+	});
+
+	it('reads empty and unknown values as unset', () => {
+		const v = map.toView(
+			wire<Wire.View>({
+				id: 'v3',
+				kind: 'tickets',
+				name: 'x',
+				position: 0,
+				filters: {
+					done: 'later',
+					tickets: { assignee: {}, statuses: [], labels: null },
+					mrs: { state: 'sideways', draft: 'maybe', approved: '' }
+				}
+			})
+		);
+		expect(v.filters).toEqual({
+			done: '',
+			tickets: {},
+			mrs: { state: '', draft: '', approved: '' }
+		});
+		expect(map.toViewFilters(undefined)).toEqual({ done: '' });
+	});
+
+	it('reads the filters the host could not apply', () => {
+		expect(map.toUnapplied({ filter: 'draft', reason: 'no draft filter' })).toEqual({
+			filter: 'draft',
+			reason: 'no draft filter'
+		});
 	});
 });

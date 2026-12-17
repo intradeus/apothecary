@@ -47,6 +47,7 @@ func RunDBContract(t *testing.T, open func(t *testing.T) confstore.DB) {
 	t.Run("automations", func(t *testing.T) { automations(t, open) })
 	t.Run("settings", func(t *testing.T) { settings(t, open) })
 	t.Run("credentials", func(t *testing.T) { credentials(t, open) })
+	t.Run("views", func(t *testing.T) { views(t, open) })
 	t.Run("timestamps", func(t *testing.T) { timestamps(t, open) })
 	t.Run("no shared memory", func(t *testing.T) { sharedMemory(t, open) })
 }

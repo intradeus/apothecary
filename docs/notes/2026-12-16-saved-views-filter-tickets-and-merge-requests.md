@@ -1,0 +1,135 @@
+# Saved views filter tickets and merge requests
+
+## Why
+
+The Tickets and Merge requests pages filtered on a workshop and free text,
+and nothing else. Worse, an empty search on a remote tracker quietly meant
+the adapter's own default, "assigned to me" (Jira `assignee =
+currentUser()`, GitHub `assignee:@me`, GitLab `scope=assigned_to_me`): a
+filter nobody chose. People want named sets of filters they pick, one
+sub-tab each.
+
+## What now
+
+**A view** is a name, a kind (`tickets` or `merge_requests`) and a set of
+optional filters, AND-ed. It belongs to the person who made it and has a
+position among their views of that kind. Each page shows an **All** tab and
+one sub-tab per view; the tab is in the URL (`?view=<id>`).
+
+**Where views are stored.** One row per view in the `views` table
+(migration `0025_views.sql`): `id`, `user_id` (cascading with the user),
+`kind` (a CHECK), `name` (unique per user and kind), `position` and
+`filters jsonb`. The filters are a typed Go struct
+(`confstore.ViewFilters`: `trackerport.TicketFilter` or
+`repoport.MRQuery`, plus workshop, repository, done and text), validated per
+kind in `confstore` and never queried in SQL, so a filter added later needs
+no migration and no table per filter. Ordering is `position`, rewritten
+whole by a reorder that must name exactly the person's views of that kind,
+the pattern of `ReplaceTrackerStatuses`. Views are per person, like flows
+(`2026-12-03-flows-belong-to-a-person.md`): `/api/me/views`, and another
+person's view is not found.
+
+**How *me* is resolved.** It is stored as a flag (`UserMatch.Me`), never
+as a username, and read at query time:
+
+- tickets: pushed into the tracker's own current-user construct, so the
+  tracker answers who the credential is: Jira `assignee = currentUser()`,
+  GitHub `assignee:@me`, GitLab `scope=assigned_to_me`; the fake compares
+  with its configured `User`;
+- merge requests: `engine/mrs.Service.ListMRs` asks the integration's
+  `RepoHost.Whoami` and puts the login in every field that said *me*
+  (assignee, author, reviewer), so adapters only ever see usernames. A
+  Whoami failure fails the list, naming the repository.
+
+**Which filters the host applies, and which the engine applies.** The
+engine filters only where the host has no parameter, and says so in a
+comment there.
+
+|Filter|Jira|GitHub issues|GitLab issues|Internal tracker|
+|---|---|---|---|---|
+|assignee me / name / none|JQL `assignee`|`assignee:@me`, `assignee:x`, `no:assignee`|`scope=assigned_to_me`, `assignee_username`, `assignee_id=None`|**not applied** (warning: no assignee)|
+|project|`project = "X"`|`repo:o/n` among the integration's repositories, else warning|the project among its scopes, else warning|**not applied** (warning: internal tickets belong to no project)|
+|statuses|`status in (…)`|`state:open/closed`, another name a warning|`state`|SQL|
+|types|`issuetype in (…)`|`issue` is a no-op, another a warning|`issue_type` for one; several filtered in the engine (`issue_type` takes one value)|SQL|
+|labels|`labels = "x"` each|`label:"x"` each|`labels=a,b`|SQL|
+|done, text|JQL|qualifiers|params|SQL|
+
+|Filter|GitHub merge requests|GitLab merge requests|
+|---|---|---|
+|state|REST `pulls?state=`; merged vs closed-unmerged split in the engine (REST has no such parameter)|`state`|
+|target branch|REST `base`|`target_branch`|
+|assignee, author, reviewer, draft, approved, labels, text|GraphQL `search(type: ISSUE)`: `assignee:` `author:` `review-requested:` `draft:` `review:approved` / `-review:approved` `label:` text|`assignee_username`, `author_username`, `reviewer_username`, `draft` and `wip`, `approved`, `labels`, `search`|
+
+The zero query (state open, nothing else) stays on GitHub's REST `pulls`,
+so the watcher and the stacked-on reads keep their rate-limit profile; the
+search path has its own budget and GitHub's 1000-result ceiling.
+
+The fakes apply every filter.
+
+**A filter an integration cannot honour** is never ignored silently: the
+adapter returns it in `Unapplied{filter, reason}` and the list answers it as
+`warnings`, which the page shows above the list. The list is what the other
+filters select. A user match of *none* on merge requests is such a filter.
+
+**The old implicit "assigned to me" default is gone.** An empty search on a
+remote tracker now has no assignee clause.
+
+- **All** shows the workshop picker and the search box and nothing else:
+  every ticket the integration's own scope (its configured JQL,
+  repositories, projects, groups) covers, done included (the page sends
+  `done=any`; the open/done control left the page, done is a view
+  filter); merge requests open ones (the ticket's "open by default") of
+  every repository of the workshop, where the page used to read the primary
+  only. A person who wants the old list makes a "My tickets" view (assignee
+  *me*, done open); none is seeded. A workshop's own Tickets tab is the same
+  list as All.
+- The tickets API keeps `done=open` when the parameter is absent, so other
+  callers (the run start's work items, the terminal client, MCP tools) are
+  unchanged.
+- **tracker_query automations keep their behaviour, made explicit:**
+  `Automation.Query` empty means the source's tickets assigned to its
+  integration's account, and the watcher sends *assignee = me* for it. On
+  the internal tracker that comes back as a warning and lists every ticket,
+  as before. No automation starts polling everyone's tickets.
+
+**Sub-tabs are `Tabs` in link mode**, not `Segmented` as `Tabs`' own
+comment would have a view switch be: the tabs must be linkable
+(`?view=`) and scroll horizontally on a phone.
+
+**Known limits.**
+
+- GitHub's "reviewer" is `review-requested:`, which stops matching once the
+  reviewer has reviewed; GitLab's `reviewer_username` keeps matching.
+  GitHub's `review:approved` is its review decision, close to but not the
+  same as `MRApproval`'s rule.
+- GitLab's `approved` filter came with 17.5 (behind a feature flag at
+  first): an older host ignores it and the list is unfiltered on approval,
+  which the engine cannot detect. The draft filter is sent both as `draft`
+  and as its older name `wip`.
+- Jira Cloud matches a named assignee by account id; a display name may not
+  match.
+
+## Tests that hold it
+
+- `internal/adapters/jira`: `TestJQLTicketFilter` (one case per filter,
+  Example 1, `jql:` in parentheses, escaping), `TestJQL` (no assignee
+  clause for an empty search).
+- `internal/adapters/github`: `TestIssuesSearchFilterQualifiers`,
+  `mrlist_test.go` (REST zero query, merged/closed split, Example 2's
+  search string, mapping), `TestListMRsPagesToThreeHundred`.
+- `internal/adapters/gitlab`: `TestGitLabIssuesSearchFilterParams`,
+  `TestGitLabIssuesSearchTypesFilteredInTheEngine`,
+  `TestGitLabIssuesSearchProject`, `TestListMRsQueryPerFilter`.
+- `internal/adapters/fake`: `TestSearchFilters`, `TestListMRsFilters`.
+- `internal/engine/mrs`: `TestListResolvesMeThroughWhoami`,
+  `TestListFailsWhenMeCannotBeResolved`.
+- `internal/project/automation`: `TestEmptyQueryFiresOnlyOnMyIssues`.
+- `internal/project/tickets/live_test.go`: list cache keys distinct for
+  every filter field; the internal tracker's unapplied assignee and project.
+- `internal/project/confstore/conftest/views.go` (Mem and Postgres),
+  `confstore/views_test.go` (validation), `pgstore`
+  `TestViewsGoWithTheirUser`.
+- `internal/httpapi`: the views routes, and the ticket and merge request
+  lists with a view and with ad-hoc parameters.
+- cpui: `domain/view.test.ts`, `lib/views/*.test.ts`, the filter editors'
+  and the lists' tests.

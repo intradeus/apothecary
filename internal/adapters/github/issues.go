@@ -167,10 +167,12 @@ func parseTime(s string) time.Time {
 const searchCap = 1000
 
 // Search runs GitHub's issue search over the configured repositories, one
-// page (the cursor is the page number) at a time: an issue key looks the
-// issue up directly, empty means "assigned to me", anything else is a text
-// search; the done filter is a state qualifier. Pull requests (which the
-// issues API also returns) are dropped.
+// page (the cursor is the page number) at a time: an issue key with no
+// filter looks the issue up directly, anything else is a search whose
+// qualifiers come from the filter (searchQualifiers) and the done filter,
+// followed by the text; empty text is no text clause — nothing is implied
+// (no "assigned to me" any more). Pull requests (which the issues API also
+// returns) are dropped.
 func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (trackerport.SearchPage, error) {
 	limit := sq.Limit
 	if limit <= 0 || limit > 100 {
@@ -185,7 +187,7 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 		page = n
 	}
 	query := strings.TrimSpace(sq.Text)
-	if issueKeyRe.MatchString(query) && page == 1 {
+	if issueKeyRe.MatchString(query) && page == 1 && filterZero(sq.Filter) {
 		if t, err := s.Fetch(ctx, query); err == nil {
 			var out trackerport.SearchPage
 			if sq.Done == trackerport.DoneAny || (sq.Done == trackerport.DoneOnly) == t.Done {
@@ -194,19 +196,14 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 			return out, nil
 		}
 	}
-	q := "is:issue"
-	for _, r := range s.repos {
-		q += " repo:" + r
-	}
+	q, unapplied := s.searchQualifiers(sq.Filter)
 	switch sq.Done {
 	case trackerport.DoneOpen:
 		q += " state:open"
 	case trackerport.DoneOnly:
 		q += " state:closed"
 	}
-	if query == "" {
-		q += " assignee:@me"
-	} else {
+	if query != "" {
 		q += " " + query
 	}
 	var out struct {
@@ -217,7 +214,7 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 	if _, err := s.a.api(ctx, http.MethodGet, p, nil, &out); err != nil {
 		return trackerport.SearchPage{}, err
 	}
-	var res trackerport.SearchPage
+	res := trackerport.SearchPage{Unapplied: unapplied}
 	for _, it := range out.Items {
 		if it.PullRequest != nil {
 			continue
@@ -228,6 +225,116 @@ func (s *Issues) Search(ctx context.Context, sq trackerport.SearchQuery) (tracke
 		res.Next = strconv.Itoa(page + 1)
 	}
 	return res, nil
+}
+
+// filterZero: the filter narrows nothing.
+func filterZero(f trackerport.TicketFilter) bool {
+	return f.Assignee.IsZero() && f.Project == "" && len(f.Statuses) == 0 && len(f.Types) == 0 && len(f.Labels) == 0
+}
+
+// searchQualifiers turns the filter into search qualifiers, after "is:issue"
+// and the repository scope, and names what search cannot express:
+//   - Project narrows the scope to that repository when it is one of the
+//     source's (any "owner/name" when the source lists none — the token's
+//     reach is its scope); another is Unapplied, the whole scope searched.
+//   - Assignee: Me is GitHub's own @me, None no:assignee.
+//   - Statuses are GitHub's fixed open/closed pair: one is a state
+//     qualifier, both are every issue (no clause); a name that is neither
+//     is no GitHub status and Unapplied.
+//   - Types: an issue has the one type "issue", so a selection holding it
+//     is every issue (no clause); one without it is Unapplied.
+//   - Labels: one label:"x" each (all must be on the issue).
+func (s *Issues) searchQualifiers(f trackerport.TicketFilter) (string, []repoport.Unapplied) {
+	var unapplied []repoport.Unapplied
+	q := "is:issue"
+	scope := s.repos
+	if p := strings.TrimSpace(f.Project); p != "" {
+		switch {
+		case len(s.repos) == 0 && issueRepoRe.MatchString(p):
+			scope = []string{p}
+		case slices.ContainsFunc(s.repos, func(r string) bool { return strings.EqualFold(r, p) }):
+			scope = []string{p}
+		default:
+			unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterProject,
+				Reason: fmt.Sprintf("%s is not a repository of this ticket source; every one of its repositories is searched", p)})
+		}
+	}
+	for _, r := range scope {
+		q += " repo:" + r
+	}
+	switch a := f.Assignee; {
+	case a.Me:
+		q += " assignee:@me"
+	case a.None:
+		q += " no:assignee"
+	case a.Name != "":
+		q += " assignee:" + strings.TrimPrefix(strings.TrimSpace(a.Name), "@")
+	}
+	if len(f.Statuses) > 0 {
+		var open, closed bool
+		var other []string
+		for _, st := range f.Statuses {
+			switch {
+			case strings.EqualFold(st, "open"):
+				open = true
+			case strings.EqualFold(st, "closed"):
+				closed = true
+			default:
+				other = append(other, st)
+			}
+		}
+		switch {
+		case open && !closed:
+			q += " state:open"
+		case closed && !open:
+			q += " state:closed"
+		}
+		if len(other) > 0 {
+			unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterStatus,
+				Reason: fmt.Sprintf("GitHub issues are open or closed, never %s", strings.Join(other, ", "))})
+		}
+	}
+	if len(f.Types) > 0 && !slices.ContainsFunc(f.Types, func(t string) bool {
+		return strings.EqualFold(t, issueType.ID) || strings.EqualFold(t, issueType.Name)
+	}) {
+		unapplied = append(unapplied, repoport.Unapplied{Filter: repoport.FilterType,
+			Reason: fmt.Sprintf("GitHub issues have the one type %q, never %s", issueType.Name, strings.Join(f.Types, ", "))})
+	}
+	for _, l := range f.Labels {
+		q += " " + labelQualifier(l)
+	}
+	return q, unapplied
+}
+
+// issueRepoRe is an "owner/name" repository.
+var issueRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// labelQualifier is label:"x"; search has no escape for a quote inside the
+// quotes, so one is dropped.
+func labelQualifier(l string) string {
+	return `label:"` + strings.ReplaceAll(strings.TrimSpace(l), `"`, "") + `"`
+}
+
+// Labels lists the labels of the configured repositories (paged), each name
+// once, sorted. A source listing no repository has none to list: labels
+// belong to a repository.
+func (s *Issues) Labels(ctx context.Context) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range s.repos {
+		names, err := labelNames(ctx, s.a, "/repos/"+r+"/labels")
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range names {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // Fetch returns one issue; a pull request behind the same number is
@@ -514,4 +621,5 @@ var (
 	_ trackerport.TicketWriter   = (*Issues)(nil)
 	_ trackerport.TicketAttacher = (*Issues)(nil)
 	_ trackerport.TicketMetadata = (*Issues)(nil)
+	_ trackerport.TicketLabels   = (*Issues)(nil)
 )

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 )
 
@@ -122,7 +123,8 @@ func TestGitLabIssuesSearchAndFetch(t *testing.T) {
 	if _, err := s.Search(ctx, trackerport.SearchQuery{Done: trackerport.DoneOpen, Limit: 10}); err != nil {
 		t.Fatal(err)
 	}
-	if q := (*queries)[2]; q.Get("scope") != "assigned_to_me" || q.Get("state") != "opened" || q.Has("search") {
+	// Empty text has no implicit "assigned to me" any more.
+	if q := (*queries)[2]; q.Get("scope") != "all" || q.Get("state") != "opened" || q.Has("search") {
 		t.Errorf("empty query = %v", q)
 	}
 	// A key looks the issue up directly; a bare number uses the one project.
@@ -392,5 +394,152 @@ func TestGitLabIssuesSearchMergesOverlappingScopes(t *testing.T) {
 	// list, which page 2 reads from its start.
 	if want := [][]string{{"g/p#4", "g/p#2"}, {"g/p#1"}}; !reflect.DeepEqual(pages, want) {
 		t.Errorf("pages = %v, want %v (calls %v)", pages, want, calls)
+	}
+}
+
+// filterServer answers every issues list from one fixed list, paged by
+// per_page/page, and records the queries.
+func filterServer(t *testing.T, rows []string) (*httptest.Server, *[]url.Values) {
+	var queries []url.Values
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q)
+		per, _ := strconv.Atoi(q.Get("per_page"))
+		page, _ := strconv.Atoi(q.Get("page"))
+		from, to := min((page-1)*per, len(rows)), min(page*per, len(rows))
+		_, _ = w.Write([]byte("[" + strings.Join(rows[from:to], ",") + "]"))
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v4/projects/{project}/issues", serve)
+	mux.HandleFunc("GET /api/v4/groups/{group}/issues", serve)
+	mux.HandleFunc("GET /api/v4/issues", serve)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return ts, &queries
+}
+
+func TestGitLabIssuesSearchFilterParams(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		f    trackerport.TicketFilter
+		done trackerport.DoneFilter
+		want url.Values // beyond order_by/sort/per_page/page
+	}{
+		{"none", trackerport.TicketFilter{}, trackerport.DoneAny, url.Values{"scope": {"all"}}},
+		{"me", trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}, trackerport.DoneAny, url.Values{"scope": {"assigned_to_me"}}},
+		{"name", trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "lu"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "assignee_username": {"lu"}}},
+		{"unassigned", trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "assignee_id": {"None"}}},
+		{"labels", trackerport.TicketFilter{Labels: []string{"bug", "p1"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "labels": {"bug,p1"}}},
+		{"one status", trackerport.TicketFilter{Statuses: []string{"Closed"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "state": {"closed"}}},
+		{"both statuses", trackerport.TicketFilter{Statuses: []string{"Open", "Closed"}}, trackerport.DoneOpen, url.Values{"scope": {"all"}, "state": {"opened"}}},
+		{"one type", trackerport.TicketFilter{Types: []string{"Incident"}}, trackerport.DoneAny, url.Values{"scope": {"all"}, "issue_type": {"incident"}}},
+		{"two types", trackerport.TicketFilter{Types: []string{"Incident", "Task"}}, trackerport.DoneAny, url.Values{"scope": {"all"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, queries := filterServer(t, nil)
+			// No scope configured: the global endpoint, which needs scope=all.
+			s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok"})
+			if _, err := s.Search(ctx, trackerport.SearchQuery{Filter: tc.f, Done: tc.done, Limit: 5}); err != nil {
+				t.Fatal(err)
+			}
+			got := (*queries)[0]
+			for _, k := range []string{"order_by", "sort", "per_page", "page"} {
+				got.Del(k)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("query = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// A status contradicting the done filter matches nothing, without a call.
+	ts, queries := filterServer(t, nil)
+	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok"})
+	got, err := s.Search(ctx, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Statuses: []string{"Closed"}}, Done: trackerport.DoneOpen})
+	if err != nil || len(got.Tickets) != 0 || len(*queries) != 0 {
+		t.Errorf("contradiction = %+v, %v, %d calls", got, err, len(*queries))
+	}
+}
+
+// Several types are kept in the engine; the rows it drops still move the
+// cursor, so no page repeats or skips one.
+func TestGitLabIssuesSearchTypesFilteredInTheEngine(t *testing.T) {
+	row := func(iid int, typ string) string {
+		return fmt.Sprintf(`{"id":%d,"iid":%d,"issue_type":%q,"updated_at":"2026-01-%02dT00:00:00Z","references":{"full":"g/p#%d"}}`, 100+iid, iid, typ, 30-iid, iid)
+	}
+	ts, _ := filterServer(t, []string{row(1, "issue"), row(2, "task"), row(3, "issue"), row(4, "incident"), row(5, "issue"), row(6, "task"), row(7, "issue")})
+	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"g/p"}})
+	q := trackerport.SearchQuery{Filter: trackerport.TicketFilter{Types: []string{"Task", "Incident"}}, Limit: 2}
+	var pages [][]string
+	for range 5 {
+		got, err := s.Search(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, it := range got.Tickets {
+			keys = append(keys, it.Key)
+		}
+		pages = append(pages, keys)
+		if got.Next == "" {
+			break
+		}
+		q.Cursor = got.Next
+	}
+	if want := [][]string{{"g/p#2", "g/p#4"}, {"g/p#6"}}; !reflect.DeepEqual(pages, want) {
+		t.Errorf("pages = %v, want %v", pages, want)
+	}
+}
+
+func TestGitLabIssuesSearchProject(t *testing.T) {
+	ctx := context.Background()
+	var paths []string
+	mux := http.NewServeMux()
+	record := func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		_, _ = w.Write([]byte(`[]`))
+	}
+	mux.HandleFunc("GET /api/v4/projects/{project}/issues", record)
+	mux.HandleFunc("GET /api/v4/groups/{group}/issues", record)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"a/one"}, Groups: []string{"g"}})
+	for _, tc := range []struct {
+		project   string
+		paths     []string
+		unapplied bool
+	}{
+		{"a/one", []string{"/api/v4/projects/a%2Fone/issues"}, false},
+		{"g/sub/two", []string{"/api/v4/projects/g%2Fsub%2Ftwo/issues"}, false},
+		{"other/x", []string{"/api/v4/projects/a%2Fone/issues", "/api/v4/groups/g/issues"}, true},
+	} {
+		paths = nil
+		got, err := s.Search(ctx, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Project: tc.project}, Limit: 5})
+		if err != nil || !reflect.DeepEqual(paths, tc.paths) {
+			t.Errorf("%s: paths = %v, %v", tc.project, paths, err)
+		}
+		if un := len(got.Unapplied) == 1 && got.Unapplied[0].Filter == repoport.FilterProject; un != tc.unapplied || !tc.unapplied && got.Unapplied != nil {
+			t.Errorf("%s: unapplied = %+v", tc.project, got.Unapplied)
+		}
+	}
+}
+
+func TestGitLabIssuesLabels(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v4/projects/a%2Fone/labels", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"name":"p1"},{"name":"bug"}]`))
+	})
+	mux.HandleFunc("GET /api/v4/groups/g/labels", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"name":"bug"},{"name":"area"}]`))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	s := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Projects: []string{"a/one"}, Groups: []string{"g"}})
+	got, err := s.Labels(context.Background())
+	if err != nil || !reflect.DeepEqual(got, []string{"area", "bug", "p1"}) {
+		t.Errorf("labels = %v, %v", got, err)
+	}
+	if got, err := NewIssues(IssuesConfig{BaseURL: ts.URL, Token: "tok", Groups: []string{"missing"}}).Labels(context.Background()); err == nil || got != nil {
+		t.Errorf("failure = %v, %v", got, err)
 	}
 }

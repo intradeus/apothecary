@@ -117,6 +117,8 @@ type LivePage struct {
 	Rows []LiveRow
 	// Next is the cursor of the following page; "" on the last one.
 	Next string
+	// Unapplied names the filters the source could not apply.
+	Unapplied []repoport.Unapplied
 }
 
 // Cache keys, one namespace per kind of value.
@@ -126,10 +128,15 @@ const (
 	keyComments = "comments/"
 	keyStatuses = "statuses"
 	keyTypes    = "types"
+	keyLabels   = "labels"
 )
 
+// listKey is a page's cache key: every field of the query, the filter's
+// included, so two queries never share a page.
 func listKey(q trackerport.SearchQuery) string {
-	return fmt.Sprintf("%s%s/%d/%q/%q", keyList, q.Done, q.Limit, q.Cursor, q.Text)
+	f := q.Filter
+	return fmt.Sprintf("%s%s/%d/%q/%q/%t/%t/%q/%q/%q/%q/%q", keyList, q.Done, q.Limit, q.Cursor, q.Text,
+		f.Assignee.Me, f.Assignee.None, f.Assignee.Name, f.Project, f.Statuses, f.Types, f.Labels)
 }
 
 // Internal reports whether the source is an internal tracker.
@@ -200,7 +207,7 @@ func (l *Live) List(ctx context.Context, sourceID string, q trackerport.SearchQu
 	if err != nil {
 		return LivePage{}, err
 	}
-	out := LivePage{Rows: make([]LiveRow, len(page.Tickets)), Next: page.Next}
+	out := LivePage{Rows: make([]LiveRow, len(page.Tickets)), Next: page.Next, Unapplied: page.Unapplied}
 	for i, t := range page.Tickets {
 		out.Rows[i].Issue = t
 		if rec, ok := records[t.RemoteID]; ok && t.RemoteID != "" {
@@ -352,6 +359,30 @@ func (l *Live) Types(ctx context.Context, sourceID string, refresh bool) ([]conf
 	return l.conf.TrackerTypes(ctx, sourceID)
 }
 
+// Labels is what a label filter can pick from: the labels on the internal
+// tracker's tickets, or the remote tracker's list (none from one that does
+// not list them). refresh rereads it now.
+func (l *Live) Labels(ctx context.Context, sourceID string, refresh bool) ([]string, error) {
+	internal, err := l.Internal(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	if internal {
+		return l.conf.InternalTicketLabels(ctx, sourceID)
+	}
+	return read(ctx, l, sourceID, keyLabels, l.itemTTL, refresh, func(ctx context.Context) ([]string, error) {
+		src, err := l.source(ctx, sourceID)
+		if err != nil {
+			return nil, err
+		}
+		tl, ok := src.(trackerport.TicketLabels)
+		if !ok {
+			return nil, nil
+		}
+		return tl.Labels(ctx)
+	})
+}
+
 // Invalidate drops the source's copies of the issue at key — the issue, its
 // comments — and every list page, which may show it: the next read rereads.
 func (l *Live) Invalidate(sourceID, key string) {
@@ -415,13 +446,18 @@ func (w liveAttacher) Attach(ctx context.Context, key, name, contentType string,
 // --- the internal tracker ----------------------------------------------------
 
 // internalList is a page of the internal tracker's tickets, newest first,
-// after the keyset cursor q.Cursor.
+// after the keyset cursor q.Cursor. Status, type, label, text and done
+// filters apply in confstore; the assignee and project filters have nothing
+// to match (no assignee; a ticket belongs to its tracker, not a workshop),
+// so a set one is reported unapplied and the list goes on without it.
 func (l *Live) internalList(ctx context.Context, sourceID string, q trackerport.SearchQuery) (LivePage, error) {
 	limit := q.Limit
 	if limit <= 0 {
 		limit = internalPageSize
 	}
-	iq := confstore.InternalTicketQuery{Text: q.Text, Done: q.Done, Limit: limit + 1}
+	f := q.Filter
+	iq := confstore.InternalTicketQuery{Text: q.Text, Done: q.Done, Limit: limit + 1,
+		Statuses: f.Statuses, Types: f.Types, Labels: f.Labels}
 	if q.Cursor != "" {
 		after, err := decodeCursor(q.Cursor)
 		if err != nil {
@@ -438,6 +474,12 @@ func (l *Live) internalList(ctx context.Context, sourceID string, q trackerport.
 		list = list[:limit]
 		last := list[limit-1]
 		page.Next = encodeCursor(confstore.TicketCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+	}
+	if !f.Assignee.IsZero() {
+		page.Unapplied = append(page.Unapplied, repoport.Unapplied{Filter: repoport.FilterAssignee, Reason: "the internal tracker has no assignee"})
+	}
+	if f.Project != "" {
+		page.Unapplied = append(page.Unapplied, repoport.Unapplied{Filter: repoport.FilterProject, Reason: "internal tickets belong to no project"})
 	}
 	lists, err := l.internalLists(ctx, sourceID)
 	if err != nil {

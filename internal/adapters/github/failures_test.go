@@ -797,20 +797,20 @@ func TestListMRsPagesToThreeHundred(t *testing.T) {
 	})
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
-	got, err := adapterFor(ts).ListMRs(context.Background())
-	if err != nil || len(got) != 300 || calls.Load() != 3 {
-		t.Errorf("%d pulls in %d calls, %v", len(got), calls.Load(), err)
+	got, err := adapterFor(ts).ListMRs(context.Background(), repoport.MRQuery{})
+	if err != nil || len(got.MRs) != 300 || calls.Load() != 3 {
+		t.Errorf("%d pulls in %d calls, %v", len(got.MRs), calls.Load(), err)
 	}
 	if !strings.Contains(query, "state=open") || !strings.Contains(query, "sort=created") || !strings.Contains(query, "direction=desc") {
 		t.Errorf("query = %q", query)
 	}
 
 	short := answer(t, map[string]reply{"GET /repos/lu/greeter/pulls": {body: `[{"number":1,"state":"open"}]`}})
-	if got, err := adapterFor(short).ListMRs(context.Background()); err != nil || len(got) != 1 {
+	if got, err := adapterFor(short).ListMRs(context.Background(), repoport.MRQuery{}); err != nil || len(got.MRs) != 1 {
 		t.Errorf("short = %+v, %v", got, err)
 	}
 	down := answer(t, map[string]reply{"GET /repos/lu/greeter/pulls": {status: 500, body: `boom`}})
-	if got, err := adapterFor(down).ListMRs(context.Background()); err == nil || got != nil {
+	if got, err := adapterFor(down).ListMRs(context.Background(), repoport.MRQuery{}); err == nil || got.MRs != nil {
 		t.Errorf("failure = %+v, %v", got, err)
 	}
 }
@@ -1113,7 +1113,7 @@ func TestIssuesSearchFailuresAndScope(t *testing.T) {
 			t.Errorf("limit %d = per_page %s", limit, perPage)
 		}
 	}
-	if q != "is:issue repo:lu/a state:open assignee:@me" {
+	if q != "is:issue repo:lu/a state:open" {
 		t.Errorf("empty query = %q", q)
 	}
 

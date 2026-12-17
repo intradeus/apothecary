@@ -28,7 +28,7 @@ const search = () => screen.getByPlaceholderText('Search title, id, branch');
 
 beforeEach(() => {
 	vi.resetAllMocks();
-	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '' });
+	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '', warnings: [] });
 	vi.mocked(api.integrations.list).mockResolvedValue([]);
 	fleet.reset();
 });

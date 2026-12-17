@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 )
 
@@ -16,6 +17,57 @@ func tracker() *TicketSource {
 		{Key: "DEV-2", RemoteID: "1002", Title: "Logout", Body: "button", Status: "In Progress", Labels: []string{"ui"}},
 		{Key: "OPS-3", Title: "Rotate keys", Body: "quarterly", Status: "Done"},
 	}, Blobs: map[string][]byte{"a1": []byte("bytes")}}
+}
+
+func TestSearchFilters(t *testing.T) {
+	s := &TicketSource{User: "me", Tickets: []trackerport.SourceTicket{
+		{Key: "ABC-1", Title: "one", Status: "To Do", Type: "Bug", Assignee: "me", Labels: []string{"ui", "web"}},
+		{Key: "ABC-2", Title: "two", StatusID: "2", TypeID: "10", Assignee: "ann", Labels: []string{"ui"}},
+		{Key: "XY-Z-3", Title: "three", Status: "Done", Type: "Task", Assignee: "ME"},
+		{Key: "XYZ-4", Title: "four", Status: "To Do", Type: "Story"},
+	}}
+	f := func(fl trackerport.TicketFilter) trackerport.SearchQuery { return trackerport.SearchQuery{Filter: fl} }
+	cases := []struct {
+		name string
+		q    trackerport.SearchQuery
+		want string
+	}{
+		{"zero", f(trackerport.TicketFilter{}), "ABC-1,ABC-2,XY-Z-3,XYZ-4"},
+		{"me = User", f(trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}), "ABC-1,XY-Z-3"},
+		{"name", f(trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "Ann"}}), "ABC-2"},
+		{"none", f(trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}}), "XYZ-4"},
+		{"project", f(trackerport.TicketFilter{Project: "abc"}), "ABC-1,ABC-2"},
+		{"project = prefix before last dash", f(trackerport.TicketFilter{Project: "XY-Z"}), "XY-Z-3"},
+		{"status by name", f(trackerport.TicketFilter{Statuses: []string{"to do"}}), "ABC-1,XYZ-4"},
+		{"status through its id", f(trackerport.TicketFilter{Statuses: []string{"In Progress", "Done"}}), "ABC-2,XY-Z-3"},
+		{"type", f(trackerport.TicketFilter{Types: []string{"bug", "story"}}), "ABC-1,ABC-2,XYZ-4"},
+		{"labels all-of", f(trackerport.TicketFilter{Labels: []string{"UI", "web"}}), "ABC-1"},
+		{"label", f(trackerport.TicketFilter{Labels: []string{"ui"}}), "ABC-1,ABC-2"},
+		{"AND", f(trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}, Statuses: []string{"To Do"}, Project: "ABC"}), "ABC-1"},
+		{"AND empty", f(trackerport.TicketFilter{Project: "XYZ", Labels: []string{"ui"}}), ""},
+		{"AND done", trackerport.SearchQuery{Done: trackerport.DoneOpen, Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}}, "ABC-1"},
+		{"AND text", trackerport.SearchQuery{Text: "two", Filter: trackerport.TicketFilter{Labels: []string{"ui"}}}, "ABC-2"},
+	}
+	for _, c := range cases {
+		got, err := s.Search(bgCtx, c.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, k := range got.Tickets {
+			keys = append(keys, k.Key)
+		}
+		if strings.Join(keys, ",") != c.want {
+			t.Errorf("%s: %v, want %s", c.name, keys, c.want)
+		}
+	}
+	if got, _ := (ReadOnlyTicketSource{Src: s}).Labels(bgCtx); strings.Join(got, ",") != "ui,web" {
+		t.Errorf("labels = %v", got)
+	}
+	s.RemoteLabels = []string{"x"}
+	if got, _ := s.Labels(bgCtx); strings.Join(got, ",") != "x" {
+		t.Errorf("set labels = %v", got)
+	}
 }
 
 func TestSearchAndFetch(t *testing.T) {

@@ -39,25 +39,13 @@ func TestMergeRequestsListAndStartARun(t *testing.T) {
 	if resp, data := x.do(t, "POST", "/api/flows", map[string]any{"name": "on-mr", "yaml": mrFlowYAML}, nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("save flow = %d: %s", resp.StatusCode, data)
 	}
-	type row struct {
-		MR struct {
-			Ref    struct{ IID int }
-			Author string `json:"author"`
-		} `json:"mr"`
-		Runs int `json:"runs"`
-		Run  *struct {
-			ID   string `json:"id"`
-			Flow string `json:"flow"`
-		} `json:"run"`
-	}
-	list := func() []row {
+	list := func() []MRRow {
 		t.Helper()
 		resp, data := x.do(t, "GET", "/api/projects/"+pid+"/mrs", nil, nil)
-		var rows []row
-		if err := json.Unmarshal(data, &rows); err != nil || resp.StatusCode != 200 {
-			t.Fatalf("mrs = %d %v: %s", resp.StatusCode, err, data)
+		if resp.StatusCode != 200 {
+			t.Fatalf("mrs = %d: %s", resp.StatusCode, data)
 		}
-		return rows
+		return decode[MRListPage](t, data).MRs
 	}
 	rows := list()
 	if len(rows) != 2 || rows[0].MR.Author != "apothecary" || rows[1].MR.Author != "alice" || rows[1].Runs != 0 || rows[1].Run != nil {
@@ -115,7 +103,8 @@ func TestMergeRequestsListAndStartARun(t *testing.T) {
 }
 
 // A merge request targeting another open one's branch is stacked on it: it
-// merges into that branch, and the row says so.
+// merges into that branch, and the row says so — in a filtered list too,
+// where the one it is stacked on is filtered out.
 func TestMergeRequestsListStackedOn(t *testing.T) {
 	x := newConfEnv(t)
 	pid := x.wizard(t)
@@ -124,18 +113,9 @@ func TestMergeRequestsListStackedOn(t *testing.T) {
 	t.Cleanup(repoHost.Reset)
 	repoHost.AddOpenMR("alice", "Base", "feature/a", "main", "a1")
 	repoHost.AddOpenMR("alice", "On top", "feature/b", "feature/a", "b1")
-	resp, data := x.do(t, "GET", "/api/projects/"+pid+"/mrs", nil, nil)
-	var rows []struct {
-		MR struct {
-			Ref struct{ IID int }
-		} `json:"mr"`
-		StackedOn *struct {
-			IID    int    `json:"iid"`
-			Branch string `json:"branch"`
-		} `json:"stacked_on"`
-	}
-	if err := json.Unmarshal(data, &rows); err != nil || resp.StatusCode != 200 || len(rows) != 2 {
-		t.Fatalf("mrs = %d %v: %s", resp.StatusCode, err, data)
+	rows := decode[MRListPage](t, x.expect(t, "mrs", nil, "GET", "/api/projects/"+pid+"/mrs", nil, http.StatusOK)).MRs
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v", rows)
 	}
 	for _, r := range rows {
 		switch r.MR.Ref.IID {
@@ -148,5 +128,9 @@ func TestMergeRequestsListStackedOn(t *testing.T) {
 				t.Errorf("!2 stacked on %+v, want !1 feature/a", r.StackedOn)
 			}
 		}
+	}
+	rows = decode[MRListPage](t, x.expect(t, "filtered", nil, "GET", "/api/projects/"+pid+"/mrs?q=top", nil, http.StatusOK)).MRs
+	if len(rows) != 1 || rows[0].MR.Ref.IID != 2 || rows[0].StackedOn == nil || rows[0].StackedOn.IID != 1 {
+		t.Errorf("filtered rows = %+v", rows)
 	}
 }

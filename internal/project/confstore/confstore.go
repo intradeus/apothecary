@@ -417,6 +417,9 @@ type DB interface {
 	// ListInternalTickets is an internal tracker's tickets matching q, in
 	// (created_at DESC, id DESC) order, at most q.Limit (<= 0 = 50).
 	ListInternalTickets(ctx Ctx, sourceID string, q InternalTicketQuery) ([]Ticket, error)
+	// InternalTicketLabels is every label on a source's tickets, distinct
+	// and sorted.
+	InternalTicketLabels(ctx Ctx, sourceID string) ([]string, error)
 	// SetTicketSeen writes what was last seen of a remote issue: title, goal,
 	// source key/url/type, type_id ("" = NULL), change type, labels and
 	// updated_at = at. remote_id is unchanged.
@@ -517,6 +520,20 @@ type DB interface {
 	// ListCredentials returns one user's ("" = everyone's).
 	ListCredentials(ctx Ctx, userID string) ([]ProviderCredential, error)
 	DeleteCredential(ctx Ctx, id string) error
+
+	// Views are a person's (userID scopes every call: another person's view
+	// is ErrNotFound). A duplicate (user, kind, name) is ErrConflict.
+	// ListViews: kind "" = both; by kind then position.
+	ListViews(ctx Ctx, userID, kind string) ([]View, error)
+	GetView(ctx Ctx, userID, id string) (View, error)
+	// CreateView inserts v last of its kind and returns it with its position.
+	CreateView(ctx Ctx, v View) (View, error)
+	// UpdateView sets name, filters and updated_at of v.ID (v.UserID's).
+	UpdateView(ctx Ctx, v View) error
+	// ReorderViews renumbers the person's views of kind in the order of ids,
+	// which must be exactly those views (else ErrInvalid).
+	ReorderViews(ctx Ctx, userID, kind string, ids []string, at time.Time) error
+	DeleteView(ctx Ctx, userID, id string) error
 }
 
 // Ctx aliases context.Context (brevity in the wide DB interface).

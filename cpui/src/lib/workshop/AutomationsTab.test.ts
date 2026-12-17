@@ -55,7 +55,7 @@ interface Over {
 }
 function setup(rows: Automation[] = [], { tickets = [], ...over }: Over = {}) {
 	vi.mocked(api.automations.list).mockResolvedValue(rows);
-	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets, next: '' });
+	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets, next: '', warnings: [] });
 	return render(WithHeader, {
 		props: {
 			page: AutomationsTab,
@@ -78,7 +78,7 @@ beforeEach(() => {
 	vi.mocked(api.automations.create).mockImplementation(async (_, d) => auto({ name: d.name }));
 	vi.mocked(api.automations.update).mockImplementation(async (_, __, d) => auto({ name: d.name }));
 	vi.mocked(api.configurations.list).mockResolvedValue(configurations);
-	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '' });
+	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '', warnings: [] });
 	vi.mocked(api.tickets.get).mockRejectedValue(new Error('not found'));
 	toasts.list = [];
 	confirmState.current = null;

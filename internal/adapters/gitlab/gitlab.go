@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -612,20 +613,33 @@ var _ repoport.RepoHost = (*Adapter)(nil)
 
 // glMR is the merge requests API's shape, as far as MRInfo needs it.
 type glMR struct {
-	IID             int    `json:"iid"`
-	WebURL          string `json:"web_url"`
-	Title           string `json:"title"`
-	Description     string `json:"description"`
-	State           string `json:"state"`
-	Draft           bool   `json:"draft"`
-	SourceBranch    string `json:"source_branch"`
-	TargetBranch    string `json:"target_branch"`
-	SHA             string `json:"sha"`
-	SourceProjectID int    `json:"source_project_id"`
-	TargetProjectID int    `json:"target_project_id"`
-	Author          struct {
-		Username string `json:"username"`
-	} `json:"author"`
+	IID             int      `json:"iid"`
+	WebURL          string   `json:"web_url"`
+	Title           string   `json:"title"`
+	Description     string   `json:"description"`
+	State           string   `json:"state"`
+	Draft           bool     `json:"draft"`
+	SourceBranch    string   `json:"source_branch"`
+	TargetBranch    string   `json:"target_branch"`
+	SHA             string   `json:"sha"`
+	SourceProjectID int      `json:"source_project_id"`
+	TargetProjectID int      `json:"target_project_id"`
+	Author          glUser   `json:"author"`
+	Assignees       []glUser `json:"assignees"`
+	Reviewers       []glUser `json:"reviewers"`
+	Labels          []string `json:"labels"`
+}
+
+type glUser struct {
+	Username string `json:"username"`
+}
+
+func usernames(us []glUser) []string {
+	var out []string
+	for _, u := range us {
+		out = append(out, u.Username)
+	}
+	return out
 }
 
 func (m *glMR) info() repoport.MRInfo {
@@ -638,8 +652,9 @@ func (m *glMR) info() repoport.MRInfo {
 	}
 	return repoport.MRInfo{Ref: repoport.MRRef{IID: m.IID, URL: m.WebURL}, Title: m.Title, Body: m.Description, Author: m.Author.Username,
 		State: st, Draft: m.Draft, Source: m.SourceBranch, Target: m.TargetBranch, Head: m.SHA,
-		HeadRef: fmt.Sprintf("refs/merge-requests/%d/head", m.IID),
-		Fork:    m.SourceProjectID != 0 && m.SourceProjectID != m.TargetProjectID}
+		HeadRef:   fmt.Sprintf("refs/merge-requests/%d/head", m.IID),
+		Fork:      m.SourceProjectID != 0 && m.SourceProjectID != m.TargetProjectID,
+		Assignees: usernames(m.Assignees), Reviewers: usernames(m.Reviewers), Labels: m.Labels}
 }
 
 // GetMR reads one merge request.
@@ -651,22 +666,105 @@ func (a *Adapter) GetMR(ctx context.Context, iid int) (repoport.MRInfo, error) {
 	return m.info(), nil
 }
 
-// ListMRs lists the open merge requests, newest first, up to 300.
-func (a *Adapter) ListMRs(ctx context.Context) ([]repoport.MRInfo, error) {
-	var out []repoport.MRInfo
+// ListMRs lists the merge requests the query matches, newest first, up to
+// 300. Every filter is a merge_requests parameter. Users are names (the
+// engine resolves @me); a None match, or a Me reaching here, is not applied.
+func (a *Adapter) ListMRs(ctx context.Context, q repoport.MRQuery) (repoport.MRList, error) {
+	var res repoport.MRList
+	v := url.Values{"order_by": {"created_at"}, "sort": {"desc"}, "per_page": {"100"}}
+	switch q.State {
+	case repoport.MRListMerged:
+		v.Set("state", "merged")
+	case repoport.MRListClosed:
+		v.Set("state", "closed")
+	case repoport.MRListAny:
+		v.Set("state", "all")
+	default:
+		v.Set("state", "opened")
+	}
+	for _, u := range []struct {
+		filter, param string
+		m             repoport.UserMatch
+	}{
+		{repoport.FilterAssignee, "assignee_username", q.Assignee},
+		{repoport.FilterAuthor, "author_username", q.Author},
+		{repoport.FilterReviewer, "reviewer_username", q.Reviewer},
+	} {
+		switch {
+		case u.m.None:
+			res.Unapplied = append(res.Unapplied, repoport.Unapplied{Filter: u.filter, Reason: "a merge request list cannot ask for no " + u.filter})
+		case u.m.Me:
+			res.Unapplied = append(res.Unapplied, repoport.Unapplied{Filter: u.filter, Reason: "@me was not resolved to a username"})
+		case u.m.Name != "":
+			v.Set(u.param, strings.TrimPrefix(u.m.Name, "@"))
+		}
+	}
+	// The draft filter is draft=yes|no on current GitLab and wip=yes|no (its
+	// deprecated name) on older hosts: both are sent, so either applies it.
+	if q.Draft != repoport.TriAny {
+		v.Set("draft", string(q.Draft))
+		v.Set("wip", string(q.Draft))
+	}
+	// approved=yes|no came with GitLab 17.5 (behind a feature flag at
+	// first); an older host ignores it, so Approved is only set when asked.
+	var approved *bool
+	if q.Approved != repoport.TriAny {
+		v.Set("approved", string(q.Approved))
+		yes := q.Approved == repoport.TriYes
+		approved = &yes
+	}
+	if q.Target != "" {
+		v.Set("target_branch", q.Target)
+	}
+	if len(q.Labels) > 0 {
+		v.Set("labels", strings.Join(q.Labels, ","))
+	}
+	if t := strings.TrimSpace(q.Text); t != "" {
+		v.Set("search", t)
+	}
 	for page := 1; page <= 3; page++ {
 		var ms []glMR
-		if _, err := a.api(ctx, http.MethodGet, fmt.Sprintf("%s/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100&page=%d", a.path(), page), nil, &ms); err != nil {
-			return nil, err
+		v.Set("page", strconv.Itoa(page))
+		if _, err := a.api(ctx, http.MethodGet, a.path()+"/merge_requests?"+v.Encode(), nil, &ms); err != nil {
+			return repoport.MRList{}, err
 		}
 		for i := range ms {
-			out = append(out, ms[i].info())
+			info := ms[i].info()
+			if approved != nil {
+				b := *approved
+				info.Approved = &b
+			}
+			res.MRs = append(res.MRs, info)
 		}
 		if len(ms) < 100 {
 			break
 		}
 	}
-	return out, nil
+	return res, nil
+}
+
+// Labels lists the project's labels (LabelLister), every page.
+func (a *Adapter) Labels(ctx context.Context) ([]string, error) {
+	return a.labels(ctx, a.path())
+}
+
+// labels reads a project's or group's labels endpoint, every page.
+func (a *Adapter) labels(ctx context.Context, path string) ([]string, error) {
+	var out []string
+	for page := 1; ; page++ {
+		var ls []struct {
+			Name string `json:"name"`
+		}
+		if _, err := a.api(ctx, http.MethodGet, fmt.Sprintf("%s/labels?per_page=100&page=%d", path, page), nil, &ls); err != nil {
+			return nil, err
+		}
+		for _, l := range ls {
+			out = append(out, l.Name)
+		}
+		if len(ls) < 100 {
+			return out, nil
+		}
+	}
 }
 
 // Whoami is the token's username.

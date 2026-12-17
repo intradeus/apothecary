@@ -558,7 +558,6 @@ export default {
 	'page.mr.meta': 'runs start from a merge request too',
 	'page.mr.count_one': '{count} open merge request',
 	'page.mr.count_other': '{count} open merge requests',
-	'page.mr.search': 'Search title, author, branch…',
 	'page.mr.loadError': 'Could not list the merge requests of {workshop}',
 	'page.mr.empty': 'No open merge requests',
 	'page.mr.emptyText': 'When one is opened in a workshop’s repository, it shows here.',

@@ -49,6 +49,9 @@ type issueMerge struct {
 	per    int
 	lists  []*scopeList
 	from   searchCursor
+	// keep drops rows the host could not filter out (nil = keep all); a
+	// dropped row still counts as consumed, so the cursor moves past it.
+	keep func(trackerport.SourceTicket) bool
 }
 
 func newIssueMerge(s *Issues, scopes []string, params url.Values, per int, cursor string) (*issueMerge, error) {
@@ -117,7 +120,7 @@ func (m *issueMerge) page(ctx context.Context) (trackerport.SearchPage, error) {
 		var next *trackerport.SourceTicket
 		for _, l := range m.lists {
 			h, err := m.head(ctx, l)
-			for err == nil && h != nil && seen[h.Key] {
+			for err == nil && h != nil && (seen[h.Key] || m.keep != nil && !m.keep(*h)) {
 				l.pop()
 				h, err = m.head(ctx, l)
 			}

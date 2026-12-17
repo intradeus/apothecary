@@ -192,6 +192,15 @@ import type {
 	WorkspacePolicy
 } from '$lib/domain';
 import type { CrewPresence, Swarm, SwarmUnit } from '$lib/domain';
+import type {
+	MRFilter,
+	TicketFilter,
+	Tri,
+	Unapplied,
+	UserMatch,
+	View,
+	ViewFilters
+} from '$lib/domain/view';
 
 // --- narrowing ---------------------------------------------------------------
 //
@@ -761,8 +770,18 @@ export function toTicketRow(w: Wire.TicketRow | Wire.TicketDetail): TicketRow {
 }
 
 export function toTicketPage(w: Wire.TicketPage): TicketPage {
-	return { tickets: list(w.tickets).map(toTicketRow), next: w.next ?? '' };
+	return {
+		tickets: list(w.tickets).map(toTicketRow),
+		next: w.next ?? '',
+		warnings: list(w.warnings).map(toUnapplied)
+	};
 }
+
+/** A filter the tracker or the repository host could not apply. */
+export const toUnapplied = (w: Wire.Unapplied): Unapplied => ({
+	filter: w.filter,
+	reason: w.reason
+});
 
 const toTicketSourceRef = (w: Wire.TicketSourceRef | undefined): TicketSourceRef => ({
 	id: w?.id ?? '',
@@ -2282,5 +2301,64 @@ export function toAssistantRequest(w: Wire.AssistantRequest): AssistantRequest {
 			status: a.status || undefined,
 			result: a.result || undefined
 		}))
+	};
+}
+
+// --- views -------------------------------------------------------------------
+
+const toUserMatch = (w: Wire.UserMatch | undefined): UserMatch | undefined =>
+	w?.me ? { me: true } : w?.none ? { none: true } : w?.name ? { name: w.name } : undefined;
+
+/** A list filter; absent or empty is unset. */
+const someOf = (v: string[] | null | undefined): string[] | undefined =>
+	v?.length ? v : undefined;
+
+const TRIS: readonly Tri[] = ['', 'yes', 'no'];
+
+function toTicketFilter(w: Wire.TicketFilter | undefined): TicketFilter | undefined {
+	if (!w) return undefined;
+	return {
+		assignee: toUserMatch(w.assignee),
+		project: w.project || undefined,
+		statuses: someOf(w.statuses),
+		types: someOf(w.types),
+		labels: someOf(w.labels)
+	};
+}
+
+function toMRFilter(w: Wire.MrQuery | undefined): MRFilter | undefined {
+	if (!w) return undefined;
+	return {
+		state: oneOf(['', 'merged', 'closed', 'any'] as const, w.state, ''),
+		assignee: toUserMatch(w.assignee),
+		author: toUserMatch(w.author),
+		reviewer: toUserMatch(w.reviewer),
+		draft: oneOf(TRIS, w.draft, ''),
+		approved: oneOf(TRIS, w.approved, ''),
+		target: w.target || undefined,
+		labels: someOf(w.labels)
+	};
+}
+
+/** A view's filters; an unset field stays undefined, an unknown value reads
+ *  as unset (any). */
+export function toViewFilters(w: Wire.ViewFilters | undefined): ViewFilters {
+	return {
+		workshop: w?.workshop || undefined,
+		repo: w?.repo || undefined,
+		text: w?.text || undefined,
+		done: oneOf(['', 'open', 'done'] as const, w?.done, ''),
+		tickets: toTicketFilter(w?.tickets),
+		mrs: toMRFilter(w?.mrs)
+	};
+}
+
+export function toView(w: Wire.View): View {
+	return {
+		id: w.id,
+		kind: w.kind === 'merge_requests' ? 'merge_requests' : 'tickets',
+		name: w.name,
+		position: w.position,
+		filters: toViewFilters(w.filters)
 	};
 }

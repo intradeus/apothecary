@@ -10,10 +10,12 @@ package httpapi
 
 import (
 	"net/http"
+	"reflect"
 	"strconv"
 	"time"
 
 	"apothecary/internal/ports/repoport"
+	"apothecary/internal/project/confstore"
 	"apothecary/internal/run"
 	"apothecary/internal/run/runinput"
 	"apothecary/internal/skills"
@@ -62,24 +64,76 @@ type MRRunStarted struct {
 	RunID string `json:"run_id"`
 }
 
+// MRListPage is a repository's merge requests matching a list's filters,
+// newest first, and the filters its host could not apply: the list is what
+// the others select.
+type MRListPage struct {
+	MRs      []MRRow              `json:"mrs"`
+	Warnings []repoport.Unapplied `json:"warnings"`
+}
+
+// listProjectMRs is the merge requests of a project's repository: the
+// caller's view's filters, if one is named (its repository when repo is
+// absent), each replaced by its filter parameter when that is present.
+// Without either, the open ones.
 func (s *Server) listProjectMRs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	projectID, repo := r.PathValue("id"), r.URL.Query().Get("repo")
-	mrs, err := s.MRs.ListMRs(ctx, projectID, repo)
+	projectID, q := r.PathValue("id"), r.URL.Query()
+	var mq repoport.MRQuery
+	repo := q.Get("repo")
+	if id := q.Get("view"); id != "" {
+		v, ok := s.myView(w, r, id, confstore.ViewKindMergeRequests)
+		if !ok {
+			return
+		}
+		mq = v.Filters.MRs
+		mq.Text = v.Filters.Text
+		if !q.Has("repo") {
+			repo = v.Filters.Repo
+		}
+	}
+	p := filterParams{q: q}
+	if p.mrs(&mq); p.err != nil {
+		writeErr(w, http.StatusBadRequest, p.err.Error())
+		return
+	}
+	list, err := s.MRs.ListMRs(ctx, projectID, repo, mq)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	// What a row is stacked on is among the open merge requests, whatever
+	// the filters kept; without them it is only not said. The zero query
+	// is exactly those.
+	open := list.MRs
+	if !reflect.ValueOf(mq).IsZero() {
+		all, _ := s.MRs.ListMRs(ctx, projectID, repo, repoport.MRQuery{})
+		open = all.MRs
 	}
 	byKey, err := s.Runs.ItemRuns(ctx, projectID, mergerequest.Name)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := make([]MRRow, 0, len(mrs))
-	for _, mr := range mrs {
-		out = append(out, mrRow(mr, mrs, byKey[mergerequest.Key(repo, mr.Ref.IID)]))
+	out := MRListPage{MRs: make([]MRRow, 0, len(list.MRs)), Warnings: nonNilUnapplied(list.Unapplied)}
+	for _, mr := range list.MRs {
+		out.MRs = append(out.MRs, mrRow(mr, open, byKey[mergerequest.Key(repo, mr.Ref.IID)]))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// listProjectMRLabels is the labels a project repository's merge requests
+// can be filtered by; none from a host that cannot list them.
+func (s *Server) listProjectMRLabels(w http.ResponseWriter, r *http.Request) {
+	labels, err := s.MRs.Labels(r.Context(), r.PathValue("id"), r.URL.Query().Get("repo"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if labels == nil {
+		labels = []string{}
+	}
+	writeJSON(w, http.StatusOK, labels)
 }
 
 // getProjectMR is one merge request, open or not, with its description:
@@ -99,13 +153,13 @@ func (s *Server) getProjectMR(w http.ResponseWriter, r *http.Request) {
 	}
 	// What it is stacked on is among the open ones; without them it is
 	// only not said.
-	open, _ := s.MRs.ListMRs(ctx, projectID, repo)
+	open, _ := s.MRs.ListMRs(ctx, projectID, repo, repoport.MRQuery{})
 	runs, err := s.Runs.RunsOf(ctx, mergerequest.Ref(projectID, repo, iid))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, mrRow(mr, open, runs))
+	writeJSON(w, http.StatusOK, mrRow(mr, open.MRs, runs))
 }
 
 // mrRow is a merge request with what it is stacked on among open, and the

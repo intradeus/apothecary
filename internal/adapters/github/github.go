@@ -940,8 +940,22 @@ type ghPull struct {
 			FullName string `json:"full_name"`
 		} `json:"repo"`
 	} `json:"base"`
+	Assignees          []ghLogin `json:"assignees"`
+	RequestedReviewers []ghLogin `json:"requested_reviewers"`
+	Labels             []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 }
 
+// ghLogin is a user as the REST API embeds one.
+type ghLogin struct {
+	Login string `json:"login"`
+}
+
+// info maps the pull request. Approved stays nil: the pulls API carries no
+// review decision (MRApproval reads the reviews, one request per PR).
+// Reviewers are the users still requested — GitHub drops a reviewer from
+// the list once they have reviewed; a requested team is no username.
 func (p *ghPull) info() repoport.MRInfo {
 	st := repoport.MROpen
 	switch {
@@ -950,10 +964,20 @@ func (p *ghPull) info() repoport.MRInfo {
 	case p.State == "closed":
 		st = repoport.MRClosed
 	}
-	return repoport.MRInfo{Ref: repoport.MRRef{IID: p.Number, URL: p.HTMLURL}, Title: p.Title, Body: p.Body, Author: p.User.Login,
+	m := repoport.MRInfo{Ref: repoport.MRRef{IID: p.Number, URL: p.HTMLURL}, Title: p.Title, Body: p.Body, Author: p.User.Login,
 		State: st, Draft: p.Draft, Source: p.Head.Ref, Target: p.Base.Ref, Head: p.Head.SHA,
 		HeadRef: fmt.Sprintf("refs/pull/%d/head", p.Number),
 		Fork:    p.Head.Repo == nil || p.Head.Repo.FullName != p.Base.Repo.FullName}
+	for _, u := range p.Assignees {
+		m.Assignees = append(m.Assignees, u.Login)
+	}
+	for _, u := range p.RequestedReviewers {
+		m.Reviewers = append(m.Reviewers, u.Login)
+	}
+	for _, l := range p.Labels {
+		m.Labels = append(m.Labels, l.Name)
+	}
+	return m
 }
 
 // GetMR reads one pull request.
@@ -963,24 +987,6 @@ func (a *Adapter) GetMR(ctx context.Context, iid int) (repoport.MRInfo, error) {
 		return repoport.MRInfo{}, err
 	}
 	return p.info(), nil
-}
-
-// ListMRs lists the open pull requests, newest first, up to 300.
-func (a *Adapter) ListMRs(ctx context.Context) ([]repoport.MRInfo, error) {
-	var out []repoport.MRInfo
-	for page := 1; page <= 3; page++ {
-		var ps []ghPull
-		if _, err := a.api(ctx, http.MethodGet, fmt.Sprintf("%s/pulls?state=open&sort=created&direction=desc&per_page=100&page=%d", a.repoPath(), page), nil, &ps); err != nil {
-			return nil, err
-		}
-		for i := range ps {
-			out = append(out, ps[i].info())
-		}
-		if len(ps) < 100 {
-			break
-		}
-	}
-	return out, nil
 }
 
 // Whoami is the token's login.

@@ -44,7 +44,7 @@ type Automation struct {
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
 	// tracker_query: the query the workshop's ticket source is asked (empty =
-	// the adapter's default search).
+	// the source's tickets assigned to its integration's account).
 	Query string `json:"query,omitempty"`
 	// cron: the five-field schedule (UTC) and the ticket each firing runs
 	// ("" for a flow whose runs are started on nothing).

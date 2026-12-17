@@ -33,6 +33,9 @@ const LAYERS = [
 	['pings'],
 	['review'],
 	['curation'],
+	// Saved views: the tabs and the sheets the Tickets and Merge requests
+	// pages share; each page brings its own filter editor.
+	['views'],
 	['tickets'],
 	['run'],
 	['mrs'],

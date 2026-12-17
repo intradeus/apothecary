@@ -18,6 +18,8 @@ import skills from './skills';
 import analytics from './analytics';
 import swarm from './swarm';
 import assistant from './assistant';
+import views from './views';
+import filters from './filters';
 
 const merge = <T extends Record<string, string>[]>(...parts: T) => {
 	const out: Record<string, string> = {};
@@ -47,6 +49,8 @@ export const en = merge(
 	skills,
 	analytics,
 	swarm,
-	assistant
+	assistant,
+	views,
+	filters
 );
 export type MessageKey = keyof typeof en;

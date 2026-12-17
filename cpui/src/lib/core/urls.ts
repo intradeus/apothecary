@@ -61,7 +61,10 @@ export const to = {
 	}) =>
 		`/runs${q({ project: opts?.project, tab: opts?.tab, outcome: opts?.outcome, archived: opts?.archived })}`,
 	run: (runId: string) => `/runs/${runId}`,
-	tickets: (opts?: { project?: string }) => `/tickets${q({ project: opts?.project })}`,
+	/** The tickets page: one workshop's (else every workshop's), on a saved
+	 *  view's tab (else All). */
+	tickets: (opts?: { project?: string; view?: string }) =>
+		`/tickets${q({ project: opts?.project, view: opts?.view })}`,
 	newTicket: (opts?: { project?: string }) => `/tickets/new${q({ project: opts?.project })}`,
 	/** A ticket by its record's id; the page redirects to it through a
 	 *  workshop on its source, the hinted one when it is. */
@@ -73,7 +76,9 @@ export const to = {
 	// Merge requests, the other thing runs start on: across workshops, and
 	// one of them — where a run is started on it. A repo other than the
 	// primary is a query parameter.
-	mergeRequests: (opts?: { project?: string }) => `/merge-requests${q({ project: opts?.project })}`,
+	/** The merge requests page, scoped as `tickets` is. */
+	mergeRequests: (opts?: { project?: string; view?: string }) =>
+		`/merge-requests${q({ project: opts?.project, view: opts?.view })}`,
 	mergeRequest: (projectId: string, iid: number, repo?: string) =>
 		`/merge-requests/${projectId}/${iid}${q({ repo })}`,
 	workshops: () => '/w',

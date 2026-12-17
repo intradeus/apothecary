@@ -51,6 +51,7 @@ import type {
 	SignInPending
 } from '$lib/domain';
 import type { Swarm } from '$lib/domain';
+import type { MRFilterParams, Unapplied, View, ViewFilters, ViewKind } from '$lib/domain/view';
 import type {
 	AnalyticsFilter,
 	AnalyticsQuery,
@@ -1154,6 +1155,30 @@ export function busyRunOf(e: unknown): string | undefined {
  *  needs a replacement. */
 export const isInUse = (e: unknown): boolean => conflictBody(e) !== undefined;
 
+// --- views -------------------------------------------------------------------
+
+// One's saved views of the Tickets and Merge requests pages (a person's own:
+// another's is a 404). A duplicate name of a kind is a 409.
+export const views = {
+	/** One's views of a kind, in their order. */
+	list: async (kind: ViewKind): Promise<View[]> =>
+		many(await unwrap(gen.listMyViews({ query: { kind } })), map.toView),
+
+	/** A new view, last of its kind. */
+	create: async (v: { kind: ViewKind; name: string; filters: ViewFilters }): Promise<View> =>
+		map.toView(await unwrap(gen.createMyView({ body: v }))),
+
+	update: async (id: string, v: { name: string; filters: ViewFilters }): Promise<View> =>
+		map.toView(await unwrap(gen.updateMyView({ path: { id }, body: v }))),
+
+	/** ids: every one of one's views of the kind, each once, in the new
+	 *  order; the views come back in it. */
+	reorder: async (kind: ViewKind, ids: string[]): Promise<View[]> =>
+		many(await unwrap(gen.reorderMyViews({ body: { kind, ids } })), map.toView),
+
+	remove: (id: string) => unwrapVoid(gen.deleteMyView({ path: { id } }))
+};
+
 // --- projects ----------------------------------------------------------------
 
 export const projects = {
@@ -1192,16 +1217,24 @@ export const projects = {
 
 	/** One page of the workshop's tickets, read live from its source. done
 	 *  defaults to open; pass the last page's next as cursor for the one
-	 *  after it. A tracker holding off for its rate limit with nothing cached
-	 *  answers 503. */
+	 *  after it. view is one of one's tickets views, and a filter given
+	 *  beside it replaces the view's; warnings name the filters the source
+	 *  could not apply. A tracker holding off for its rate limit with
+	 *  nothing cached answers 503. */
 	tickets: async (id: string, query: TicketQuery = {}): Promise<TicketPage> =>
 		map.toTicketPage(
 			await unwrap(
 				gen.listWorkshopTickets({
 					path: { id },
 					query: {
+						...(query.view ? { view: query.view } : {}),
 						...(query.q ? { q: query.q } : {}),
 						...(query.done ? { done: query.done } : {}),
+						...(query.assignee ? { assignee: query.assignee } : {}),
+						...(query.project ? { project: query.project } : {}),
+						...(query.status?.length ? { status: query.status } : {}),
+						...(query.type?.length ? { type: query.type } : {}),
+						...(query.label?.length ? { label: query.label } : {}),
 						...(query.cursor ? { cursor: query.cursor } : {}),
 						...(query.limit ? { limit: query.limit } : {}),
 						...refreshQuery(query.refresh)
@@ -1226,16 +1259,43 @@ export const projects = {
 	ticketTypes: async (id: string): Promise<TrackerType[]> =>
 		many((await unwrap(gen.listWorkshopTicketTypes({ path: { id } }))).types, map.toTrackerType),
 
+	/** The labels the workshop's ticket source has, sorted, for a label
+	 *  filter to suggest; none when the tracker cannot list them. */
+	ticketLabels: async (id: string): Promise<string[]> =>
+		(await unwrap(gen.listWorkshopTicketLabels({ path: { id } }))) ?? [],
+
 	/** Branches of the project's repository, for the source-branch picker. */
 	branches: async (id: string): Promise<Branch[]> =>
 		many(await unwrap(gen.listProjectBranches({ path: { id } })), map.toBranch),
 	/** The repository's open merge requests, newest first: what a run of a
 	 *  flow with operates_on: merge_request may be started on. */
 	mergeRequests: async (id: string, repo?: string): Promise<MergeRequestRow[]> =>
-		many(
-			await unwrap(gen.listProjectMrs({ path: { id }, query: repo ? { repo } : undefined })),
-			map.toMergeRequestRow
-		),
+		(await projects.mergeRequestList(id, repo)).mrs,
+	/** The repository's merge requests a view or filters pick, newest first
+	 *  (open ones with neither), and the filters the host could not apply.
+	 *  A filter given beside view replaces the view's. */
+	mergeRequestList: async (
+		id: string,
+		repo?: string,
+		params: MRFilterParams & { view?: string } = {}
+	): Promise<{ mrs: MergeRequestRow[]; warnings: Unapplied[] }> => {
+		const query = { ...(repo ? { repo } : {}), ...params };
+		const page = await unwrap(
+			gen.listProjectMrs({
+				path: { id },
+				query: Object.keys(query).length ? query : undefined
+			})
+		);
+		return {
+			mrs: many(page.mrs, map.toMergeRequestRow),
+			warnings: many(page.warnings, map.toUnapplied)
+		};
+	},
+	/** The labels the repository's host has, sorted, for a label filter to
+	 *  suggest; none when it cannot list them. */
+	mrLabels: async (id: string, repo?: string): Promise<string[]> =>
+		(await unwrap(gen.listProjectMrLabels({ path: { id }, query: repo ? { repo } : undefined }))) ??
+		[],
 	/** One merge request, with its description and the runs on it. */
 	mergeRequest: async (id: string, iid: number, repo?: string): Promise<MergeRequestRow> =>
 		map.toMergeRequestRow(
@@ -2243,6 +2303,7 @@ export const api = {
 	configurations,
 	tickets,
 	projects,
+	views,
 	integrations,
 	credentials,
 	customProviders,
