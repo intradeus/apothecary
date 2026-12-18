@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 )
 
@@ -283,7 +284,8 @@ func TestProjectKeysFromJQL(t *testing.T) {
 func TestJQL(t *testing.T) {
 	c := New(Config{JQL: "project = PROJ"})
 	for _, tc := range []struct{ query, want string }{
-		{"", `(project = PROJ) AND (assignee = currentUser()) ORDER BY updated DESC`},
+		// No text and no filter: no assignee clause, just the scope.
+		{"", `project = PROJ ORDER BY updated DESC`},
 		{"PROJ-12", `(project = PROJ) AND (key = "PROJ-12") ORDER BY updated DESC`},
 		{"flaky router", `(project = PROJ) AND (text ~ "flaky router*") ORDER BY updated DESC`},
 		{`jql:status = Done ORDER BY created DESC`, `(project = PROJ) AND (status = Done) ORDER BY created DESC`},
@@ -293,13 +295,17 @@ func TestJQL(t *testing.T) {
 		{"PROJ_2624", `(project = PROJ) AND (key = "PROJ-2624") ORDER BY updated DESC`},
 		{"#PROJ-2624", `(project = PROJ) AND (key = "PROJ-2624") ORDER BY updated DESC`},
 	} {
-		if got := c.JQL(tc.query, trackerport.DoneAny); got != tc.want {
+		if got := c.JQL(trackerport.SearchQuery{Text: tc.query}); got != tc.want {
 			t.Errorf("JQL(%q) =\n %q\nwant %q", tc.query, got, tc.want)
 		}
 	}
-	// With no scope filter the clause stands alone.
-	if got := (New(Config{})).JQL("PROJ-1", trackerport.DoneAny); got != `key = "PROJ-1" ORDER BY updated DESC` {
+	// With no scope filter the clause stands alone, and nothing at all
+	// leaves only the order.
+	if got := (New(Config{})).JQL(trackerport.SearchQuery{Text: "PROJ-1"}); got != `key = "PROJ-1" ORDER BY updated DESC` {
 		t.Errorf("unscoped JQL = %q", got)
+	}
+	if got := (New(Config{})).JQL(trackerport.SearchQuery{}); got != `ORDER BY updated DESC` {
+		t.Errorf("empty JQL = %q", got)
 	}
 }
 
@@ -312,16 +318,206 @@ func TestJQLDoneFilter(t *testing.T) {
 		done  trackerport.DoneFilter
 		want  string
 	}{
-		{"", trackerport.DoneOpen, `(project = PROJ) AND (assignee = currentUser()) AND (statusCategory != Done) ORDER BY rank`},
-		{"router", trackerport.DoneOnly, `(project = PROJ) AND (text ~ "router*") AND (statusCategory = Done) ORDER BY rank`},
-		{`jql:labels = x ORDER BY created`, trackerport.DoneOpen, `(project = PROJ) AND (labels = x) AND (statusCategory != Done) ORDER BY created`},
+		{"", trackerport.DoneOpen, `(project = PROJ) AND statusCategory != Done ORDER BY rank`},
+		{"router", trackerport.DoneOnly, `(project = PROJ) AND (text ~ "router*") AND statusCategory = Done ORDER BY rank`},
+		{`jql:labels = x ORDER BY created`, trackerport.DoneOpen, `(project = PROJ) AND (labels = x) AND statusCategory != Done ORDER BY created`},
 	} {
-		if got := c.JQL(tc.query, tc.done); got != tc.want {
+		if got := c.JQL(trackerport.SearchQuery{Text: tc.query, Done: tc.done}); got != tc.want {
 			t.Errorf("JQL(%q, %q) =\n %q\nwant %q", tc.query, tc.done, got, tc.want)
 		}
 	}
-	if got := New(Config{}).JQL("", trackerport.DoneOnly); got != `(assignee = currentUser()) AND (statusCategory = Done) ORDER BY updated DESC` {
+	if got := New(Config{}).JQL(trackerport.SearchQuery{Done: trackerport.DoneOnly}); got != `statusCategory = Done ORDER BY updated DESC` {
 		t.Errorf("unscoped = %q", got)
+	}
+}
+
+// Each ticket filter is its own JQL clause, ANDed after the scope, the text
+// and the done clause; every value is a quoted literal.
+func TestJQLTicketFilter(t *testing.T) {
+	c := New(Config{JQL: "project = PROJ"})
+	plain := New(Config{})
+	for _, tc := range []struct {
+		name string
+		c    *Client
+		q    trackerport.SearchQuery
+		want string
+	}{
+		{"me", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}},
+			`assignee = currentUser() ORDER BY updated DESC`},
+		{"named", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "5b10ac8d82e05b22cc7d4ef5"}}},
+			`assignee = "5b10ac8d82e05b22cc7d4ef5" ORDER BY updated DESC`},
+		{"unassigned", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{None: true}}},
+			`assignee is EMPTY ORDER BY updated DESC`},
+		{"project", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Project: "ABC"}},
+			`project = "ABC" ORDER BY updated DESC`},
+		{"statuses", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Statuses: []string{"To Do", "In Review"}}},
+			`status in ("To Do", "In Review") ORDER BY updated DESC`},
+		{"types", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Types: []string{"Bug", "Story", " "}}},
+			`issuetype in ("Bug", "Story") ORDER BY updated DESC`},
+		{"labels are all-of", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{Labels: []string{"ux", "", "api"}}},
+			`labels = "ux" AND labels = "api" ORDER BY updated DESC`},
+		{"done", plain, trackerport.SearchQuery{Done: trackerport.DoneOpen, Filter: trackerport.TicketFilter{Labels: []string{"ux"}}},
+			`statusCategory != Done AND labels = "ux" ORDER BY updated DESC`},
+		// The plan's Example 1: assignee me, status TODO, project ABC.
+		{"example 1", c, trackerport.SearchQuery{Filter: trackerport.TicketFilter{
+			Assignee: repoport.UserMatch{Me: true}, Statuses: []string{"TODO"}, Project: "ABC"}},
+			`(project = PROJ) AND project = "ABC" AND assignee = currentUser() AND status in ("TODO") ORDER BY updated DESC`},
+		// Written JQL is parenthesized, so its OR cannot swallow a filter.
+		{"jql text", c, trackerport.SearchQuery{Text: `jql:priority = High OR labels = hot ORDER BY created`,
+			Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}},
+			`(project = PROJ) AND (priority = High OR labels = hot) AND assignee = currentUser() ORDER BY created`},
+		{"jql text alone with a filter", plain, trackerport.SearchQuery{Text: `jql:a = 1 OR b = 2`,
+			Filter: trackerport.TicketFilter{Project: "ABC"}},
+			`(a = 1 OR b = 2) AND project = "ABC" ORDER BY updated DESC`},
+		{"escaping", plain, trackerport.SearchQuery{Filter: trackerport.TicketFilter{
+			Assignee: repoport.UserMatch{Name: `o"neil\`}, Labels: []string{`a"b`}, Statuses: []string{`x\") OR (1=1`}}},
+			`assignee = "o\"neil\\" AND status in ("x\\\") OR (1=1") AND labels = "a\"b" ORDER BY updated DESC`},
+	} {
+		if got := tc.c.JQL(tc.q); got != tc.want {
+			t.Errorf("%s: JQL =\n %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Under a ticket filter a bare number's direct hits are re-checked through
+// JQL — only Jira knows who currentUser() is — and only what it returns stays.
+func TestSearchBareNumberObeysTicketFilter(t *testing.T) {
+	var jqls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/api/3/issue/A-7":
+			w.Write([]byte(`{"key":"A-7","fields":{"summary":"mine"}}`))
+		case "/rest/api/3/issue/B-7":
+			w.Write([]byte(`{"key":"B-7","fields":{"summary":"theirs"}}`))
+		default:
+			var body struct{ JQL string }
+			json.NewDecoder(r.Body).Decode(&body)
+			jqls = append(jqls, body.JQL)
+			if strings.HasPrefix(body.JQL, `(project in (A, B)) AND (key in (`) {
+				w.Write([]byte(`{"issues":[{"key":"A-7","fields":{}}]}`))
+				return
+			}
+			w.Write([]byte(`{"issues":[]}`))
+		}
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, Email: "a@b.c", Token: "tok", JQL: "project in (A, B)"})
+	page, err := c.Search(context.Background(), trackerport.SearchQuery{Text: "7",
+		Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}}})
+	if err != nil || len(page.Tickets) != 1 || page.Tickets[0].Key != "A-7" || page.Tickets[0].Title != "mine" {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	if page.Unapplied != nil {
+		t.Errorf("unapplied = %v", page.Unapplied)
+	}
+	if len(jqls) == 0 || jqls[0] != `(project in (A, B)) AND (key in ("A-7", "B-7")) AND assignee = currentUser() ORDER BY updated DESC` {
+		t.Errorf("jqls = %q", jqls)
+	}
+}
+
+// A bare number under a view's project is tried in that project, however
+// long ago it was active: the recent projects are not probed. The hit is
+// still re-checked through JQL with every filter, so one another filter
+// excludes is no hit; a project outside the configured filter is not even
+// fetched (Fetch keeps to the configured scope).
+func TestSearchBareNumberUsesSelectedProject(t *testing.T) {
+	var fetched, jqls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/rest/api/3/project/search"):
+			w.Write([]byte(`{"values":[{"key":"A"},{"key":"B"},{"key":"C"},{"key":"D"},{"key":"E"},{"key":"F"},{"key":"G"},{"key":"H"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/rest/api/3/issue/"):
+			key := strings.TrimPrefix(r.URL.Path, "/rest/api/3/issue/")
+			fetched = append(fetched, key)
+			w.Write([]byte(`{"key":"` + key + `","fields":{"summary":"` + key + `"}}`))
+		default:
+			var body struct{ JQL string }
+			json.NewDecoder(r.Body).Decode(&body)
+			jqls = append(jqls, body.JQL)
+			// ZED-12 is TODO; ZED-13 is not; nothing is in ABC.
+			if strings.Contains(body.JQL, `key in ("ZED-12")`) && !strings.HasPrefix(body.JQL, "(project = ABC)") {
+				w.Write([]byte(`{"issues":[{"key":"ZED-12","fields":{}}]}`))
+				return
+			}
+			w.Write([]byte(`{"issues":[]}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	todoInZed := trackerport.TicketFilter{Project: "zed", Statuses: []string{"TODO"}}
+	for _, tc := range []struct {
+		name, jql, text string
+		want, fetched   []string
+		firstJQL        string
+	}{
+		{name: "#12", text: "#12", want: []string{"ZED-12"}, fetched: []string{"ZED-12"},
+			firstJQL: `(key in ("ZED-12")) AND project = "zed" AND status in ("TODO") ORDER BY updated DESC`},
+		{name: "excluded by status", text: "13", fetched: []string{"ZED-13"},
+			firstJQL: `(key in ("ZED-13")) AND project = "zed" AND status in ("TODO") ORDER BY updated DESC`},
+		{name: "outside the configured scope", jql: "project = ABC", text: "12",
+			firstJQL: `(project = ABC) AND (text ~ "12*") AND project = "zed" AND status in ("TODO") ORDER BY updated DESC`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetched, jqls = nil, nil
+			c := New(Config{BaseURL: srv.URL, Email: "a@b.c", Token: "tok", JQL: tc.jql})
+			page, err := c.Search(ctx, trackerport.SearchQuery{Text: tc.text, Filter: todoInZed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, tk := range page.Tickets {
+				got = append(got, tk.Key)
+			}
+			if !reflect.DeepEqual(got, tc.want) || page.Unapplied != nil {
+				t.Errorf("page = %+v, want %v", page, tc.want)
+			}
+			if !reflect.DeepEqual(fetched, tc.fetched) {
+				t.Errorf("fetched %v, want %v", fetched, tc.fetched)
+			}
+			if len(jqls) == 0 || jqls[0] != tc.firstJQL {
+				t.Errorf("jqls = %q, want %q first", jqls, tc.firstJQL)
+			}
+		})
+	}
+}
+
+// Labels walks GET /label by startAt until isLast.
+func TestLabelsPages(t *testing.T) {
+	var starts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/api/2/label" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		starts = append(starts, r.URL.Query().Get("startAt"))
+		if r.URL.Query().Get("startAt") == "0" {
+			w.Write([]byte(`{"values":["api","ux"],"isLast":false}`))
+			return
+		}
+		w.Write([]byte(`{"values":["web"],"isLast":true}`))
+	}))
+	defer srv.Close()
+	got, err := New(Config{BaseURL: srv.URL, Token: "pat", APIVersion: "2"}).Labels(context.Background())
+	if err != nil || !reflect.DeepEqual(got, []string{"api", "ux", "web"}) {
+		t.Fatalf("labels = %v, %v", got, err)
+	}
+	if !reflect.DeepEqual(starts, []string{"0", "2"}) {
+		t.Errorf("startAt = %v", starts)
+	}
+}
+
+func TestLabelsFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("startAt") == "0" {
+			w.Write([]byte(`{"values":["api"],"isLast":false}`))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"errorMessages":["nope"]}`))
+	}))
+	defer srv.Close()
+	got, err := New(Config{BaseURL: srv.URL, Email: "a@b.c", Token: "tok"}).Labels(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "nope") || got != nil {
+		t.Errorf("labels = %v, %v; want the 403 as an error and no partial list", got, err)
 	}
 }
 

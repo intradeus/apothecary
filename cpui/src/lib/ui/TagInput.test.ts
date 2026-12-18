@@ -64,6 +64,19 @@ describe('TagInput', () => {
 		expect(chips(container)).toEqual([]);
 	});
 
+	it('keeps the spaces of a typed value with words on', async () => {
+		const { container } = render(TagInput, { values: [], words: true });
+		await userEvent.type(input(), '  help wanted {Enter}good first issue,');
+		expect(chips(container)).toEqual(['help wanted', 'good first issue']);
+	});
+
+	it('splits a paste on commas and line breaks only with words on', async () => {
+		const { container } = render(TagInput, { values: ['help wanted'], words: true });
+		await paste('help wanted, good first issue\nneeds triage');
+		expect(chips(container)).toEqual(['help wanted', 'good first issue', 'needs triage']);
+		expect(await paste('help wanted')).toBe(true);
+	});
+
 	it('pops the last chip on Backspace in an empty draft', async () => {
 		const { container } = render(TagInput, { values: ['a.test', 'b.test'] });
 		await userEvent.type(input(), '{Backspace}');

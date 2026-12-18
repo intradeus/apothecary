@@ -86,10 +86,10 @@ func (f *fakeEngine) AutomationRuns(_ context.Context, automationID string) ([]r
 	return out, nil
 }
 
-func (f *fakeEngine) ListMRs(context.Context, string, string) ([]repoport.MRInfo, error) {
+func (f *fakeEngine) ListMRs(context.Context, string, string, repoport.MRQuery) (repoport.MRList, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]repoport.MRInfo(nil), f.MRs...), nil
+	return repoport.MRList{MRs: append([]repoport.MRInfo(nil), f.MRs...)}, nil
 }
 
 func (f *fakeEngine) RepoHostUser(context.Context, string, string) (string, error) {
@@ -385,6 +385,29 @@ func TestARecordWithRunsIsNotFiredAgain(t *testing.T) {
 	h.pass(t)
 	if n := h.eng.count(); n != 2 || h.eng.calls[1].Ticket.SourceKey != "DEV-2" {
 		t.Errorf("runs = %d (%+v), want only DEV-2's on top", n, h.eng.calls)
+	}
+}
+
+// An empty query is "assigned to me": the watcher asks the tracker for its
+// user's issues only. A query of its own asks no assignee.
+func TestEmptyQueryFiresOnlyOnMyIssues(t *testing.T) {
+	h := newHarness(t)
+	h.src.User = "me"
+	h.src.Tickets[0].Assignee = "someone"
+	h.src.Tickets[1].Assignee = "me"
+	h.automation(t, confstore.Automation{Name: "mine", Kind: confstore.AutomationTrackerQuery, Enabled: true})
+	h.pass(t)
+	if n := h.eng.count(); n != 1 || h.eng.calls[0].Ticket.SourceKey != "DEV-2" {
+		t.Fatalf("runs = %d (%+v), want DEV-2's alone", n, h.eng.calls)
+	}
+
+	h = newHarness(t)
+	h.src.User = "me"
+	h.src.Tickets[0].Assignee = "someone"
+	h.automation(t, confstore.Automation{Name: "all", Kind: confstore.AutomationTrackerQuery, Query: "do", Enabled: true})
+	h.pass(t)
+	if n := h.eng.count(); n != 2 {
+		t.Errorf("runs = %d (%+v), want both: a query sends no assignee", n, h.eng.calls)
 	}
 }
 

@@ -2,7 +2,8 @@
 	import { t } from '$lib/i18n/index.svelte';
 	// Mounted once in the shell; renders whatever confirmDialog() asked. It
 	// keeps the last dialog's content after it settles, so the close can play
-	// out instead of the dialog vanishing mid-frame.
+	// out instead of the dialog vanishing mid-frame. It stacks over any open
+	// sheet (a sheet's own Delete asks through it).
 	import Checkbox from './Checkbox.svelte';
 	import Modal from './Modal.svelte';
 	import { confirmState, type ConfirmOptions } from './confirm.svelte';
@@ -31,6 +32,7 @@
 		icon={shown.tone === 'warn' ? '!' : '■'}
 		tone={shown.tone ?? 'danger'}
 		initial={() => action}
+		confirm
 		onclose={() => confirmState.settle(false, checked)}
 	>
 		<!-- trusted copy, see confirm.svelte.ts -->

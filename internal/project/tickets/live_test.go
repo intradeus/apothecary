@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"apothecary/internal/adapters/fake"
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/project/confstore"
 )
@@ -346,5 +347,120 @@ func TestAMissingKeyNeverAliasesAnIssueNumberedLikeItsID(t *testing.T) {
 	got, err = w.live.IssueOf(ctx, rec, true)
 	if !errors.Is(err, trackerport.ErrTicketNotFound) {
 		t.Errorf("no stable-id fetch = %+v (%v), want not found", got, err)
+	}
+}
+
+// Two list queries that differ in any one field never share a cached page:
+// a filter left out of the key would serve one view another's tickets.
+func TestListKeysDifferInEveryField(t *testing.T) {
+	base := trackerport.SearchQuery{Text: "t", Done: trackerport.DoneOpen, Cursor: "c", Limit: 5,
+		Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Name: "kim"}, Project: "P",
+			Statuses: []string{"s"}, Types: []string{"y"}, Labels: []string{"l"}}}
+	variants := map[string]func(*trackerport.SearchQuery){
+		"text":          func(q *trackerport.SearchQuery) { q.Text = "u" },
+		"done":          func(q *trackerport.SearchQuery) { q.Done = trackerport.DoneOnly },
+		"cursor":        func(q *trackerport.SearchQuery) { q.Cursor = "d" },
+		"limit":         func(q *trackerport.SearchQuery) { q.Limit = 6 },
+		"assignee name": func(q *trackerport.SearchQuery) { q.Filter.Assignee.Name = "lee" },
+		"assignee me":   func(q *trackerport.SearchQuery) { q.Filter.Assignee = repoport.UserMatch{Me: true} },
+		"assignee none": func(q *trackerport.SearchQuery) { q.Filter.Assignee = repoport.UserMatch{None: true} },
+		"anyone":        func(q *trackerport.SearchQuery) { q.Filter.Assignee = repoport.UserMatch{} },
+		"project":       func(q *trackerport.SearchQuery) { q.Filter.Project = "Q" },
+		"statuses":      func(q *trackerport.SearchQuery) { q.Filter.Statuses = []string{"s", "t"} },
+		"types":         func(q *trackerport.SearchQuery) { q.Filter.Types = nil },
+		"labels":        func(q *trackerport.SearchQuery) { q.Filter.Labels = []string{"l m"} },
+		"split label":   func(q *trackerport.SearchQuery) { q.Filter.Labels = []string{"l", "m"} },
+		"label as type": func(q *trackerport.SearchQuery) { q.Filter.Labels, q.Filter.Types = []string{"y"}, []string{"l"} },
+	}
+	keys := map[string]string{listKey(base): "base"}
+	for name, change := range variants {
+		q := base
+		q.Filter.Statuses, q.Filter.Types, q.Filter.Labels = slices.Clone(q.Filter.Statuses), slices.Clone(q.Filter.Types), slices.Clone(q.Filter.Labels)
+		change(&q)
+		k := listKey(q)
+		if other, ok := keys[k]; ok {
+			t.Errorf("%s shares its key with %s: %s", name, other, k)
+		}
+		keys[k] = name
+	}
+}
+
+// The internal tracker applies status, type and label filters in the store;
+// an assignee or project it has nothing to match is reported unapplied and
+// the list is served without it.
+func TestTheInternalTrackerFilters(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, devSource())
+	w.live.sources = nil
+	internal := w.internalSource(t)
+	add := func(title string, labels ...string) confstore.Ticket {
+		tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: title, Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.conf.SetTicketLabels(ctx, tk.ID, labels, false, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}); err != nil {
+			t.Fatal(err)
+		}
+		return tk
+	}
+	add("one", "ui", "p1")
+	add("two", "ui")
+	add("three")
+	statuses, err := w.conf.TrackerStatuses(ctx, internal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := func(q trackerport.SearchQuery) ([]string, []repoport.Unapplied) {
+		t.Helper()
+		page, err := w.live.List(ctx, internal, q, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range page.Rows {
+			out = append(out, r.Issue.Title)
+		}
+		return out, page.Unapplied
+	}
+	if got, un := titles(trackerport.SearchQuery{Filter: trackerport.TicketFilter{Labels: []string{"ui", "p1"}}}); !slices.Equal(got, []string{"one"}) || un != nil {
+		t.Errorf("labels = %v %v", got, un)
+	}
+	if got, _ := titles(trackerport.SearchQuery{Filter: trackerport.TicketFilter{Statuses: []string{statuses[0].Name}}}); len(got) != 3 {
+		t.Errorf("the first status = %v", got)
+	}
+	if got, _ := titles(trackerport.SearchQuery{Filter: trackerport.TicketFilter{Statuses: []string{"no such"}}}); len(got) != 0 {
+		t.Errorf("an unknown status = %v", got)
+	}
+	if got, _ := titles(trackerport.SearchQuery{Filter: trackerport.TicketFilter{Types: []string{"no such"}}}); len(got) != 0 {
+		t.Errorf("an unknown type = %v", got)
+	}
+	got, un := titles(trackerport.SearchQuery{Filter: trackerport.TicketFilter{Assignee: repoport.UserMatch{Me: true}, Project: "P", Labels: []string{"ui"}}})
+	if !slices.Equal(got, []string{"two", "one"}) {
+		t.Errorf("with an assignee = %v, want the label filter alone", got)
+	}
+	if want := []string{repoport.FilterAssignee, repoport.FilterProject}; len(un) != 2 || un[0].Filter != want[0] || un[1].Filter != want[1] || un[0].Reason == "" {
+		t.Errorf("unapplied = %+v", un)
+	}
+	labels, err := w.live.Labels(ctx, internal, false)
+	if err != nil || !slices.Equal(labels, []string{"p1", "ui"}) {
+		t.Errorf("labels = %v (%v)", labels, err)
+	}
+}
+
+// A remote tracker's labels are read live and cached like its statuses.
+func TestLabelsOfARemoteTracker(t *testing.T) {
+	ctx := context.Background()
+	src := devSource()
+	src.RemoteLabels = []string{"a", "b"}
+	w := newWorld(t, src)
+	if got, err := w.live.Labels(ctx, remote, false); err != nil || !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("labels = %v (%v)", got, err)
+	}
+	src.RemoteLabels = []string{"a", "b", "c"}
+	if got, _ := w.live.Labels(ctx, remote, false); len(got) != 2 {
+		t.Errorf("within the TTL = %v", got)
+	}
+	if got, _ := w.live.Labels(ctx, remote, true); len(got) != 3 {
+		t.Errorf("refreshed = %v", got)
 	}
 }

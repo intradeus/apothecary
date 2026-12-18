@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,11 +64,46 @@ func (FakeRepoHost) RepoHost(_ Config, repo repoport.RepoRef) (repoport.RepoHost
 	return FakeRepoHostOf(repo.Locator), nil
 }
 
+// devRepoLocator is the locator of the one repository fakeAccount lists.
+const devRepoLocator = "1"
+
 // FakeRepoHostOf is the fake repository host of a repository locator (tests
-// script merge requests on it).
+// script merge requests on it). The dev repository's host starts with a few
+// merge requests from other people (devMRs); Reset forgets them.
 func FakeRepoHostOf(locator string) *fake.RepoHost {
-	f, _ := fakeRepoHosts.LoadOrStore(locator, &fake.RepoHost{})
+	if f, ok := fakeRepoHosts.Load(locator); ok {
+		return f.(*fake.RepoHost)
+	}
+	h := &fake.RepoHost{}
+	if locator == devRepoLocator {
+		h.MRs = devMRs()
+	}
+	f, _ := fakeRepoHosts.LoadOrStore(locator, h)
 	return f.(*fake.RepoHost)
+}
+
+// devMRs are the dev repository's seeded merge requests, iids 1–5 (a run's
+// own merge request is numbered after them): assigned to the integration
+// (whoami, "apothecary") or not, draft or not, approved or not, labelled —
+// so a view like "to review: assigned to me, not draft, not approved" picks
+// a proper subset (!1 and !5).
+func devMRs() []*fake.MR {
+	const me = "apothecary"
+	mr := func(iid int, author, title, branch string) *fake.MR {
+		return &fake.MR{Ref: repoport.MRRef{IID: iid, URL: fmt.Sprintf("https://gitlab.local/mr/%d", iid)},
+			Author: author, Title: title, Branch: branch, Target: "main", State: repoport.MROpen, HeadSHA: fmt.Sprintf("dev%d", iid)}
+	}
+	m1 := mr(1, "alice", "Add a Spanish greeting", "feature/es")
+	m1.Assignees, m1.Reviewers, m1.Labels = []string{me}, []string{me}, []string{"greeter", "i18n"}
+	m2 := mr(2, "bob", "WIP: greeter benchmarks", "feature/bench")
+	m2.Assignees, m2.Draft, m2.Labels = []string{me}, true, []string{"perf"}
+	m3 := mr(3, "carol", "Fix the README typo", "fix/readme")
+	m3.Assignees, m3.ApprovedBy, m3.Labels = []string{me}, []string{"dave"}, []string{"docs"}
+	m4 := mr(4, "dave", "Bump the CI image", "chore/ci")
+	m4.Assignees, m4.Reviewers, m4.Labels = []string{"carol"}, []string{me}, []string{"ci"}
+	m5 := mr(5, "erin", "Trim names before greeting", "fix/trim")
+	m5.Assignees, m5.Labels = []string{me, "erin"}, []string{"greeter", "bug"}
+	return []*fake.MR{m1, m2, m3, m4, m5}
 }
 
 // --- provisioner ------------------------------------------------------------
@@ -129,20 +165,28 @@ func (FakeTicketSource) Descriptor() Descriptor {
 	return Descriptor{Port: "ticketsource", Kind: "fake", Label: "Fake tracker (dev)"}
 }
 
-// New serves a tiny fixed corpus so a workshop's live list (search → open,
-// attachments included — the status and type ids match
-// fake.DefaultStatuses/DefaultTypes) and a flow's tracker actions are
-// exercisable in -dev with no Jira.
+// devTrackerUser is who the dev fake tracker is: its "assigned to me".
+const devTrackerUser = "Dev User"
+
+// New serves a small fixed corpus so a workshop's live list (search → open,
+// attachments included — the status and type ids match the status list
+// below and fake.DefaultTypes) and a flow's tracker actions are exercisable
+// in -dev with no Jira. The tickets spread over two projects (ABC, OPS),
+// assignees (devTrackerUser, someone else, nobody), statuses (TODO among
+// them), types and labels, so a saved view like "my TODO in ABC" picks a
+// proper subset.
 func (FakeTicketSource) New(Config) (trackerport.TicketSource, error) {
+	updated := func(d time.Duration) time.Time { return time.Now().Add(-d) }
 	return &fake.TicketSource{
+		User: devTrackerUser,
 		Tickets: []trackerport.SourceTicket{
 			{
 				RemoteID: "1001", Key: "DEV-1", Title: "Add a Farewell function",
 				Body:   "The greeter only says hello.\n\n- [ ] add `Farewell(name string) string`\n- [ ] cover it in the tests",
 				URL:    "https://tracker.local/browse/DEV-1",
-				Status: "To Do", StatusID: "1", Type: "Story", TypeID: "10", Assignee: "Dev User",
+				Status: "To Do", StatusID: "1", Type: "Story", TypeID: "10", Assignee: devTrackerUser,
 				Labels:  []string{"greeter"},
-				Updated: time.Now().Add(-2 * time.Hour),
+				Updated: updated(2 * time.Hour),
 				Attachments: []trackerport.SourceAttachment{
 					{ID: "att-1", Filename: "spec.md", Mime: "text/markdown", Size: 42, URL: "https://tracker.local/att/1"},
 				},
@@ -151,18 +195,70 @@ func (FakeTicketSource) New(Config) (trackerport.TicketSource, error) {
 				RemoteID: "1002", Key: "DEV-2", Title: "Flaky test in the router suite",
 				Body:   "`TestRoutes/redirect` fails about one run in five on CI.",
 				URL:    "https://tracker.local/browse/DEV-2",
-				Status: "In Progress", StatusID: "2", Type: "Bug", TypeID: "11", Assignee: "Dev User",
+				Status: "In Progress", StatusID: "2", Type: "Bug", TypeID: "11", Assignee: devTrackerUser,
 				Labels:  []string{"ci", "flaky"},
-				Updated: time.Now().Add(-30 * time.Minute),
+				Updated: updated(30 * time.Minute),
+			},
+			{
+				RemoteID: "1003", Key: "ABC-1", Title: "Greet in French",
+				Body:   "Add `GreetFR(name)` returning \"Bonjour, <name>!\".",
+				URL:    "https://tracker.local/browse/ABC-1",
+				Status: "TODO", StatusID: "5", Type: "Story", TypeID: "10", Assignee: devTrackerUser,
+				Labels:  []string{"greeter", "i18n"},
+				Updated: updated(3 * time.Hour),
+			},
+			{
+				RemoteID: "1004", Key: "ABC-2", Title: "Trim the name before greeting",
+				Body:   "`Greet(\"  Ann \")` keeps the spaces.",
+				URL:    "https://tracker.local/browse/ABC-2",
+				Status: "TODO", StatusID: "5", Type: "Bug", TypeID: "11", Assignee: devTrackerUser,
+				Labels:  []string{"greeter"},
+				Updated: updated(5 * time.Hour),
+			},
+			{
+				RemoteID: "1005", Key: "ABC-3", Title: "Document the greeter package",
+				Body:   "A package doc comment with an example.",
+				URL:    "https://tracker.local/browse/ABC-3",
+				Status: "TODO", StatusID: "5", Type: "Task", TypeID: "12", Assignee: "Alice Martin",
+				Labels:  []string{"docs"},
+				Updated: updated(26 * time.Hour),
+			},
+			{
+				RemoteID: "1006", Key: "ABC-4", Title: "Greet with an exclamation option",
+				Body:   "Let callers drop the trailing \"!\".",
+				URL:    "https://tracker.local/browse/ABC-4",
+				Status: "In Review", StatusID: "3", Type: "Story", TypeID: "10", Assignee: devTrackerUser,
+				Labels:  []string{"greeter"},
+				Updated: updated(50 * time.Hour),
+			},
+			{
+				RemoteID: "1007", Key: "OPS-1", Title: "Rotate the CI deploy key",
+				Body:   "Quarterly rotation.",
+				URL:    "https://tracker.local/browse/OPS-1",
+				Status: "TODO", StatusID: "5", Type: "Task", TypeID: "12",
+				Labels:  []string{"ci", "security"},
+				Updated: updated(72 * time.Hour),
+			},
+			{
+				RemoteID: "1008", Key: "OPS-2", Title: "Upgrade the build image",
+				Body:   "Move CI to the current Go release.",
+				URL:    "https://tracker.local/browse/OPS-2",
+				Status: "Done", StatusID: "4", Type: "Task", TypeID: "12", Assignee: devTrackerUser,
+				Labels:  []string{"ci"},
+				Updated: updated(240 * time.Hour),
 			},
 		},
 		Blobs: map[string][]byte{
 			"att-1": []byte("# Farewell\n\nMirror Greet: `Farewell(name) => \"Goodbye, <name>!\"`.\n"),
 		},
+		// The stock workflow plus a TODO column, so the editor offers it.
+		RemoteStatuses: append(slices.Clone(fake.DefaultStatuses),
+			trackerport.RemoteStatus{ID: "5", Name: "TODO", Category: trackerport.CategoryNew}),
 		// A small board, so a flow's tracker actions have somewhere to move
-		// the issue: To Do → In Progress → In Review → Done (and back).
+		// the issue: To Do/TODO → In Progress → In Review → Done (and back).
 		Reachable: map[string][]string{
 			"To Do":       {"In Progress"},
+			"TODO":        {"In Progress"},
 			"In Progress": {"In Review", "To Do"},
 			"In Review":   {"Done", "In Progress"},
 			"Done":        {"To Do"},

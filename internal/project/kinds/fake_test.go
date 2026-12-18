@@ -3,6 +3,7 @@ package kinds
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,7 +13,45 @@ import (
 	"apothecary/internal/flow/reviewfile"
 	"apothecary/internal/ports/agentport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/ports/repoport"
+	"apothecary/internal/ports/trackerport"
 )
+
+// The dev fakes hold the subsets the manual check's views expect: "my TODO
+// in ABC" and "to review" (assigned to me, not draft, not approved).
+func TestDevFakesSeedViewableSubsets(t *testing.T) {
+	ctx := context.Background()
+	src, err := FakeTicketSource{}.New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := src.Search(ctx, trackerport.SearchQuery{Limit: 100, Filter: trackerport.TicketFilter{
+		Assignee: repoport.UserMatch{Me: true}, Statuses: []string{"TODO"}, Project: "ABC"}})
+	var keys []string
+	for _, tk := range page.Tickets {
+		keys = append(keys, tk.Key)
+	}
+	if err != nil || strings.Join(keys, ",") != "ABC-1,ABC-2" {
+		t.Errorf("my TODO in ABC = %v, %v", keys, err)
+	}
+	sts, _ := src.(trackerport.TicketMetadata).Statuses(ctx)
+	if !slices.ContainsFunc(sts, func(s trackerport.RemoteStatus) bool { return s.Name == "TODO" }) {
+		t.Errorf("statuses = %+v, want TODO offered", sts)
+	}
+
+	h := FakeRepoHostOf(devRepoLocator)
+	list, err := h.ListMRs(ctx, repoport.MRQuery{Assignee: repoport.UserMatch{Me: true}, Draft: repoport.TriNo, Approved: repoport.TriNo})
+	var iids []int
+	for _, m := range list.MRs {
+		iids = append(iids, m.Ref.IID)
+	}
+	if err != nil || !slices.Equal(iids, []int{5, 1}) {
+		t.Errorf("to review = %v, %v", iids, err)
+	}
+	if all, _ := h.ListMRs(ctx, repoport.MRQuery{}); len(all.MRs) != 5 {
+		t.Errorf("open = %d, want the 5 seeded", len(all.MRs))
+	}
+}
 
 // The dev fake writes, for each file the OUTPUT CONTRACT names, a document
 // that holds its type's shape — found by the type the contract prints

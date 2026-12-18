@@ -170,6 +170,134 @@ type MRInfo struct {
 	// Fork: its branch lives in another repository — readable through
 	// HeadRef, not a branch here anyone can push to.
 	Fork bool `json:"fork,omitempty"`
+	// Assignees and Reviewers are usernames; Labels its labels.
+	Assignees []string `json:"assignees,omitempty"`
+	Reviewers []string `json:"reviewers,omitempty"`
+	Labels    []string `json:"labels,omitempty"`
+	// Approved is whether it is approved; nil when the list did not say
+	// (a host that reports approval only per merge request, MRApproval).
+	Approved *bool `json:"approved,omitempty"`
+}
+
+// UserMatch narrows a list to one person: Me (the integration's own
+// account, resolved when the list is read — never stored as a username), a
+// Name, or None (no one: unassigned). The zero value matches anyone; at most
+// one of the three is set.
+type UserMatch struct {
+	Me   bool   `json:"me,omitempty"`
+	Name string `json:"name,omitempty"`
+	None bool   `json:"none,omitempty"`
+}
+
+// User match words: what UserMatch.String writes and ParseUserMatch reads.
+const (
+	UserMe   = "@me"
+	UserNone = "@none"
+)
+
+// IsZero: the match narrows nothing.
+func (u UserMatch) IsZero() bool { return !u.Me && !u.None && u.Name == "" }
+
+// String is "@me", "@none", the name, or "" for anyone.
+func (u UserMatch) String() string {
+	switch {
+	case u.Me:
+		return UserMe
+	case u.None:
+		return UserNone
+	}
+	return u.Name
+}
+
+// ParseUserMatch reads String's words: "@me", "@none", a name, "" = anyone.
+func ParseUserMatch(s string) UserMatch {
+	switch s = strings.TrimSpace(s); s {
+	case UserMe:
+		return UserMatch{Me: true}
+	case UserNone:
+		return UserMatch{None: true}
+	}
+	return UserMatch{Name: s}
+}
+
+// Unapplied is one filter a list did not apply, and why: the integration
+// cannot express it. A list never ignores a filter silently — it applies
+// it, or names it here for the caller to show. Filter is the filter's name
+// as the API takes it (FilterAssignee, …).
+type Unapplied struct {
+	Filter string `json:"filter"`
+	Reason string `json:"reason"`
+}
+
+// Filter names, as Unapplied and the list endpoints' query parameters say
+// them. Tickets take assignee, project, status, type, label, done and q;
+// merge requests state, assignee, author, reviewer, draft, approved,
+// target, label and q.
+const (
+	FilterAssignee = "assignee"
+	FilterAuthor   = "author"
+	FilterReviewer = "reviewer"
+	FilterProject  = "project"
+	FilterStatus   = "status"
+	FilterType     = "type"
+	FilterLabel    = "label"
+	FilterDone     = "done"
+	FilterState    = "state"
+	FilterDraft    = "draft"
+	FilterApproved = "approved"
+	FilterTarget   = "target"
+	FilterText     = "q"
+)
+
+// Tri is a yes/no filter that may be left open.
+type Tri string
+
+const (
+	TriAny Tri = ""    // either
+	TriYes Tri = "yes" // only those that are
+	TriNo  Tri = "no"  // only those that are not
+)
+
+// MRStateFilter narrows a merge request list by state; "" is open.
+type MRStateFilter string
+
+const (
+	MRListOpen   MRStateFilter = ""
+	MRListMerged MRStateFilter = "merged"
+	MRListClosed MRStateFilter = "closed"
+	MRListAny    MRStateFilter = "any"
+)
+
+// MRQuery narrows ListMRs; every field is optional and they combine with
+// AND. The zero query is every open merge request. An adapter sees Me only
+// when the caller did not resolve it (engine/mrs resolves it through Whoami,
+// so adapters see names); None is a tickets-only match and an adapter
+// reports it Unapplied.
+type MRQuery struct {
+	State    MRStateFilter `json:"state,omitempty"`
+	Assignee UserMatch     `json:"assignee,omitzero"`
+	Author   UserMatch     `json:"author,omitzero"`
+	Reviewer UserMatch     `json:"reviewer,omitzero"`
+	Draft    Tri           `json:"draft,omitempty"`
+	Approved Tri           `json:"approved,omitempty"`
+	// Target is the target branch; Labels must all be on it; Text is free
+	// text the host searches (title and description).
+	Target string   `json:"target,omitempty"`
+	Labels []string `json:"labels,omitempty"`
+	Text   string   `json:"text,omitempty"`
+}
+
+// MRList is what ListMRs answers: the merge requests matching the query,
+// newest first, and the filters it could not apply.
+type MRList struct {
+	MRs       []MRInfo
+	Unapplied []Unapplied
+}
+
+// LabelLister is the OPTIONAL capability of a repository host that lists
+// the labels a merge request filter may name.
+type LabelLister interface {
+	Labels(ctx context.Context) ([]string, error)
 }
 
 // MRBase is the open merge request another is stacked on: the one whose
@@ -501,10 +629,12 @@ type RepoHost interface {
 	ReplyThread(ctx context.Context, mr MRRef, threadID, body string) error
 	// ResolveThread marks a thread resolved.
 	ResolveThread(ctx context.Context, mr MRRef, threadID string) error
-	// GetMR reads one merge request of the bound repository; ListMRs its
-	// open ones, newest first (bounded: a few hundred).
+	// GetMR reads one merge request of the bound repository; ListMRs those
+	// matching q, newest first (bounded: a few hundred). A filter of q the
+	// host cannot express is applied by the adapter where it can read the
+	// field, and named in MRList.Unapplied where it cannot.
 	GetMR(ctx context.Context, iid int) (MRInfo, error)
-	ListMRs(ctx context.Context) ([]MRInfo, error)
+	ListMRs(ctx context.Context, q MRQuery) (MRList, error)
 	// Whoami is the account the integration acts as: its username, so the
 	// factory can tell its own merge requests from others'.
 	Whoami(ctx context.Context) (string, error)

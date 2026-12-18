@@ -40,11 +40,11 @@ type brokenMRs struct {
 	listErr, userErr error
 }
 
-func (b brokenMRs) ListMRs(ctx context.Context, p, r string) ([]repoport.MRInfo, error) {
+func (b brokenMRs) ListMRs(ctx context.Context, p, r string, q repoport.MRQuery) (repoport.MRList, error) {
 	if b.listErr != nil {
-		return nil, b.listErr
+		return repoport.MRList{}, b.listErr
 	}
-	return b.fakeEngine.ListMRs(ctx, p, r)
+	return b.fakeEngine.ListMRs(ctx, p, r, q)
 }
 
 func (b brokenMRs) RepoHostUser(ctx context.Context, p, r string) (string, error) {

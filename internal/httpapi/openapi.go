@@ -153,6 +153,11 @@ func addRoute(doc *openapi3.T, rt Route, schemaFor func(any) (*openapi3.SchemaRe
 		for _, e := range q.Enum {
 			schema.Enum = append(schema.Enum, e)
 		}
+		// A repeated parameter is an array, sent form-exploded: one
+		// name=value per item, as the handler reads it.
+		if q.Repeated {
+			schema = openapi3.NewArraySchema().WithItems(schema)
+		}
 		op.AddParameter(&openapi3.Parameter{
 			Name: q.Name, In: openapi3.ParameterInQuery,
 			Description: q.Doc, Schema: schema.NewRef(),

@@ -260,18 +260,32 @@ func (s *Store) ListInternalTickets(ctx context.Context, sourceID string, q conf
 	}
 	// Newest first; the cursor is the last row's (created_at, id), so a page
 	// stays put while tickets are added above it. A ticket with no status is
-	// open.
+	// open. Statuses and types match by name, any of; labels all of.
 	rows, err := s.pool.Query(ctx, `SELECT `+ticketCols+` FROM tickets t
 		LEFT JOIN tracker_statuses s ON s.id = t.status_id
+		LEFT JOIN tracker_types y ON y.id = t.type_id
 		WHERE t.source_id=$1
 		  AND ($2 = '' OR t.title ILIKE $2 OR t.goal ILIKE $2 OR t.id ILIKE $2)
 		  AND CASE $3 WHEN 'open' THEN NOT COALESCE(s.is_done, false)
 		              WHEN 'done' THEN COALESCE(s.is_done, false)
 		              ELSE true END
 		  AND ($4::timestamptz IS NULL OR (t.created_at, t.id) < ($4, $5))
+		  AND (cardinality($7::text[]) = 0 OR s.name = ANY($7))
+		  AND (cardinality($8::text[]) = 0 OR y.name = ANY($8))
+		  AND t.labels @> $9::text[]
 		ORDER BY t.created_at DESC, t.id DESC
-		LIMIT $6`, sourceID, text, string(q.Done), afterAt, afterID, limit)
+		LIMIT $6`, sourceID, text, string(q.Done), afterAt, afterID, limit,
+		nonNil(q.Statuses), nonNil(q.Types), nonNil(q.Labels))
 	return collect(rows, err, scanTicket)
+}
+
+func (s *Store) InternalTicketLabels(ctx context.Context, sourceID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT l FROM tickets t, unnest(t.labels) l
+		WHERE t.source_id=$1 ORDER BY l`, sourceID)
+	return collect(rows, err, func(row pgx.Row) (string, error) {
+		var l string
+		return l, row.Scan(&l)
+	})
 }
 
 // ticketExists tells a no-op write from a missing ticket.

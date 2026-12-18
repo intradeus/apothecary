@@ -191,13 +191,30 @@ const (
 	DoneOnly DoneFilter = "done" // done only
 )
 
+// TicketFilter narrows a search; every field is optional and they combine
+// with AND (each with Done and Text). The zero filter narrows nothing: no
+// adapter adds a filter of its own.
+type TicketFilter struct {
+	// Assignee: Me is the tracker's current user, read by the tracker
+	// itself (Jira currentUser(), GitHub @me, GitLab assigned_to_me).
+	Assignee repoport.UserMatch `json:"assignee,omitzero"`
+	// Project is the tracker's project: a Jira project key, a GitHub
+	// "owner/repo", a GitLab project path. The internal tracker has none
+	// (its tickets belong to no workshop) and reports it unapplied.
+	Project string `json:"project,omitempty"`
+	// Statuses and Types are names from TicketMetadata (any of them);
+	// Labels must all be on the ticket.
+	Statuses []string `json:"statuses,omitempty"`
+	Types    []string `json:"types,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+}
+
 // SearchQuery is one page request of TicketSource.Search.
 type SearchQuery struct {
-	// Text is a free-text query; "" means "what should I be working on" —
-	// the adapter's own default (assigned to me), with no done clause of its
-	// own: Done carries that.
-	Text string
-	Done DoneFilter
+	// Text is a free-text query; "" means no text clause.
+	Text   string
+	Done   DoneFilter
+	Filter TicketFilter
 	// Cursor is opaque, from SearchPage.Next; "" is the first page.
 	Cursor string
 	// Limit is the page size; <= 0 is the adapter's default.
@@ -209,6 +226,9 @@ type SearchPage struct {
 	Tickets []SourceTicket
 	// Next is the cursor of the following page; "" on the last one.
 	Next string
+	// Unapplied names the filters of the query the tracker could not
+	// apply; the page is what the others select.
+	Unapplied []repoport.Unapplied
 }
 
 // ErrTicketNotFound: the tracker has no issue by that key (a 404). Fetch
@@ -302,6 +322,13 @@ type RemoteType struct {
 type TicketMetadata interface {
 	Statuses(ctx context.Context) ([]RemoteStatus, error)
 	Types(ctx context.Context) ([]RemoteType, error)
+}
+
+// TicketLabels is an OPTIONAL TicketSource capability: the tracker lists
+// the labels its issues may carry, for a label filter to offer. A tracker
+// without it takes labels typed freely.
+type TicketLabels interface {
+	Labels(ctx context.Context) ([]string, error)
 }
 
 // TicketLink is one outbound link attached to a tracker issue (the run's

@@ -184,6 +184,11 @@ type InternalTicketQuery struct {
 	// Done: DoneOpen is a ticket with no status or one not Done, DoneOnly one
 	// in a Done status, DoneAny both.
 	Done trackerport.DoneFilter
+	// Statuses keeps a ticket in a status of one of these names, Types one
+	// of one of these type names (any-of; none = no clause). Labels keeps a
+	// ticket carrying every one of them. Internal tickets belong to no
+	// workshop, so there is no project clause.
+	Statuses, Types, Labels []string
 	// After keeps the rows strictly after it in (created_at DESC, id DESC)
 	// order.
 	After *TicketCursor
@@ -314,6 +319,12 @@ func (s *Service) TicketsByRemote(ctx context.Context, sourceID string, remoteID
 func (s *Service) InternalTickets(ctx context.Context, sourceID string, q InternalTicketQuery) ([]Ticket, error) {
 	q.Text = strings.TrimSpace(q.Text)
 	return s.db.ListInternalTickets(ctx, sourceID, q)
+}
+
+// InternalTicketLabels is every label on an internal tracker's tickets,
+// distinct and sorted: what a label filter can pick from.
+func (s *Service) InternalTicketLabels(ctx context.Context, sourceID string) ([]string, error) {
+	return s.db.InternalTicketLabels(ctx, sourceID)
 }
 
 // DeleteTicket removes the ticket (its comments, links and versions go with

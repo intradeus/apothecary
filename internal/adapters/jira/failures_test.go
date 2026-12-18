@@ -513,7 +513,7 @@ func TestJQLEdges(t *testing.T) {
 		{plain, "#PROJ_12", `key = "PROJ-12" ORDER BY updated DESC`},
 		{plain, `say "hi"\`, `text ~ "say \"hi\"\\*" ORDER BY updated DESC`},
 	} {
-		if got := tc.c.JQL(tc.q, trackerport.DoneAny); got != tc.want {
+		if got := tc.c.JQL(trackerport.SearchQuery{Text: tc.q}); got != tc.want {
 			t.Errorf("JQL(%q) = %q, want %q", tc.q, got, tc.want)
 		}
 	}
@@ -521,7 +521,7 @@ func TestJQLEdges(t *testing.T) {
 
 // Text a person typed is not a query's ORDER BY.
 func TestJQLOrdersATextSearchForTheWordsOrderBy(t *testing.T) {
-	if got, want := New(Config{}).JQL("order by date", trackerport.DoneAny), `text ~ "order by date*" ORDER BY updated DESC`; got != want {
+	if got, want := New(Config{}).JQL(trackerport.SearchQuery{Text: "order by date"}), `text ~ "order by date*" ORDER BY updated DESC`; got != want {
 		t.Errorf("JQL = %q, want %q", got, want)
 	}
 	// Written JQL keeps its own order, and a quoted one is not one.
@@ -531,7 +531,7 @@ func TestJQLOrdersATextSearchForTheWordsOrderBy(t *testing.T) {
 		`jql:summary ~ 'order by' ORDER BY rank`: `summary ~ 'order by' ORDER BY rank`,
 		`jql:summary ~ "a \" order by b"`:        `summary ~ "a \" order by b" ORDER BY updated DESC`,
 	} {
-		if got := New(Config{}).JQL(q, trackerport.DoneAny); got != want {
+		if got := New(Config{}).JQL(trackerport.SearchQuery{Text: q}); got != want {
 			t.Errorf("JQL(%q) = %q, want %q", q, got, want)
 		}
 	}

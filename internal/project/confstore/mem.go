@@ -38,6 +38,7 @@ type Mem struct {
 	settings     map[string]string
 	credentials  map[string]ProviderCredential
 	members      map[string]Member // flowKey(project, user)
+	views        map[string]View
 
 	// BlockingRuns lists non-archived runs of a project (blocks project
 	// deletion); nil = none.
@@ -65,6 +66,7 @@ func NewMem() *Mem {
 		automations:  map[string]Automation{},
 		secrets:      map[string]StoredProjectSecret{},
 		settings:     map[string]string{},
+		views:        map[string]View{},
 		credentials:  map[string]ProviderCredential{},
 	}
 }
@@ -617,6 +619,15 @@ func (m *Mem) ListInternalTickets(_ context.Context, sourceID string, q Internal
 			!strings.Contains(strings.ToLower(t.Goal), text) && !strings.Contains(strings.ToLower(t.ID), text) {
 			continue
 		}
+		if len(q.Statuses) > 0 && (t.StatusID == "" || !slices.Contains(q.Statuses, m.statuses[t.StatusID].Name)) {
+			continue
+		}
+		if len(q.Types) > 0 && (t.TypeID == "" || !slices.Contains(q.Types, m.types[t.TypeID].Name)) {
+			continue
+		}
+		if !containsAll(t.Labels, q.Labels) {
+			continue
+		}
 		if a := q.After; a != nil {
 			at := pgTime(a.CreatedAt)
 			if !(t.CreatedAt.Before(at) || (t.CreatedAt.Equal(at) && t.ID < a.ID)) {
@@ -635,6 +646,28 @@ func (m *Mem) ListInternalTickets(_ context.Context, sourceID string, q Internal
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (m *Mem) InternalTicketLabels(_ context.Context, sourceID string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, t := range m.tickets {
+		if t.SourceID == sourceID {
+			out = append(out, t.Labels...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func containsAll(have, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Mem) SetTicketSeen(_ context.Context, id string, seen TicketSeen, typeID string, changeType trackerport.ChangeType, at time.Time, c Change) error {

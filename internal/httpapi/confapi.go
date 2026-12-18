@@ -15,6 +15,7 @@ import (
 	"apothecary/internal/platform/secrets"
 	"apothecary/internal/ports/egressport"
 	"apothecary/internal/ports/envport"
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/project/kinds"
 	"apothecary/internal/project/resolution"
@@ -880,10 +881,30 @@ func (s *Server) projectRoutes() []Route {
 			Handler: s.listProjectBranches, Returns: []kinds.BranchInfo{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectRead,
 			Tool: &Tool{Name: "list_workshop_branches", Doc: "The branches of a workshop's repository.", Args: map[string]string{"id": argWorkshop}}},
 		{Method: "GET", Path: "/api/projects/{id}/mrs", ID: "listProjectMRs", Tag: tagProjects,
-			Summary: "Open merge requests of a project's repository, with the runs on each",
-			Doc:     "The repository's open merge requests, newest first: each with its author and head, and the runs that went through it here — how many have it in their data (started on it, or opened it) and the newest. What a run of a flow started on merge requests (operates_on: merge_request) may be started on.",
+			Summary: "Merge requests of a project's repository, open ones unless filtered, with the runs on each",
+			Doc: "The repository's merge requests matching the filters, newest first: each with its author, head, assignees, reviewers and labels, what it is stacked on among the open ones, and the runs that went through it here — how many have it in their data (started on it, or opened it) and the newest. " +
+				"The filters combine with AND and go to the repository host as its own query; @me is the host's own account. One the host cannot apply is left out and named in warnings. " +
+				"view reads one of the caller's saved merge request views (its repository when repo is absent); a filter parameter that is present replaces the view's. " +
+				"What a run of a flow started on merge requests (operates_on: merge_request) may be started on.",
+			Query: []Param{
+				{Name: "repo", Doc: "the repository: \"repo\" (the default) for the primary, an extra repository's name", Type: "string"},
+				viewParam,
+				{Name: repoport.FilterState, Doc: "open, merged, closed or any; absent = the view's, else open", Enum: []string{"open", "merged", "closed", "any"}},
+				{Name: repoport.FilterAssignee, Doc: userParamDoc("whom the merge request is assigned to", false)},
+				{Name: repoport.FilterAuthor, Doc: userParamDoc("who opened it", false)},
+				{Name: repoport.FilterReviewer, Doc: userParamDoc("who is asked to review it", false)},
+				{Name: repoport.FilterDraft, Doc: "yes: drafts only, no: no drafts; empty = either (present: replaces the view's)", Enum: []string{"yes", "no"}},
+				{Name: repoport.FilterApproved, Doc: "yes: approved only, no: not approved; empty = either (present: replaces the view's)", Enum: []string{"yes", "no"}},
+				{Name: repoport.FilterTarget, Doc: "the branch it merges into (present: replaces the view's)"},
+				labelParam,
+				textParam,
+			},
+			Handler: s.listProjectMRs, Returns: MRListPage{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.ProjectRead},
+		{Method: "GET", Path: "/api/projects/{id}/mr-labels", ID: "listProjectMRLabels", Tag: tagProjects,
+			Summary: "The labels a project repository's merge requests can be filtered by",
+			Doc:     "Its repository host's list; none from a host that cannot list them.",
 			Query:   []Param{{Name: "repo", Doc: "the repository: \"repo\" (the default) for the primary, an extra repository's name", Type: "string"}},
-			Handler: s.listProjectMRs, Returns: []MRRow{}, Scope: ScopeProject, Action: authz.ProjectRead},
+			Handler: s.listProjectMRLabels, Returns: []string{}, Scope: ScopeProject, Action: authz.ProjectRead},
 		{Method: "GET", Path: "/api/projects/{id}/mrs/{iid}", ID: "getProjectMR", Tag: tagProjects,
 			Summary: "One merge request, with its description and the runs on it",
 			Query:   []Param{{Name: "repo", Doc: "the repository: \"repo\" (the default) for the primary, an extra repository's name", Type: "string"}},

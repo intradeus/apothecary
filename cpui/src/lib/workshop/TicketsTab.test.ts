@@ -18,14 +18,15 @@ const setup = (p: Project = aWorkshop({ id: 'p1', ticketSource: own })) =>
 beforeEach(() => {
 	vi.resetAllMocks();
 	fleet.reset();
-	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '' });
+	vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '', warnings: [] });
 });
 
 describe('TicketsTab', () => {
 	it('reads the workshop’s live list', async () => {
 		vi.mocked(api.projects.tickets).mockResolvedValue({
 			tickets: [aTicketRow({ key: 'P-1', title: 'Add keys' })],
-			next: ''
+			next: '',
+			warnings: []
 		});
 		setup();
 		expect(await screen.findByRole('link', { name: 'Add keys' })).toHaveAttribute(
@@ -37,7 +38,7 @@ describe('TicketsTab', () => {
 
 	it('offers no New ticket to a role without ticket:write', async () => {
 		setup(aViewerProject({ id: 'p1', ticketSource: own }));
-		await screen.findByText('No open tickets');
+		await screen.findByText('No tickets');
 		expect(screen.queryByRole('link', { name: /New ticket/ })).not.toBeInTheDocument();
 	});
 
@@ -50,7 +51,7 @@ describe('TicketsTab', () => {
 		const row = container.querySelector('.filters a');
 		expect(row).toHaveClass('page-action', 'phone-only');
 		expect(row).toHaveAccessibleName('+ New ticket');
-		await screen.findByText('No open tickets');
+		await screen.findByText('No tickets');
 		expect(screen.getAllByRole('link', { name: /New ticket/ })).toHaveLength(3);
 	});
 

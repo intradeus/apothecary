@@ -1,31 +1,36 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
 import type { MergeRequestRow } from '$lib/domain';
+import type { Unapplied, ViewFilters } from '$lib/domain/view';
 import { aWorkshop, bindable } from '$test/fixtures/app.svelte';
 import { anOpenMr } from '$test/fixtures/run-components';
+import { deferred } from '$test/helpers';
 import MergeRequestList from './MergeRequestList.svelte';
 
-vi.mock('$lib/api', () => ({ api: { projects: { mergeRequests: vi.fn() } } }));
+vi.mock('$lib/api', () => ({ api: { projects: { mergeRequestList: vi.fn() } } }));
 
 const row = (over: Partial<MergeRequestRow['mr']> = {}, rest: Partial<MergeRequestRow> = {}) => ({
 	mr: anOpenMr(over),
 	runs: 0,
 	...rest
 });
+const answer = (mrs: MergeRequestRow[], warnings: Unapplied[] = []) =>
+	Promise.resolve({ mrs, warnings });
+const list = () => vi.mocked(api.projects.mergeRequestList);
+const site = { name: 'site', url: 'https://x/site', locator: 'o/site', defaultBranch: 'main' };
 
 beforeEach(() => {
 	vi.resetAllMocks();
 	fleet.projects = [aWorkshop({ id: 'p1', name: 'shop' }), aWorkshop({ id: 'p2', name: 'docs' })];
 	fleet.updatedAt = 1;
-	vi.mocked(api.projects.mergeRequests).mockImplementation((id) =>
-		Promise.resolve(
-			id === 'p1'
-				? [row({ iid: 1, title: 'Add keys', author: 'ada' })]
-				: [row({ iid: 2, title: 'Fix typo', author: 'bob', source: 'fix/typo' })]
-		)
+	list().mockImplementation((id) =>
+		id === 'p1'
+			? answer([row({ iid: 1, title: 'Add keys', author: 'ada' })])
+			: answer([row({ iid: 2, title: 'Fix typo', author: 'bob', source: 'fix/typo' })])
 	);
 });
 afterEach(() => {
@@ -38,10 +43,10 @@ describe('MergeRequestList', () => {
 	it('waits for the workshops before reading', () => {
 		fleet.updatedAt = null;
 		render(MergeRequestList, {});
-		expect(api.projects.mergeRequests).not.toHaveBeenCalled();
+		expect(list()).not.toHaveBeenCalled();
 	});
 
-	it('lists every workshop’s, each opening its own page', async () => {
+	it('lists every workshop’s open ones on All, each opening its own page', async () => {
 		render(MergeRequestList, {});
 		expect(await screen.findByRole('link', { name: '!1 Add keys' })).toHaveAttribute(
 			'href',
@@ -53,6 +58,8 @@ describe('MergeRequestList', () => {
 		);
 		expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute('href', '/w/p2?tab=mrs');
 		expect(screen.getAllByText('no run yet')).toHaveLength(2);
+		expect(list()).toHaveBeenCalledWith('p1', undefined, {});
+		expect(list()).toHaveBeenCalledWith('p2', undefined, {});
 	});
 
 	it('keeps to one workshop, without its column, and counts what it shows', async () => {
@@ -62,37 +69,232 @@ describe('MergeRequestList', () => {
 		expect(props.count).toBe(1);
 		expect(screen.queryByText('Fix typo')).not.toBeInTheDocument();
 		expect(screen.queryByText('Workshop')).not.toBeInTheDocument();
+		expect(list()).toHaveBeenCalledTimes(1);
 	});
 
-	it('searches title, author and branches', async () => {
-		render(MergeRequestList, { query: 'fix/' });
-		expect(await screen.findByText('Fix typo')).toBeInTheDocument();
-		expect(screen.queryByText('Add keys')).not.toBeInTheDocument();
+	it('reads every published repository of a workshop, and links into the one a row is from', async () => {
+		fleet.projects = [
+			aWorkshop({
+				id: 'p1',
+				name: 'shop',
+				repos: [
+					{ name: 'site', url: 'https://x/site', locator: 'o/site', defaultBranch: 'main' },
+					{ name: 'notes', url: 'https://x/notes', defaultBranch: 'main' }
+				]
+			})
+		];
+		list().mockImplementation((_id, repo) =>
+			repo === 'site'
+				? answer([row({ iid: 5, title: 'Restyle', source: 'feat/style' })])
+				: answer([row({ iid: 1, title: 'Add keys' })])
+		);
+		render(MergeRequestList, {});
+		expect(await screen.findByRole('link', { name: '!5 Restyle' })).toHaveAttribute(
+			'href',
+			'/merge-requests/p1/5?repo=site'
+		);
+		expect(screen.getByText('site: feat/style')).toBeInTheDocument();
+		expect(screen.getByText('Add keys')).toBeInTheDocument();
+		expect(list().mock.calls.map((c) => c[1])).toEqual([undefined, 'site']);
+	});
+
+	it("keeps to the view's repository, the primary as no repo at all", async () => {
+		fleet.projects = [aWorkshop({ id: 'p1', name: 'shop', repos: [site] })];
+		const { rerender } = render(MergeRequestList, {
+			projectId: 'p1',
+			viewFilters: { repo: 'site' }
+		});
+		await waitFor(() => expect(list()).toHaveBeenCalledWith('p1', 'site', {}));
+		expect(screen.queryByText(/is no longer in/)).not.toBeInTheDocument();
+		list().mockClear();
+		await rerender({ viewFilters: { repo: 'repo' } });
+		await waitFor(() => expect(list()).toHaveBeenCalledWith('p1', undefined, {}));
+		expect(list()).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads every repository of a workshop that no longer has the view’s, and says so', async () => {
+		// p1 renamed site to web; p2 never had it.
+		fleet.projects = [
+			aWorkshop({ id: 'p1', name: 'shop', repos: [{ ...site, name: 'web' }] }),
+			aWorkshop({ id: 'p2', name: 'docs' })
+		];
+		const viewFilters = { repo: 'site', mrs: { state: 'merged' as const } };
+		render(MergeRequestList, { viewFilters });
+		expect(
+			await screen.findByText(
+				'The view’s repository site is no longer in shop, docs: this is every repository there.'
+			)
+		).toBeInTheDocument();
+		await waitFor(() => expect(list()).toHaveBeenCalledTimes(3));
+		expect(list().mock.calls).toEqual([
+			['p1', undefined, { state: 'merged' }],
+			['p1', 'web', { state: 'merged' }],
+			['p2', undefined, { state: 'merged' }]
+		]);
+		expect(viewFilters.repo).toBe('site');
+	});
+
+	it('names only the workshops missing the view’s repository', async () => {
+		fleet.projects = [
+			aWorkshop({ id: 'p1', name: 'shop', repos: [site] }),
+			aWorkshop({ id: 'p2', name: 'docs' })
+		];
+		render(MergeRequestList, { viewFilters: { repo: 'site' } });
+		expect(
+			await screen.findByText(
+				'The view’s repository site is no longer in docs: this is every repository there.'
+			)
+		).toBeInTheDocument();
+		await waitFor(() => expect(list()).toHaveBeenCalledTimes(2));
+		expect(list().mock.calls.map((c) => c.slice(0, 2))).toEqual([
+			['p1', 'site'],
+			['p2', undefined]
+		]);
+	});
+
+	it("sends the view's query to the repository host", async () => {
+		render(MergeRequestList, {
+			projectId: 'p1',
+			viewFilters: {
+				text: 'login',
+				mrs: {
+					state: 'merged',
+					author: { me: true },
+					reviewer: { name: 'bob' },
+					draft: 'no',
+					approved: 'yes',
+					target: 'main',
+					labels: ['bug']
+				}
+			}
+		});
+		await waitFor(() =>
+			expect(list()).toHaveBeenCalledWith('p1', undefined, {
+				state: 'merged',
+				author: '@me',
+				reviewer: 'bob',
+				draft: 'no',
+				approved: 'yes',
+				target: 'main',
+				label: ['bug'],
+				q: 'login'
+			})
+		);
+	});
+
+	it("sends the search once typing pauses, in place of the view's text", async () => {
+		vi.useFakeTimers();
+		const props = bindable({ projectId: 'p1', viewFilters: { text: 'saved' }, query: '' });
+		render(MergeRequestList, props);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(list()).toHaveBeenLastCalledWith('p1', undefined, { q: 'saved' });
+		props.query = 'fi';
+		await vi.advanceTimersByTimeAsync(100);
+		props.query = 'fix ';
+		await vi.advanceTimersByTimeAsync(299);
+		expect(list()).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(list()).toHaveBeenCalledTimes(2);
+		expect(list()).toHaveBeenLastCalledWith('p1', undefined, { q: 'fix' });
+	});
+
+	it('names the filters a repository could not apply, once across workshops', async () => {
+		const w = { filter: 'approved', reason: 'the host has no approvals' };
+		list().mockImplementation(() => answer([row()], [w]));
+		render(MergeRequestList, { viewFilters: { mrs: { approved: 'yes' } } });
+		expect(await screen.findAllByText(/the host has no approvals/)).toHaveLength(1);
+	});
+
+	it('drops an answer a later read overtook', async () => {
+		const slow = deferred<{ mrs: MergeRequestRow[]; warnings: Unapplied[] }>();
+		list()
+			.mockReturnValueOnce(slow.promise)
+			.mockImplementation(() => answer([row({ iid: 9, title: 'Merged one' })]));
+		const { rerender } = render(MergeRequestList, { projectId: 'p1' });
+		await rerender({ viewFilters: { mrs: { state: 'merged' } } });
+		expect(await screen.findByText('Merged one')).toBeInTheDocument();
+		slow.resolve({ mrs: [row({ iid: 3, title: 'Stale' })], warnings: [] });
+		await Promise.resolve();
+		expect(screen.queryByText('Stale')).not.toBeInTheDocument();
+	});
+
+	it.each([
+		['a view', { viewFilters: { mrs: { state: 'merged' } } }, 2],
+		['a workshop', { projectId: 'p2' }, 1]
+	] as const)(
+		'shows nothing of the last query while %s’s reads, nor its warnings and failures',
+		async (_, next, rows) => {
+			const w = { filter: 'draft', reason: 'the host has no drafts' };
+			list().mockImplementation((id) =>
+				id === 'p1'
+					? answer([row({ iid: 1, title: 'Old open' })], [w])
+					: Promise.reject(new Error('no token'))
+			);
+			const props = bindable<{ count: number; projectId?: string; viewFilters?: ViewFilters }>({
+				count: 0
+			});
+			render(MergeRequestList, props);
+			expect(await screen.findByText('Old open')).toBeInTheDocument();
+			expect(screen.getByText(/the host has no drafts/)).toBeInTheDocument();
+			expect(screen.getByText('no token')).toBeInTheDocument();
+			expect(props.count).toBe(1);
+
+			const pending = deferred<{ mrs: MergeRequestRow[]; warnings: Unapplied[] }>();
+			list().mockImplementation(() => pending.promise);
+			Object.assign(props, next);
+			await tick();
+			expect(screen.queryByText('Old open')).not.toBeInTheDocument();
+			expect(screen.queryByText(/the host has no drafts/)).not.toBeInTheDocument();
+			expect(screen.queryByText('no token')).not.toBeInTheDocument();
+			expect(props.count).toBe(0);
+
+			pending.resolve({ mrs: [row({ iid: 9, title: 'New one' })], warnings: [] });
+			expect(await screen.findAllByRole('link', { name: '!9 New one' })).toHaveLength(rows);
+		}
+	);
+
+	it('keeps the list in view while the same query is read again', async () => {
+		vi.useFakeTimers();
+		render(MergeRequestList, { projectId: 'p1' });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(screen.getByText('Add keys')).toBeInTheDocument();
+		list().mockImplementation(() => new Promise(() => {}));
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(list()).toHaveBeenCalledTimes(2);
+		expect(screen.getByText('Add keys')).toBeInTheDocument();
 	});
 
 	it('says when nothing matches, and clears on request', async () => {
+		list().mockImplementation(() => answer([]));
 		const onclear = vi.fn();
-		render(MergeRequestList, { query: 'nothing like it', onclear });
+		render(MergeRequestList, { viewFilters: { mrs: { draft: 'yes' } }, onclear });
 		await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
 		expect(onclear).toHaveBeenCalled();
 	});
 
 	it('says when none are open', async () => {
-		vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
+		list().mockImplementation(() => answer([]));
 		render(MergeRequestList, {});
 		expect(await screen.findByText('No open merge requests')).toBeInTheDocument();
 	});
 
 	it('shows the last run and how often it was processed', async () => {
-		vi.mocked(api.projects.mergeRequests).mockResolvedValue([
-			row(
-				{ iid: 3, title: 'Reviewed' },
-				{
-					runs: 2,
-					run: { id: 'r1', state: 'completed', flow: 'reviewer', createdAt: '2026-11-01T00:00:00Z' }
-				}
-			)
-		]);
+		list().mockImplementation(() =>
+			answer([
+				row(
+					{ iid: 3, title: 'Reviewed' },
+					{
+						runs: 2,
+						run: {
+							id: 'r1',
+							state: 'completed',
+							flow: 'reviewer',
+							createdAt: '2026-11-01T00:00:00Z'
+						}
+					}
+				)
+			])
+		);
 		render(MergeRequestList, { projectId: 'p1' });
 		expect(await screen.findByText('processed by apothecary 2 times')).toBeInTheDocument();
 		expect(screen.getByText(/reviewer ·/)).toBeInTheDocument();
@@ -101,29 +303,31 @@ describe('MergeRequestList', () => {
 	});
 
 	it('marks an archived last run beside its outcome', async () => {
-		vi.mocked(api.projects.mergeRequests).mockResolvedValue([
-			row(
-				{ iid: 3, title: 'Reviewed' },
-				{
-					runs: 1,
-					run: {
-						id: 'r1',
-						state: 'abandoned',
-						archived: true,
-						flow: 'reviewer',
-						createdAt: '2026-11-01T00:00:00Z'
+		list().mockImplementation(() =>
+			answer([
+				row(
+					{ iid: 3, title: 'Reviewed' },
+					{
+						runs: 1,
+						run: {
+							id: 'r1',
+							state: 'abandoned',
+							archived: true,
+							flow: 'reviewer',
+							createdAt: '2026-11-01T00:00:00Z'
+						}
 					}
-				}
-			)
-		]);
+				)
+			])
+		);
 		render(MergeRequestList, { projectId: 'p1' });
 		expect(await screen.findByText('Abandoned')).toBeInTheDocument();
 		expect(screen.getByText('archived')).toBeInTheDocument();
 	});
 
 	it('names a workshop whose repository will not answer, and still shows the rest', async () => {
-		vi.mocked(api.projects.mergeRequests).mockImplementation((id) =>
-			id === 'p2' ? Promise.reject(new Error('no token')) : Promise.resolve([row({ title: 'Ok' })])
+		list().mockImplementation((id) =>
+			id === 'p2' ? Promise.reject(new Error('no token')) : answer([row({ title: 'Ok' })])
 		);
 		render(MergeRequestList, {});
 		expect(
@@ -132,22 +336,32 @@ describe('MergeRequestList', () => {
 		expect(screen.getByText('no token')).toBeInTheDocument();
 		expect(screen.getByText('Ok')).toBeInTheDocument();
 
-		vi.mocked(api.projects.mergeRequests).mockResolvedValue([]);
+		list().mockImplementation(() => answer([]));
 		await userEvent.click(screen.getByRole('button', { name: /Retry/ }));
 		await waitFor(() =>
 			expect(screen.queryByText('Could not list the merge requests of docs')).toBeNull()
 		);
 	});
 
+	it('names the repository too when it is not the primary', async () => {
+		fleet.projects = [aWorkshop({ id: 'p1', name: 'shop', repos: [site] })];
+		list().mockImplementation(() => Promise.reject(new Error('gone')));
+		render(MergeRequestList, { projectId: 'p1', viewFilters: { repo: 'site' } });
+		expect(
+			await screen.findByText('Could not list the merge requests of shop (site)')
+		).toBeInTheDocument();
+		expect(screen.queryByText('No open merge requests')).not.toBeInTheDocument();
+	});
+
 	it('reads again every thirty seconds, unless the tab is hidden', async () => {
 		vi.useFakeTimers();
 		render(MergeRequestList, {});
 		await vi.advanceTimersByTimeAsync(0);
-		expect(api.projects.mergeRequests).toHaveBeenCalledTimes(2);
+		expect(list()).toHaveBeenCalledTimes(2);
 		await vi.advanceTimersByTimeAsync(30_000);
-		expect(api.projects.mergeRequests).toHaveBeenCalledTimes(4);
+		expect(list()).toHaveBeenCalledTimes(4);
 		vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
 		await vi.advanceTimersByTimeAsync(30_000);
-		expect(api.projects.mergeRequests).toHaveBeenCalledTimes(4);
+		expect(list()).toHaveBeenCalledTimes(4);
 	});
 });

@@ -37,7 +37,7 @@ vi.mock('$lib/api', () => ({
 
 const first = aTicketRow({ key: 'PROJ-1', title: 'First ticket' });
 const second = aTicketRow({ key: 'PROJ-2', title: 'Second ticket' });
-const page = (tickets: ReturnType<typeof aTicketRow>[]) => ({ tickets, next: '' });
+const page = (tickets: ReturnType<typeof aTicketRow>[]) => ({ tickets, next: '', warnings: [] });
 
 function open(over: { projectId?: string } = {}) {
 	const props = bound({ open: true, projectId: '', ...over });

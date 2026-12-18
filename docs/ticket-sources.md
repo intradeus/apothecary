@@ -8,8 +8,12 @@ starts on the internal tracker. Several workshops may share one source: they
 see the same tickets.
 
 **A remote source is read live, never copied.** The workshop's ticket list is
-the tracker's list (by default what the tracker shows as assigned to you; a
-done filter, open by default, and a search box narrow it), and a ticket page is
+the tracker's list, narrowed by nothing you did not set: the **All** tab shows
+every ticket the integration's scope covers, and a saved **view** (a sub-tab
+of its own: assignee — *me*, a named user or unassigned — project, statuses,
+types, labels, done, free text) narrows it with the tracker's own query, *me*
+being the integration's account. A filter the tracker cannot apply is named
+above the list, never ignored silently. A ticket page is
 the issue as it is now: title, description, status, type, labels, comments and
 files come from the tracker. Title, description and type are edited there;
 a status, label or comment changed here is written to the tracker. Reads go through one

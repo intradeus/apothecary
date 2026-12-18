@@ -36,6 +36,7 @@ import {
 	system,
 	tickets,
 	users,
+	views,
 	workspace
 } from './index';
 
@@ -121,7 +122,10 @@ describe('a list the engine answers null', () => {
 		],
 		['projects', () => projects.list(), 'listProjects'],
 		['branches', () => projects.branches('p'), 'listProjectBranches'],
-		['merge requests', () => projects.mergeRequests('p'), 'listProjectMrs'],
+		['ticket labels', () => projects.ticketLabels('p'), 'listWorkshopTicketLabels'],
+		['merge request labels', () => projects.mrLabels('p'), 'listProjectMrLabels'],
+		['views', () => views.list('tickets'), 'listMyViews'],
+		['a new view order', () => views.reorder('tickets', []), 'reorderMyViews'],
 		['secrets', () => projects.secrets('p'), 'listProjectSecrets'],
 		['members', () => projects.members('p'), 'listMembers'],
 		['permissions', () => auth.permissions(), 'listPermissions'],
@@ -169,6 +173,19 @@ describe('a list the engine answers null', () => {
 			() => projects.tickets('p').then((p) => p.tickets),
 			'listWorkshopTickets',
 			{ tickets: null }
+		],
+		[
+			'a page of tickets’ warnings',
+			() => projects.tickets('p').then((p) => p.warnings),
+			'listWorkshopTickets',
+			{ tickets: null, warnings: null }
+		],
+		['merge requests', () => projects.mergeRequests('p'), 'listProjectMrs', { mrs: null }],
+		[
+			'merge requests’ warnings',
+			() => projects.mergeRequestList('p').then((p) => p.warnings),
+			'listProjectMrs',
+			{ mrs: null, warnings: null }
 		],
 		[
 			'a tracker’s statuses',
@@ -794,6 +811,55 @@ describe('what each call sends', () => {
 			});
 		});
 
+		it('passes a view and its filters on, lists repeated, and reads the warnings', async () => {
+			const warning = { filter: 'assignee', reason: 'the internal tracker has no assignee' };
+			const fn = reply(
+				'listWorkshopTickets',
+				answer({ tickets: null, next: '', warnings: [warning] })
+			);
+			await expect(
+				projects.tickets('p', {
+					view: 'v1',
+					done: 'open',
+					assignee: '@me',
+					project: 'ABC',
+					status: ['To Do', 'Doing'],
+					type: ['Bug'],
+					label: ['ui']
+				})
+			).resolves.toMatchObject({ warnings: [warning] });
+			expect(fn).toHaveBeenCalledWith({
+				path: { id: 'p' },
+				query: {
+					view: 'v1',
+					done: 'open',
+					assignee: '@me',
+					project: 'ABC',
+					status: ['To Do', 'Doing'],
+					type: ['Bug'],
+					label: ['ui']
+				}
+			});
+		});
+
+		it('says a filter cleared over a view’s, and leaves one not given off', async () => {
+			const fn = reply('listWorkshopTickets', answer({ tickets: null, next: '' }));
+			await projects.tickets('p', { view: 'v1', q: '', label: [], assignee: '' });
+			// An empty list goes as one empty value: the serializer drops [].
+			expect(fn).toHaveBeenCalledWith({
+				path: { id: 'p' },
+				query: { view: 'v1', q: '', label: [''], assignee: '' }
+			});
+			await projects.tickets('p', { view: 'v1' });
+			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { view: 'v1' } });
+		});
+
+		it('reads the source’s labels', async () => {
+			const fn = reply('listWorkshopTicketLabels', answer(['bug', 'ui']));
+			await expect(projects.ticketLabels('p')).resolves.toEqual(['bug', 'ui']);
+			expect(fn).toHaveBeenCalledWith({ path: { id: 'p' } });
+		});
+
 		it('reads one ticket by its key, from the tracker now only when asked', async () => {
 			const fn = reply(
 				'getWorkshopTicket',
@@ -982,11 +1048,58 @@ describe('what each call sends', () => {
 		});
 
 		it('filters merge requests by repository only when told', async () => {
-			const fn = reply('listProjectMrs', answer([]));
+			const fn = reply('listProjectMrs', answer({ mrs: [], warnings: [] }));
 			await projects.mergeRequests('p');
 			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: undefined });
 			await projects.mergeRequests('p', 'r');
 			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { repo: 'r' } });
+		});
+
+		it('reads the rows of the merge requests list', async () => {
+			const info = { ref: { IID: 7, URL: 'u' }, title: 't', author: 'a', source: 's', target: 'm' };
+			reply('listProjectMrs', answer({ mrs: [{ mr: info, runs: 0 }], warnings: [] }));
+			await expect(projects.mergeRequests('p')).resolves.toMatchObject([{ mr: { iid: 7 } }]);
+		});
+
+		it('lists merge requests through a view and filters, with the warnings', async () => {
+			const warning = { filter: 'approved', reason: 'the host does not say' };
+			const fn = reply('listProjectMrs', answer({ mrs: null, warnings: [warning] }));
+			await expect(
+				projects.mergeRequestList('p', 'docs', {
+					view: 'v1',
+					state: 'merged',
+					author: '@me',
+					draft: 'no',
+					label: ['bug']
+				})
+			).resolves.toEqual({ mrs: [], warnings: [warning] });
+			expect(fn).toHaveBeenLastCalledWith({
+				path: { id: 'p' },
+				query: {
+					repo: 'docs',
+					view: 'v1',
+					state: 'merged',
+					author: '@me',
+					draft: 'no',
+					label: ['bug']
+				}
+			});
+			await projects.mergeRequestList('p', undefined, { q: 'retry' });
+			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { q: 'retry' } });
+			// Cleared over the view's: an empty list is still said.
+			await projects.mergeRequestList('p', undefined, { view: 'v1', q: '', label: [] });
+			expect(fn).toHaveBeenLastCalledWith({
+				path: { id: 'p' },
+				query: { view: 'v1', q: '', label: [''] }
+			});
+		});
+
+		it('reads the repository host’s labels, by repository only when told', async () => {
+			const fn = reply('listProjectMrLabels', answer(['bug']));
+			await expect(projects.mrLabels('p')).resolves.toEqual(['bug']);
+			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: undefined });
+			await projects.mrLabels('p', 'docs');
+			expect(fn).toHaveBeenLastCalledWith({ path: { id: 'p' }, query: { repo: 'docs' } });
 		});
 
 		it('sets a secret and starts a check', async () => {
@@ -2889,5 +3002,69 @@ describe('custom model providers', () => {
 			models: ['acme-large'],
 			warning: undefined
 		});
+	});
+});
+
+describe('views', () => {
+	const wireView = {
+		id: 'v1',
+		user_id: 'u1',
+		kind: 'tickets',
+		name: 'My TODO',
+		position: 0,
+		filters: { done: 'open', tickets: { assignee: { me: true } } },
+		created_at: 'c',
+		updated_at: 'u'
+	};
+	const view = {
+		id: 'v1',
+		kind: 'tickets',
+		name: 'My TODO',
+		position: 0,
+		filters: { done: 'open', tickets: { assignee: { me: true } } }
+	};
+
+	it('lists one’s views of a kind', async () => {
+		const fn = reply('listMyViews', answer([wireView]));
+		await expect(views.list('tickets')).resolves.toEqual([view]);
+		expect(fn).toHaveBeenCalledWith({ query: { kind: 'tickets' } });
+	});
+
+	it('creates a view of a kind', async () => {
+		const fn = reply('createMyView', answer(wireView));
+		const filters = { done: 'open' as const, tickets: { assignee: { me: true } } };
+		await expect(views.create({ kind: 'tickets', name: 'My TODO', filters })).resolves.toEqual(
+			view
+		);
+		expect(fn).toHaveBeenCalledWith({ body: { kind: 'tickets', name: 'My TODO', filters } });
+	});
+
+	it('updates a view’s name and filters', async () => {
+		const fn = reply('updateMyView', answer({ ...wireView, name: 'Mine' }));
+		await expect(views.update('v1', { name: 'Mine', filters: {} })).resolves.toMatchObject({
+			name: 'Mine'
+		});
+		expect(fn).toHaveBeenCalledWith({ path: { id: 'v1' }, body: { name: 'Mine', filters: {} } });
+	});
+
+	it('reorders one’s views of a kind', async () => {
+		const fn = reply(
+			'reorderMyViews',
+			answer([
+				{ ...wireView, id: 'v2', position: 0 },
+				{ ...wireView, position: 1 }
+			])
+		);
+		await expect(views.reorder('tickets', ['v2', 'v1'])).resolves.toMatchObject([
+			{ id: 'v2' },
+			{ id: 'v1', position: 1 }
+		]);
+		expect(fn).toHaveBeenCalledWith({ body: { kind: 'tickets', ids: ['v2', 'v1'] } });
+	});
+
+	it('deletes a view', async () => {
+		const fn = reply('deleteMyView');
+		await views.remove('v1');
+		expect(fn).toHaveBeenCalledWith({ path: { id: 'v1' } });
 	});
 });

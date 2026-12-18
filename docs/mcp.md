@@ -133,7 +133,7 @@ changes something says so to the client (`readOnlyHint` false), and
 | Tool | Does |
 |---|---|
 | `list_workshops`, `get_workshop`, `list_workshop_branches` | reads workshops and their repository's branches |
-| `list_tickets`, `get_ticket`, `list_ticket_comments`, `list_ticket_statuses`, `list_ticket_types` | reads a workshop's tickets, from its ticket source |
+| `list_tickets`, `get_ticket`, `list_ticket_comments`, `list_ticket_statuses`, `list_ticket_types`, `list_ticket_labels` | reads a workshop's tickets, from its ticket source; `list_tickets` takes the ticket list's filters (assignee, project, status, type, label, done, a saved view) |
 | `create_ticket`, `update_ticket` | files and edits a ticket on a workshop's built-in tracker |
 | `list_ticket_versions`, `get_ticket_version` | reads a ticket's kept versions (the newest 100 saves that changed it), who made each and what it changed |
 | `restore_ticket_version` | restores one on the built-in tracker, as a new version (a remote tracker's issue is changed there) |

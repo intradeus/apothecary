@@ -16,6 +16,7 @@ import (
 	"apothecary/internal/engine"
 	"apothecary/internal/flow/builtin"
 	"apothecary/internal/platform/filestore"
+	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/project/tickets"
@@ -90,6 +91,9 @@ type TicketPage struct {
 	Tickets []TicketRow `json:"tickets"`
 	// Next is the following page's cursor; "" on the last one.
 	Next string `json:"next"`
+	// Warnings are the filters the ticket source could not apply: the
+	// page is what the others select.
+	Warnings []repoport.Unapplied `json:"warnings"`
 }
 
 // TicketSourceRef names a ticket source integration.
@@ -401,22 +405,29 @@ func (s *Server) seen(ctx context.Context, ws workshop, issue trackerport.Source
 	return &t
 }
 
-// listWorkshopTickets is one page of the workshop's source, live.
+// listWorkshopTickets is one page of the workshop's source, live: the
+// caller's view's filters, if one is named, each replaced by its filter
+// parameter when that is present. Without a view, done is open unless the
+// done parameter says otherwise: what the other callers (the terminal
+// client, list_tickets) take a bare list to be. A view's workshop is only
+// where the page opens it; the list read is the path's.
 func (s *Server) listWorkshopTickets(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.workshop(w, r)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	sq := trackerport.SearchQuery{Text: q.Get("q"), Done: trackerport.DoneOpen, Cursor: q.Get("cursor")}
-	switch q.Get("done") {
-	case "", "open":
-	case "done":
-		sq.Done = trackerport.DoneOnly
-	case "any":
-		sq.Done = trackerport.DoneAny
-	default:
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("done %q: open, done or any", q.Get("done")))
+	sq := trackerport.SearchQuery{Done: trackerport.DoneOpen, Cursor: q.Get("cursor")}
+	if id := q.Get("view"); id != "" {
+		v, ok := s.myView(w, r, id, confstore.ViewKindTickets)
+		if !ok {
+			return
+		}
+		sq.Text, sq.Done, sq.Filter = v.Filters.Text, v.Filters.Done, v.Filters.Tickets
+	}
+	p := filterParams{q: q}
+	if p.tickets(&sq); p.err != nil {
+		writeErr(w, http.StatusBadRequest, p.err.Error())
 		return
 	}
 	if v := q.Get("limit"); v != "" {
@@ -437,7 +448,26 @@ func (s *Server) listWorkshopTickets(w http.ResponseWriter, r *http.Request) {
 		confErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, TicketPage{Tickets: rows, Next: page.Next})
+	writeJSON(w, http.StatusOK, TicketPage{Tickets: rows, Next: page.Next, Warnings: nonNilUnapplied(page.Unapplied)})
+}
+
+// listWorkshopTicketLabels is the labels of the workshop's ticket source
+// that a ticket filter may name: the internal tracker's in use, a remote
+// tracker's list (none from one that cannot list them).
+func (s *Server) listWorkshopTicketLabels(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.workshop(w, r)
+	if !ok {
+		return
+	}
+	labels, err := s.Live.Labels(r.Context(), ws.source.ID, r.URL.Query().Get("refresh") == "1")
+	if err != nil {
+		ws.fail(w, err)
+		return
+	}
+	if labels == nil {
+		labels = []string{}
+	}
+	writeJSON(w, http.StatusOK, labels)
 }
 
 // checkBaseBranch refuses a base branch git would refuse.
@@ -940,16 +970,27 @@ func (s *Server) ticketRoutes() []Route {
 		{Method: "GET", Path: "/api/projects/{id}/tickets", ID: "listWorkshopTickets", Tag: tagTickets,
 			Summary: "One page of a workshop's tickets, read live from its ticket source",
 			Doc: "Each row carries its local record's id, base branch and active run (in any workshop) when the issue has a record. " +
+				"The filters combine with AND and go to the tracker as its own query; one it cannot apply (an assignee or a project on the internal tracker, which has neither) is left out and named in warnings. " +
+				"view reads one of the caller's saved views; a filter parameter that is present replaces the view's. Without a view, done is open unless given. " +
 				"A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.",
 			Query: []Param{
-				{Name: "q", Doc: "free-text query"},
-				{Name: "done", Doc: "open (default), done or any", Enum: []string{"open", "done", "any"}},
+				viewParam,
+				textParam,
+				{Name: repoport.FilterDone, Doc: "open, done or any; absent = the view's, else open", Enum: []string{"open", "done", "any"}},
+				{Name: repoport.FilterAssignee, Doc: userParamDoc("whom the ticket is assigned to", true)},
+				{Name: repoport.FilterProject, Doc: "the tracker's project: a Jira project key, a GitHub owner/repo, a GitLab project path (present: replaces the view's)"},
+				{Name: repoport.FilterStatus, Doc: "a status name (ticket-statuses); repeat for more, any of them (present: replaces the view's)", Repeated: true},
+				{Name: repoport.FilterType, Doc: "a type name (ticket-types); repeat for more, any of them (present: replaces the view's)", Repeated: true},
+				labelParam,
 				{Name: "cursor", Doc: "the previous page's next"},
 				{Name: "limit", Doc: "page size (default: the tracker's)", Type: "integer"},
 				refresh,
 			},
 			Handler: s.listWorkshopTickets, Returns: TicketPage{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.TicketRead,
-			Tool: &Tool{Name: "list_tickets", Doc: "One page of a workshop's tickets, read from its ticket source (the built-in tracker or a remote one). Open tickets unless done says otherwise; q searches the text. Each row has the ticket's key, title, status and the run working on it, if any. Pass next back as cursor for the following page.", Args: map[string]string{"id": argWorkshop}}},
+			Tool: &Tool{Name: "list_tickets", Doc: "One page of a workshop's tickets, read from its ticket source (the built-in tracker or a remote one): every ticket, whoever it is assigned to, unless filtered. " +
+				"Open tickets unless done says otherwise; q searches the text; assignee (@me for yourself as the tracker knows you, @none, or a username), project, status, type (names from list_ticket_statuses and list_ticket_types) and label narrow it, all together; " +
+				"view applies one of your saved views. A filter the tracker cannot apply is named in warnings instead. " +
+				"Each row has the ticket's key, title, status and the run working on it, if any. Pass next back as cursor for the following page.", Args: map[string]string{"id": argWorkshop}}},
 		{Method: "POST", Path: "/api/projects/{id}/tickets", ID: "createWorkshopTicket", Tag: tagTickets,
 			Summary: "Create a ticket on a workshop's internal tracker",
 			Doc:     "A workshop reading a remote tracker creates its tickets there (400).",
@@ -969,6 +1010,13 @@ func (s *Server) ticketRoutes() []Route {
 			Query:   []Param{refresh},
 			Handler: s.listWorkshopTicketTypes, Returns: TrackerTypeList{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.TicketRead,
 			Tool: &Tool{Name: "list_ticket_types", Doc: "The issue types a workshop's tickets can have.", Args: map[string]string{"id": argWorkshop}}},
+		{Method: "GET", Path: "/api/projects/{id}/ticket-labels", ID: "listWorkshopTicketLabels", Tag: tagTickets,
+			Summary: "The labels a workshop's tickets can be filtered by",
+			Doc: "The internal tracker's labels in use, or a remote tracker's list (none from one that cannot list them), sorted; read by anyone who reads the workshop's tickets. " +
+				"A tracker holding off for its rate limit with nothing cached is 503 with Retry-After.",
+			Query:   []Param{refresh},
+			Handler: s.listWorkshopTicketLabels, Returns: []string{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.TicketRead,
+			Tool: &Tool{Name: "list_ticket_labels", Doc: "The labels a workshop's tickets can be filtered by.", Args: map[string]string{"id": argWorkshop}}},
 		{Method: "GET", Path: one, ID: "getWorkshopTicket", Tag: tagTickets,
 			Summary: "One ticket of a workshop's source, by its key",
 			Doc:     "Read live; a record takes what the issue shows now. An issue the tracker does not have is 404.",

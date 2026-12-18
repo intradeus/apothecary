@@ -279,15 +279,19 @@ func parseTime(s string) time.Time {
 	return time.Time{}
 }
 
-// Search runs the JQL derived from the operator's free text and done filter
-// (see JQL) and returns one page of the matching issues, most recently
-// updated first.
+// Search runs the JQL derived from the operator's free text, done filter and
+// ticket filter (see JQL) and returns one page of the matching issues, most
+// recently updated first. Every ticket filter is expressible in JQL, so the
+// page never reports one Unapplied.
 //
 // A BARE ISSUE NUMBER ("2624") is resolved first, the way Jira's own quick
 // search does it: JQL has no way to match a key by its number half, so the
-// candidate keys are built from the project(s) in scope and looked up
-// directly. Those lead the first page; whatever the text search also finds
-// follows.
+// candidate keys are built from the filter's project, else the project(s)
+// in scope, and looked up directly (numberHits). Those lead the first page;
+// whatever the text search also finds follows. Under a ticket filter the
+// hits are re-checked through JQL (`key in (…)` is safe there: every key in
+// it exists), since only Jira can tell whether an issue is assigned to
+// currentUser().
 func (c *Client) Search(ctx context.Context, q trackerport.SearchQuery) (trackerport.SearchPage, error) {
 	limit := q.Limit
 	if limit <= 0 || limit > 100 {
@@ -295,13 +299,9 @@ func (c *Client) Search(ctx context.Context, q trackerport.SearchQuery) (tracker
 	}
 	var page trackerport.SearchPage
 	if n := issueNumber(q.Text); n != "" && q.Cursor == "" {
-		for _, t := range c.byNumber(ctx, n) {
-			if doneMatches(q.Done, t.Done) {
-				page.Tickets = append(page.Tickets, t)
-			}
-		}
+		page.Tickets = c.numberHits(ctx, n, q)
 	}
-	issues, next, err := c.search(ctx, c.JQL(q.Text, q.Done), q.Cursor, limit)
+	issues, next, err := c.search(ctx, c.JQL(q), q.Cursor, limit)
 	if err != nil {
 		// A number that already resolved to a real issue is a good answer on
 		// its own; don't discard it because the text half failed.
@@ -333,6 +333,54 @@ func doneMatches(f trackerport.DoneFilter, done bool) bool {
 		return done
 	}
 	return true
+}
+
+// numberHits is byNumber narrowed to the query's done and ticket filters.
+// The candidate projects are the filter's own project when it names one by
+// its key (a view scoped to a project outside the recent ones still finds
+// its tickets by number), else the ones in scope (scopeProjects). The done
+// state is on the fetched issue; a ticket filter — the project's included,
+// with the configured filter ANDed by buildJQL — is re-asked of Jira, and a
+// failure there drops the hits (best-effort, like byNumber).
+func (c *Client) numberHits(ctx context.Context, number string, q trackerport.SearchQuery) []trackerport.SourceTicket {
+	var projects []string
+	if p := strings.TrimSpace(q.Filter.Project); projectKeyRe.MatchString(p) {
+		projects = []string{strings.ToUpper(p)}
+	} else {
+		projects = c.scopeProjects(ctx)
+	}
+	hits := c.byNumber(ctx, projects, number)
+	if len(hits) == 0 {
+		return nil
+	}
+	if len(filterClauses(q.Filter)) == 0 {
+		var out []trackerport.SourceTicket
+		for _, t := range hits {
+			if doneMatches(q.Done, t.Done) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	keys := make([]string, len(hits))
+	for i, t := range hits {
+		keys[i] = quoteJQL(t.Key)
+	}
+	issues, _, err := c.search(ctx, c.buildJQL("key in ("+strings.Join(keys, ", ")+")", q.Done, q.Filter), "", len(hits))
+	if err != nil {
+		return nil
+	}
+	keep := map[string]bool{}
+	for _, i := range issues {
+		keep[i.Key] = true
+	}
+	var out []trackerport.SourceTicket
+	for _, t := range hits {
+		if keep[t.Key] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Search cursors name the endpoint that answered the previous page: the
@@ -428,13 +476,12 @@ func issueNumber(query string) string {
 	return q
 }
 
-// byNumber resolves a bare issue number against the projects in scope. JQL
+// byNumber resolves a bare issue number against the candidate projects. JQL
 // cannot match a key by its number half, and `key in (…)` errors outright on a
 // key that doesn't exist — so each candidate is fetched directly and a 404 is
 // simply "not that project". Best-effort: errors yield no hits rather than
 // failing the search the operator asked for.
-func (c *Client) byNumber(ctx context.Context, number string) []trackerport.SourceTicket {
-	projects := c.scopeProjects(ctx)
+func (c *Client) byNumber(ctx context.Context, projects []string, number string) []trackerport.SourceTicket {
 	var (
 		mu   sync.Mutex
 		wg   sync.WaitGroup
@@ -509,6 +556,9 @@ func (c *Client) scopeProjects(ctx context.Context) []string {
 // maxNumberProbes caps how many projects a bare number is tried against — one
 // GET each, so this is the latency budget of an interactive search box.
 const maxNumberProbes = 8
+
+// projectKeyRe is a Jira project key ("ABC", "ZED_2"), as a key's first half.
+var projectKeyRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 var (
 	projectEqRe = regexp.MustCompile(`(?i)\bproject\s*=\s*"?([A-Za-z][A-Za-z0-9_]*)"?`)
@@ -622,22 +672,22 @@ func (c *Client) OpenAttachment(ctx context.Context, a trackerport.SourceAttachm
 
 var issueKeyRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-[0-9]+$`)
 
-// JQL turns the picker's free text and done filter into JQL, scoped by the
-// configured filter:
+// JQL turns a search query into JQL, scoped by the configured filter. The
+// free text becomes one clause:
 //   - an issue key ("PROJ-123") looks that issue up directly;
 //   - a "jql:" prefix passes the rest through verbatim (the power-user hatch);
 //   - anything else is a text search;
-//   - empty means "assigned to me" — the useful default when the operator
-//     opens the picker with nothing typed.
+//   - empty adds no clause at all — there is no implicit "assigned to me";
+//     that is the explicit Filter.Assignee Me now.
 //
-// The done filter is ANDed on as a statusCategory clause. An ORDER BY is
-// kept at the end (the written one, else the filter's) or appended.
-func (c *Client) JQL(query string, done trackerport.DoneFilter) string {
-	query = normalizeQuery(query)
+// The done filter is ANDed on as a statusCategory clause and each ticket
+// filter as its own clause (see filterClauses). An ORDER BY is kept at the
+// end (the written one, else the configured filter's) or appended.
+func (c *Client) JQL(q trackerport.SearchQuery) string {
+	query := normalizeQuery(q.Text)
 	var clause string
 	switch {
-	case query == "":
-		clause = "assignee = currentUser()"
+	case query == "": // no text clause
 	case issueKeyRe.MatchString(query):
 		clause = "key = " + quoteJQL(strings.ToUpper(query))
 	default:
@@ -647,6 +697,14 @@ func (c *Client) JQL(query string, done trackerport.DoneFilter) string {
 		}
 		clause = "text ~ " + quoteJQL(query+"*")
 	}
+	return c.buildJQL(clause, q.Done, q.Filter)
+}
+
+// buildJQL ANDs the configured filter, a text clause, the done clause and
+// the ticket filter's clauses. The configured filter and the text clause are
+// written JQL — either may hold an OR — so each is parenthesized once it has
+// company; the generated clauses are single comparisons and stand bare.
+func (c *Client) buildJQL(clause string, done trackerport.DoneFilter, f trackerport.TicketFilter) string {
 	filter, filterOrder := splitOrderBy(c.cfg.JQL)
 	clause, order := splitOrderBy(clause)
 	if order == "" {
@@ -655,22 +713,29 @@ func (c *Client) JQL(query string, done trackerport.DoneFilter) string {
 	if order == "" {
 		order = "ORDER BY updated DESC"
 	}
-	var parts []string
-	for _, p := range []string{filter, clause, doneClause(done)} {
+	var written, generated []string
+	for _, p := range []string{filter, clause} {
 		if p != "" {
-			parts = append(parts, p)
+			written = append(written, p)
 		}
 	}
-	where := ""
-	if len(parts) == 1 {
-		where = parts[0]
-	} else if len(parts) > 1 {
-		where = "(" + strings.Join(parts, ") AND (") + ")"
+	if d := doneClause(done); d != "" {
+		generated = append(generated, d)
 	}
-	if where == "" {
+	generated = append(generated, filterClauses(f)...)
+	var parts []string
+	if len(written)+len(generated) == 1 {
+		parts = append(written, generated...)
+	} else {
+		for _, w := range written {
+			parts = append(parts, "("+w+")")
+		}
+		parts = append(parts, generated...)
+	}
+	if len(parts) == 0 {
 		return order
 	}
-	return where + " " + order
+	return strings.Join(parts, " AND ") + " " + order
 }
 
 // doneClause is the JQL for a done filter; "" for any.
@@ -682,6 +747,50 @@ func doneClause(f trackerport.DoneFilter) string {
 		return "statusCategory = Done"
 	}
 	return ""
+}
+
+// filterClauses renders a ticket filter as JQL comparisons, one per set
+// field and one per label (labels are all-of), every value a quoted string
+// literal. Me is Jira's own currentUser(); a named assignee goes through as
+// written (Cloud matches an accountId there, a display name may not).
+// Blank list entries are skipped.
+func filterClauses(f trackerport.TicketFilter) []string {
+	var out []string
+	if p := strings.TrimSpace(f.Project); p != "" {
+		out = append(out, "project = "+quoteJQL(p))
+	}
+	switch a := f.Assignee; {
+	case a.Me:
+		out = append(out, "assignee = currentUser()")
+	case a.None:
+		out = append(out, "assignee is EMPTY")
+	case strings.TrimSpace(a.Name) != "":
+		out = append(out, "assignee = "+quoteJQL(strings.TrimSpace(a.Name)))
+	}
+	if l := quoteList(f.Statuses); l != "" {
+		out = append(out, "status in ("+l+")")
+	}
+	if l := quoteList(f.Types); l != "" {
+		out = append(out, "issuetype in ("+l+")")
+	}
+	for _, l := range f.Labels {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, "labels = "+quoteJQL(l))
+		}
+	}
+	return out
+}
+
+// quoteList renders the non-blank values as a comma-separated list of JQL
+// string literals; "" when there are none.
+func quoteList(vs []string) string {
+	var q []string
+	for _, v := range vs {
+		if v = strings.TrimSpace(v); v != "" {
+			q = append(q, quoteJQL(v))
+		}
+	}
+	return strings.Join(q, ", ")
 }
 
 // orderByRe finds a JQL ORDER BY once string literals are blanked out.
@@ -796,8 +905,39 @@ func (c *Client) Types(ctx context.Context) ([]trackerport.RemoteType, error) {
 	return out, nil
 }
 
+// labelPages bounds Labels: a site with more than labelPages × labelPageSize
+// labels gets the first ones rather than an unbounded walk.
+const (
+	labelPageSize = 1000
+	labelPages    = 20
+)
+
+// Labels lists the site's labels (GET /label, paged by startAt until
+// isLast), for the ticket filter editor.
+func (c *Client) Labels(ctx context.Context) ([]string, error) {
+	var out []string
+	start := 0
+	for range labelPages {
+		var page struct {
+			Values []string `json:"values"`
+			IsLast bool     `json:"isLast"`
+		}
+		path := fmt.Sprintf("%s/label?startAt=%d&maxResults=%d", c.apiBase(), start, labelPageSize)
+		if _, err := c.api(ctx, http.MethodGet, path, nil, &page); err != nil {
+			return nil, err
+		}
+		out = append(out, page.Values...)
+		if page.IsLast || len(page.Values) == 0 {
+			break
+		}
+		start += len(page.Values)
+	}
+	return out, nil
+}
+
 var (
 	_ trackerport.TicketSource     = (*Client)(nil)
 	_ trackerport.TicketMetadata   = (*Client)(nil)
 	_ trackerport.TicketByRemoteID = (*Client)(nil)
+	_ trackerport.TicketLabels     = (*Client)(nil)
 )

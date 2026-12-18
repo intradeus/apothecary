@@ -1209,17 +1209,26 @@ export type MrBase = {
 };
 
 export type MrInfo = {
+	approved?: boolean | null;
+	assignees?: Array<string>;
 	author: string;
 	body?: string;
 	draft?: boolean;
 	fork?: boolean;
 	head: string;
 	head_ref: string;
+	labels?: Array<string>;
 	ref: MrRef;
+	reviewers?: Array<string>;
 	source: string;
 	state: string;
 	target: string;
 	title: string;
+};
+
+export type MrListPage = {
+	mrs: Array<MrRow> | null;
+	warnings: Array<Unapplied> | null;
 };
 
 export type MrLive = {
@@ -1238,6 +1247,18 @@ export type MrLive = {
 	state: string;
 	target?: string;
 	url: string;
+};
+
+export type MrQuery = {
+	approved?: string;
+	assignee?: UserMatch;
+	author?: UserMatch;
+	draft?: string;
+	labels?: Array<string>;
+	reviewer?: UserMatch;
+	state?: string;
+	target?: string;
+	text?: string;
 };
 
 export type MrRef = {
@@ -2441,6 +2462,14 @@ export type TicketDetail = {
 	url?: string;
 };
 
+export type TicketFilter = {
+	assignee?: UserMatch;
+	labels?: Array<string>;
+	project?: string;
+	statuses?: Array<string>;
+	types?: Array<string>;
+};
+
 export type TicketLabelsRequest = {
 	labels: Array<string> | null;
 };
@@ -2454,6 +2483,7 @@ export type TicketLink = {
 export type TicketPage = {
 	next: string;
 	tickets: Array<TicketRow> | null;
+	warnings: Array<Unapplied> | null;
 };
 
 export type TicketRecord = {
@@ -2624,6 +2654,11 @@ export type TriggerHold = {
 	why: string;
 };
 
+export type Unapplied = {
+	filter: string;
+	reason: string;
+};
+
 export type UpdateFlowRequest = {
 	layout?: unknown;
 	yaml: string;
@@ -2659,6 +2694,12 @@ export type UserCreateRequest = {
 	role?: string;
 };
 
+export type UserMatch = {
+	me?: boolean;
+	name?: string;
+	none?: boolean;
+};
+
 export type UserUpdateRequest = {
 	disabled?: boolean | null;
 	email?: string;
@@ -2692,6 +2733,37 @@ export type VersionMember = {
 	hash: string;
 	name: string;
 	skill_id: string;
+};
+
+export type View = {
+	created_at: string;
+	filters: ViewFilters;
+	id: string;
+	kind: string;
+	name: string;
+	position: number;
+	updated_at: string;
+	user_id: string;
+};
+
+export type ViewFilters = {
+	done?: string;
+	mrs?: MrQuery;
+	repo?: string;
+	text?: string;
+	tickets?: TicketFilter;
+	workshop?: string;
+};
+
+export type ViewOrder = {
+	ids: Array<string> | null;
+	kind: string;
+};
+
+export type ViewRequest = {
+	filters: ViewFilters;
+	kind?: string;
+	name: string;
 };
 
 export type WorkshopRef = {
@@ -7131,6 +7203,214 @@ export type ListMyTokenCallsResponses = {
 
 export type ListMyTokenCallsResponse = ListMyTokenCallsResponses[keyof ListMyTokenCallsResponses];
 
+export type ListMyViewsData = {
+	body?: never;
+	path?: never;
+	query?: {
+		/**
+		 * tickets or merge_requests; absent = both
+		 */
+		kind?: 'tickets' | 'merge_requests';
+	};
+	url: '/api/me/views';
+};
+
+export type ListMyViewsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListMyViewsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<View> | null;
+};
+
+export type ListMyViewsResponse = ListMyViewsResponses[keyof ListMyViewsResponses];
+
+export type CreateMyViewData = {
+	body: ViewRequest;
+	path?: never;
+	query?: never;
+	url: '/api/me/views';
+};
+
+export type CreateMyViewErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type CreateMyViewResponses = {
+	/**
+	 * Created
+	 */
+	201: View;
+};
+
+export type CreateMyViewResponse = CreateMyViewResponses[keyof CreateMyViewResponses];
+
+export type DeleteMyViewData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/me/views/{id}';
+};
+
+export type DeleteMyViewErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type DeleteMyViewResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type DeleteMyViewResponse = DeleteMyViewResponses[keyof DeleteMyViewResponses];
+
+export type UpdateMyViewData = {
+	body: ViewRequest;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/me/views/{id}';
+};
+
+export type UpdateMyViewErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type UpdateMyViewResponses = {
+	/**
+	 * OK
+	 */
+	200: View;
+};
+
+export type UpdateMyViewResponse = UpdateMyViewResponses[keyof UpdateMyViewResponses];
+
+export type ReorderMyViewsData = {
+	body: ViewOrder;
+	path?: never;
+	query?: never;
+	url: '/api/me/views/order';
+};
+
+export type ReorderMyViewsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ReorderMyViewsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<View> | null;
+};
+
+export type ReorderMyViewsResponse = ReorderMyViewsResponses[keyof ReorderMyViewsResponses];
+
 export type ListNoticesData = {
 	body?: never;
 	path?: never;
@@ -9248,6 +9528,53 @@ export type LeaveProjectResponses = {
 
 export type LeaveProjectResponse = LeaveProjectResponses[keyof LeaveProjectResponses];
 
+export type ListProjectMrLabelsData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: {
+		/**
+		 * the repository: "repo" (the default) for the primary, an extra repository's name
+		 */
+		repo?: string;
+	};
+	url: '/api/projects/{id}/mr-labels';
+};
+
+export type ListProjectMrLabelsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListProjectMrLabelsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<string> | null;
+};
+
+export type ListProjectMrLabelsResponse =
+	ListProjectMrLabelsResponses[keyof ListProjectMrLabelsResponses];
+
 export type ListProjectMrsData = {
 	body?: never;
 	path: {
@@ -9258,6 +9585,46 @@ export type ListProjectMrsData = {
 		 * the repository: "repo" (the default) for the primary, an extra repository's name
 		 */
 		repo?: string;
+		/**
+		 * one of the caller's saved views of this list (GET /api/me/views): its filters, which the other parameters override; another person's is 404, one of the other list 400
+		 */
+		view?: string;
+		/**
+		 * open, merged, closed or any; absent = the view's, else open
+		 */
+		state?: 'open' | 'merged' | 'closed' | 'any';
+		/**
+		 * whom the merge request is assigned to: @me (the integration's own account) or a username; empty = anyone (present: replaces the view's)
+		 */
+		assignee?: string;
+		/**
+		 * who opened it: @me (the integration's own account) or a username; empty = anyone (present: replaces the view's)
+		 */
+		author?: string;
+		/**
+		 * who is asked to review it: @me (the integration's own account) or a username; empty = anyone (present: replaces the view's)
+		 */
+		reviewer?: string;
+		/**
+		 * yes: drafts only, no: no drafts; empty = either (present: replaces the view's)
+		 */
+		draft?: 'yes' | 'no';
+		/**
+		 * yes: approved only, no: not approved; empty = either (present: replaces the view's)
+		 */
+		approved?: 'yes' | 'no';
+		/**
+		 * the branch it merges into (present: replaces the view's)
+		 */
+		target?: string;
+		/**
+		 * a label; repeat for more, every one must be on it (present: replaces the view's)
+		 */
+		label?: Array<string>;
+		/**
+		 * free text (present: replaces the view's)
+		 */
+		q?: string;
 	};
 	url: '/api/projects/{id}/mrs';
 };
@@ -9289,7 +9656,7 @@ export type ListProjectMrsResponses = {
 	/**
 	 * OK
 	 */
-	200: Array<MrRow> | null;
+	200: MrListPage;
 };
 
 export type ListProjectMrsResponse = ListProjectMrsResponses[keyof ListProjectMrsResponses];
@@ -9700,6 +10067,53 @@ export type ListProjectSkillsetsResponses = {
 export type ListProjectSkillsetsResponse =
 	ListProjectSkillsetsResponses[keyof ListProjectSkillsetsResponses];
 
+export type ListWorkshopTicketLabelsData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: {
+		/**
+		 * 1 = read the tracker now rather than the cached copy
+		 */
+		refresh?: '1';
+	};
+	url: '/api/projects/{id}/ticket-labels';
+};
+
+export type ListWorkshopTicketLabelsErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListWorkshopTicketLabelsResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<string> | null;
+};
+
+export type ListWorkshopTicketLabelsResponse =
+	ListWorkshopTicketLabelsResponses[keyof ListWorkshopTicketLabelsResponses];
+
 export type ListWorkshopTicketStatusesData = {
 	body?: never;
 	path: {
@@ -9801,13 +10215,37 @@ export type ListWorkshopTicketsData = {
 	};
 	query?: {
 		/**
-		 * free-text query
+		 * one of the caller's saved views of this list (GET /api/me/views): its filters, which the other parameters override; another person's is 404, one of the other list 400
+		 */
+		view?: string;
+		/**
+		 * free text (present: replaces the view's)
 		 */
 		q?: string;
 		/**
-		 * open (default), done or any
+		 * open, done or any; absent = the view's, else open
 		 */
 		done?: 'open' | 'done' | 'any';
+		/**
+		 * whom the ticket is assigned to: @me (the integration's own account), @none, or a username; empty = anyone (present: replaces the view's)
+		 */
+		assignee?: string;
+		/**
+		 * the tracker's project: a Jira project key, a GitHub owner/repo, a GitLab project path (present: replaces the view's)
+		 */
+		project?: string;
+		/**
+		 * a status name (ticket-statuses); repeat for more, any of them (present: replaces the view's)
+		 */
+		status?: Array<string>;
+		/**
+		 * a type name (ticket-types); repeat for more, any of them (present: replaces the view's)
+		 */
+		type?: Array<string>;
+		/**
+		 * a label; repeat for more, every one must be on it (present: replaces the view's)
+		 */
+		label?: Array<string>;
 		/**
 		 * the previous page's next
 		 */

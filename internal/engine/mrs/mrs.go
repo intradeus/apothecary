@@ -28,9 +28,40 @@ func New(resolver resolution.Resolver, runs *run.Reader) *Service {
 	return &Service{Resolver: resolver, Runs: runs}
 }
 
-// ListMRs is the open merge requests of a project's repository ("" = the
-// primary), for a person picking one to start a run on.
-func (s *Service) ListMRs(ctx context.Context, projectID, repo string) ([]repoport.MRInfo, error) {
+// ListMRs is the merge requests of a project's repository ("" = the
+// primary) matching q, for a person picking one to start a run on. A *me*
+// match (assignee, author, reviewer) is resolved here, through the
+// integration's Whoami, so the adapter only ever sees a username.
+func (s *Service) ListMRs(ctx context.Context, projectID, repo string, q repoport.MRQuery) (repoport.MRList, error) {
+	res, err := s.Resolver.Resolve(ctx, projectID)
+	if err != nil {
+		return repoport.MRList{}, err
+	}
+	defer res.Close()
+	if repo == "" {
+		repo = event.PrimaryCheckoutName
+	}
+	repoHost := res.RepoHostFor(repo)
+	if repoHost == nil {
+		return repoport.MRList{}, fmt.Errorf("no integration reaches repository %q", repo)
+	}
+	if q.Assignee.Me || q.Author.Me || q.Reviewer.Me {
+		me, err := repoHost.Whoami(ctx)
+		if err != nil {
+			return repoport.MRList{}, fmt.Errorf("repository %q: who the integration acts as, for a filter on me: %w", repo, err)
+		}
+		for _, m := range []*repoport.UserMatch{&q.Assignee, &q.Author, &q.Reviewer} {
+			if m.Me {
+				*m = repoport.UserMatch{Name: me}
+			}
+		}
+	}
+	return repoHost.ListMRs(ctx, q)
+}
+
+// Labels is the labels a project's repository ("" = the primary) offers a
+// merge request filter; none from a host that does not list them.
+func (s *Service) Labels(ctx context.Context, projectID, repo string) ([]string, error) {
 	res, err := s.Resolver.Resolve(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -43,7 +74,11 @@ func (s *Service) ListMRs(ctx context.Context, projectID, repo string) ([]repopo
 	if repoHost == nil {
 		return nil, fmt.Errorf("no integration reaches repository %q", repo)
 	}
-	return repoHost.ListMRs(ctx)
+	ll, ok := repoHost.(repoport.LabelLister)
+	if !ok {
+		return nil, nil
+	}
+	return ll.Labels(ctx)
 }
 
 // MR reads one merge request of a project's repository ("" = the primary).
@@ -185,7 +220,8 @@ func (s *Service) MRStatuses(ctx context.Context, runID string) ([]MRLive, error
 		}
 		mrs, ok := open[l.Repo]
 		if !ok {
-			mrs, _ = res.RepoHostFor(l.Repo).ListMRs(ctx)
+			list, _ := res.RepoHostFor(l.Repo).ListMRs(ctx, repoport.MRQuery{})
+			mrs = list.MRs
 			open[l.Repo] = mrs
 		}
 		l.StackedOn = repoport.StackedOn(l.Target, mrs)

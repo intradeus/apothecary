@@ -46,7 +46,7 @@ type Runs interface {
 // MRs is what a merge_request automation reads: a repository's open merge
 // requests, and who the repository host integration is.
 type MRs interface {
-	ListMRs(ctx context.Context, projectID, repo string) ([]repoport.MRInfo, error)
+	ListMRs(ctx context.Context, projectID, repo string, q repoport.MRQuery) (repoport.MRList, error)
 	RepoHostUser(ctx context.Context, projectID, repo string) (string, error)
 }
 
@@ -177,6 +177,13 @@ func (w *Watcher) pollTracker(ctx context.Context, a confstore.Automation) (bool
 		return false, fmt.Errorf("workshop: %w", err)
 	}
 	q := trackerport.SearchQuery{Text: a.Query, Done: trackerport.DoneOpen, Limit: w.limit()}
+	// An automation with no query has always watched the tickets assigned
+	// to the integration's account; the trackers no longer assume that, so
+	// it is said here. The internal tracker has no assignee: it answers the
+	// filter as unapplied and lists every ticket, as it always did.
+	if a.Query == "" {
+		q.Filter.Assignee = repoport.UserMatch{Me: true}
+	}
 	var errs []string
 	fired := false
 	claimed := 0
@@ -268,10 +275,11 @@ func activeRun(err error) (string, bool) {
 // and description as its work; no ticket is made. Drafts wait until they
 // are marked ready; the integration's own merge requests are never picked.
 func (w *Watcher) pollMRs(ctx context.Context, a confstore.Automation) (bool, error) {
-	mrs, err := w.MRs.ListMRs(ctx, a.ProjectID, a.Repo)
+	list, err := w.MRs.ListMRs(ctx, a.ProjectID, a.Repo, repoport.MRQuery{})
 	if err != nil {
 		return false, fmt.Errorf("list merge requests: %w", err)
 	}
+	mrs := list.MRs
 	me, err := w.MRs.RepoHostUser(ctx, a.ProjectID, a.Repo)
 	if err != nil {
 		return false, fmt.Errorf("repository account: %w", err)

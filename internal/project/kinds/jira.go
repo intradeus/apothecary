@@ -46,7 +46,7 @@ EXACTLY what this integration calls — the reads:
 2. POST /rest/api/3/search/jql (older sites: GET /rest/api/3/search) — a workshop's ticket list and search, a page at a time, and tracker_query automations.
 3. GET /rest/api/3/issue/{KEY}?fields=summary,description,status,issuetype,assignee,updated,labels,attachment — one issue: the ticket page and a run's start.
 4. GET the attachment content URL returned by (3) — copies the files a run is given.
-5. GET /rest/api/3/status and GET /rest/api/3/issuetype — the status and type lists.
+5. GET /rest/api/3/status, GET /rest/api/3/issuetype and GET /rest/api/3/label — the status, type and label lists (a view's filters offer them).
 6. GET /issue/{KEY}/comment — an issue's comments.
 And the writes, each only when a flow runs the named tracker action (or you change the ticket's status, labels or comments in apothecary):
 7. ticket_transition: GET /issue/{KEY}?fields=status, GET /issue/{KEY}/transitions, POST /issue/{KEY}/transitions.

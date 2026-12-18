@@ -53,12 +53,15 @@ func TestEveryRouteDeclaresItsAccess(t *testing.T) {
 	}
 	idParam := regexp.MustCompile(`\{(id|pid)\}`)
 	// Routes whose id is checked inside the handler rather than by scope:
-	// the token belongs to the caller by construction (DeleteToken takes
-	// the user id), the user routes are the admin's.
+	// the token (and the view) belongs to the caller by construction
+	// (DeleteToken and the view methods take the user id), the user
+	// routes are the admin's.
 	inHandler := map[string]bool{
 		"DELETE /api/me/tokens/{id}":    true,
 		"DELETE /api/me/ssh-keys/{id}":  true,
 		"GET /api/me/tokens/{id}/calls": true,
+		"PUT /api/me/views/{id}":        true,
+		"DELETE /api/me/views/{id}":     true,
 	}
 	for _, rt := range (&Server{}).routes() {
 		where := rt.Method + " " + rt.Path
