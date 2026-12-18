@@ -2,6 +2,37 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v7.2.0 (2026-12-18)
+
+### Features
+
+- **views**: save filtered views as sub-tabs on tickets and MRs
+- **sandbox**: reserve each sandbox's full size and wait for capacity
+- **flow**: post reviews as threads only, without a summary
+
+### Fixes
+
+- **views**: hold GitHub issue filters against typed search text
+- **views**: keep GitHub issue search to the source's repositories
+- **views**: keep GitHub MR search to the workshop's repository
+- **views**: keep a write pending from a closed sheet out of the next one
+- **views**: wait for a linked view and let an empty filter clear it
+- **views**: resolve a short GitHub issue key in the view's project
+- **views**: find a ticket by its key or number under a view's filter
+- **views**: send view writes in order and scope GitLab keys to a project
+- **views**: read GitLab approval per MR and let All override a view
+- **views**: honour filters on GitLab key lookups and lock view creates
+- **sandbox**: destroy a capacity waiter's leftovers when its flow drifts
+- **sandbox**: keep a capacity waiter's leftovers when aborted mid-load
+- **sandbox**: destroy a capacity waiter's leftovers when its run cannot load
+- **sandbox**: keep a capacity waiter's leftovers when its runtime is refused
+- **sandbox**: archive a capacity waiter aborted before provisioning
+- **sandbox**: record a run behind the capacity line as waiting
+- **sandbox**: settle a capacity waiter across a pause and a restart
+- **github**: reconcile a review's notes by their own markers
+- **github**: never report an all-skipped review as already posted
+- **cpui**: list the sidebar's workshops by name, not by live runs
+
 ## v7.1.0 (2026-12-14)
 
 ### Features
