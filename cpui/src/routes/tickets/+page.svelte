@@ -5,11 +5,10 @@
      picker is changed. On All, the search and the workshop picked save as
      a view. -->
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { to } from '$lib/core/urls';
 	import { fleet } from '$lib/app/fleet.svelte';
-	import { filtersEmpty, tidy, type View, type ViewFilters } from '$lib/domain/view';
+	import { filtersEmpty, tidy, type ViewFilters } from '$lib/domain/view';
 	import NewWorkshopLink from '$lib/workshop/NewWorkshopLink.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import NewTicketLink from '$lib/tickets/NewTicketLink.svelte';
@@ -21,26 +20,29 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Skeleton from '$lib/ui/Skeleton.svelte';
 	import ErrorCard from '$lib/ui/ErrorCard.svelte';
+	import { ActiveView } from '$lib/views/activeView.svelte';
 	import ManageViews from '$lib/views/ManageViews.svelte';
 	import ViewSheet from '$lib/views/ViewSheet.svelte';
+	import ViewGate from '$lib/views/ViewGate.svelte';
 	import ViewTabs from '$lib/views/ViewTabs.svelte';
-	import { ViewStore } from '$lib/views/views.svelte';
 
-	const views = new ViewStore('tickets');
+	// A view naming a workshop opens on it; another tab keeps the workshop
+	// picked, never the one shown for none (the first, or a view's own).
+	const active: ActiveView = new ActiveView(
+		'tickets',
+		() => page.url.searchParams.get('view') ?? '',
+		(id) =>
+			to.tickets({
+				project: views.byId(id)?.filters.workshop ? undefined : asked || undefined,
+				view: id
+			})
+	);
+	const views = active.store;
 	$effect(() => {
 		void views.load();
 	});
 
-	const viewId = $derived(page.url.searchParams.get('view') ?? '');
-	const view = $derived(views.byId(viewId));
-	// An id with no view of this person's behind it (deleted, mistyped): All.
-	const viewGone = $derived(!!viewId && views.loaded && !views.error && !view);
-	// A linked view is listed once the views are read, so the first read
-	// already carries its workshop and filters; while they cannot be read,
-	// nothing is listed in its place, unless the view is known all the same
-	// (one saved here since).
-	const viewPending = $derived(!!viewId && !views.loaded);
-	const viewFailed = $derived(!!viewId && views.loaded && !!views.error && !view);
+	const view = $derived(active.view);
 	const viewWorkshop = $derived(view?.filters.workshop ?? '');
 	const asked = $derived(page.url.searchParams.get('project') ?? '');
 	// The view's workshop is gone, and no picked one stands in for it.
@@ -58,37 +60,16 @@
 		fleet.projects.map((p) => ({ value: p.id, label: p.name }))
 	);
 
-	// A view naming a workshop opens on it; another tab keeps the workshop
-	// picked, never the one shown for none (the first, or a view's own).
-	const href = (id?: string) =>
-		to.tickets({
-			project: views.byId(id)?.filters.workshop ? undefined : asked || undefined,
-			view: id
-		});
-	const go = (url: string) =>
-		void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
-
 	function setProject(id: string) {
-		go(to.tickets({ project: id, view: view?.id }));
+		active.go(to.tickets({ project: id, view: view?.id }));
 	}
 
-	let sheetOpen = $state(false);
-	let manageOpen = $state(false);
-	// The view the sheet edits; none = a new one, from `startFrom`.
-	let editing = $state<View | undefined>();
-	let startFrom = $state<ViewFilters>({});
-	function openSheet(v?: View, from: ViewFilters = {}) {
-		editing = v;
-		startFrom = v?.filters ?? from;
-		sheetOpen = true;
-	}
 	// The search the list shows, and what All lists as a view's filters: it
 	// and the workshop picked (the first, shown when none is, is no choice).
 	let search = $state('');
 	const allFilters = $derived<ViewFilters>(
 		tidy({ workshop: fleet.projectById.has(asked) ? asked : '', text: search }) ?? {}
 	);
-	const ondeleted = (id: string) => id === viewId && go(href());
 </script>
 
 <svelte:head><title>{t('page.tickets.title')}</title></svelte:head>
@@ -133,31 +114,28 @@
 		<ViewTabs
 			views={views.views}
 			active={view?.id ?? ''}
-			{href}
-			onnew={() => openSheet()}
-			onmanage={() => (manageOpen = true)}
-			onedit={() => openSheet(view)}
+			href={active.href}
+			onnew={() => active.openNew()}
+			onmanage={() => (active.manageOpen = true)}
+			onedit={() => active.openSheet(view)}
 			onsaveas={filtersEmpty('tickets', allFilters)
 				? undefined
-				: () => openSheet(undefined, allFilters)}
+				: () => active.openSheet(undefined, allFilters)}
 		/>
-		{#if views.error && !viewFailed}
+		{#if views.error && !active.failed}
 			<Callout hue="warning">{t('filters.viewsError', { error: views.error })}</Callout>
 		{/if}
-		{#if viewGone}
+		{#if active.gone}
 			<Callout hue="warning">{t('filters.viewGone')}</Callout>
 		{:else if workshopGone}
 			<Callout hue="warning">{t('filters.workshopGone', { name: project.name })}</Callout>
 		{/if}
-		{#if viewPending}
-			<Skeleton pane lines={6} />
-		{:else if viewFailed}
-			<ErrorCard
-				cause={t('filters.viewLoadError')}
-				detail={views.error}
-				onretry={() => void views.load()}
-			/>
-		{:else}
+		<ViewGate
+			pending={active.pending}
+			failed={active.failed}
+			error={views.error}
+			onretry={() => void views.load()}
+		>
 			<TicketList projectId={project.id} viewFilters={view?.filters} bind:search>
 				{#snippet filters()}
 					<span class="sel">
@@ -172,20 +150,21 @@
 				{#snippet empty()}{@render newTicket('')}{/snippet}
 				{#snippet action()}{@render newTicket('page-action phone-only')}{/snippet}
 			</TicketList>
-		{/if}
+		</ViewGate>
 		<ViewSheet
 			store={views}
-			bind:open={sheetOpen}
-			view={editing}
-			filters={startFrom}
-			onsaved={(v) => go(href(v.id))}
-			{ondeleted}
+			bind:open={active.sheetOpen}
+			view={active.editing}
+			filters={active.startFrom}
+			fresh={active.fresh}
+			onsaved={active.onsaved}
+			ondeleted={active.ondeleted}
 		>
 			{#snippet editor({ filters, onchange })}
 				<TicketFilterEditor {filters} {onchange} projectId={project.id} />
 			{/snippet}
 		</ViewSheet>
-		<ManageViews store={views} bind:open={manageOpen} {ondeleted} />
+		<ManageViews store={views} bind:open={active.manageOpen} ondeleted={active.ondeleted} />
 	{/if}
 </div>
 

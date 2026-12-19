@@ -174,12 +174,9 @@ export default {
 	'workshop.automations.colLast': 'Last',
 	'workshop.automations.kindTracker': 'tracker query',
 	'workshop.mrs.lede':
-		'What the repository brings in: its open merge requests, and the runs done on each. Start a run on one with any configuration of this workshop whose flow begins on a merge request.',
+		'What every repository of this workshop brings in: its merge requests — the open ones, or what a view picks — and the runs done on each. Start a run on one with any configuration of this workshop whose flow begins on a merge request.',
 	'workshop.mrs.noConfiguration':
 		'No configuration of this workshop starts on a merge request — configure a flow that does (operates_on: merge_request) under Configurations.',
-	'workshop.mrs.loadError': 'Could not list the merge requests',
-	'workshop.mrs.emptyTitle': 'No open merge requests',
-	'workshop.mrs.emptyText': 'When one is opened in this repository, it shows here.',
 	'workshop.mrs.colMR': 'Merge request',
 	'workshop.mrs.colBranch': 'Branch',
 	'workshop.mrs.colRuns': 'Last run',
@@ -196,8 +193,6 @@ export default {
 		'Runs that have this merge request in their data: started on it, or the run that opened it.',
 	'workshop.mrs.onHost': 'Open on the repository host',
 	'workshop.mrs.noRun': 'no run yet',
-	'workshop.mrs.allRuns_one': '{count} run',
-	'workshop.mrs.allRuns_other': 'all {count} runs',
 	'workshop.mrs.start': 'Start a run',
 	'workshop.mrs.pick': 'Start on !{iid} with',
 	'workshop.mrs.started': '{name} started on !{iid}',

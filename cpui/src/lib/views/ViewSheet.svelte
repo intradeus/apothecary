@@ -26,6 +26,7 @@
 		open = $bindable(false),
 		view,
 		filters,
+		fresh = false,
 		editor,
 		onsaved,
 		ondeleted
@@ -36,6 +37,9 @@
 		view?: View;
 		/** Where the editor starts: the view's filters, or All's. */
 		filters: ViewFilters;
+		/** A New view, whatever its filters start from (a workshop's tab
+		 *  starts one on its workshop): never "Save as view". */
+		fresh?: boolean;
 		editor: Snippet<[{ filters: ViewFilters; onchange: (f: ViewFilters) => void }]>;
 		onsaved?: (v: View) => void;
 		ondeleted?: (id: string) => void;
@@ -89,7 +93,7 @@
 	}
 
 	/** Opened on All with filters set: they are what gets saved. */
-	const saveAs = $derived(!view && !filtersEmpty(store.kind, filters));
+	const saveAs = $derived(!view && !fresh && !filtersEmpty(store.kind, filters));
 	const title = $derived(
 		view ? t('views.sheet.edit') : saveAs ? t('views.sheet.saveAs') : t('views.sheet.new')
 	);

@@ -7,7 +7,8 @@
 	// list. A row opens the merge request's page, where a run is started on
 	// it. A repository that will not answer says so above the rest, which
 	// still show. Read again every thirty seconds while the tab is visible.
-	import { untrack } from 'svelte';
+	// A host may end each row with an action of its own (a workshop's Start).
+	import { untrack, type Snippet } from 'svelte';
 	import { errorMessage } from '$lib/core/errors';
 	import { api } from '$lib/api';
 	import { fleet } from '$lib/app/fleet.svelte';
@@ -35,7 +36,8 @@
 		viewFilters = {},
 		query = '',
 		count = $bindable(0),
-		onclear
+		onclear,
+		action
 	}: {
 		/** Only this workshop's, when set. */
 		projectId?: string;
@@ -48,6 +50,8 @@
 		count?: number;
 		/** Clears the search and the filter, from the "no match" state. */
 		onclear?: () => void;
+		/** A last column of the host's on each row: that row's own action. */
+		action?: Snippet<[{ projectId: string; repo: string; row: MergeRequestRow }]>;
 	} = $props();
 
 	/** The primary checkout's name; the API takes it as no repo at all. */
@@ -107,7 +111,10 @@
 		failures = failed;
 		warnings = [...said.values()];
 	}
-	const reload = () => untrack(() => load(sources, params));
+	/** Reads the list again, as it is: for a host that changed it (a run started). */
+	export function reload() {
+		return untrack(() => load(sources, params));
+	}
 
 	// The search goes out once typing pauses, not on every key.
 	$effect(() => {
@@ -167,14 +174,15 @@
 {:else}
 	<section class="pane">
 		<div class="rows">
-			<div class="r head" class:all={!projectId}>
+			<div class="r head" class:all={!projectId} class:act={!!action}>
 				<span>{t('workshop.mrs.colMR')}</span>
 				{#if !projectId}<span class="wide-only">{t('page.mr.colWorkshop')}</span>{/if}
 				<span class="wide-only">{t('workshop.mrs.colBranch')}</span>
 				<span>{t('workshop.mrs.colRuns')}</span>
+				{#if action}<span></span>{/if}
 			</div>
 			{#each shown as { projectId: pid, repo, row } (`${pid}/${repo}/${row.mr.iid}`)}
-				<div class="r" class:all={!projectId}>
+				<div class="r" class:all={!projectId} class:act={!!action}>
 					<span class="mr">
 						<a class="linklike truncate" href={to.mergeRequest(pid, row.mr.iid, repo || undefined)}
 							><span class="mono faint wide-only">!{row.mr.iid}</span> {row.mr.title}</a
@@ -205,6 +213,9 @@
 							<span class="faint">{t('workshop.mrs.noRun')}</span>
 						{/if}
 					</span>
+					{#if action}
+						<span class="acts">{@render action({ projectId: pid, repo, row })}</span>
+					{/if}
 				</div>
 			{/each}
 		</div>
@@ -226,6 +237,12 @@
 	.r.all {
 		grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 1.2fr);
 	}
+	.r.act {
+		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+	}
+	.r.all.act {
+		grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+	}
 	.mr {
 		display: flex;
 		flex-direction: column;
@@ -243,11 +260,38 @@
 		gap: 8px;
 		min-width: 0;
 	}
-	/* A phone: the merge request and its run's state, the rest .wide-only. */
+	.acts {
+		display: flex;
+		justify-content: flex-end;
+	}
+	/* A phone: the merge request and its run's state, the rest .wide-only;
+	   a host's action beside both, the run's state then under the title. */
 	@media (max-width: 760px) {
 		.r,
-		.r.all {
+		.r.all,
+		.r.act,
+		.r.all.act {
 			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.r.act {
+			row-gap: 4px;
+		}
+		/* Its columns are gone; the rows say what they are. */
+		.head.act {
+			display: none;
+		}
+		.act .mr {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.act .last {
+			grid-column: 1;
+			grid-row: 2;
+		}
+		.acts {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+			align-self: center;
 		}
 	}
 </style>

@@ -88,8 +88,10 @@ export const to = {
 		`/merge-requests/${projectId}/${iid}${q({ repo })}`,
 	workshops: () => '/w',
 	newWorkshop: () => '/w/new',
-	workshop: (projectId: string, tab?: WorkshopTab) =>
-		`/w/${projectId}${tab && tab !== 'overview' ? `?tab=${tab}` : ''}`,
+	/** A workshop's page on a tab; `view` is a saved view's tab on Tickets
+	 *  or Merge requests, never without a tab (another tab drops it). */
+	workshop: (projectId: string, tab?: WorkshopTab, opts?: { view?: string }) =>
+		`/w/${projectId}${tab && tab !== 'overview' ? q({ tab, view: opts?.view }) : ''}`,
 	workshopSettings: (projectId: string) => `/w/${projectId}?tab=settings`,
 	/** The artifacts library across workshops; `query` holds its filters
 	 *  (`$lib/artifacts-ui/query`). */

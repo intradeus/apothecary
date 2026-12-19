@@ -107,6 +107,18 @@ describe('ViewSheet', () => {
 		expect(api.views.create).toHaveBeenCalledWith({ kind: 'tickets', name: 'Bugs', filters });
 	});
 
+	it('is a New view when the page starts one on filters of its own', async () => {
+		const s = await store([]);
+		vi.mocked(api.views.create).mockResolvedValue(aView({ id: 'v3', name: 'Here' }));
+		const filters: ViewFilters = { workshop: 'w1' };
+		render(ViewSheet, { store: s, open: true, filters, fresh: true, editor });
+
+		expect(sheet()).toHaveAccessibleName('New view');
+		await userEvent.type(nameField(), 'Here');
+		await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(api.views.create).toHaveBeenCalledWith({ kind: 'tickets', name: 'Here', filters });
+	});
+
 	it('edits a view: its name and filters to start, saved in place', async () => {
 		const v = aView();
 		const s = await store([v]);

@@ -21,7 +21,8 @@ vi.mock('$app/state', async () => {
 });
 vi.mock('$lib/api', () => ({
 	api: {
-		projects: { get: vi.fn(), list: vi.fn() },
+		projects: { get: vi.fn(), list: vi.fn(), tickets: vi.fn() },
+		views: { list: vi.fn() },
 		configurations: { list: vi.fn(), defaults: vi.fn() },
 		integrations: { list: vi.fn() },
 		runs: { list: vi.fn() },
@@ -124,6 +125,20 @@ describe('the workshop page', () => {
 		expect(links[i + 1]).toHaveTextContent(/^Automations/);
 		expect(artifactsTab()).toHaveAttribute('href', '/w/p1?tab=artifacts');
 		expect(artifactsTab()).toHaveAttribute('aria-current', 'page');
+	});
+
+	it('keeps a saved view to its own tab: the section links drop it', async () => {
+		vi.mocked(api.views.list).mockResolvedValue([]);
+		vi.mocked(api.projects.tickets).mockResolvedValue({ tickets: [], next: '', warnings: [] });
+		await visit('/w/p1?tab=tickets&view=v1');
+		const link = (name: RegExp) =>
+			within(screen.getByRole('navigation', { name: 'Workshop sections' })).getByRole('link', {
+				name
+			});
+		expect(link(/^Tickets/)).toHaveAttribute('aria-current', 'page');
+		expect(link(/^Tickets/)).toHaveAttribute('href', '/w/p1?tab=tickets');
+		expect(link(/^Runs/)).toHaveAttribute('href', '/w/p1?tab=runs');
+		expect(link(/^Overview/)).toHaveAttribute('href', '/w/p1');
 	});
 
 	it("shows the library of the page's workshop, not of the one the URL names", async () => {
