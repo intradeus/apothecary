@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { tick } from 'svelte';
+import { createRawSnippet, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { fleet } from '$lib/app/fleet.svelte';
@@ -96,6 +96,42 @@ describe('MergeRequestList', () => {
 		expect(screen.getByText('site: feat/style')).toBeInTheDocument();
 		expect(screen.getByText('Add keys')).toBeInTheDocument();
 		expect(list().mock.calls.map((c) => c[1])).toEqual([undefined, 'site']);
+	});
+
+	it('ends each row with the host’s action, given the row and its repository', async () => {
+		fleet.projects = [aWorkshop({ id: 'p1', name: 'shop', repos: [site] })];
+		list().mockImplementation((_id, repo) =>
+			answer([row({ iid: repo ? 5 : 1, title: repo ? 'Restyle' : 'Add keys' })])
+		);
+		const action = createRawSnippet<[{ projectId: string; repo: string; row: MergeRequestRow }]>(
+			(a) => ({
+				render: () => `<button>Act ${a().projectId}/${a().repo || '-'}/${a().row.mr.iid}</button>`
+			})
+		);
+		const { container } = render(MergeRequestList, { projectId: 'p1', action });
+		expect(await screen.findByRole('button', { name: 'Act p1/-/1' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Act p1/site/5' })).toBeInTheDocument();
+		const head = container.querySelector('.r.head');
+		expect(head).toHaveClass('act');
+		expect(head?.children).toHaveLength(4);
+	});
+
+	it('has no action column when the host brings none', async () => {
+		const { container } = render(MergeRequestList, { projectId: 'p1' });
+		expect(await screen.findByText('Add keys')).toBeInTheDocument();
+		const head = container.querySelector('.r.head');
+		expect(head).not.toHaveClass('act');
+		expect(head?.children).toHaveLength(3);
+		expect(container.querySelector('.acts')).not.toBeInTheDocument();
+	});
+
+	it('reads every source again when the host asks', async () => {
+		const { component } = render(MergeRequestList, {});
+		await waitFor(() => expect(list()).toHaveBeenCalledTimes(2));
+		list().mockImplementation(() => answer([row({ iid: 7, title: 'Fresh' })]));
+		await component.reload();
+		expect(list()).toHaveBeenCalledTimes(4);
+		expect(await screen.findAllByText('Fresh')).toHaveLength(2);
 	});
 
 	it("keeps to the view's repository, the primary as no repo at all", async () => {

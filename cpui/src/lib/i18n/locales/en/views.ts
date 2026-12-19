@@ -8,6 +8,8 @@ export default {
 	'views.editShort': 'Edit',
 	'views.manage': 'Manage views',
 	'views.loadError': 'Couldn’t load your views',
+	// A workshop's own tab: the page's workshop over the one the view names.
+	'views.otherWorkshop': 'This view is for {workshop}; it is shown here on {here}.',
 
 	// The sheet: a new view, one being edited, or All's filters kept as one.
 	'views.sheet.new': 'New view',
