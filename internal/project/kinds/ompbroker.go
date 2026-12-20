@@ -44,12 +44,14 @@ const remoteRefreshSentinel = "__remote__"
 const (
 	brokerIntervalMs = 60_000
 	brokerSkewMs     = 300_000
-	// brokerFarFutureMs stands in for "never expires" (a GitHub token), as
-	// omp itself does: its schema wants a number.
-	brokerFarFuture = 10 * 365 * 24 * time.Hour
 	// brokerMaxWait bounds a snapshot long-poll.
 	brokerMaxWait = 25 * time.Second
 )
+
+// brokerNeverExpires stands in for "never expires" (a GitHub token), as omp
+// itself does: its schema wants a number. A fixed instant, not now plus a
+// span: the snapshot's generation must not move while no token does.
+var brokerNeverExpires = time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // Broker serves the auth-broker protocol over this harness's logins.
 func (h *ompHarness) Broker(register func(string)) http.Handler {
@@ -122,7 +124,6 @@ func (b *ompBroker) entries(ctx context.Context) ([]brokerEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := b.now()
 	var out []brokerEntry
 	for _, bc := range bind(providers.Omp, creds) {
 		if bc.Kind != providers.KindOAuth {
@@ -133,7 +134,7 @@ func (b *ompBroker) entries(ctx context.Context) ([]brokerEntry, error) {
 		}
 		exp := bc.Expires
 		if exp.IsZero() {
-			exp = now.Add(brokerFarFuture)
+			exp = brokerNeverExpires
 		}
 		var identity *string
 		if a := bc.Get(providers.ExtraAccountID); a != "" {
@@ -153,14 +154,13 @@ func (b *ompBroker) entries(ctx context.Context) ([]brokerEntry, error) {
 	return out, nil
 }
 
-// generation changes whenever a token does: the latest expiry, in seconds
-// (a refresh always moves it forward), plus the entry count.
+// generation changes whenever a token does: the sum of the expiries, in
+// seconds (a refresh always moves one forward, and a token that never
+// expires holds still), plus the entry count.
 func generation(es []brokerEntry) int64 {
 	var g int64
 	for _, e := range es {
-		if s := e.Credential.Expires / 1000; s > g {
-			g = s
-		}
+		g += e.Credential.Expires / 1000
 	}
 	return g + int64(len(es))
 }
