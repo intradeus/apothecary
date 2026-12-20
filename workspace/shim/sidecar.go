@@ -11,6 +11,7 @@ package main
 //	POST /agent/session   new or load a session; apply mode (agent) and model
 //	POST /agent/prompt    start a turn (async; ends with a turn_end event)
 //	POST /agent/cancel    cancel the session's turn in flight
+//	POST /agent/mute      mute (or unmute) a session between its stage's turns
 //	POST /agent/stop      kill the agent process
 //	GET  /agent/status    boot id, live sessions + costs, the turn in flight
 //	GET  /agent/events    NDJSON: buffered events after ?after=, then live
@@ -263,6 +264,7 @@ func (s *sidecar) routes() http.Handler {
 	mux.HandleFunc("POST /agent/session", s.agentSession)
 	mux.HandleFunc("POST /agent/prompt", s.agentPrompt)
 	mux.HandleFunc("POST /agent/cancel", s.agentCancel)
+	mux.HandleFunc("POST /agent/mute", s.agentMute)
 	mux.HandleFunc("POST /agent/stop", func(w http.ResponseWriter, r *http.Request) {
 		// A body naming a process stops that one (a session relaunched under
 		// new rules); none stops them all.
@@ -365,7 +367,7 @@ func (s *sidecar) agentPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch err := s.agent.prompt(req); {
-	case errors.Is(err, errBusy), errors.Is(err, errAgentGone):
+	case errors.Is(err, errBusy), errors.Is(err, errAgentGone), errors.Is(err, errMuted):
 		writeErrResp(w, http.StatusConflict, err.Error())
 	case err != nil:
 		writeErrResp(w, http.StatusBadRequest, err.Error())
@@ -385,6 +387,21 @@ func (s *sidecar) agentCancel(w http.ResponseWriter, r *http.Request) {
 		writeErrResp(w, http.StatusConflict, err.Error())
 		return
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// agentMute mutes or unmutes a session: idempotent, and a session the host
+// does not have is not an error (its process is gone, and the session with
+// it).
+func (s *sidecar) agentMute(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		Muted     bool   `json:"muted"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	s.agent.mute(req.SessionID, req.Muted)
 	w.WriteHeader(http.StatusNoContent)
 }
 

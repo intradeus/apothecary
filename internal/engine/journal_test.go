@@ -257,6 +257,40 @@ func TestBuildJournalReadsEachAttempt(t *testing.T) {
 	}
 }
 
+// What moved under a read_only attempt is its own: on review#2 here, each
+// look a line naming the paths per checkout, and its history line says the
+// tree changed under it; review#1, which saw nothing move, says nothing.
+func TestTheJournalSaysTheTreeChangedUnderAnAttempt(t *testing.T) {
+	evs := []event.Event{
+		{Payload: &event.StageStarted{StageID: "review", Attempt: 1}},
+		{Payload: &event.StageCompleted{StageID: "review"}},
+		{Payload: &event.StageStarted{StageID: "review", Attempt: 2}},
+		{Payload: &event.WorkingTreeChanged{StageID: "review", Attempt: 2, When: event.WhenQuestion,
+			Checkouts: []event.CheckoutEdits{{Checkout: "repo", Paths: []string{"a.go", "b.go"}}, {Checkout: "lib", Unknown: "its working copy could not be read"}}}},
+		{Payload: &event.WorkingTreeChanged{StageID: "review", Attempt: 2, When: event.WhenEnd,
+			Checkouts: []event.CheckoutEdits{{Checkout: "repo", Paths: []string{"c.go"}}}}},
+		{Payload: &event.WorkingTreeChanged{StageID: "gone", Attempt: 1, When: event.WhenEnd}},
+		{Payload: &event.StageCompleted{StageID: "review"}},
+	}
+	j := buildJournal(evs, nil, nil)
+	if got := attemptRecord(j, j.byAttempt["review#1"]); strings.Contains(got, "working tree") {
+		t.Errorf("review#1:\n%s", got)
+	}
+	got := attemptRecord(j, j.byAttempt["review#2"])
+	for _, want := range []string{
+		"Ended: completed; the working tree changed under it\n",
+		"The working tree changed under it (as its agent asked a question, seen by the engine): repo: a.go, b.go; lib: could not be determined — its working copy could not be read\n",
+		"The working tree changed under it (as it ended, seen by the engine): repo: c.go\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("review#2 missing %q:\n%s", want, got)
+		}
+	}
+	if h := historyBlock(j); !strings.Contains(h, "the latest: completed; the working tree changed under it [review#2]") {
+		t.Errorf("history:\n%s", h)
+	}
+}
+
 // Each decision reads in words: what the gate, the debug leaf, the manual
 // stage or the impasse did, and an answer the words do not know as itself.
 func TestDecisionWords(t *testing.T) {

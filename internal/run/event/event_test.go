@@ -102,6 +102,10 @@ func TestJSONKeysMatchSpec(t *testing.T) {
 			`{"ping_id":"d","type":"debug","question":"q","trees":{"repo":"aa"}}`},
 		{&HandEdits{PingID: "d", StageID: "test", Checkouts: []CheckoutEdits{{Checkout: "repo", Paths: []string{"go.sum"}}, {Checkout: "lib", Unknown: "gone"}}},
 			`{"ping_id":"d","stage_id":"test","checkouts":[{"checkout":"repo","paths":["go.sum"]},{"checkout":"lib","unknown":"gone"}]}`},
+		{&StageStarted{StageID: "review", Attempt: 2, Trees: map[string]string{"repo": "aa"}},
+			`{"stage_id":"review","attempt":2,"trees":{"repo":"aa"}}`},
+		{&WorkingTreeChanged{StageID: "review", Attempt: 2, When: WhenEnd, Trees: map[string]string{"repo": "bb"}, Checkouts: []CheckoutEdits{{Checkout: "repo", Paths: []string{"a.go"}}}},
+			`{"stage_id":"review","attempt":2,"when":"end","trees":{"repo":"bb"},"checkouts":[{"checkout":"repo","paths":["a.go"]}]}`},
 		{&PingAnswered{PingID: "p", Answer: "approve", AttachmentIDs: []string{"a1"},
 			Review: []ReviewComment{{Path: "artifacts/plan.md", StartLine: 2, EndLine: 3, Quote: "q", Body: "b", AttachmentIDs: []string{"a1"}}}},
 			`{"ping_id":"p","answer":"approve","attachment_ids":["a1"],"review":[{"path":"artifacts/plan.md","start_line":2,"end_line":3,"quote":"q","body":"b","attachment_ids":["a1"]}]}`},
@@ -211,7 +215,7 @@ func TestEveryRegisteredTypeRoundTrips(t *testing.T) {
 		&EnvRebuildCompleted{}, &EnvRebuildFailed{}, &ServiceStarted{}, &ServiceReady{}, &ServiceStopped{},
 		&ServiceFailed{}, &AgentSession{}, &AgentPrompted{}, &AgentMessage{}, &AgentTool{}, &AgentPlan{},
 		&AgentNotice{}, &MessageQueued{}, &MessageDelivered{}, &HoldTaken{Start: true}, &HoldReleased{}, &HoldOpened{},
-		&HandEdits{}, &EnvSlept{}, &EnvWoke{}, &EnvCapacityWait{},
+		&HandEdits{}, &WorkingTreeChanged{StageID: "s", When: WhenEnd}, &EnvSlept{}, &EnvWoke{}, &EnvCapacityWait{},
 	}
 	seen := map[Type]bool{}
 	for _, p := range payloads {

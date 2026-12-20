@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -221,17 +222,25 @@ func (r *Runner) Run(ctx context.Context, env envport.EnvID, spec agentport.Agen
 	if in.ReadOnly && r.p.ReadOnlyBy == ReadOnlyByMode {
 		mode = r.p.ReadOnlyMode
 	}
-	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc, Mode: mode, Model: spec.Model, MCPServers: mcp, ReadOnly: in.ReadOnly})
+	// Held: the session starts muted, and is unmuted only just before it is
+	// driven. One this never gets the id of (the request cancelled or timed
+	// out before the answer came) or never drives stays muted: the engine
+	// has no id to mute it by.
+	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc, Mode: mode, Model: spec.Model, MCPServers: mcp, ReadOnly: in.ReadOnly, Held: true})
 	if err != nil {
 		return agentport.AgentResult{}, fmt.Errorf("%s: %w", r.p.Harness, err)
 	}
+	s := agentport.SessionID(sess.SessionID)
 	prompt := in.Prompt
 	if r.p.Preamble != nil {
 		pre, err := r.p.Preamble(ctx, env, spec)
 		if err != nil {
-			return agentport.AgentResult{Session: agentport.SessionID(sess.SessionID)}, err
+			return agentport.AgentResult{Session: s}, err
 		}
 		prompt = pre + prompt
+	}
+	if err := r.unmute(ctx, c, s); err != nil {
+		return agentport.AgentResult{Session: s}, err
 	}
 	return r.drive(ctx, c, st.Proc, sess.SessionID, sess.CostUSD, prompt, "", "", in)
 }
@@ -261,7 +270,7 @@ func (r *Runner) Resume(ctx context.Context, env envport.EnvID, s agentport.Sess
 	if in.Attempt != nil {
 		spec = *in.Attempt
 	}
-	req := sidecar.SessionRequest{SessionID: string(s), Proc: st.Proc, MCPServers: mcp, ReadOnly: in.ReadOnly, Model: spec.Model}
+	req := sidecar.SessionRequest{SessionID: string(s), Proc: st.Proc, MCPServers: mcp, ReadOnly: in.ReadOnly, Model: spec.Model, Held: true}
 	if r.p.Mode != nil {
 		req.Mode = r.p.Mode(spec)
 	}
@@ -271,6 +280,11 @@ func (r *Runner) Resume(ctx context.Context, env envport.EnvID, s agentport.Sess
 	sess, err := c.Session(ctx, req)
 	if err != nil {
 		return agentport.AgentResult{Session: s}, fmt.Errorf("%s: resume session: %w: %w", r.p.Harness, agentport.ErrSessionGone, err)
+	}
+	// Unmuted only now, about to be driven: a setup that failed above leaves
+	// s muted, whatever the engine opens in its place.
+	if err := r.unmute(ctx, c, s); err != nil {
+		return agentport.AgentResult{Session: s}, err
 	}
 	return r.drive(ctx, c, st.Proc, sess.SessionID, sess.CostUSD, in.Prompt, "", "", in)
 }
@@ -335,6 +349,10 @@ func (r *Runner) Reattach(ctx context.Context, env envport.EnvID, s agentport.Se
 	if err != nil {
 		return agentport.AgentResult{Session: s}, false, nil
 	}
+	// Unmuted only now, about to be driven: a failure above leaves s muted.
+	if err := r.unmute(ctx, c, s); err != nil {
+		return agentport.AgentResult{Session: s}, true, err
+	}
 	// Spend before the cursor was already banked by the engine; what the
 	// session cost meanwhile is not recoverable, so this undercounts by at
 	// most the turn's own spend up to the restart.
@@ -354,7 +372,8 @@ func (r *Runner) AgentModels(ctx context.Context, env envport.EnvID) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc})
+	// Held, and never driven: the throwaway session stays muted.
+	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc, Held: true})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", r.p.Harness, err)
 	}
@@ -367,6 +386,46 @@ func (r *Runner) StopAgent(ctx context.Context, env envport.EnvID) error {
 		return err
 	}
 	return c.Stop(ctx)
+}
+
+// MuteSession mutes s between its stage's turns (agentport.SessionMuter):
+// the sidecar keeps it, its process and its history, and lets it take no
+// turn until Resume or Reattach drive it again.
+func (r *Runner) MuteSession(ctx context.Context, env envport.EnvID, s agentport.SessionID) error {
+	if s == "" {
+		return nil
+	}
+	c, err := r.client(ctx, env)
+	if err != nil {
+		return err
+	}
+	if err := c.Mute(ctx, string(s), true); err != nil {
+		if sidecar.IsNoRoute(err) {
+			return fmt.Errorf("%s: %w: %w", r.p.Harness, agentport.ErrCannotMute, err)
+		}
+		return fmt.Errorf("%s: mute session: %w", r.p.Harness, err)
+	}
+	return nil
+}
+
+// unmute lifts MuteSession before s is driven. A sidecar that predates
+// muting muted nothing, and is not asked.
+func (r *Runner) unmute(ctx context.Context, c *sidecar.Client, s agentport.SessionID) error {
+	if err := c.Mute(ctx, string(s), false); err != nil && !sidecar.IsNoRoute(err) {
+		return fmt.Errorf("%s: unmute session: %w", r.p.Harness, err)
+	}
+	return nil
+}
+
+// outOfTurnNotice says what a muted session tried when another agent's
+// message woke it: its turn was cancelled, and it changed nothing it was
+// allowed to.
+func outOfTurnNotice(ev sidecar.Event) string {
+	tried := "to take a turn"
+	if ev.Tool != nil && ev.Tool.Title != "" {
+		tried = "to run " + strconv.Quote(ev.Tool.Title)
+	}
+	return fmt.Sprintf("Agent session %s, muted between its stage's turns, woke on its own (another agent's message) and tried %s; its turn was cancelled.", ev.Session, tried)
 }
 
 func newTurnID() string {
@@ -566,6 +625,12 @@ func (r *Runner) drive(ctx context.Context, c *sidecar.Client, proc, sid string,
 				}
 				return done(fmt.Errorf("%s: turn did not end within %s of being cancelled", r.p.Harness, r.cancelGrace))
 			case ev := <-evc:
+				if ev.Type == "out_of_turn" {
+					// Whichever session it was — another stage's,
+					// muted — what it tried is this attempt's news.
+					emit(agentport.AgentEvent{Kind: agentport.AgentEvNotice, Text: outOfTurnNotice(ev), Cursor: sidecar.Cursor(ev.Boot, ev.Seq)})
+					continue
+				}
 				if ev.Session != "" && ev.Session != sid {
 					continue // another session's traffic (a previous stage's leftovers)
 				}

@@ -171,7 +171,10 @@ A `read_only` agent may edit nothing of any checkout, and in the run
 directory only the outputs its stages declare (§4 *Run files*). opencode
 holds it to that with per-path permissions; the other harnesses are told,
 not held. Nothing in the filesystem enforces it: the agent runs as the
-workspace's user, which can write both.
+workspace's user, which can write both. The engine looks instead: a
+checkout's working tree that changes while a `read_only` stage runs — seen as
+its agent asks a question and as its attempt ends — is on the run's record
+(`working_tree_changed`, the paths in the run journal), whoever changed it.
 
 Three things follow, and they are the point:
 
@@ -1796,6 +1799,9 @@ to a stage (a rejection, a failure, a later round of a watcher) continues that
 stage's session, so the agent remembers what it did, and its prompt says why it
 is back. A session the harness can no longer load (the workspace was rebuilt)
 costs the agent that memory, not the stage: the attempt opens a new one.
+Between its turns a stage's session is kept but muted: another agent's message
+(a broadcast to every agent) cannot make it act, and the stage's next attempt
+continues it as before.
 
 `reuse_session: false` makes every attempt open a new session, for a stage that
 should look afresh, such as an adversarial review unswayed by its last verdict.

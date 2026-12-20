@@ -11,6 +11,7 @@ package runcore
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -98,6 +99,11 @@ type State struct {
 	// repository host call returning and its event being appended.
 	ActionPending map[string]bool
 	Sessions      map[string]agentport.SessionID // stage id -> its harness session, kept across attempts
+	// SeenTrees, per read_only agent stage: each checkout's working copy as
+	// the engine last saw it in the stage's attempt — its stage_started's
+	// Trees, then each working_tree_changed's — what the next look compares
+	// against. A stage started with no trees has none.
+	SeenTrees map[string]map[string]string
 
 	// Links are the workspace's app links from env_ready (ports exposed at
 	// provision), kept for a gate or debug ping that hands out run.workspace.
@@ -476,6 +482,7 @@ func NewState(fl *flow.Flow) *State {
 		EdgeCounts:    map[string]int{},
 		ActionPending: map[string]bool{},
 		Sessions:      map[string]agentport.SessionID{},
+		SeenTrees:     map[string]map[string]string{},
 		RaisedPings:   map[string]*event.PingRaised{},
 		AnsweredPings: map[string]*event.PingAnswered{},
 		PausedAsks:    map[string][]string{},
@@ -585,6 +592,15 @@ func (rs *State) Apply(ev *event.Event) {
 			if st := rs.Flow.Stage(p.StageID); st != nil && st.FreshSession {
 				delete(rs.Sessions, p.StageID)
 			}
+		}
+		if len(p.Trees) > 0 {
+			rs.SeenTrees[p.StageID] = maps.Clone(p.Trees)
+		} else {
+			delete(rs.SeenTrees, p.StageID)
+		}
+	case *event.WorkingTreeChanged:
+		if seen := rs.SeenTrees[p.StageID]; seen != nil {
+			maps.Copy(seen, p.Trees)
 		}
 	case *event.StageCompleted:
 		rs.Ph = PhAfterComplete

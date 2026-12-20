@@ -92,14 +92,14 @@ func TestAgentCallsShapeTheirRequests(t *testing.T) {
 	})
 	t.Run("session", func(t *testing.T) {
 		c, rec := recording(t, `{"session_id":"s1","loaded":true,"cost_usd":1.5,"models":["fake/a"]}`)
-		out, err := c.Session(ctx, SessionRequest{Proc: "p1", ReadOnly: true, MCPServers: []MCPServer{{Name: "m", URL: "http://x"}}})
+		out, err := c.Session(ctx, SessionRequest{Proc: "p1", ReadOnly: true, Held: true, MCPServers: []MCPServer{{Name: "m", URL: "http://x"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if out.SessionID != "s1" || !out.Loaded || out.CostUSD != 1.5 || len(out.Models) != 1 {
 			t.Errorf("session = %+v", out)
 		}
-		if rec.path != "/agent/session" || !strings.Contains(rec.body, `"read_only":true`) || !strings.Contains(rec.body, `"mcp_servers"`) {
+		if rec.path != "/agent/session" || !strings.Contains(rec.body, `"read_only":true`) || !strings.Contains(rec.body, `"held":true`) || !strings.Contains(rec.body, `"mcp_servers"`) {
 			t.Errorf("request = %s %s", rec.path, rec.body)
 		}
 	})
@@ -119,6 +119,18 @@ func TestAgentCallsShapeTheirRequests(t *testing.T) {
 		}
 		if rec.path != "/agent/cancel" || rec.body != `{"session_id":"s"}` {
 			t.Errorf("request = %s %s", rec.path, rec.body)
+		}
+	})
+	t.Run("mute", func(t *testing.T) {
+		c, rec := recording(t, "")
+		if err := c.Mute(ctx, "s", true); err != nil {
+			t.Fatal(err)
+		}
+		if rec.method != "POST" || rec.path != "/agent/mute" || rec.body != `{"muted":true,"session_id":"s"}` {
+			t.Errorf("request = %s %s %s", rec.method, rec.path, rec.body)
+		}
+		if err := serve(t, http.NotFound).Mute(ctx, "s", false); !IsNoRoute(err) {
+			t.Errorf("a sidecar without the route = %v", err)
 		}
 	})
 	t.Run("stop", func(t *testing.T) {
@@ -150,12 +162,12 @@ func TestAgentCallsShapeTheirRequests(t *testing.T) {
 		}
 	})
 	t.Run("status", func(t *testing.T) {
-		c, rec := recording(t, `{"boot":"b","running":true,"last_seq":7,"sessions":{"s":0.5},"turns":[{"id":"t1","session":"s"}],"procs":["p"]}`)
+		c, rec := recording(t, `{"boot":"b","running":true,"last_seq":7,"sessions":{"s":0.5,"m":0},"muted":["m"],"turns":[{"id":"t1","session":"s"}],"procs":["p"]}`)
 		st, err := c.Status(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.path != "/agent/status" || !st.Running || st.LastSeq != 7 || st.Sessions["s"] != 0.5 {
+		if rec.path != "/agent/status" || !st.Running || st.LastSeq != 7 || st.Sessions["s"] != 0.5 || strings.Join(st.Muted, ",") != "m" {
 			t.Errorf("status = %+v", st)
 		}
 		if got := st.Turn("s"); got == nil || got.ID != "t1" {

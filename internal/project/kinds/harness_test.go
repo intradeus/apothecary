@@ -1306,8 +1306,9 @@ func TestBrokerEntriesAndGeneration(t *testing.T) {
 	if c.Credential.EnterpriseURL != "https://ghe.example" || c.Credential.APIEndpoint != "https://api.ghe.example" {
 		t.Errorf("copilot = %+v", c)
 	}
-	// A token that never expires needs a number all the same.
-	if want := now.Add(brokerFarFuture).UnixMilli(); c.Credential.Expires != want {
+	// A token that never expires needs a number all the same, and one that
+	// holds still while the clock moves.
+	if want := brokerNeverExpires.UnixMilli(); c.Credential.Expires != want {
 		t.Errorf("no expiry = %d, want %d", c.Credential.Expires, want)
 	}
 	if !slices.Contains(registered, "g-acc") || !slices.Contains(registered, "gho") {
@@ -1317,11 +1318,19 @@ func TestBrokerEntriesAndGeneration(t *testing.T) {
 		t.Errorf("a key is not a broker token: %v", registered)
 	}
 
-	// Any token moving moves the generation.
+	// Time passing alone keeps the generation; any token moving moves it,
+	// a never-expiring one beside it included.
 	g1 := generation(es)
-	es[0].Credential.Expires += 60_000
-	if generation(es) == g1 {
-		t.Error("a refreshed token must read as a new generation")
+	now = now.Add(90 * time.Second)
+	if later, _ := b.entries(ctx); generation(later) != g1 {
+		t.Error("with no token moving, the generation must hold")
+	}
+	for i := range es {
+		moved := slices.Clone(es)
+		moved[i].Credential.Expires += 60_000
+		if generation(moved) == g1 {
+			t.Errorf("a refreshed %s token must read as a new generation", es[i].Provider)
+		}
 	}
 	if generation(nil) != 0 {
 		t.Error("nothing is generation 0")

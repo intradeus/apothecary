@@ -7,6 +7,7 @@ package fake
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -605,6 +606,11 @@ type ResumeCall struct {
 	In      agentport.AgentInput
 }
 
+type MuteCall struct {
+	Env     envport.EnvID
+	Session agentport.SessionID
+}
+
 type AgentRunner struct {
 	mu sync.Mutex
 	// RunFunc scripts agent execution; nil returns a bland success
@@ -621,7 +627,42 @@ type AgentRunner struct {
 	// InstalledSkills records the skill names each InstallSkills call
 	// received (TODO 38: proves the pins reach every harness).
 	InstalledSkills [][]string
-	sessions        int
+	// MuteCalls records each MuteSession, in order; MuteErr, when set, is
+	// what MuteSession answers (and nothing is muted). muted is the set of
+	// sessions muted now: Resume lifts its session's, as the port says.
+	MuteCalls []MuteCall
+	MuteErr   error
+	muted     map[agentport.SessionID]bool
+	sessions  int
+}
+
+// MuteSession mutes s until it is next resumed (agentport.SessionMuter).
+func (r *AgentRunner) MuteSession(_ context.Context, env envport.EnvID, s agentport.SessionID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.MuteCalls = append(r.MuteCalls, MuteCall{Env: env, Session: s})
+	if r.MuteErr != nil {
+		return r.MuteErr
+	}
+	if r.muted == nil {
+		r.muted = map[agentport.SessionID]bool{}
+	}
+	r.muted[s] = true
+	return nil
+}
+
+// Muted reports whether s is muted now.
+func (r *AgentRunner) Muted(s agentport.SessionID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.muted[s]
+}
+
+// SnapshotMuteCalls returns a locked copy of MuteCalls.
+func (r *AgentRunner) SnapshotMuteCalls() []MuteCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]MuteCall(nil), r.MuteCalls...)
 }
 
 // RecordInstallSkills stores one InstallSkills call's names (used by the
@@ -681,6 +722,8 @@ func (r *AgentRunner) Resume(ctx context.Context, env envport.EnvID, s agentport
 	r.mu.Lock()
 	call := ResumeCall{Env: env, Session: s, Reply: in.Prompt, In: in}
 	r.ResumeCalls = append(r.ResumeCalls, call)
+	wasMuted := r.muted[s]
+	delete(r.muted, s)
 	fn, run := r.ResumeFunc, r.RunFunc
 	if fn == nil && in.Attempt != nil {
 		// A new attempt is scripted, and counted, like the first one; only
@@ -702,6 +745,12 @@ func (r *AgentRunner) Resume(ctx context.Context, env envport.EnvID, s agentport
 		return agentport.AgentResult{Session: s, TurnsUsed: 1}, nil
 	}
 	res, err := fn(ctx, call)
+	if errors.Is(err, agentport.ErrSessionGone) && wasMuted {
+		// Its setup failed before it was driven: still muted, as the port says.
+		r.mu.Lock()
+		r.muted[s] = true
+		r.mu.Unlock()
+	}
 	if err == nil && res.Session == "" {
 		res.Session = s
 	}
@@ -1981,6 +2030,7 @@ var (
 	_ envport.EnvProvisioner          = (*EnvProvisioner)(nil)
 	_ agentport.AgentRunner           = (*AgentRunner)(nil)
 	_ agentport.HarnessOptionsCapable = (*AgentRunner)(nil)
+	_ agentport.SessionMuter          = (*AgentRunner)(nil)
 	_ repoport.RepoHost               = (*RepoHost)(nil)
 	_ notifyport.NotificationChannel  = (*Channel)(nil)
 	_ trackerport.TicketSource        = (*TicketSource)(nil)

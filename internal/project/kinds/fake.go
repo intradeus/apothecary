@@ -442,6 +442,10 @@ func (h *fakeHarness) Resume(ctx context.Context, env envport.EnvID, s agentport
 	return h.runner.Resume(ctx, env, s, in)
 }
 
+func (h *fakeHarness) MuteSession(ctx context.Context, env envport.EnvID, s agentport.SessionID) error {
+	return h.runner.MuteSession(ctx, env, s)
+}
+
 func (h *fakeHarness) Test(context.Context) error                                  { return nil }
 func (h *fakeHarness) EnvVars() map[string]string                                  { return nil }
 func (h *fakeHarness) Binary() string                                              { return "true" }
