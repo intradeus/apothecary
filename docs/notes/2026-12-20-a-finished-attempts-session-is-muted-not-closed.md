@@ -40,8 +40,10 @@ soon as that invocation returns, however it ended — completed, failed, timed
 out, parked, cancelled (`muteInvoked`, `internal/engine/sessionmute.go`) — and,
 as every agent stage's attempt begins, every other stage's session it keeps
 (`muteOthers`: what a crash between an end and its mute left, and runs in
-flight across the upgrade). The runner unmutes a session before it drives it
-(`Resume`, `Reattach`); a new session (`Run`) starts unmuted. Muting touches no
+flight across the upgrade). The runner unmutes a session only once its setup
+has succeeded, just before it drives it (`Resume`, `Reattach`): a resume whose
+setup fails (`ErrSessionGone`, after which the engine opens a new session)
+leaves the old one muted. A new session (`Run`) starts unmuted. Muting touches no
 process and no session table: no `session/close`, no stop. `reuse_session`
 works as before — a stage sent back continues the same live session.
 
@@ -50,9 +52,11 @@ A muted session takes no turn:
 - a prompt to it is refused (`errMuted`, 409): an engine bug, never a silent
   turn;
 - an update from it with no turn of the engine's in flight is out of turn:
-  the sidecar sends `session/cancel`, emits one `out_of_turn` event per burst
-  (updates less than 2s apart), and never emits the update itself. The
-  attempt then in flight hears of it as a notice naming the woken session.
+  the sidecar sends `session/cancel` for every such update (so a second wake
+  close behind the first, another broadcast, is cancelled too), emits one
+  `out_of_turn` event per burst (updates less than 2s apart), and never
+  emits the update itself. The attempt then in flight hears of it as a
+  notice naming the woken session.
   A turn already in flight as the mute landed (one the engine cancelled,
   winding down) streams as before;
 - a permission it asks is refused ("denied (muted: not its turn)"), and a
@@ -126,9 +130,13 @@ Rejected:
   `TestMutedSessionDoesNotActOnABroadcast` (the real shim and fakeacp's
   `BROADCAST`: muted, the woken session writes nothing, the attempt in
   flight gets the notice, the session stays live and `Resume` continues it;
-  unmuted, it writes — the bug), `TestMuteOnASidecarWithoutTheRoute`.
+  unmuted, it writes — the bug), `TestMutedSessionCancelsEveryWake` (two
+  broadcasts 100ms apart: neither wake writes),
+  `TestFailedResumeLeavesTheSessionMuted` (a resume whose session setup
+  fails, then the replacement session, then a broadcast: both stay live and
+  muted, neither writes), `TestMuteOnASidecarWithoutTheRoute`.
 - `workspace/shim/acp_test.go` `TestMutedSessionTakesNoTurn`,
-  `TestMutedSessionCancelsEachBurst`; `workspace/shim/sidecar_test.go`
+  `TestMutedSessionReportsEachBurst`; `workspace/shim/sidecar_test.go`
   `TestSidecarMute`; `internal/workspace/sidecar/client_test.go` (mute);
   `internal/project/kinds/kinds_test.go` `TestHarnessesMuteSessions`;
   `internal/engine/journal_test.go`

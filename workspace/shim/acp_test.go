@@ -663,10 +663,10 @@ func TestOnNotify(t *testing.T) {
 	}
 }
 
-// A muted session takes no turn: a prompt is refused, what it does on its
-// own is cancelled and reported once per burst (never streamed), it is
-// granted nothing and asks nobody — and it stays a live session, in its
-// process, until it is unmuted and driven again.
+// A muted session takes no turn: a prompt is refused, every act of its own
+// is cancelled and reported once per burst (never streamed), it is granted
+// nothing and asks nobody — and it stays a live session, in its process,
+// until it is unmuted and driven again.
 func TestMutedSessionTakesNoTurn(t *testing.T) {
 	h := newAgentHost(newEventLog())
 	p, pr := newPeerProc(t, h, func(method string, _ json.RawMessage) (any, *rpcError) {
@@ -699,15 +699,17 @@ func TestMutedSessionTakesNoTurn(t *testing.T) {
 	if got := string(pr.params("session/cancel")); got != `{"sessionId":"s1"}` {
 		t.Errorf("cancel = %s", got)
 	}
-	cancels := 0
-	for _, m := range pr.calls() {
-		if m == "session/cancel" {
-			cancels++
+	// Each act is cancelled, not just the first of the burst: a second wake
+	// close behind the first is a turn of its own.
+	waitFor(t, func() bool {
+		cancels := 0
+		for _, m := range pr.calls() {
+			if m == "session/cancel" {
+				cancels++
+			}
 		}
-	}
-	if cancels != 1 {
-		t.Errorf("%d cancels for one burst", cancels)
-	}
+		return cancels == 2
+	})
 
 	res, rerr := h.onRequest("session/request_permission", permissionParams("read", "allow_once", "reject_once"), nil)
 	if o := outcome(t, res, rerr); o["optionId"] != "opt-reject_once" {
@@ -741,8 +743,8 @@ func TestMutedSessionTakesNoTurn(t *testing.T) {
 	}
 }
 
-// A woken turn that keeps going past the burst is cancelled again.
-func TestMutedSessionCancelsEachBurst(t *testing.T) {
+// A woken session that keeps acting past the burst is reported again.
+func TestMutedSessionReportsEachBurst(t *testing.T) {
 	h := newAgentHost(newEventLog())
 	p, _ := newPeerProc(t, h, accepts())
 	h.sessions["s1"] = &sessState{proc: p, muted: true}

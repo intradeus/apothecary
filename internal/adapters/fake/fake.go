@@ -7,6 +7,7 @@ package fake
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -721,6 +722,7 @@ func (r *AgentRunner) Resume(ctx context.Context, env envport.EnvID, s agentport
 	r.mu.Lock()
 	call := ResumeCall{Env: env, Session: s, Reply: in.Prompt, In: in}
 	r.ResumeCalls = append(r.ResumeCalls, call)
+	wasMuted := r.muted[s]
 	delete(r.muted, s)
 	fn, run := r.ResumeFunc, r.RunFunc
 	if fn == nil && in.Attempt != nil {
@@ -743,6 +745,12 @@ func (r *AgentRunner) Resume(ctx context.Context, env envport.EnvID, s agentport
 		return agentport.AgentResult{Session: s, TurnsUsed: 1}, nil
 	}
 	res, err := fn(ctx, call)
+	if errors.Is(err, agentport.ErrSessionGone) && wasMuted {
+		// Its setup failed before it was driven: still muted, as the port says.
+		r.mu.Lock()
+		r.muted[s] = true
+		r.mu.Unlock()
+	}
 	if err == nil && res.Session == "" {
 		res.Session = s
 	}

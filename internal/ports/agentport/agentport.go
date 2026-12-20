@@ -226,11 +226,12 @@ type AgentReattacher interface {
 
 // SessionMuter is an OPTIONAL AgentRunner capability: mute session s once an
 // invocation in it has returned. A muted session answers nothing until the
-// runner is next asked to drive it — Resume and Reattach unmute it first —
-// so another session's message (an agent's broadcast in the same harness
-// process) cannot make it act. Nothing is closed or stopped: the session,
-// its process and its history stay as they were, for the stage's next
-// attempt to continue.
+// runner is next asked to drive it, so another session's message (an
+// agent's broadcast in the same harness process) cannot make it act. Resume
+// and Reattach unmute it only once its setup has succeeded, just before
+// driving it: one that fails before that (ErrSessionGone) leaves it muted.
+// Nothing is closed or stopped: the session, its process and its history
+// stay as they were, for the stage's next attempt to continue.
 type SessionMuter interface {
 	MuteSession(ctx context.Context, env envport.EnvID, s SessionID) error
 }

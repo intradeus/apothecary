@@ -245,9 +245,6 @@ func (r *Runner) Resume(ctx context.Context, env envport.EnvID, s agentport.Sess
 	if err != nil {
 		return agentport.AgentResult{}, err
 	}
-	if err := r.unmute(ctx, c, s); err != nil {
-		return agentport.AgentResult{Session: s}, err
-	}
 	st, err := r.start(ctx, c, env, in)
 	if err != nil {
 		return agentport.AgentResult{}, err
@@ -275,6 +272,11 @@ func (r *Runner) Resume(ctx context.Context, env envport.EnvID, s agentport.Sess
 	sess, err := c.Session(ctx, req)
 	if err != nil {
 		return agentport.AgentResult{Session: s}, fmt.Errorf("%s: resume session: %w: %w", r.p.Harness, agentport.ErrSessionGone, err)
+	}
+	// Unmuted only now, about to be driven: a setup that failed above leaves
+	// s muted, whatever the engine opens in its place.
+	if err := r.unmute(ctx, c, s); err != nil {
+		return agentport.AgentResult{Session: s}, err
 	}
 	return r.drive(ctx, c, st.Proc, sess.SessionID, sess.CostUSD, in.Prompt, "", "", in)
 }
@@ -335,12 +337,13 @@ func (r *Runner) Reattach(ctx context.Context, env envport.EnvID, s agentport.Se
 	}
 	// The process is the one the turn runs in (a reuse); its id keeps
 	// another harness's exit out of this session's transcript.
-	if err := r.unmute(ctx, c, s); err != nil {
-		return agentport.AgentResult{Session: s}, true, err
-	}
 	st, err := r.start(ctx, c, env, in)
 	if err != nil {
 		return agentport.AgentResult{Session: s}, false, nil
+	}
+	// Unmuted only now, about to be driven: a failure above leaves s muted.
+	if err := r.unmute(ctx, c, s); err != nil {
+		return agentport.AgentResult{Session: s}, true, err
 	}
 	// Spend before the cursor was already banked by the engine; what the
 	// session cost meanwhile is not recoverable, so this undercounts by at

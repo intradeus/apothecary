@@ -446,13 +446,14 @@ type sessState struct {
 	// the past, which the engine already has, so they are not re-emitted.
 	replaying bool
 	// muted: not its stage's turn (mute). outOfTurnAt is when it was last
-	// seen acting anyway, what tells one burst of a woken turn from the next.
+	// seen acting anyway, what tells one burst of out-of-turn activity from
+	// the next for the out_of_turn notice.
 	muted       bool
 	outOfTurnAt time.Time
 }
 
-// outOfTurnBurst: updates of a muted session less than this apart are one
-// woken turn, cancelled and reported once.
+// outOfTurnBurst: updates of a muted session less than this apart are
+// reported as one out_of_turn notice. Each is cancelled all the same.
 const outOfTurnBurst = 2 * time.Second
 
 // mute sets whether a session may act. The session, its process and its
@@ -1447,9 +1448,11 @@ func (h *agentHost) onNotify(method string, params json.RawMessage) {
 	h.log.emit(ev)
 }
 
-// outOfTurn cancels a muted session's woken turn and reports it, once per
-// burst; the update itself is never emitted. A usage report is the tail of
-// a turn already over, not an act.
+// outOfTurn cancels a muted session's woken turn and reports it; the update
+// itself is never emitted. Every update is answered with a cancel — a second
+// wake right after the first is a turn of its own, and nothing on the wire
+// tells it from the first's tail — but reported once per burst. A usage
+// report is the tail of a turn already over, not an act.
 func (h *agentHost) outOfTurn(st *sessState, sid string, ev sideEvent) {
 	if ev.Type == "usage" {
 		return
@@ -1460,11 +1463,11 @@ func (h *agentHost) outOfTurn(st *sessState, sid string, ev sideEvent) {
 	st.outOfTurnAt = now
 	p := st.proc
 	h.mu.Unlock()
-	if !fresh {
-		return
-	}
 	if err := p.conn.notify("session/cancel", map[string]any{"sessionId": sid}); err != nil {
 		log.Printf("sidecar: cancel out-of-turn session %s: %v", sid, err)
+	}
+	if !fresh {
+		return
 	}
 	out := sideEvent{Type: "out_of_turn", Session: sid, Proc: p.id}
 	if ev.Type == "tool_call" {

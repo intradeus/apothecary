@@ -1,9 +1,12 @@
 package acpagent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -13,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -627,13 +631,102 @@ func TestMutedSessionDoesNotActOnABroadcast(t *testing.T) {
 	}
 }
 
-// A sidecar that predates muting: MuteSession says it cannot mute, and
-// Resume, whose unmute that sidecar does not know either, carries on.
-func TestMuteOnASidecarWithoutTheRoute(t *testing.T) {
-	h := startSidecar(t)
+// Two broadcasts less than a burst apart wake a muted session twice: each
+// woken turn is cancelled, not just the first, and it writes nothing.
+func TestMutedSessionCancelsEveryWake(t *testing.T) {
 	ctx := context.Background()
-	// The real sidecar, behind a proxy that has no /agent/mute.
-	sock := h.sock + ".old"
+	h := startSidecar(t)
+	r := h.runner()
+	build, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MuteSession(ctx, "e", build.Session); err != nil {
+		t.Fatal(err)
+	}
+	review, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "BROADCAST"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, err := r.Resume(ctx, "e", review.Session, agentport.AgentInput{Prompt: "BROADCAST"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // twice the fake's grace before it writes
+	if _, err := os.Stat(filepath.Join(filepath.Dir(h.sock), "woken-"+string(build.Session))); !os.IsNotExist(err) {
+		t.Fatalf("the muted session acted on the second broadcast (%v)", err)
+	}
+}
+
+// A Resume whose setup fails leaves its session muted: the engine opens a
+// new one in its place and mutes that after its turn, and a later broadcast
+// wakes neither. The old session is kept, live.
+func TestFailedResumeLeavesTheSessionMuted(t *testing.T) {
+	ctx := context.Background()
+	h := startSidecar(t)
+	var old atomic.Value
+	old.Store("")
+	sock := h.behind(t, func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/agent/session" {
+			return false
+		}
+		data, _ := io.ReadAll(req.Body)
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		var body struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(data, &body)
+		if body.SessionID == "" || body.SessionID != old.Load() {
+			return false
+		}
+		http.Error(w, "try again", http.StatusServiceUnavailable)
+		return true
+	})
+	r := New(env{sock: sock}, Profile{Harness: "fake", Command: h.fakeACP})
+	build, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MuteSession(ctx, "e", build.Session); err != nil {
+		t.Fatal(err)
+	}
+	old.Store(string(build.Session))
+	if _, err := r.Resume(ctx, "e", build.Session, agentport.AgentInput{Prompt: "two"}); !errors.Is(err, agentport.ErrSessionGone) {
+		t.Fatalf("resume = %v, want ErrSessionGone", err)
+	}
+	// The engine's fallback: a new session for the attempt, muted after it.
+	repl, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MuteSession(ctx, "e", repl.Session); err != nil {
+		t.Fatal(err)
+	}
+	st, err := sidecar.New(unixConn(h.sock)).Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []agentport.SessionID{build.Session, repl.Session} {
+		if _, live := st.Sessions[string(s)]; !live || !slices.Contains(st.Muted, string(s)) {
+			t.Fatalf("status = %+v: %s must stay live and muted", st, s)
+		}
+	}
+	if _, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "BROADCAST"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // twice the fake's grace before it writes
+	for _, s := range []agentport.SessionID{build.Session, repl.Session} {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(h.sock), "woken-"+string(s))); !os.IsNotExist(err) {
+			t.Errorf("muted session %s acted on the broadcast (%v)", s, err)
+		}
+	}
+}
+
+// behind serves the real sidecar through a proxy on a socket of its own;
+// intercept answers a request itself by returning true.
+func (h *harness) behind(t *testing.T, intercept func(http.ResponseWriter, *http.Request) bool) string {
+	t.Helper()
+	sock := h.sock + ".proxy"
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -643,14 +736,28 @@ func TestMuteOnASidecarWithoutTheRoute(t *testing.T) {
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return unixConn(h.sock).Dial(ctx) }},
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path == "/agent/mute" {
-			http.NotFound(w, req)
-			return
+		if !intercept(w, req) {
+			proxy.ServeHTTP(w, req)
 		}
-		proxy.ServeHTTP(w, req)
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
+	return sock
+}
+
+// A sidecar that predates muting: MuteSession says it cannot mute, and
+// Resume, whose unmute that sidecar does not know either, carries on.
+func TestMuteOnASidecarWithoutTheRoute(t *testing.T) {
+	h := startSidecar(t)
+	ctx := context.Background()
+	// The real sidecar, behind a proxy that has no /agent/mute.
+	sock := h.behind(t, func(w http.ResponseWriter, req *http.Request) bool {
+		if req.URL.Path != "/agent/mute" {
+			return false
+		}
+		http.NotFound(w, req)
+		return true
+	})
 	r := New(env{sock: sock}, Profile{Harness: "fake", Command: h.fakeACP})
 	first, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "one"})
 	if err != nil {
