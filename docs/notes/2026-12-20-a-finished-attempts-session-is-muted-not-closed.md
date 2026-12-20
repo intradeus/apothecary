@@ -40,16 +40,20 @@ soon as that invocation returns, however it ended — completed, failed, timed
 out, parked, cancelled (`muteInvoked`, `internal/engine/sessionmute.go`) — and,
 as every agent stage's attempt begins, every other stage's session it keeps
 (`muteOthers`: what a crash between an end and its mute left, and runs in
-flight across the upgrade). The runner unmutes a session only once its setup
-has succeeded, just before it drives it (`Resume`, `Reattach`): a resume whose
-setup fails (`ErrSessionGone`, after which the engine opens a new session)
-leaves the old one muted. A new session (`Run`) starts unmuted. A session the
-agent has opened or reloaded whose mode or model then cannot be set is kept
-and muted by the sidecar itself (`agentHost.session`): the engine never learns
-a new one's id, and replaces a reloaded one, so nothing else would mute it.
-Muting touches no process and no session table: no `session/close`, no stop.
-`reuse_session` works as before — a stage sent back continues the same live
-session.
+flight across the upgrade). The runner opens and loads every session held
+(`SessionRequest.Held`): the sidecar registers it muted from the start, and
+the runner unmutes it only once its setup has succeeded, just before it
+drives it (`Run`, `Resume`, `Reattach`). So a session the runner never
+drives stays muted: one whose `/agent/session` answer never reached it (the
+call cancelled or timed out while the sidecar, which does not stop on its
+caller's cancellation, went on allocating — the engine never learns its id),
+one whose mode or model cannot be set, a resume whose setup fails
+(`ErrSessionGone`, after which the engine opens a new session), and
+`AgentModels`' throwaway session. A sidecar that predates muting ignores
+`held`, and its sessions act as before. The Ask pane opens its sessions
+unheld: the engine never mutes them. Muting touches no process and no
+session table: no `session/close`, no stop. `reuse_session` works as before
+— a stage sent back continues the same live session.
 
 A muted session takes no turn:
 
@@ -142,7 +146,12 @@ Rejected:
   refused after `session/new`, and after `session/load` in a restarted
   process, then the replacement session, then a broadcast: the kept session
   and the replacement stay live and muted, neither writes),
-  `TestMuteOnASidecarWithoutTheRoute`.
+  `TestAnAbandonedSessionSetupStaysMuted` (`Run` cancelled, and timed out,
+  after the sidecar allocated the session but before its answer arrived,
+  then the replacement's first turn and a broadcast: the abandoned session
+  and the replacement stay live and muted, neither writes, and the
+  replacement resumes), `TestMuteOnASidecarWithoutTheRoute` (no mute route,
+  `held` ignored: sessions are driven as before).
 - `workspace/shim/acp_test.go` `TestMutedSessionTakesNoTurn`,
   `TestMutedSessionReportsEachBurst`; `workspace/shim/sidecar_test.go`
   `TestSidecarMute`; `internal/workspace/sidecar/client_test.go` (mute);

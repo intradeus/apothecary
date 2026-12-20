@@ -233,6 +233,12 @@ type SessionRequest struct {
 	// refuses a permission request for a mutating tool (the harness is
 	// configured not to make one in the first place).
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Held: a session this opens or loads starts muted, until Mute lifts it
+	// just before the caller drives it; one never driven (the request
+	// cancelled before its answer arrived, the setup failed) stays muted.
+	// A session already live keeps its state. A sidecar that predates
+	// muting ignores it.
+	Held bool `json:"held,omitempty"`
 }
 
 type SessionResponse struct {

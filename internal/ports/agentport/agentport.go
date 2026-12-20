@@ -230,6 +230,8 @@ type AgentReattacher interface {
 // agent's broadcast in the same harness process) cannot make it act. Resume
 // and Reattach unmute it only once its setup has succeeded, just before
 // driving it: one that fails before that (ErrSessionGone) leaves it muted.
+// A session Run opens is muted from the start in the same way, so one
+// whose id never reaches the caller (Run cancelled mid-setup) stays muted.
 // Nothing is closed or stopped: the session, its process and its history
 // stay as they were, for the stage's next attempt to continue.
 type SessionMuter interface {

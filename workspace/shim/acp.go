@@ -407,7 +407,9 @@ func (l *eventLog) last() int64 {
 // the engine mutes it (mute), and a muted session takes no turn — a prompt
 // is refused, a turn it starts on its own (another session of its process
 // woke it) is cancelled and reported as out_of_turn, and it is granted no
-// permission and asks no question — until the engine drives it again.
+// permission and asks no question — until the engine drives it again. The
+// engine opens and loads its sessions held (sessionReq.Held): muted from
+// the start, until it is about to drive them.
 type agentHost struct {
 	log *eventLog
 	// idle, when set, stops a process no turn has used for that long (the
@@ -890,6 +892,13 @@ type sessionReq struct {
 	// ReadOnly: the session must not change anything; a permission request
 	// for a mutating tool is refused.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Held: a session this opens or loads starts muted, and stays so until
+	// /agent/mute lifts it, just before its caller drives it. One the caller
+	// then never drives — its request cancelled or timed out before the
+	// answer reached it, its setup failed — stays live and muted: nothing
+	// else knows its id to mute it by, and another agent's message must not
+	// make it act. A session already live keeps its state.
+	Held bool `json:"held,omitempty"`
 }
 
 type sessionResp struct {
@@ -954,7 +963,7 @@ func (h *agentHost) session(req sessionReq) (sessionResp, error) {
 	}
 	if sid != "" {
 		h.mu.Lock()
-		h.sessions[sid] = &sessState{proc: p, cwd: req.Cwd, replaying: true, readOnly: req.ReadOnly}
+		h.sessions[sid] = &sessState{proc: p, cwd: req.Cwd, replaying: true, readOnly: req.ReadOnly, muted: req.Held}
 		h.mu.Unlock()
 		raw, err = p.conn.call("session/load", map[string]any{
 			"sessionId": sid, "cwd": req.Cwd, "mcpServers": req.MCPServers,
@@ -989,28 +998,20 @@ func (h *agentHost) session(req sessionReq) (sessionResp, error) {
 		}
 		sid = nr.SessionID
 		h.mu.Lock()
-		h.sessions[sid] = &sessState{proc: p, cwd: req.Cwd, readOnly: req.ReadOnly}
+		h.sessions[sid] = &sessState{proc: p, cwd: req.Cwd, readOnly: req.ReadOnly, muted: req.Held}
 		h.mu.Unlock()
 	}
 	caps := parseSessionCaps(raw)
-	// From here the session is the agent's, live in p, whatever fails: a
-	// failed setup keeps it, muted. The engine gets no id to mute a new one
-	// by, and opens another in place of a reloaded one, so nothing else
-	// would ever mute it, and another agent's message could make it act.
-	failed := func(err error) (sessionResp, error) {
-		h.mute(sid, true)
-		return sessionResp{}, err
-	}
 	if req.Mode != "" {
 		if err := h.setMode(p, sid, req.Mode, caps); err != nil {
-			return failed(err)
+			return sessionResp{}, err
 		}
 	}
 	model := ""
 	if req.Model != "" {
 		model, err = h.setModel(p, sid, req.Model, caps)
 		if err != nil {
-			return failed(err)
+			return sessionResp{}, err
 		}
 	}
 	h.mu.Lock()

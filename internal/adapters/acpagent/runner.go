@@ -222,17 +222,25 @@ func (r *Runner) Run(ctx context.Context, env envport.EnvID, spec agentport.Agen
 	if in.ReadOnly && r.p.ReadOnlyBy == ReadOnlyByMode {
 		mode = r.p.ReadOnlyMode
 	}
-	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc, Mode: mode, Model: spec.Model, MCPServers: mcp, ReadOnly: in.ReadOnly})
+	// Held: the session starts muted, and is unmuted only just before it is
+	// driven. One this never gets the id of (the request cancelled or timed
+	// out before the answer came) or never drives stays muted: the engine
+	// has no id to mute it by.
+	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc, Mode: mode, Model: spec.Model, MCPServers: mcp, ReadOnly: in.ReadOnly, Held: true})
 	if err != nil {
 		return agentport.AgentResult{}, fmt.Errorf("%s: %w", r.p.Harness, err)
 	}
+	s := agentport.SessionID(sess.SessionID)
 	prompt := in.Prompt
 	if r.p.Preamble != nil {
 		pre, err := r.p.Preamble(ctx, env, spec)
 		if err != nil {
-			return agentport.AgentResult{Session: agentport.SessionID(sess.SessionID)}, err
+			return agentport.AgentResult{Session: s}, err
 		}
 		prompt = pre + prompt
+	}
+	if err := r.unmute(ctx, c, s); err != nil {
+		return agentport.AgentResult{Session: s}, err
 	}
 	return r.drive(ctx, c, st.Proc, sess.SessionID, sess.CostUSD, prompt, "", "", in)
 }
@@ -262,7 +270,7 @@ func (r *Runner) Resume(ctx context.Context, env envport.EnvID, s agentport.Sess
 	if in.Attempt != nil {
 		spec = *in.Attempt
 	}
-	req := sidecar.SessionRequest{SessionID: string(s), Proc: st.Proc, MCPServers: mcp, ReadOnly: in.ReadOnly, Model: spec.Model}
+	req := sidecar.SessionRequest{SessionID: string(s), Proc: st.Proc, MCPServers: mcp, ReadOnly: in.ReadOnly, Model: spec.Model, Held: true}
 	if r.p.Mode != nil {
 		req.Mode = r.p.Mode(spec)
 	}
@@ -364,7 +372,8 @@ func (r *Runner) AgentModels(ctx context.Context, env envport.EnvID) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc})
+	// Held, and never driven: the throwaway session stays muted.
+	sess, err := c.Session(ctx, sidecar.SessionRequest{Proc: st.Proc, Held: true})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", r.p.Harness, err)
 	}

@@ -92,14 +92,14 @@ func TestAgentCallsShapeTheirRequests(t *testing.T) {
 	})
 	t.Run("session", func(t *testing.T) {
 		c, rec := recording(t, `{"session_id":"s1","loaded":true,"cost_usd":1.5,"models":["fake/a"]}`)
-		out, err := c.Session(ctx, SessionRequest{Proc: "p1", ReadOnly: true, MCPServers: []MCPServer{{Name: "m", URL: "http://x"}}})
+		out, err := c.Session(ctx, SessionRequest{Proc: "p1", ReadOnly: true, Held: true, MCPServers: []MCPServer{{Name: "m", URL: "http://x"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if out.SessionID != "s1" || !out.Loaded || out.CostUSD != 1.5 || len(out.Models) != 1 {
 			t.Errorf("session = %+v", out)
 		}
-		if rec.path != "/agent/session" || !strings.Contains(rec.body, `"read_only":true`) || !strings.Contains(rec.body, `"mcp_servers"`) {
+		if rec.path != "/agent/session" || !strings.Contains(rec.body, `"read_only":true`) || !strings.Contains(rec.body, `"held":true`) || !strings.Contains(rec.body, `"mcp_servers"`) {
 			t.Errorf("request = %s %s", rec.path, rec.body)
 		}
 	})
