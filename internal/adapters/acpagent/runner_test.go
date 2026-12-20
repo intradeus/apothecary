@@ -722,6 +722,79 @@ func TestFailedResumeLeavesTheSessionMuted(t *testing.T) {
 	}
 }
 
+// A session whose setup fails once the agent has it — after session/new or
+// after session/load — is kept, live and muted: the engine never learns a
+// new one's id, and opens another in place of a reloaded one, so nothing
+// else would mute it. A later broadcast wakes neither it nor the session
+// opened in its place.
+func TestFailedSetupKeepsTheSessionMuted(t *testing.T) {
+	broken := agentport.AgentSpec{Agent: "broken"} // the fake refuses this mode
+	for _, reload := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reload=%v", reload), func(t *testing.T) {
+			ctx := context.Background()
+			h := startSidecar(t)
+			r := h.runner()
+			c := sidecar.New(unixConn(h.sock))
+			kept := ""
+			if reload {
+				build, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "one"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := r.MuteSession(ctx, "e", build.Session); err != nil {
+					t.Fatal(err)
+				}
+				// The agent's process restarts: Resume reloads the session.
+				if err := c.Stop(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.Resume(ctx, "e", build.Session, agentport.AgentInput{Prompt: "two", Attempt: &broken}); !errors.Is(err, agentport.ErrSessionGone) {
+					t.Fatalf("resume = %v, want ErrSessionGone", err)
+				}
+				kept = string(build.Session)
+			} else {
+				if res, err := r.Run(ctx, "e", broken, agentport.AgentInput{Prompt: "one"}); err == nil || res.Session != "" {
+					t.Fatalf("run = %+v %v, want a setup error and no session", res, err)
+				}
+				st, err := c.Status(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for s := range st.Sessions {
+					kept = s
+				}
+				if len(st.Sessions) != 1 {
+					t.Fatalf("status = %+v: the session the agent opened is kept", st)
+				}
+			}
+			// The engine's fallback: a new session for the attempt, muted after it.
+			repl, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "two"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.MuteSession(ctx, "e", repl.Session); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Run(ctx, "e", agentport.AgentSpec{}, agentport.AgentInput{Prompt: "BROADCAST"}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second) // twice the fake's grace before it writes
+			st, err := c.Status(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range []string{kept, string(repl.Session)} {
+				if _, live := st.Sessions[s]; !live || !slices.Contains(st.Muted, s) {
+					t.Errorf("status = %+v: %s must stay live and muted", st, s)
+				}
+				if _, err := os.Stat(filepath.Join(filepath.Dir(h.sock), "woken-"+s)); !os.IsNotExist(err) {
+					t.Errorf("muted session %s acted on the broadcast (%v)", s, err)
+				}
+			}
+		})
+	}
+}
+
 // behind serves the real sidecar through a proxy on a socket of its own;
 // intercept answers a request itself by returning true.
 func (h *harness) behind(t *testing.T, intercept func(http.ResponseWriter, *http.Request) bool) string {

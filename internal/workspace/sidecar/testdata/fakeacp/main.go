@@ -13,7 +13,8 @@
 //	(else)    echo the prompt back, with a tool call and a plan
 //
 // Every completed prompt adds $0.10 to the session's cost (usage_update).
-// It takes remote (http) MCP servers unless FAKEACP_NO_HTTP_MCP is set.
+// It takes remote (http) MCP servers unless FAKEACP_NO_HTTP_MCP is set, and
+// refuses session/set_mode to the mode "broken" (a setup that fails).
 package main
 
 import (
@@ -99,6 +100,10 @@ func main() {
 			mu.Unlock()
 			res(map[string]any{})
 		case "session/set_mode", "session/set_model":
+			if p.ModeID == "broken" {
+				fail("no such mode")
+				continue
+			}
 			res(map[string]any{})
 		case "session/cancel":
 			mu.Lock()

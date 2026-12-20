@@ -43,9 +43,13 @@ as every agent stage's attempt begins, every other stage's session it keeps
 flight across the upgrade). The runner unmutes a session only once its setup
 has succeeded, just before it drives it (`Resume`, `Reattach`): a resume whose
 setup fails (`ErrSessionGone`, after which the engine opens a new session)
-leaves the old one muted. A new session (`Run`) starts unmuted. Muting touches no
-process and no session table: no `session/close`, no stop. `reuse_session`
-works as before — a stage sent back continues the same live session.
+leaves the old one muted. A new session (`Run`) starts unmuted. A session the
+agent has opened or reloaded whose mode or model then cannot be set is kept
+and muted by the sidecar itself (`agentHost.session`): the engine never learns
+a new one's id, and replaces a reloaded one, so nothing else would mute it.
+Muting touches no process and no session table: no `session/close`, no stop.
+`reuse_session` works as before — a stage sent back continues the same live
+session.
 
 A muted session takes no turn:
 
@@ -134,7 +138,11 @@ Rejected:
   broadcasts 100ms apart: neither wake writes),
   `TestFailedResumeLeavesTheSessionMuted` (a resume whose session setup
   fails, then the replacement session, then a broadcast: both stay live and
-  muted, neither writes), `TestMuteOnASidecarWithoutTheRoute`.
+  muted, neither writes), `TestFailedSetupKeepsTheSessionMuted` (the mode
+  refused after `session/new`, and after `session/load` in a restarted
+  process, then the replacement session, then a broadcast: the kept session
+  and the replacement stay live and muted, neither writes),
+  `TestMuteOnASidecarWithoutTheRoute`.
 - `workspace/shim/acp_test.go` `TestMutedSessionTakesNoTurn`,
   `TestMutedSessionReportsEachBurst`; `workspace/shim/sidecar_test.go`
   `TestSidecarMute`; `internal/workspace/sidecar/client_test.go` (mute);

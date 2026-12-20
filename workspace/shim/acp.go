@@ -993,16 +993,24 @@ func (h *agentHost) session(req sessionReq) (sessionResp, error) {
 		h.mu.Unlock()
 	}
 	caps := parseSessionCaps(raw)
+	// From here the session is the agent's, live in p, whatever fails: a
+	// failed setup keeps it, muted. The engine gets no id to mute a new one
+	// by, and opens another in place of a reloaded one, so nothing else
+	// would ever mute it, and another agent's message could make it act.
+	failed := func(err error) (sessionResp, error) {
+		h.mute(sid, true)
+		return sessionResp{}, err
+	}
 	if req.Mode != "" {
 		if err := h.setMode(p, sid, req.Mode, caps); err != nil {
-			return sessionResp{}, err
+			return failed(err)
 		}
 	}
 	model := ""
 	if req.Model != "" {
 		model, err = h.setModel(p, sid, req.Model, caps)
 		if err != nil {
-			return sessionResp{}, err
+			return failed(err)
 		}
 	}
 	h.mu.Lock()
