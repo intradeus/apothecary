@@ -103,6 +103,9 @@ type jAttempt struct {
 	log     *jSnap
 	// notesErr says why its notes could not be read, when they could not.
 	notesErr string
+	// treeChanged is what moved in a read_only attempt's working copy, as
+	// the engine saw it (working_tree_changed), in order.
+	treeChanged []*event.WorkingTreeChanged
 }
 
 // jNote is one note an agent left for the journal: what it did differently
@@ -245,6 +248,10 @@ func buildJournal(evs []event.Event, fl *flow.Flow, atts func(pingID, ref string
 			refOf[p.PingID] = p.Ref
 		case *event.HandEdits:
 			edits[p.PingID] = p // a continue recorded again after a crash: the last stands
+		case *event.WorkingTreeChanged:
+			if a := j.byAttempt[ref.Attempt(p.StageID, p.Attempt)]; a != nil {
+				a.treeChanged = append(a.treeChanged, p)
+			}
 		}
 	}
 	for _, p := range answeredInOrder(evs) {
@@ -565,26 +572,43 @@ func handEditsWords(e *event.HandEdits) string {
 	if e == nil || len(e.Checkouts) == 0 {
 		return ""
 	}
-	one := func(c event.CheckoutEdits) string {
-		switch {
-		case c.Unknown != "":
-			return "could not be determined — " + c.Unknown
-		case len(c.Paths) == 0:
-			return "none"
-		case len(c.Paths) > handEditsShown:
-			return strings.Join(c.Paths[:handEditsShown], ", ") + fmt.Sprintf(" and %d more", len(c.Paths)-handEditsShown)
-		}
-		return strings.Join(c.Paths, ", ")
-	}
 	if len(e.Checkouts) == 1 {
-		return "\nFiles they changed: " + one(e.Checkouts[0])
+		return "\nFiles they changed: " + checkoutEditsWords(e.Checkouts[0])
 	}
 	var b strings.Builder
 	b.WriteString("\nFiles they changed:")
 	for _, c := range e.Checkouts {
-		b.WriteString("\n- " + c.Checkout + ": " + one(c))
+		b.WriteString("\n- " + c.Checkout + ": " + checkoutEditsWords(c))
 	}
 	return b.String()
+}
+
+// checkoutEditsWords is one checkout's changed files: the paths (at most
+// handEditsShown), none, or why they are not known.
+func checkoutEditsWords(c event.CheckoutEdits) string {
+	switch {
+	case c.Unknown != "":
+		return "could not be determined — " + c.Unknown
+	case len(c.Paths) == 0:
+		return "none"
+	case len(c.Paths) > handEditsShown:
+		return strings.Join(c.Paths[:handEditsShown], ", ") + fmt.Sprintf(" and %d more", len(c.Paths)-handEditsShown)
+	}
+	return strings.Join(c.Paths, ", ")
+}
+
+// treeChangedWords is what moved in a read_only attempt's working copy, one
+// line per look that found something: when, and the files per checkout.
+func treeChangedWords(w *event.WorkingTreeChanged) string {
+	when := "as it ended"
+	if w.When == event.WhenQuestion {
+		when = "as its agent asked a question"
+	}
+	var files []string
+	for _, c := range w.Checkouts {
+		files = append(files, c.Checkout+": "+checkoutEditsWords(c))
+	}
+	return "The working tree changed under it (" + when + ", seen by the engine): " + strings.Join(files, "; ") + "\n"
 }
 
 // impasseChoiceWords is what a choice at the impasse did.
@@ -653,6 +677,9 @@ func attemptOutcome(a *jAttempt) string {
 		parts = append(parts, "paused")
 	default:
 		parts = append(parts, "running now — not in the journal until it ends")
+	}
+	if len(a.treeChanged) > 0 {
+		parts = append(parts, "the working tree changed under it")
 	}
 	if a.verdict != nil {
 		v := "REJECT"
@@ -962,6 +989,9 @@ func attemptRecord(j *journal, ps *jAttempt) string {
 	}
 	if ps.turns > 0 {
 		fmt.Fprintf(&b, "Turns: %d\n", ps.turns)
+	}
+	for _, w := range ps.treeChanged {
+		b.WriteString(treeChangedWords(w))
 	}
 	var decided []string
 	for _, d := range j.decisions {

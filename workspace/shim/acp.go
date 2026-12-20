@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"sort"
@@ -271,7 +272,9 @@ type sideEvent struct {
 	// Proc: the agent process an agent_exit is about (several may run).
 	Proc string `json:"proc,omitempty"`
 	// Type: message | thought | tool_call | tool_update | plan | usage |
-	// turn_start | turn_end | permission | agent_exit | gap
+	// turn_start | turn_end | permission | agent_exit | gap | out_of_turn
+	// (a muted session woke on its own and its turn was cancelled: Proc is
+	// its process, Tool the call it opened with, if it did)
 	Type    string      `json:"type"`
 	Text    string      `json:"text,omitempty"`
 	Tool    *toolInfo   `json:"tool,omitempty"`
@@ -399,7 +402,12 @@ func (l *eventLog) last() int64 {
 // agentHost runs the ACP agent processes of one workspace: one process per
 // command line (a harness), any number of sessions on each, and one turn in
 // flight per session — so a stage's session and the Ask pane's can work at
-// the same time, on the same harness or on two.
+// the same time, on the same harness or on two. A session is kept for as
+// long as its process lives, its stage's turns over or not: between them
+// the engine mutes it (mute), and a muted session takes no turn — a prompt
+// is refused, a turn it starts on its own (another session of its process
+// woke it) is cancelled and reported as out_of_turn, and it is granted no
+// permission and asks no question — until the engine drives it again.
 type agentHost struct {
 	log *eventLog
 	// idle, when set, stops a process no turn has used for that long (the
@@ -437,6 +445,34 @@ type sessState struct {
 	// replaying is set while session/load replays history: those updates are
 	// the past, which the engine already has, so they are not re-emitted.
 	replaying bool
+	// muted: not its stage's turn (mute). outOfTurnAt is when it was last
+	// seen acting anyway, what tells one burst of a woken turn from the next.
+	muted       bool
+	outOfTurnAt time.Time
+}
+
+// outOfTurnBurst: updates of a muted session less than this apart are one
+// woken turn, cancelled and reported once.
+const outOfTurnBurst = 2 * time.Second
+
+// mute sets whether a session may act. The session, its process and its
+// history are left as they are: a muted session is continued exactly as an
+// unmuted one is. A session the host does not have is a no-op.
+func (h *agentHost) mute(sid string, muted bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if st := h.sessions[sid]; st != nil {
+		st.muted = muted
+		st.outOfTurnAt = time.Time{}
+	}
+}
+
+// isMuted reports whether a session is muted.
+func (h *agentHost) isMuted(sid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.sessions[sid]
+	return st != nil && st.muted
 }
 
 type turnState struct {
@@ -1136,6 +1172,10 @@ type promptReq struct {
 
 var errBusy = errors.New("a turn is already in progress in this session")
 
+// errMuted refuses a prompt to a muted session: the engine drives a session
+// only after unmuting it, so this is its bug, never a turn to start.
+var errMuted = errors.New("the session is muted: it is not its stage's turn")
+
 // prompt starts a turn and returns at once; the turn's end arrives as a
 // turn_end event. One turn at a time per SESSION: the engine queues the rest
 // of a session's, while another session's turn runs beside it.
@@ -1145,6 +1185,10 @@ func (h *agentHost) prompt(req promptReq) error {
 		return err
 	}
 	h.mu.Lock()
+	if st := h.sessions[req.SessionID]; st != nil && st.muted {
+		h.mu.Unlock()
+		return errMuted
+	}
 	if h.turns[req.SessionID] != nil {
 		h.mu.Unlock()
 		return errBusy
@@ -1225,6 +1269,8 @@ type hostStatus struct {
 	Running  bool               `json:"running"` // at least one agent process is alive
 	LastSeq  int64              `json:"last_seq"`
 	Sessions map[string]float64 `json:"sessions"` // live session id -> cumulative cost
+	// Muted are the live sessions that are muted (mute), sorted.
+	Muted []string `json:"muted,omitempty"`
 	// Turns are the turns in flight, one per session at most, oldest first.
 	Turns []turnStatus `json:"turns,omitempty"`
 	// Procs are the live agent processes' ids.
@@ -1250,7 +1296,11 @@ func (h *agentHost) status() hostStatus {
 	sort.Strings(st.Procs)
 	for id, s := range h.sessions {
 		st.Sessions[id] = s.costUSD
+		if s.muted {
+			st.Muted = append(st.Muted, id)
+		}
 	}
+	sort.Strings(st.Muted)
 	for _, t := range h.turns {
 		st.Turns = append(st.Turns, turnStatus{ID: t.id, Session: t.session, Since: t.since})
 	}
@@ -1262,10 +1312,18 @@ func (h *agentHost) status() hostStatus {
 // granted: the workspace is the sandbox (container + egress gateway), and the
 // harnesses are configured not to ask in the first place — this is the
 // backstop that keeps a stray prompt from hanging a turn forever. A question
-// (elicitation/create) goes to the human as a ping.
+// (elicitation/create) goes to the human as a ping. A muted session is
+// granted nothing and asks nobody: it is not its turn.
 func (h *agentHost) onRequest(method string, params json.RawMessage, done <-chan struct{}) (any, *rpcError) {
 	switch method {
 	case "elicitation/create":
+		var s struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(params, &s)
+		if s.SessionID != "" && h.isMuted(s.SessionID) {
+			return elicitResult("cancel", nil), nil
+		}
 		return h.onElicitation(params, done)
 	case "session/request_permission":
 		var r struct {
@@ -1291,17 +1349,26 @@ func (h *agentHost) onRequest(method string, params json.RawMessage, done <-chan
 		tool := normalizeTool(r.ToolCall)
 		ev := sideEvent{Type: "permission", Session: r.SessionID, Tool: tool, Turn: h.turnIDFor(r.SessionID)}
 		h.mu.Lock()
-		readOnly := h.sessions[r.SessionID] != nil && h.sessions[r.SessionID].readOnly
+		st := h.sessions[r.SessionID]
+		readOnly := st != nil && st.readOnly
+		muted := st != nil && st.muted
 		h.mu.Unlock()
-		if readOnly && !readOnlyAllows(tool) {
-			// The session was opened read-only: whatever the harness's own
-			// config let through is refused here.
-			ev.Text = "denied (read-only session)"
+		reject := func() (any, *rpcError) {
 			h.log.emit(ev)
 			if no := pick("reject_once", "reject_always"); no != "" {
 				return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": no}}, nil
 			}
 			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
+		}
+		if muted {
+			ev.Text = "denied (muted: not its turn)"
+			return reject()
+		}
+		if readOnly && !readOnlyAllows(tool) {
+			// The session was opened read-only: whatever the harness's own
+			// config let through is refused here.
+			ev.Text = "denied (read-only session)"
+			return reject()
 		}
 		choice := pick("allow_always", "allow_once")
 		if choice == "" {
@@ -1345,6 +1412,7 @@ func (h *agentHost) onNotify(method string, params json.RawMessage) {
 	if t := h.turns[n.SessionID]; t != nil {
 		turn = t.id
 	}
+	muted := st != nil && st.muted
 	h.mu.Unlock()
 	ev, ok := normalizeUpdate(n.Update)
 	if !ok {
@@ -1360,6 +1428,14 @@ func (h *agentHost) onNotify(method string, params json.RawMessage) {
 	if replaying {
 		return
 	}
+	if muted && turn == "" {
+		// Out of turn: the session acts with no turn of the engine's in
+		// flight — another session of its process woke it. A turn in flight
+		// as the mute landed (one the engine cancelled, winding down) is
+		// not this, and streams as ever.
+		h.outOfTurn(st, n.SessionID, ev)
+		return
+	}
 	if ev.Type != "usage" {
 		h.mu.Lock()
 		if t := h.turns[n.SessionID]; t != nil {
@@ -1369,6 +1445,32 @@ func (h *agentHost) onNotify(method string, params json.RawMessage) {
 	}
 	ev.Session, ev.Turn = n.SessionID, turn
 	h.log.emit(ev)
+}
+
+// outOfTurn cancels a muted session's woken turn and reports it, once per
+// burst; the update itself is never emitted. A usage report is the tail of
+// a turn already over, not an act.
+func (h *agentHost) outOfTurn(st *sessState, sid string, ev sideEvent) {
+	if ev.Type == "usage" {
+		return
+	}
+	now := time.Now()
+	h.mu.Lock()
+	fresh := now.Sub(st.outOfTurnAt) >= outOfTurnBurst
+	st.outOfTurnAt = now
+	p := st.proc
+	h.mu.Unlock()
+	if !fresh {
+		return
+	}
+	if err := p.conn.notify("session/cancel", map[string]any{"sessionId": sid}); err != nil {
+		log.Printf("sidecar: cancel out-of-turn session %s: %v", sid, err)
+	}
+	out := sideEvent{Type: "out_of_turn", Session: sid, Proc: p.id}
+	if ev.Type == "tool_call" {
+		out.Tool = ev.Tool
+	}
+	h.log.emit(out)
 }
 
 // readOnlyAllows reports whether a read-only session may be granted a tool

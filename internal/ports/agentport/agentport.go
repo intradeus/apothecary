@@ -2,7 +2,8 @@
 // a session started or resumed with a prompt, its normalized event stream,
 // the messages a person sends mid-turn, and what it cost — plus the optional
 // capabilities a harness may offer (reattaching after a restart, listing the
-// models it can reach, stopping a turn, promising a read-only session).
+// models it can reach, stopping a turn, promising a read-only session,
+// muting a session between its stage's turns).
 package agentport
 
 import (
@@ -222,6 +223,21 @@ type AgentReattacher interface {
 	Reattachable(ctx context.Context, env envport.EnvID, s SessionID, cursor string) (turn string, ok bool)
 	Reattach(ctx context.Context, env envport.EnvID, s SessionID, cursor string, in AgentInput) (res AgentResult, ok bool, err error)
 }
+
+// SessionMuter is an OPTIONAL AgentRunner capability: mute session s once an
+// invocation in it has returned. A muted session answers nothing until the
+// runner is next asked to drive it — Resume and Reattach unmute it first —
+// so another session's message (an agent's broadcast in the same harness
+// process) cannot make it act. Nothing is closed or stopped: the session,
+// its process and its history stay as they were, for the stage's next
+// attempt to continue.
+type SessionMuter interface {
+	MuteSession(ctx context.Context, env envport.EnvID, s SessionID) error
+}
+
+// ErrCannotMute: the runner's workspace cannot mute a session (its sidecar
+// predates muting). The session acts as it always did; the caller says so.
+var ErrCannotMute = errors.New("this workspace cannot mute an agent session")
 
 // AgentModelLister is an OPTIONAL AgentRunner capability: ask the agent IN
 // the environment which models it will accept — the authoritative list, as

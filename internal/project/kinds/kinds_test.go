@@ -91,6 +91,26 @@ func TestHarnessOptionsMatchTheirHarnesses(t *testing.T) {
 	}
 }
 
+// Every agent harness mutes a stage's session between its turns, so another
+// agent's message cannot make it act.
+func TestHarnessesMuteSessions(t *testing.T) {
+	r := NewRegistry()
+	r.RegisterHarness(Opencode{})
+	r.RegisterHarness(Codex{})
+	r.RegisterHarness(Omp{})
+	r.RegisterHarness(ClaudeCode{})
+	r.RegisterHarness(FakeHarness{})
+	for kind, k := range r.harnesses {
+		h, err := k.New(Config{}, fake.NewEnvProvisioner())
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if _, ok := h.(agentport.SessionMuter); !ok {
+			t.Errorf("%s cannot mute a session", kind)
+		}
+	}
+}
+
 func TestOpencodeHarnessCapabilities(t *testing.T) {
 	envp := fake.NewEnvProvisioner()
 	id, err := envp.Provision(context.Background(), envport.EnvSpec{RunID: "r"})

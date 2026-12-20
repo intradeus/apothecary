@@ -54,7 +54,11 @@ const (
 	// debug leaf before they continued: the paths, per checkout (FLOWLANG §3,
 	// the run journal). Best effort, said so when it could not be known.
 	TypeHandEdits Type = "hand_edits"
-	TypeMRCreated Type = "mr_created"
+	// TypeWorkingTreeChanged records that a read_only stage's working tree
+	// changed while its attempt ran: the paths, per checkout, against the
+	// tree the attempt started on. The engine's record, whoever changed it.
+	TypeWorkingTreeChanged Type = "working_tree_changed"
+	TypeMRCreated          Type = "mr_created"
 	// Phases (PLAN6): a phase run starting on one merge request (its
 	// subject), ending, or a human declining to start one.
 	TypePhaseStarted   Type = "phase_started"
@@ -381,6 +385,11 @@ type StageStarted struct {
 	// version that produced them.
 	Agent     string `json:"agent,omitempty"`
 	AgentHash string `json:"agent_hash,omitempty"`
+	// Trees, on a read_only agent stage: each checkout's working copy as the
+	// attempt started, as a git tree by checkout name (PingRaised.Trees) —
+	// what working_tree_changed compares against. A checkout whose tree
+	// could not be taken is absent.
+	Trees map[string]string `json:"trees,omitempty"`
 }
 
 type StageCompleted struct {
@@ -591,6 +600,26 @@ type CheckoutEdits struct {
 	Paths    []string `json:"paths,omitempty"`
 	Unknown  string   `json:"unknown,omitempty"`
 }
+
+// WorkingTreeChanged: a read_only stage's working tree differs from the last
+// one the engine saw for the attempt (StageStarted.Trees at first) — When
+// says where it looked: as the agent raised a question (WhenQuestion) or as
+// its attempt ended (WhenEnd). Trees is each checkout's tree now, what the
+// next look compares against; Checkouts the paths that differ, per checkout
+// (Unknown when they could not be determined, as for hand edits).
+type WorkingTreeChanged struct {
+	StageID   string            `json:"stage_id"`
+	Attempt   int               `json:"attempt"`
+	When      string            `json:"when"`
+	Trees     map[string]string `json:"trees,omitempty"`
+	Checkouts []CheckoutEdits   `json:"checkouts"`
+}
+
+// WorkingTreeChanged.When values.
+const (
+	WhenQuestion = "question"
+	WhenEnd      = "end"
+)
 
 // PhaseStarted: a phase run begins. Subject is the checkout whose merge
 // request it acts on ("" for a main chain started on a ticket, which acts on
@@ -1129,12 +1158,15 @@ func (*ActionStarted) EventType() Type   { return TypeActionStarted }
 
 func (*SnapshotCaptured) EventType() Type { return TypeSnapshotCaptured }
 func (*HandEdits) EventType() Type        { return TypeHandEdits }
-func (*MRCreated) EventType() Type        { return TypeMRCreated }
-func (*PhaseStarted) EventType() Type     { return TypePhaseStarted }
-func (*PhaseCompleted) EventType() Type   { return TypePhaseCompleted }
-func (*PhaseParked) EventType() Type      { return TypePhaseParked }
-func (*PhaseResumed) EventType() Type     { return TypePhaseResumed }
-func (*PhaseDeclined) EventType() Type    { return TypePhaseDeclined }
+func (*WorkingTreeChanged) EventType() Type {
+	return TypeWorkingTreeChanged
+}
+func (*MRCreated) EventType() Type      { return TypeMRCreated }
+func (*PhaseStarted) EventType() Type   { return TypePhaseStarted }
+func (*PhaseCompleted) EventType() Type { return TypePhaseCompleted }
+func (*PhaseParked) EventType() Type    { return TypePhaseParked }
+func (*PhaseResumed) EventType() Type   { return TypePhaseResumed }
+func (*PhaseDeclined) EventType() Type  { return TypePhaseDeclined }
 func (*ReviewCommentsLoaded) EventType() Type {
 	return TypeReviewCommentsLoaded
 }

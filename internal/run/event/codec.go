@@ -26,6 +26,7 @@ var registry = map[Type]func() Payload{
 	TypeActionStarted:        func() Payload { return &ActionStarted{} },
 	TypeSnapshotCaptured:     func() Payload { return &SnapshotCaptured{} },
 	TypeHandEdits:            func() Payload { return &HandEdits{} },
+	TypeWorkingTreeChanged:   func() Payload { return &WorkingTreeChanged{} },
 	TypeMRCreated:            func() Payload { return &MRCreated{} },
 	TypePhaseStarted:         func() Payload { return &PhaseStarted{} },
 	TypePhaseCompleted:       func() Payload { return &PhaseCompleted{} },

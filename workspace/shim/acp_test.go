@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -659,6 +660,98 @@ func TestOnNotify(t *testing.T) {
 	h.onNotify("session/update", data)
 	if h.log.last() != 4 {
 		t.Errorf("seq = %d", h.log.last())
+	}
+}
+
+// A muted session takes no turn: a prompt is refused, what it does on its
+// own is cancelled and reported once per burst (never streamed), it is
+// granted nothing and asks nobody — and it stays a live session, in its
+// process, until it is unmuted and driven again.
+func TestMutedSessionTakesNoTurn(t *testing.T) {
+	h := newAgentHost(newEventLog())
+	p, pr := newPeerProc(t, h, func(method string, _ json.RawMessage) (any, *rpcError) {
+		return map[string]any{"stopReason": "end_turn"}, nil
+	})
+	h.sessions["s1"] = &sessState{proc: p}
+	h.mute("s1", true)
+	h.mute("s1", true) // idempotent
+	h.mute("ghost", true)
+	if st := h.status(); strings.Join(st.Muted, ",") != "s1" || len(st.Sessions) != 1 {
+		t.Fatalf("status = %+v", st)
+	}
+	if err := h.prompt(promptReq{SessionID: "s1", Turn: "T1"}); !errors.Is(err, errMuted) {
+		t.Fatalf("prompt to a muted session = %v", err)
+	}
+
+	notify := func(u string) {
+		data, _ := json.Marshal(map[string]any{"sessionId": "s1", "update": json.RawMessage(u)})
+		h.onNotify("session/update", data)
+	}
+	notify(`{"sessionUpdate":"usage_update","cost":{"amount":0.5}}`) // the tail of a turn over: no act
+	notify(`{"sessionUpdate":"tool_call","toolCallId":"t1","title":"edit a.go","kind":"edit"}`)
+	notify(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"on it"}}`)
+	evs, _ := h.log.since(0)
+	if len(evs) != 1 || evs[0].Type != "out_of_turn" || evs[0].Session != "s1" || evs[0].Proc != "p1" ||
+		evs[0].Tool == nil || evs[0].Tool.Title != "edit a.go" {
+		t.Fatalf("events = %+v", evs)
+	}
+	waitFor(t, func() bool { return slices.Contains(pr.calls(), "session/cancel") })
+	if got := string(pr.params("session/cancel")); got != `{"sessionId":"s1"}` {
+		t.Errorf("cancel = %s", got)
+	}
+	cancels := 0
+	for _, m := range pr.calls() {
+		if m == "session/cancel" {
+			cancels++
+		}
+	}
+	if cancels != 1 {
+		t.Errorf("%d cancels for one burst", cancels)
+	}
+
+	res, rerr := h.onRequest("session/request_permission", permissionParams("read", "allow_once", "reject_once"), nil)
+	if o := outcome(t, res, rerr); o["optionId"] != "opt-reject_once" {
+		t.Errorf("permission = %v", o)
+	}
+	if evs, _ := h.log.since(1); len(evs) != 1 || evs[0].Text != "denied (muted: not its turn)" {
+		t.Errorf("permission logged %+v", evs)
+	}
+	res, rerr = h.onRequest("elicitation/create", json.RawMessage(`{"sessionId":"s1","mode":"form","message":"?"}`), nil)
+	if rerr != nil || res.(map[string]any)["action"] != "cancel" {
+		t.Errorf("elicitation = %v, %v", res, rerr)
+	}
+
+	// A turn in flight as the mute landed winds down as ever.
+	h.turns["s1"] = &turnState{id: "T0", session: "s1"}
+	notify(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stopping"}}`)
+	if evs, _ := h.log.since(2); len(evs) != 1 || evs[0].Type != "message" || evs[0].Turn != "T0" {
+		t.Errorf("in-flight turn = %+v", evs)
+	}
+	delete(h.turns, "s1")
+
+	h.mute("s1", false)
+	if st := h.status(); len(st.Muted) != 0 || len(st.Sessions) != 1 {
+		t.Errorf("status unmuted = %+v", st)
+	}
+	if err := h.prompt(promptReq{SessionID: "s1", Turn: "T1"}); err != nil {
+		t.Fatal(err)
+	}
+	if end := turnEnd(t, h.log); end.Turn != "T1" || end.StopReason != "end_turn" {
+		t.Errorf("turn_end = %+v", end)
+	}
+}
+
+// A woken turn that keeps going past the burst is cancelled again.
+func TestMutedSessionCancelsEachBurst(t *testing.T) {
+	h := newAgentHost(newEventLog())
+	p, _ := newPeerProc(t, h, accepts())
+	h.sessions["s1"] = &sessState{proc: p, muted: true}
+	data, _ := json.Marshal(map[string]any{"sessionId": "s1", "update": json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}`)})
+	h.onNotify("session/update", data)
+	h.sessions["s1"].outOfTurnAt = time.Now().Add(-outOfTurnBurst)
+	h.onNotify("session/update", data)
+	if evs, _ := h.log.since(0); len(evs) != 2 || evs[1].Type != "out_of_turn" || evs[1].Tool != nil {
+		t.Errorf("events = %+v", evs)
 	}
 }
 

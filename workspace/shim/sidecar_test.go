@@ -402,6 +402,34 @@ func TestSidecarCancelAndBusy(t *testing.T) {
 	}
 }
 
+// /agent/mute is idempotent, a no-op for a session the host does not have,
+// and a muted session's prompt is refused until it is unmuted; the session
+// stays live all along.
+func TestSidecarMute(t *testing.T) {
+	ts := newTestSidecar(t, t.TempDir())
+	ts.post("/agent/start", startReq{Argv: fakeAgentArgv(t)})
+	ts.post("/agent/session", sessionReq{})
+	for _, sid := range []string{"s1", "s1", "ghost"} {
+		if code, _ := ts.post("/agent/mute", map[string]any{"session_id": sid, "muted": true}); code != http.StatusNoContent {
+			t.Fatalf("mute %s = %d", sid, code)
+		}
+	}
+	var st hostStatus
+	ts.get("/agent/status", &st)
+	if strings.Join(st.Muted, ",") != "s1" || len(st.Sessions) != 1 {
+		t.Fatalf("status muted = %+v", st)
+	}
+	if code, body := ts.post("/agent/prompt", promptReq{SessionID: "s1", Turn: "T1", Text: "x"}); code != http.StatusConflict ||
+		!strings.Contains(fmt.Sprint(body["error"]), "muted") {
+		t.Fatalf("muted prompt = %d %v", code, body)
+	}
+	ts.post("/agent/mute", map[string]any{"session_id": "s1", "muted": false})
+	if code, _ := ts.post("/agent/prompt", promptReq{SessionID: "s1", Turn: "T1", Text: "x"}); code != http.StatusAccepted {
+		t.Fatalf("unmuted prompt = %d", code)
+	}
+	ts.collect(0, func(ev sideEvent) bool { return ev.Type == "turn_end" })
+}
+
 // Two sessions of one process run their turns at the same time (a stage's
 // and the Ask pane's), each turn's events attributed to its own session.
 func TestSidecarSessionsRunTurnsSideBySide(t *testing.T) {

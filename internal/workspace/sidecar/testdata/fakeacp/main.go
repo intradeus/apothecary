@@ -6,6 +6,10 @@
 //	SLOW      say something, then end after 400ms (or on cancel)
 //	FAIL      answer the prompt with a JSON-RPC error
 //	MCP       say the mcpServers the session was opened (or loaded) with
+//	BROADCAST wake every other session of this process, as omp's in-process
+//	          agent messaging does: each says what it heard, then, unless
+//	          cancelled within 500ms, writes woken-<session id> in its cwd (a
+//	          tool call, no prompt from the client); the sender's turn ends
 //	(else)    echo the prompt back, with a tool call and a plan
 //
 // Every completed prompt adds $0.10 to the session's cost (usage_update).
@@ -17,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +45,7 @@ func main() {
 	cancels := map[string]chan struct{}{}
 	cost := map[string]float64{}
 	mcps := map[string]json.RawMessage{}
+	cwds := map[string]string{}
 	nsess := 0
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
@@ -56,6 +62,7 @@ func main() {
 			SessionID  string          `json:"sessionId"`
 			ModeID     string          `json:"modeId"`
 			MCPServers json.RawMessage `json:"mcpServers"`
+			Cwd        string          `json:"cwd"`
 			Prompt     []struct {
 				Text string `json:"text"`
 			} `json:"prompt"`
@@ -77,6 +84,7 @@ func main() {
 			// and a read-only session's), and session ids are the only key.
 			sid := fmt.Sprintf("s%d-%d", nsess, os.Getpid())
 			mcps[sid] = p.MCPServers
+			cwds[sid] = p.Cwd
 			mu.Unlock()
 			res(map[string]any{"sessionId": sid,
 				"modes": map[string]any{"availableModes": []any{map[string]any{"id": "builder"}, map[string]any{"id": "planner"}}}})
@@ -87,6 +95,7 @@ func main() {
 			}
 			mu.Lock()
 			mcps[p.SessionID] = p.MCPServers
+			cwds[p.SessionID] = p.Cwd
 			mu.Unlock()
 			res(map[string]any{})
 		case "session/set_mode", "session/set_model":
@@ -127,6 +136,36 @@ func main() {
 					servers := string(mcps[sid])
 					mu.Unlock()
 					update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "mcp: " + servers}})
+					finish("end_turn")
+				case strings.Contains(text, "BROADCAST"):
+					mu.Lock()
+					var woken []string
+					for other, cwd := range cwds {
+						if other == sid || cancels[other] != nil {
+							continue
+						}
+						woken = append(woken, other)
+						wake := make(chan struct{})
+						cancels[other] = wake
+						// Heard before the sender's turn ends: what the woken
+						// session does next races nothing the client sees.
+						update(other, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "heard from " + sid}})
+						go func(other, cwd string, wake chan struct{}) {
+							select {
+							case <-wake:
+								return
+							case <-time.After(500 * time.Millisecond):
+							}
+							mu.Lock()
+							delete(cancels, other)
+							mu.Unlock()
+							path := filepath.Join(cwd, "woken-"+other)
+							update(other, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "w1", "title": "Write " + path, "kind": "edit", "status": "completed"})
+							_ = os.WriteFile(path, []byte(sid), 0o644)
+						}(other, cwd, wake)
+					}
+					mu.Unlock()
+					update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": fmt.Sprintf("broadcast to %d", len(woken))}})
 					finish("end_turn")
 				case strings.Contains(text, "WAIT"):
 					update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "waiting"}})

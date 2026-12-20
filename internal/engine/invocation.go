@@ -321,6 +321,12 @@ func (x *exec) awaitAgent(st *flow.Stage, resCh <-chan agentRes, cancelRun conte
 		req.p.StageID = st.ID // the stage whose agent asked (PLAN4 M15)
 		x.h.raising--         // out of the mailbox: counted in open from here
 		x.e.mu.Unlock()
+		// A read_only agent asking: what moved in its working copy is the
+		// engine's record, ahead of the question, whatever the agent says.
+		if err := x.checkReadOnlyTree(st, event.WhenQuestion); err != nil {
+			close(req.ack)
+			return err
+		}
 		raised := &event.PingRaised{PingID: req.p.ID, Type: req.p.Type,
 			Question: req.p.Question, Context: req.p.Context, Key: req.p.key,
 			Files: req.p.Files, Link: req.p.Link, StageID: st.ID, Form: req.p.Form, AnswerKind: req.p.AnswerKind}

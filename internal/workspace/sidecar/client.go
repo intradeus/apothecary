@@ -268,6 +268,15 @@ func (c *Client) Cancel(ctx context.Context, sessionID string) error {
 	return c.do(ctx, http.MethodPost, "/agent/cancel", map[string]string{"session_id": sessionID}, nil)
 }
 
+// Mute mutes (or unmutes) a session between its stage's turns: a muted
+// session takes no turn — a prompt is refused, one it starts on its own is
+// cancelled (an "out_of_turn" event) — and is kept as it is, its process
+// and history untouched. Idempotent; a session the sidecar does not have is
+// not an error. An older sidecar has no such route (IsNoRoute).
+func (c *Client) Mute(ctx context.Context, sessionID string, muted bool) error {
+	return c.do(ctx, http.MethodPost, "/agent/mute", map[string]any{"session_id": sessionID, "muted": muted}, nil)
+}
+
 func (c *Client) Stop(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/agent/stop", struct{}{}, nil)
 }
@@ -287,6 +296,8 @@ type Status struct {
 	Running  bool               `json:"running"`
 	LastSeq  int64              `json:"last_seq"`
 	Sessions map[string]float64 `json:"sessions"`
+	// Muted are the live sessions that are muted (Mute), sorted.
+	Muted []string `json:"muted,omitempty"`
 	// Turns are the turns in flight, at most one per session, oldest first.
 	Turns []TurnStatus `json:"turns,omitempty"`
 	// Procs are the live agent processes (StartResponse.Proc ids).
@@ -317,12 +328,17 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 
 // Event mirrors the shim's sideEvent.
 type Event struct {
-	Seq         int64      `json:"seq"`
-	Boot        string     `json:"boot"`
-	TS          time.Time  `json:"ts"`
-	Session     string     `json:"session,omitempty"`
-	Turn        string     `json:"turn,omitempty"`
-	Proc        string     `json:"proc,omitempty"` // agent_exit: which process
+	Seq     int64     `json:"seq"`
+	Boot    string    `json:"boot"`
+	TS      time.Time `json:"ts"`
+	Session string    `json:"session,omitempty"`
+	Turn    string    `json:"turn,omitempty"`
+	Proc    string    `json:"proc,omitempty"` // agent_exit, out_of_turn: which process
+	// Type is the shim's: message | thought | tool_call | tool_update |
+	// plan | usage | turn_start | turn_end | permission | agent_exit | gap
+	// | out_of_turn — a muted session woke on its own (another session of its
+	// process woke it) and the sidecar cancelled that turn; Tool is the call
+	// it opened with, if it did.
 	Type        string     `json:"type"`
 	Text        string     `json:"text,omitempty"`
 	Tool        *Tool      `json:"tool,omitempty"`

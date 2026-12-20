@@ -73,6 +73,27 @@ func TestAnOutcomeTakesTheCursorFromAParkedChain(t *testing.T) {
 	}
 }
 
+// A read_only stage's trees survive a restart: the baseline its attempt
+// started on, then each tree a working_tree_changed saw — and its next
+// attempt starts on its own baseline, or none.
+func TestReplayKeepsTheTreesARunSaw(t *testing.T) {
+	fl := mustFlow(t, parkFlowDoc)
+	ev := func(p event.Payload) event.Event { return event.Event{RunID: "r", Type: p.EventType(), Payload: p} }
+	evs := []event.Event{
+		ev(&event.StageStarted{StageID: "build", Attempt: 1, Trees: map[string]string{"repo": "a", "lib": "l"}}),
+		ev(&event.WorkingTreeChanged{StageID: "build", Attempt: 1, When: event.WhenQuestion, Trees: map[string]string{"repo": "b"}}),
+	}
+	if got := Replay(evs, fl).SeenTrees["build"]; got["repo"] != "b" || got["lib"] != "l" {
+		t.Fatalf("seen after a change = %v", got)
+	}
+	if got := Replay(append(evs, ev(&event.StageStarted{StageID: "build", Attempt: 2, Trees: map[string]string{"repo": "c"}})), fl).SeenTrees["build"]; len(got) != 1 || got["repo"] != "c" {
+		t.Errorf("seen on the next attempt = %v", got)
+	}
+	if got, ok := Replay(append(evs, ev(&event.StageStarted{StageID: "build", Attempt: 2})), fl).SeenTrees["build"]; ok {
+		t.Errorf("an attempt with no baseline kept %v", got)
+	}
+}
+
 // The head a merge or a review is pinned to is the newest one the phase run
 // knows on its subject's branch: the tip it began on, then each tip it
 // pushed there — kept across a park.

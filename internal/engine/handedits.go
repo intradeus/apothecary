@@ -80,6 +80,44 @@ func (x *exec) workTrees() map[string]string {
 	return out
 }
 
+// treeReasons is what a tree comparison says of a checkout whose changes it
+// cannot determine: no tree before, none now, or a tree before that git no
+// longer has.
+type treeReasons struct {
+	noBefore, noAfter, gone string
+}
+
+// compareTrees is one checkout's changes between two of its working-copy
+// trees: the paths that differ, or why they cannot be known.
+func (x *exec) compareTrees(co event.Checkout, before, after string, why treeReasons) event.CheckoutEdits {
+	ed := event.CheckoutEdits{Checkout: co.Name}
+	switch {
+	case !treeRe.MatchString(before):
+		ed.Unknown = why.noBefore
+	case after == "":
+		ed.Unknown = why.noAfter
+	case before != after:
+		res, err := x.gitBrief(co.Dir, "git diff-tree -r --no-renames --name-only "+before+" "+after)
+		if err != nil || res.ExitCode != 0 {
+			ed.Unknown = why.gone
+			break
+		}
+		for _, p := range strings.Split(strings.TrimSpace(res.Output), "\n") {
+			if p = strings.TrimSpace(p); p != "" {
+				ed.Paths = append(ed.Paths, p)
+			}
+		}
+	}
+	return ed
+}
+
+// handEditsWhy is what hand edits say of a checkout they cannot read.
+var handEditsWhy = treeReasons{
+	noBefore: "its working copy was not recorded as the run parked",
+	noAfter:  "its working copy could not be read at the continue",
+	gone:     "the working copy it parked with is gone — the workspace was recreated while parked",
+}
+
 // handEdits compares each checkout's working copy now with the one the
 // debug ping recorded as the run parked.
 func (x *exec) handEdits(st *flow.Stage, pingID string) *event.HandEdits {
@@ -90,26 +128,7 @@ func (x *exec) handEdits(st *flow.Stage, pingID string) *event.HandEdits {
 	now := x.workTrees()
 	rec := &event.HandEdits{PingID: pingID, StageID: st.ID}
 	for _, co := range x.runCheckouts() {
-		ed := event.CheckoutEdits{Checkout: co.Name}
-		before, after := parked[co.Name], now[co.Name]
-		switch {
-		case !treeRe.MatchString(before):
-			ed.Unknown = "its working copy was not recorded as the run parked"
-		case after == "":
-			ed.Unknown = "its working copy could not be read at the continue"
-		case before != after:
-			res, err := x.gitBrief(co.Dir, "git diff-tree -r --no-renames --name-only "+before+" "+after)
-			if err != nil || res.ExitCode != 0 {
-				ed.Unknown = "the working copy it parked with is gone — the workspace was recreated while parked"
-				break
-			}
-			for _, p := range strings.Split(strings.TrimSpace(res.Output), "\n") {
-				if p = strings.TrimSpace(p); p != "" {
-					ed.Paths = append(ed.Paths, p)
-				}
-			}
-		}
-		rec.Checkouts = append(rec.Checkouts, ed)
+		rec.Checkouts = append(rec.Checkouts, x.compareTrees(co, parked[co.Name], now[co.Name], handEditsWhy))
 	}
 	return rec
 }

@@ -60,8 +60,10 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 	iter := rs.Attempts[st.ID]
 	if !reenter {
 		iter++
+		// A read_only agent's attempt starts on the trees recorded here: what
+		// the engine holds the working copy to while it runs.
 		if err := x.append(&event.StageStarted{StageID: st.ID, Attempt: iter, Harness: st.Harness, Model: st.Model,
-			Agent: st.Agent, AgentHash: x.rs.Flow.AgentHash(st.Agent)}); err != nil {
+			Agent: st.Agent, AgentHash: x.rs.Flow.AgentHash(st.Agent), Trees: x.readOnlyBaseline(st)}); err != nil {
 			return err
 		}
 	}
@@ -133,6 +135,10 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 		reply, replyKind = resumeReply, event.PromptRestart
 	}
 	budget := st.Timeout
+	// Only this stage's session may act while it runs: the others the run
+	// keeps are muted as their invocations ended — this sweeps up what a
+	// crash between an end and its mute left.
+	x.muteOthers(st)
 	var inv invocation
 	for {
 		x.admitOpening(st) // each invocation's own clears it as it ends
@@ -209,6 +215,7 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 						r, _, err := ra.Reattach(ctx, rs.EnvID, session, rs.AgentCursor[st.ID], in)
 						return r, err
 					})
+				x.muteInvoked(st, inv)
 				if err != nil {
 					return err
 				}
@@ -281,6 +288,9 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 				}
 				return runner.Run(ctx, rs.EnvID, spec, in)
 			})
+		// Its turn is over, however it ended: the session is kept for the
+		// stage's next invocation, muted until then.
+		x.muteInvoked(st, inv)
 		if err != nil {
 			return err // cancelled: caller inspects cause
 		}
@@ -301,6 +311,11 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 	// A take-over the attempt ended underneath is closed with its account
 	// before anything routes.
 	if err := x.endHold(st, iter, inv.holdSpend); err != nil {
+		return err
+	}
+	// A read_only agent's working copy, as its attempt ends: what moved
+	// under it is on the record before anything of the attempt is read.
+	if err := x.checkReadOnlyTree(st, event.WhenEnd); err != nil {
 		return err
 	}
 	x.publishLog(st.ID, iter, res.r.Output)
