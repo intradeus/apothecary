@@ -819,3 +819,323 @@ func TestSessionUncutStoreGoesWithTheRun(t *testing.T) {
 		}
 	})
 }
+
+// A question asked straight from the harness (an ACP elicitation: no tool
+// call carries it) is on record whole: each field with its title and
+// description, each option with its label and detail, in order — what the
+// answer's ids stand for.
+func TestSessionHistoryKeepsWhatAQuestionAsked(t *testing.T) {
+	h, snaps := sessionHarness(t, askFlowDoc, 1<<20)
+	runIDCh := make(chan string, 1)
+	h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+		_, err := h.e.RaiseQuestion(<-runIDCh, Question{Type: "clarification", Question: "How should the API look?", Fields: []event.Field{
+			{ID: "shape", Type: event.FieldString, Title: "Endpoint layout", Description: "One way in, or one per resource", Required: true,
+				Options: []event.Option{{ID: "one", Label: "One endpoint", Detail: "simpler to keep"}, {ID: "two", Label: "Two endpoints"}}},
+			{ID: "extras", Type: event.FieldArray, Title: "Also add",
+				Options: []event.Option{{ID: "docs", Label: "API docs"}, {ID: "tests", Label: "Contract tests"}}},
+		}})
+		return agentport.AgentResult{Session: "s"}, err
+	}
+	h.runner.ResumeFunc = func(context.Context, fake.ResumeCall) (agentport.AgentResult, error) {
+		return agentport.AgentResult{Session: "s"}, nil
+	}
+	runID := startRun(t, h, "ask", runinput.Ticket{})
+	runIDCh <- runID
+	p := h.waitPing(t, "clarification")
+	h.e.Wait(runID)
+	if err := h.e.AnswerPing(p.ID, PingAnswer{Answer: event.FormAccept, Content: map[string]any{"shape": "two", "extras": []any{"docs"}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(runID)
+	hs := histories(t, snaps, runID, "build")
+	final := hs[len(hs)-1]
+	if n := len(final.of("tool")); n != 0 {
+		t.Fatalf("tool entries = %d, want none: the question alone says what was asked", n)
+	}
+	q := final.of("question")[0]
+	if q["question"] != "How should the API look?" || q["answer_kind"] != event.AnswerForm {
+		t.Errorf("question = %v", q)
+	}
+	var form struct {
+		Fields []event.Field `json:"fields"`
+	}
+	b, _ := json.Marshal(q["form"])
+	if err := json.Unmarshal(b, &form); err != nil {
+		t.Fatal(err)
+	}
+	if len(form.Fields) != 2 {
+		t.Fatalf("form = %s", b)
+	}
+	shape, extras := form.Fields[0], form.Fields[1]
+	if shape.ID != "shape" || shape.Title != "Endpoint layout" || shape.Description != "One way in, or one per resource" || !shape.Required ||
+		len(shape.Options) != 2 || shape.Options[0] != (event.Option{ID: "one", Label: "One endpoint", Detail: "simpler to keep"}) ||
+		shape.Options[1] != (event.Option{ID: "two", Label: "Two endpoints"}) {
+		t.Errorf("first field = %+v", shape)
+	}
+	if extras.ID != "extras" || extras.Type != event.FieldArray || len(extras.Options) != 2 || extras.Options[1].Label != "Contract tests" {
+		t.Errorf("second field = %+v", extras)
+	}
+	if a := final.of("answer")[0]; a["answer"] != event.FormAccept || a["content"].(map[string]any)["shape"] != "two" {
+		t.Errorf("answer = %v", a)
+	}
+}
+
+// What the log keeps unscrubbed (a person's answer and note, a form's
+// wording, a tool's title, locations and paths, a plan) is scrubbed in the
+// history before it is encoded, where a secret JSON escapes still reads as
+// itself.
+func TestSessionHistoryRedactsAnswersAndMetadata(t *testing.T) {
+	// The second holds what JSON escapes: a quote, a backslash, a control
+	// character (inside it: an answer's values are trimmed).
+	for _, secret := range []string{"sk-plain-0123456789", "sk-\"q\\uo<te>\t&9"} {
+		t.Run(secret, func(t *testing.T) {
+			h, snaps := sessionHarness(t, askFlowDoc, 1<<22)
+			h.res.ProviderEnv = map[string]string{"ANTHROPIC_API_KEY": secret}
+			runIDCh := make(chan string, 1)
+			h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+				emitAll(call.In,
+					agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "e", Title: "Edit " + secret, Status: "completed",
+						Locations: []string{"src/" + secret + ".go:3"}, Diffs: []agentport.AgentDiff{{Path: "cfg/" + secret, NewText: "x"}}}},
+					agentport.AgentEvent{Kind: agentport.AgentEvPlan, Turn: "T1", Plan: []agentport.AgentPlanEntry{{Content: "rotate " + secret, Status: "pending"}}},
+				)
+				_, err := h.e.RaiseQuestion(<-runIDCh, Question{Type: "clarification", Question: "Which key?", Fields: []event.Field{
+					{ID: "pick", Type: event.FieldString, Title: "Key", Options: []event.Option{{ID: "a", Label: "use " + secret, Detail: secret}}},
+					{ID: "why", Type: event.FieldString, Title: "Why"},
+				}})
+				return agentport.AgentResult{Session: "s"}, err
+			}
+			h.runner.ResumeFunc = func(context.Context, fake.ResumeCall) (agentport.AgentResult, error) {
+				return agentport.AgentResult{Session: "s"}, nil
+			}
+			runID := startRun(t, h, "ask", runinput.Ticket{})
+			runIDCh <- runID
+			p := h.waitPing(t, "clarification")
+			h.e.Wait(runID)
+			if err := h.e.AnswerPing(p.ID, PingAnswer{Answer: event.FormAccept, Feedback: "noted " + secret,
+				Content: map[string]any{"pick": "a", "why": "because " + secret}}); err != nil {
+				t.Fatal(err)
+			}
+			h.e.Wait(runID)
+			hs := histories(t, snaps, runID, "build")
+			final := hs[len(hs)-1]
+			enc, _ := json.Marshal(secret)
+			for _, form := range []string{secret, string(enc[1 : len(enc)-1])} {
+				if strings.Contains(final.raw, form) {
+					t.Errorf("the history holds the secret as %q", form)
+				}
+			}
+			if a := final.of("answer")[0]; a["content"].(map[string]any)["why"] != "because [redacted:anthropic_api_key]" {
+				t.Errorf("answer = %v", a)
+			}
+			// The log's own events are left as they were recorded.
+			for _, ev := range h.events(t, runID) {
+				if a, ok := ev.Payload.(*event.PingAnswered); ok && a.Content["why"] != "because "+secret {
+					t.Errorf("the log's answer changed: %v", a.Content)
+				}
+			}
+		})
+	}
+}
+
+// A limit too small for even the header and the end stores nothing — never
+// a file the store cut mid-line — and says so in the log; the run goes on.
+func TestSessionHistoryTooSmallALimitIsAWarning(t *testing.T) {
+	var logs lockedBuf
+	snaps := filestore.NewSnapshots(filestore.NewMem(), filestore.NewBlobs(t.TempDir()), 512)
+	h := newHarnessWith(t, func(_ *harness, d *Deps) {
+		d.Snapshots = snaps
+		d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	}, mustFlow(t, askFlowDoc))
+	h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+		emitAll(call.In, agentport.AgentEvent{Kind: agentport.AgentEvSession, Text: "a-session-id-of-some-length"})
+		return agentport.AgentResult{Session: "a-session-id-of-some-length"}, nil
+	}
+	runID := startRun(t, h, "ask", runinput.Ticket{})
+	h.e.Wait(runID)
+	if v := h.view(t, runID); v.State != run.Completed {
+		t.Fatalf("state = %s", v.State)
+	}
+	if hs := histories(t, snaps, runID, "build"); len(hs) != 0 {
+		t.Errorf("histories = %d, want none", len(hs))
+	}
+	if !strings.Contains(logs.String(), "does not fit the artifact size limit") {
+		t.Errorf("no warning logged: %s", logs.String())
+	}
+}
+
+// Past what shortening frees, the earliest entries go — one cut record in
+// their place, however many drops it takes — and the file still fits, a
+// header first and an end last; below what those need, an error.
+func TestEncodeHistoryFitsOrFails(t *testing.T) {
+	build := func() (*histHeader, []*histItem, *histEnd) {
+		var items []*histItem
+		for i := 1; i <= 40; i++ {
+			items = append(items, &histItem{e: &histEntry{Type: "message", Seq: int64(i), Text: strings.Repeat("w", 200)}})
+		}
+		return &histHeader{Type: "header", Format: sessionFormat, RunID: "r", Stage: "build", Attempt: 1, Stop: "completed", Over: true},
+			items, &histEnd{Type: "end", Outcome: "completed", Stop: "completed", Over: true}
+	}
+	head, items, end := build()
+	whole, err := encodeHistory(head, items, end, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := int64(len(whole) / 3)
+	head, items, end = build()
+	data, err := encodeHistory(head, items, end, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(data)) > limit {
+		t.Fatalf("history = %d bytes, over %d", len(data), limit)
+	}
+	var lines []map[string]any
+	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("line does not parse: %q", l)
+		}
+		lines = append(lines, m)
+	}
+	last := lines[len(lines)-1]
+	if lines[0]["type"] != "header" || last["type"] != "end" || lines[1]["type"] != "cut" || lines[1]["entry"] != "entries" || lines[1]["entry_seq"] != 1.0 {
+		t.Fatalf("history = %v ... %v", lines[:2], last)
+	}
+	if lines[2]["type"] != "message" || lines[len(lines)-2]["seq"] != 40.0 || last["cuts"] != 1.0 {
+		t.Errorf("history keeps %v to %v, end %v", lines[2], lines[len(lines)-2], last)
+	}
+	head, items, end = build()
+	if data, err := encodeHistory(head, items, end, 200); err == nil {
+		t.Errorf("a 200-byte limit gave %d bytes and no error", len(data))
+	}
+}
+
+// A spool write that failed leaves the file with an earlier copy of the
+// payload: never read back as the whole of the later one, whatever its
+// length, until a later write succeeds.
+func TestSessionHistoryNeverReadsAStaleSpool(t *testing.T) {
+	first := strings.Repeat("o", 40<<10)
+	spoolOf := func(s string) []byte {
+		b, _ := json.Marshal(map[string]any{"output": map[string]any{"text": s, "bytes": len(s)}})
+		return b
+	}
+	capOf := func(s string) string { return s[:8<<10] + "\n… [elided] …\n" + s[len(s)-8<<10:] }
+	cases := []struct {
+		name     string
+		later    string
+		restored bool
+	}{
+		{name: "same length", later: strings.Repeat("p", len(first))},
+		{name: "longer", later: strings.Repeat("p", 50<<10)},
+		{name: "a later write succeeds", later: strings.Repeat("q", 45<<10), restored: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, snaps := sessionHarness(t, askFlowDoc, 1<<22)
+			h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+				if err := h.envp.WriteFile(context.Background(), call.Env, spoolPath, spoolOf(first), 0o600); err != nil {
+					return agentport.AgentResult{}, err
+				}
+				emitAll(call.In,
+					agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "c1", Status: "in_progress", Output: capOf(first),
+						Cut: &agentport.ToolCut{Spool: spoolPath, OutputBytes: len(first)}}},
+					agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "c1", Status: "in_progress", Output: capOf(tc.later),
+						Cut: &agentport.ToolCut{OutputBytes: len(tc.later)}}}, // the sidecar's write failed
+				)
+				if tc.restored {
+					if err := h.envp.WriteFile(context.Background(), call.Env, spoolPath, spoolOf(tc.later), 0o600); err != nil {
+						return agentport.AgentResult{}, err
+					}
+					emitAll(call.In, agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "c1", Output: capOf(tc.later),
+						Cut: &agentport.ToolCut{Spool: spoolPath, OutputBytes: len(tc.later)}}})
+				}
+				emitAll(call.In,
+					agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "c1", Status: "completed"}},
+					agentport.AgentEvent{Kind: agentport.AgentEvTurnEnd, Turn: "T1"},
+				)
+				return agentport.AgentResult{Session: "s"}, nil
+			}
+			runID := startRun(t, h, "ask", runinput.Ticket{})
+			h.e.Wait(runID)
+			ev, _ := findPayload[*event.AgentTool](h.events(t, runID))
+			if ev.Cut == nil || ev.Cut.OutputBytes != len(tc.later) || (ev.Cut.Spool != "") == !tc.restored {
+				t.Errorf("agent_tool cut = %+v", ev.Cut)
+			}
+			hist := histories(t, snaps, runID, "build")[0]
+			out, cuts := hist.of("tool")[0]["output"], hist.of("cut")
+			if tc.restored {
+				if out != tc.later || len(cuts) != 0 {
+					t.Errorf("output = %d bytes, cuts %v; want the later payload whole", len(out.(string)), cuts)
+				}
+				return
+			}
+			if out != capOf(tc.later) {
+				t.Errorf("output = %d bytes, want the log's copy of the later payload", len(out.(string)))
+			}
+			if len(cuts) != 1 || cuts[0]["field"] != "output" || cuts[0]["bytes"] != float64(len(tc.later)) ||
+				!strings.Contains(cuts[0]["reason"].(string), "could not keep a whole copy") {
+				t.Errorf("cuts = %v", cuts)
+			}
+		})
+	}
+}
+
+// An attempt parked on a question whose re-entry fails before its agent
+// runs (a project secret its MCP server needs deleted meanwhile) still ends
+// with a history: the failure on record, the attempt over.
+func TestSessionHistoryOfAReentryThatFails(t *testing.T) {
+	const doc = `name: mcpark
+version: 5
+parameters: { harness: fake, model: fake/model }
+mcp_servers:
+  - name: figma
+    url: https://mcp.figma.test/mcp
+    headers: { Authorization: "Bearer ${secrets.figma}" }
+agents:
+  - { name: builder, prompt: Build., mcp: [figma] }
+main:
+  - { id: build, type: agent, harness: $harness, model: $model, agent: builder }
+`
+	secrets := secretMap{"figma": "f-123456"}
+	mem := filestore.NewMem()
+	snaps := filestore.NewSnapshots(mem, filestore.NewBlobs(t.TempDir()), 1<<20)
+	h := newHarnessWith(t, func(_ *harness, d *Deps) {
+		d.Snapshots = snaps
+		d.Config.RunsDir = t.TempDir()
+		d.ProjectSecrets = secrets
+	}, mustFlow(t, doc))
+	h.res.Secrets = map[string]string{"figma": "f-123456"} // what run creation checks
+	runIDCh := make(chan string, 1)
+	h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+		emitAll(call.In, agentport.AgentEvent{Kind: agentport.AgentEvMessage, Turn: "T1", Text: "asking"})
+		_, err := h.e.RaisePing(<-runIDCh, "clarification", "which file?", "", nil, nil)
+		return agentport.AgentResult{Session: "s"}, err
+	}
+	runID := startRun(t, h, "mcpark", runinput.Ticket{})
+	runIDCh <- runID
+	p := h.waitPing(t, "clarification")
+	h.e.Wait(runID)
+	if hs := histories(t, snaps, runID, "build"); len(hs) != 1 || hs[0].end()["outcome"] != "unfinished" {
+		t.Fatalf("park-time histories = %d", len(hs))
+	}
+	delete(secrets, "figma") // the run is parked: no loop reads it
+	if err := h.e.AnswerPing(p.ID, textAnswer("main.go")); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Wait(runID)
+	if _, ok := findPayload[*event.StageFailed](h.events(t, runID)); !ok {
+		t.Fatal("the re-entry did not fail")
+	}
+	hs := histories(t, snaps, runID, "build")
+	if len(hs) != 2 {
+		t.Fatalf("histories = %d, want the park's and the failure's", len(hs))
+	}
+	final := hs[1]
+	if head, end := final.lines[0], final.end(); head["over"] != true || end["outcome"] != "failed" || end["reason"] != event.ReasonHarnessError {
+		t.Errorf("header %v, end %v", head, end)
+	}
+	se := final.of("stage_end")
+	if len(se) != 1 || !strings.Contains(se[0]["error"].(string), `project secret "figma" is not set`) || len(final.of("answer")) != 1 {
+		t.Errorf("final history = %s, stage end %v", final.types(), se)
+	}
+}

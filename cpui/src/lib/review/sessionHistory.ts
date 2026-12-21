@@ -122,6 +122,8 @@ export function sessionBlocks(src: string): DocBlock[] {
 		.filter((l) => l.text.trim());
 	const end = lines.find((l) => l.rec?.type === 'end')?.rec ?? null;
 	const out: DocBlock[] = [];
+	// Each question's fields, by ping: what its answer's ids stand for.
+	const forms = new Map<string, Rec[]>();
 	let heading = '';
 	let turn = '';
 	let turns = 0;
@@ -154,7 +156,9 @@ export function sessionBlocks(src: string): DocBlock[] {
 			heading = t('doc.session.turn', { n: ++turns });
 			push({ raw: `### ${heading}` }, line);
 		}
-		const pieces = render(rec);
+		if (rec.type === 'question' && isRec(rec.form))
+			forms.set(str(rec.ping_id), recs(rec.form.fields));
+		const pieces = render(rec, forms.get(str(rec.ping_id)) ?? []);
 		if (!pieces)
 			push({ raw: asWritten(text, t('doc.session.unknown', { type: str(rec.type) })) }, line);
 		else for (const p of pieces) push(p, line);
@@ -206,8 +210,9 @@ function summary(h: Rec, end: Rec | null): string {
 		.join('\n');
 }
 
-/** A record's pieces; null when its type is not known here. */
-function render(r: Rec): Piece[] | null {
+/** A record's pieces; null when its type is not known here. `fields` are
+ *  the fields of the question an answer answers. */
+function render(r: Rec, fields: Rec[]): Piece[] | null {
 	switch (r.type) {
 		case 'prompt':
 			return [
@@ -255,7 +260,9 @@ function render(r: Rec): Piece[] | null {
 						joined(t('doc.session.question'), word(str(r.ping_type))),
 						[
 							str(r.question),
-							str(r.context) && `*${t('doc.session.context')}*\n\n${str(r.context)}`
+							str(r.context) && `*${t('doc.session.context')}*\n\n${str(r.context)}`,
+							form(recs(isRec(r.form) ? r.form.fields : null)),
+							choices(r.choices)
 						]
 							.filter(Boolean)
 							.join('\n\n')
@@ -263,7 +270,7 @@ function render(r: Rec): Piece[] | null {
 				}
 			];
 		case 'answer':
-			return [{ raw: answer(r) }];
+			return [{ raw: answer(r, fields) }];
 		case 'hold_taken':
 			return [
 				{
@@ -426,15 +433,97 @@ function plan(r: Rec): string {
 	].join('\n\n');
 }
 
-/** A person's answer: its text, their note, and a form's values. */
-function answer(r: Rec): string {
+/** What a question asks: each field with its kind, its description, its
+ *  options and what bounds it; '' for a single plain free-text answer. */
+function form(fields: Rec[]): string {
+	const [first] = fields;
+	if (
+		!first ||
+		(fields.length === 1 &&
+			!str(first.title) &&
+			!str(first.description) &&
+			!recs(first.options).length &&
+			str(first.type) === 'string')
+	)
+		return '';
+	return fields
+		.map((f) => {
+			const opts = recs(f.options);
+			const kind =
+				f.type === 'array'
+					? 'doc.session.field.any'
+					: opts.length
+						? 'doc.session.field.one'
+						: f.type === 'boolean'
+							? 'doc.session.field.boolean'
+							: f.type === 'number' || f.type === 'integer'
+								? 'doc.session.field.number'
+								: 'doc.session.field.text';
+			const bounds = BOUNDS.filter((k) => f[k] != null && f[k] !== '').map((k) =>
+				code(`${k}: ${str(f[k])}`)
+			);
+			const head = joined(
+				`**${plain(str(f.title) || str(f.id))}**`,
+				t(kind),
+				f.required === true ? t('doc.session.required') : '',
+				f.default != null ? t('doc.session.default', { value: valueOf(f.default, opts) }) : '',
+				...bounds
+			);
+			return [
+				`- ${head}`,
+				str(f.description) && `  ${plain(str(f.description))}`,
+				...opts.map(
+					(o) =>
+						`  - ${joined(plain(str(o.label) || str(o.id)), str(o.detail) && `*${plain(str(o.detail))}*`)} ${code(str(o.id))}`
+				)
+			]
+				.filter(Boolean)
+				.join('\n');
+		})
+		.join('\n');
+}
+
+/** A field's bounds, as the history names them. */
+const BOUNDS = [
+	'format',
+	'pattern',
+	'min_length',
+	'max_length',
+	'minimum',
+	'maximum',
+	'min_items',
+	'max_items'
+] as const;
+
+/** What a choice question may be answered, by id. */
+function choices(v: unknown): string {
+	const cs = recs(v);
+	if (!cs.length) return '';
+	return [`*${t('doc.session.choices')}*`, cs.map((c) => `- ${code(str(c.id))}`).join('\n')].join(
+		'\n\n'
+	);
+}
+
+/** A form's value as a person reads it: an option's label for its id. */
+function valueOf(v: unknown, opts: Rec[]): string {
+	const label = (id: unknown) => {
+		const o = opts.find((o) => o.id === id);
+		return o ? str(o.label) || str(o.id) : typeof id === 'string' ? id : JSON.stringify(id);
+	};
+	return plain(Array.isArray(v) ? v.map(label).join(', ') : label(v));
+}
+
+/** A person's answer: its text, their note, and a form's values, each under
+ *  its field's title, an option under its label. */
+function answer(r: Rec, fields: Rec[]): string {
 	const user = plain(str(r.user));
 	const label = user ? t('doc.session.answeredBy', { user }) : t('doc.session.answered');
 	const content = isRec(r.content)
 		? Object.entries(r.content)
-				.map(
-					([k, v]) => `- **${plain(k)}**: ${plain(typeof v === 'string' ? v : JSON.stringify(v))}`
-				)
+				.map(([k, v]) => {
+					const f = fields.find((f) => f.id === k);
+					return `- **${plain(f ? str(f.title) || k : k)}**: ${valueOf(v, f ? recs(f.options) : [])}`;
+				})
 				.join('\n')
 		: '';
 	return callout(

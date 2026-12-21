@@ -3,12 +3,13 @@ package engine
 // The session history (snapshot kind session): an agent attempt's whole
 // session, as JSON Lines, captured at every stop of the attempt. It is
 // rendered from the event log — the one complete order, across restarts,
-// parks and re-entries, and already redacted — with each text the log copy
-// had to cut put back whole from where that text originates: the engine's
-// uncut store (sessionstore.go) for prompts, messages and thoughts, the
-// workspace sidecar's spool for tool payloads. What still cannot be kept
-// whole is a cut record, never a silent loss. Best-effort like every
-// capture: a failure is a warning, never the run's.
+// parks and re-entries — with each text the log copy had to cut put back
+// whole from where that text originates: the engine's uncut store
+// (sessionstore.go) for prompts, messages and thoughts, the workspace
+// sidecar's spool for tool payloads; every string scrubbed before it is
+// encoded (scrubItem). What still cannot be kept whole is a cut record,
+// never a silent loss. Best-effort like every capture: a failure is a
+// warning, never the run's.
 
 import (
 	"bytes"
@@ -104,6 +105,9 @@ type histEntry struct {
 	PingType   string            `json:"ping_type,omitempty"`
 	Question   string            `json:"question,omitempty"`
 	Context    string            `json:"context,omitempty"`
+	AnswerKind string            `json:"answer_kind,omitempty"`
+	Form       *event.Form       `json:"form,omitempty"`
+	Choices    []event.Choice    `json:"choices,omitempty"`
 	Answer     string            `json:"answer,omitempty"`
 	Feedback   string            `json:"feedback,omitempty"`
 	Content    map[string]any    `json:"content,omitempty"`
@@ -204,15 +208,16 @@ func (x *exec) sessionHistory(stageID string, iter int, cause error) ([]byte, er
 		}
 	}
 	now := x.e.clock().UTC().Format(time.RFC3339Nano)
+	s := x.redact.Scrub
 	head := histHeader{Type: "header", Format: sessionFormat, RunID: x.rs.RunID, Stage: stageID, Attempt: iter,
-		Agent: w.started.Agent, Harness: w.started.Harness, Model: w.started.Model, Sessions: w.sessions,
+		Agent: s(w.started.Agent), Harness: s(w.started.Harness), Model: s(w.started.Model), Sessions: scrubStrings(w.sessions, s),
 		StartedAt: w.startedAt.UTC().Format(time.RFC3339Nano), CapturedAt: now, Over: over, Stop: stop}
 	end := histEnd{Type: "end", CapturedAt: now, Over: over, Stop: stop, Outcome: "unfinished"}
 	switch e := w.end.(type) {
 	case *event.StageCompleted:
 		end.Outcome = "completed"
 	case *event.StageFailed:
-		end.Outcome, end.Reason = "failed", e.Reason
+		end.Outcome, end.Reason = "failed", s(e.Reason)
 	}
 	sp := &spoolReader{x: x, deadline: time.Now().Add(spoolReadBudget), files: map[string]spoolResult{}}
 	items := make([]*histItem, 0, len(w.evs))
@@ -227,7 +232,7 @@ func (x *exec) sessionHistory(stageID string, iter int, cause error) ([]byte, er
 		// longer than the secret it replaces.
 		limit = m - m/20
 	}
-	return encodeHistory(&head, items, &end, limit), nil
+	return encodeHistory(&head, items, &end, limit)
 }
 
 // attemptWindow selects, from the log read from the attempt's stage_started
@@ -422,6 +427,7 @@ func (x *exec) entryOf(ev *event.Event, sp *spoolReader) *histItem {
 		e.Type, e.User, e.Reason, e.DurationMS = "hold_released", p.UserID, p.Reason, p.DurationMS
 	case *event.PingRaised:
 		e.Type, e.PingID, e.PingType, e.Question, e.Context = "question", p.PingID, p.Type, p.Question, p.Context
+		e.AnswerKind, e.Form, e.Choices = p.Kind(), p.Form, p.Choices
 	case *event.PingAnswered:
 		e.Type, e.PingID, e.Answer, e.Feedback, e.User, e.Content = "answer", p.PingID, p.Answer, p.Feedback, p.By, p.Content
 	case *event.StagePaused:
@@ -443,7 +449,105 @@ func (x *exec) entryOf(ev *event.Event, sp *spoolReader) *histItem {
 	default:
 		return nil
 	}
+	x.scrubItem(it)
 	return it
+}
+
+// scrubItem hides every known secret in the item's strings, nested ones (a
+// form, an answer's values) included, before they are encoded: the store's
+// scrub of the file sees them JSON-escaped, where a secret holding a quote,
+// a backslash or a control character no longer reads as itself. What the
+// entry shares with the log's event (its plan, form and values) is copied,
+// never changed in place.
+func (x *exec) scrubItem(it *histItem) {
+	s := x.redact.Scrub
+	e := it.e
+	for _, p := range []*string{&e.Turn, &e.Kind, &e.Text, &e.SessionID, &e.ID, &e.Title, &e.Status,
+		&e.Input, &e.Output, &e.MessageID, &e.User, &e.PingID, &e.PingType, &e.Question, &e.Context,
+		&e.AnswerKind, &e.Answer, &e.Feedback, &e.Outcome, &e.Event, &e.Reason, &e.Error} {
+		*p = s(*p)
+	}
+	e.Locations, e.MessageIDs = scrubStrings(e.Locations, s), scrubStrings(e.MessageIDs, s)
+	for i := range e.Diffs { // the entry's own copy
+		d := &e.Diffs[i]
+		d.Path, d.OldText, d.NewText = s(d.Path), s(d.OldText), s(d.NewText)
+	}
+	if e.Plan != nil {
+		plan := make([]event.PlanEntry, len(e.Plan))
+		for i, p := range e.Plan {
+			plan[i] = event.PlanEntry{Content: s(p.Content), Status: s(p.Status), Priority: s(p.Priority)}
+		}
+		e.Plan = plan
+	}
+	if e.Choices != nil {
+		cs := make([]event.Choice, len(e.Choices))
+		for i, c := range e.Choices {
+			cs[i] = event.Choice{ID: s(c.ID), NoteRequired: c.NoteRequired}
+		}
+		e.Choices = cs
+	}
+	if e.Form != nil {
+		e.Form = scrubForm(e.Form, s)
+	}
+	if e.Content != nil {
+		e.Content = scrubAny(e.Content, s).(map[string]any)
+	}
+	for _, c := range it.cuts { // the cuts entryOf made: a reason may quote an error
+		c.Reason = s(c.Reason)
+	}
+}
+
+func scrubStrings(ss []string, s func(string) string) []string {
+	if ss == nil {
+		return nil
+	}
+	out := make([]string, len(ss))
+	for i, v := range ss {
+		out[i] = s(v)
+	}
+	return out
+}
+
+// scrubForm is a copy of f with its strings scrubbed.
+func scrubForm(f *event.Form, s func(string) string) *event.Form {
+	out := &event.Form{Fields: make([]event.Field, len(f.Fields))}
+	for i, fd := range f.Fields {
+		fd.ID, fd.Type, fd.Title, fd.Description = s(fd.ID), s(fd.Type), s(fd.Title), s(fd.Description)
+		fd.Format, fd.Pattern, fd.Default = s(fd.Format), s(fd.Pattern), scrubAny(fd.Default, s)
+		if fd.Options != nil {
+			opts := make([]event.Option, len(fd.Options))
+			for j, o := range fd.Options {
+				opts[j] = event.Option{ID: s(o.ID), Label: s(o.Label), Detail: s(o.Detail)}
+			}
+			fd.Options = opts
+		}
+		out.Fields[i] = fd
+	}
+	return out
+}
+
+// scrubAny is a copy of a decoded JSON value (or a form's value as the
+// engine holds it) with its strings, keys included, scrubbed.
+func scrubAny(v any, s func(string) string) any {
+	switch t := v.(type) {
+	case string:
+		return s(t)
+	case []string:
+		return scrubStrings(t, s)
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = scrubAny(e, s)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[s(k)] = scrubAny(e, s)
+		}
+		return out
+	}
+	return v
 }
 
 // logCutMark ends a message segment the log cut (flushText).
@@ -467,7 +571,7 @@ func (x *exec) uncutText(it *histItem, text *string, size int, ref string) {
 		it.cut("text", len(*text), size, "cut to the log's limit; its whole copy could not be read: "+err.Error())
 		return
 	}
-	*text = x.redact.Scrub(whole)
+	*text = whole // scrubbed with the rest of the entry (scrubItem)
 }
 
 // spoolText is one payload in a sidecar spool: Text whole unless the
@@ -564,7 +668,7 @@ func (x *exec) uncutTool(it *histItem, c *event.ToolCut, sp *spoolReader) {
 		case whole == nil:
 			it.cut(field, len(*text), size, "cut by the workspace sidecar; its whole copy holds no such payload")
 		default:
-			*text = x.redact.Scrub(whole.Text)
+			*text = whole.Text
 			if len(whole.Text) < whole.Bytes {
 				it.cut(field, len(whole.Text), whole.Bytes, "the workspace kept only the head of a payload this large")
 			}
@@ -595,26 +699,31 @@ func (x *exec) uncutTool(it *histItem, c *event.ToolCut, sp *spoolReader) {
 }
 
 // encodeHistory writes the history, shortening its largest texts first when
-// it would exceed limit (-1: none) — each shortening a cut record — so the
-// store never cuts its tail: the header and the end are always there.
-func encodeHistory(head *histHeader, items []*histItem, end *histEnd, limit int64) []byte {
+// it would exceed limit (-1: none) — each shortening a cut record — then
+// dropping its earliest entries, so the store never cuts its tail: the
+// header and the end are always there. An error when not even they fit.
+func encodeHistory(head *histHeader, items []*histItem, end *histEnd, limit int64) ([]byte, error) {
 	budget := map[*string]*histEntry{} // the texts shortened, and their cut
-	dropped := 0
 	for round := 0; ; round++ {
 		data := encodeLines(head, items, end)
 		over := int64(len(data)) - limit
-		if limit < 0 || over <= 0 || round >= 12 {
-			return data
+		if limit < 0 || over <= 0 {
+			return data, nil
 		}
-		texts := shrinkable(items)
-		if !shorten(texts, over, budget) {
-			// Not even the shortest texts fit: the earliest entries go.
-			if dropped >= len(items) {
-				return data
-			}
-			items, dropped = dropEarliest(items, over), dropped+1
+		if round < 12 && shorten(shrinkable(items), over, budget) {
+			continue
 		}
+		// Not even the shortest texts fit: the earliest entries go.
+		if len(items) == 0 || len(items) == 1 && dropMark(items[0]) {
+			return nil, fmt.Errorf("the history does not fit the artifact size limit: its header and end alone are %d bytes, over %d", len(data), limit)
+		}
+		items = dropEarliest(items, over)
 	}
+}
+
+// dropMark is whether it is the cut record of dropped entries.
+func dropMark(it *histItem) bool {
+	return it.e.histCut != nil && it.e.Entry == "entries"
 }
 
 // encodeLines renders the lines and fills the end's account of the cuts.
@@ -667,6 +776,7 @@ func shrinkable(items []*histItem) []histText {
 		add("question", &e.Question)
 		add("context", &e.Context)
 		add("feedback", &e.Feedback)
+		add("error", &e.Error)
 		for i := range e.Diffs {
 			add(fmt.Sprintf("diffs[%d].old_text", i), &e.Diffs[i].OldText)
 			add(fmt.Sprintf("diffs[%d].new_text", i), &e.Diffs[i].NewText)
@@ -762,28 +872,34 @@ func headTail(s string, n int) (_ string, kept int) {
 const headTailMark = "\n…\n"
 
 // dropEarliest drops the earliest entries until about over bytes are gone,
-// leaving a cut record in their place.
+// at least one of them, leaving a cut record in their place (one that
+// stands for the entries an earlier drop took too).
 func dropEarliest(items []*histItem, over int64) []*histItem {
-	var gone int64
+	var freed, dropped int64
+	first, lead := items[0].e.Seq, 0
+	if dropMark(items[0]) {
+		first, dropped, lead = items[0].e.EntrySeq, int64(items[0].e.Bytes), 1
+	}
 	n := 0
-	for n < len(items) && gone < over+cutRecordCost {
+	for n < len(items) && (n <= lead || freed < over+cutRecordCost) {
 		b, _ := json.Marshal(items[n].e)
-		gone += int64(len(b))
+		size := int64(len(b))
 		for _, c := range items[n].cuts {
 			b, _ := json.Marshal(c)
-			gone += int64(len(b))
+			size += int64(len(b))
+		}
+		freed += size
+		if n >= lead {
+			dropped += size
 		}
 		n++
 	}
-	first, last := items[0].e.Seq, int64(0)
+	last := int64(0)
 	for _, it := range items[:n] {
 		last = max(last, it.e.Seq)
 	}
-	if prev := items[0]; prev.e.Type == "cut" && prev.e.Entry == "entries" {
-		first = prev.e.EntrySeq
-	}
 	marker := &histItem{e: &histEntry{Type: "cut",
 		Reason:  fmt.Sprintf("the entries from seq %d to %d were dropped to fit the artifact size limit", first, last),
-		histCut: &histCut{EntrySeq: first, Entry: "entries", Bytes: int(gone)}}}
+		histCut: &histCut{EntrySeq: first, Entry: "entries", Bytes: int(dropped)}}}
 	return append([]*histItem{marker}, items[n:]...)
 }

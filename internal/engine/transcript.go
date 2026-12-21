@@ -223,6 +223,7 @@ type transcript struct {
 	lastDelta time.Time
 
 	tools   map[string]*event.AgentTool
+	spools  map[string]*toolSpool // by call, beside tools
 	order   []string
 	lastPln string
 	// finished holds calls that reported completed (or failed) but are not
@@ -237,7 +238,7 @@ type transcript struct {
 
 func (x *exec) newTranscript(stageID string, iter int) *transcript {
 	return &transcript{x: x, st: stageID, iter: iter, tools: map[string]*event.AgentTool{},
-		finished: map[string]bool{}, recorded: map[string]bool{}}
+		spools: map[string]*toolSpool{}, finished: map[string]bool{}, recorded: map[string]bool{}}
 }
 
 func (t *transcript) publish(d LiveDelta) {
@@ -283,10 +284,10 @@ func (t *transcript) handle(ev agentport.AgentEvent) error {
 		cur := t.tools[ev.Tool.ID]
 		if cur == nil {
 			cur = &event.AgentTool{StageID: t.st, Attempt: t.iter, ToolCallID: ev.Tool.ID}
-			t.tools[ev.Tool.ID] = cur
+			t.tools[ev.Tool.ID], t.spools[ev.Tool.ID] = cur, &toolSpool{}
 			t.order = append(t.order, ev.Tool.ID)
 		}
-		mergeTool(cur, ev.Tool, ev.Turn)
+		mergeTool(cur, t.spools[ev.Tool.ID], ev.Tool, ev.Turn)
 		cur.Cursor = t.cursor
 		snap := *cur
 		snap.Input, snap.Output = t.x.redact.Scrub(snap.Input), t.x.redact.Scrub(snap.Output)
@@ -363,7 +364,7 @@ func (t *transcript) handle(ev agentport.AgentEvent) error {
 	return nil
 }
 
-func mergeTool(cur *event.AgentTool, u *agentport.AgentTool, turn string) {
+func mergeTool(cur *event.AgentTool, sp *toolSpool, u *agentport.AgentTool, turn string) {
 	if turn != "" {
 		cur.Turn = turn
 	}
@@ -391,25 +392,46 @@ func mergeTool(cur *event.AgentTool, u *agentport.AgentTool, turn string) {
 			cur.Diffs = append(cur.Diffs, event.AgentDiff{Path: d.Path, OldText: d.OldText, NewText: d.NewText})
 		}
 	}
-	mergeCut(cur, u)
+	mergeCut(cur, sp, u)
+}
+
+// toolSpool is what a call's spool file holds: its path, once a write
+// succeeded, and which payloads it holds no copy of as the call last
+// reported them (that report cut nothing, or its write failed: the file
+// keeps an earlier copy, if any).
+type toolSpool struct {
+	path                 string
+	input, output, diffs bool // stale
 }
 
 // mergeCut folds an update's cut sizes into the call's: a payload the update
 // replaces takes the update's size with it (none: it came whole), one it
-// does not report keeps its own. The spool is the call's own file.
-func mergeCut(cur *event.AgentTool, u *agentport.AgentTool) {
+// does not report keeps its own. The spool is the call's own file, named
+// only while it holds every cut payload as the call last reported it: an
+// earlier copy read back would pass for the whole of a later one.
+func mergeCut(cur *event.AgentTool, sp *toolSpool, u *agentport.AgentTool) {
 	c := u.Cut
 	if c == nil {
 		c = &agentport.ToolCut{}
+	}
+	if c.Spool != "" {
+		sp.path = c.Spool
+	}
+	stale := c.Spool == ""
+	if u.Input != "" {
+		sp.input = stale
+	}
+	if u.Output != "" {
+		sp.output = stale
+	}
+	if len(u.Diffs) > 0 {
+		sp.diffs = stale
 	}
 	if cur.Cut == nil {
 		if u.Cut == nil {
 			return
 		}
 		cur.Cut = &event.ToolCut{}
-	}
-	if c.Spool != "" {
-		cur.Cut.Spool = c.Spool
 	}
 	if u.Input != "" {
 		cur.Cut.InputBytes = c.InputBytes
@@ -425,6 +447,11 @@ func mergeCut(cur *event.AgentTool, u *agentport.AgentTool) {
 	}
 	if cur.Cut.InputBytes == 0 && cur.Cut.OutputBytes == 0 && len(cur.Cut.Diffs) == 0 {
 		cur.Cut = nil
+		return
+	}
+	cur.Cut.Spool = sp.path
+	if cur.Cut.InputBytes > 0 && sp.input || cur.Cut.OutputBytes > 0 && sp.output || len(cur.Cut.Diffs) > 0 && sp.diffs {
+		cur.Cut.Spool = ""
 	}
 }
 
@@ -484,6 +511,7 @@ func (t *transcript) flushTool(id string) error {
 		return nil
 	}
 	delete(t.tools, id)
+	delete(t.spools, id)
 	delete(t.finished, id)
 	t.recorded[id] = true
 	for i, o := range t.order {

@@ -322,6 +322,100 @@ describe('sessionBlocks', () => {
 		])('shows %j as a callout', (rec, raw) => {
 			expect(only(rec)).toBe(raw);
 		});
+
+		it('shows what a question asks, and its answer under the fields’ titles and the options’ labels', () => {
+			const [question, answer] = raws(
+				{
+					type: 'question',
+					ping_id: 'p1',
+					ping_type: 'clarification',
+					question: 'How should the API look?',
+					answer_kind: 'form',
+					form: {
+						fields: [
+							{
+								id: 'shape',
+								type: 'string',
+								title: 'Endpoint layout',
+								description: 'One way in, or one per resource',
+								required: true,
+								default: 'one',
+								options: [
+									{ id: 'one', label: 'One endpoint', detail: 'simpler to keep' },
+									{ id: 'two', label: 'Two endpoints' }
+								]
+							},
+							{
+								id: 'extras',
+								type: 'array',
+								title: 'Also add',
+								max_items: 2,
+								options: [
+									{ id: 'docs', label: 'API docs' },
+									{ id: 'tests', label: 'Contract tests' }
+								]
+							},
+							{ id: 'count', type: 'integer', minimum: 1 },
+							{ id: 'ok', type: 'boolean' }
+						]
+					}
+				},
+				{
+					type: 'answer',
+					ping_id: 'p1',
+					answer: 'accept',
+					content: { shape: 'two', extras: ['docs', 'tests'], count: 3, other: 'x' }
+				}
+			);
+			expect(question).toBe(
+				[
+					'> **Question for a person · clarification**',
+					'>',
+					'> How should the API look?',
+					'>',
+					'> - **Endpoint layout** · pick one · required · default: One endpoint',
+					'>   One way in, or one per resource',
+					'>   - One endpoint · *simpler to keep* `one`',
+					'>   - Two endpoints `two`',
+					'> - **Also add** · pick any · `max_items: 2`',
+					'>   - API docs `docs`',
+					'>   - Contract tests `tests`',
+					'> - **count** · a number · `minimum: 1`',
+					'> - **ok** · yes or no'
+				].join('\n')
+			);
+			expect(answer).toBe(
+				[
+					'> **Answered**',
+					'>',
+					'> accept',
+					'>',
+					'> - **Endpoint layout**: Two endpoints',
+					'> - **Also add**: API docs, Contract tests',
+					'> - **count**: 3',
+					'> - **other**: x'
+				].join('\n')
+			);
+		});
+
+		it('leaves a plain free-text question’s one field unsaid, and lists a choice question’s ids', () => {
+			expect(
+				only({
+					type: 'question',
+					question: 'Which file?',
+					form: { fields: [{ id: 'answer', type: 'string', required: true }] }
+				})
+			).toBe('> **Question for a person**\n>\n> Which file?');
+			expect(
+				only({
+					type: 'question',
+					question: 'Stuck.',
+					choices: [{ id: 'keep_going' }, { id: 'give_up' }]
+				})
+			).toBe(
+				'> **Question for a person**\n>\n> Stuck.\n>\n> *Choices*\n>\n> - `keep_going`\n> - `give_up`'
+			);
+		});
 	});
 
 	describe('cuts', () => {

@@ -67,6 +67,11 @@ func (x *exec) stageAgent(st *flow.Stage) (err error) {
 			return err
 		}
 	}
+	// Whichever way the attempt stops from here — its end, a park, a pause,
+	// an abort, a shutdown, a re-entry that fails before its agent runs —
+	// its session so far is captured (sessionhistory.go); one that never
+	// reached its agent has none.
+	defer func() { x.publishSession(st.ID, iter, err) }()
 	// A crash between stage_started and the first prompt asked nothing of the
 	// agent: that attempt begins now, under the attempt already recorded.
 	if reenter = reenter && rs.AttemptBegun(st.ID); !reenter {
@@ -110,10 +115,6 @@ func (x *exec) stageAgent(st *flow.Stage) (err error) {
 	if err := x.takeStartHold(st, iter); err != nil {
 		return err
 	}
-	// The attempt is under way: whichever way it stops from here — its
-	// end, a park, a pause, an abort, a shutdown — its session so far is
-	// captured (sessionhistory.go).
-	defer func() { x.publishSession(st.ID, iter, err) }()
 
 	// ONE STAGE, ONE SESSION. A new stage opens a session of its own, and an
 	// attempt sent back to the stage continues it, so the agent remembers

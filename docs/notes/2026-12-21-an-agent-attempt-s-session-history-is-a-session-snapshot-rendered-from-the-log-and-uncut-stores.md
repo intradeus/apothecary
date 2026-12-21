@@ -30,15 +30,20 @@ The run's owner chose (plan, `plan#1/decision#1`):
   line with the outcome and every cut. The format is in
   `internal/engine/sessionhistory.go` (and read by
   `cpui/src/lib/review/sessionHistory.ts`). A stop is any way out of
-  `stageAgent` past the start hold: its end, a park on a question or on a
-  holder, a pause, an abort, a shutdown, a budget pause, an outcome. A park
-  or a pause captures the attempt so far (`over: false`); the latest
-  snapshot of an attempt is the whole of it. A stop with nothing new since
-  the attempt's last capture (a re-entry that parks again at once), or an
-  attempt that never prompted its agent, captures nothing.
+  `stageAgent` once its `stage_started` is on the log: its end, a park on
+  a question or on a holder, a pause, an abort, a shutdown, a budget
+  pause, an outcome, a re-entry that fails before its agent runs (its MCP
+  servers no longer resolve). A park or a pause captures the attempt so
+  far (`over: false`); the latest snapshot of an attempt is the whole of
+  it. A stop with nothing new since the attempt's last capture (a
+  re-entry that parks again at once), or an attempt that never prompted
+  its agent, captures nothing. A question's record holds what it asked
+  whole (its form's fields, options, defaults and bounds, its answer
+  kind), and the viewer labels its answer's ids by it: a harness's own
+  elicitation reaches `ask_human` with no tool call to carry it.
 - **Rendered from the log**, from the attempt's `stage_started`
   (`runcore.State.StartedSeq`) to its end: the log is the one complete
-  order across restarts, parks and re-entries, and it is already redacted.
+  order across restarts, parks and re-entries.
   Raising the log's caps would make replay and the live stream carry
   megabytes; streaming the full payloads would grow the sidecar's
   in-memory buffer and the live view alike. Neither is touched.
@@ -50,19 +55,27 @@ The run's owner chose (plan, `plan#1/decision#1`):
   in the workspace (`/apothecary/sidecar-spool/<session>/<call>.json`,
   beside `sidecar.log`, under a per-payload ceiling of 8 MiB), and the
   event carries its original sizes and the spool's path (`cut`); the
-  capture reads it back under a bounded timeout. An uncut text that cannot
-  be read (no runs directory, a workspace gone, a spool over its ceiling),
-  and an older sidecar's `[N bytes elided]` marker, is a `cut` line with
-  the kept and original sizes and the reason.
-- **Redaction before encoding.** Every text put back is scrubbed before it
-  is JSON-encoded, and the encoder does not escape HTML: a secret holding
-  a quote, a backslash or `<` would otherwise be escaped past the store's
-  scrub, which runs again over the file.
+  capture reads it back under a bounded timeout. The event names the
+  spool only while it holds every cut payload as the call last reported
+  it: a later update whose spool write failed leaves the file an earlier
+  copy, which would pass for the whole of the later payload. An uncut
+  text that cannot be read (no runs directory, a workspace gone, a spool
+  over its ceiling, a spool write that failed), and an older sidecar's
+  `[N bytes elided]` marker, is a `cut` line with the kept and original
+  sizes and the reason.
+- **Redaction before encoding.** Every string of the history, nested ones
+  (a form, an answer's values) included, is scrubbed before it is
+  JSON-encoded, and the encoder does not escape HTML: a secret holding a
+  quote, a backslash, a control character or `<` would otherwise be
+  escaped past the store's scrub, which runs again over the file. The
+  log's events are copied, never scrubbed in place: the log stays as
+  recorded.
 - **The size cap.** `APOTHECARY_SNAPSHOT_MAX_BYTES` bounds a history as it
   bounds every capture, but the store never cuts a history's tail: the
   longest texts are shortened first (head and tail kept), each with a
-  `cut` line, and only when that cannot fit do the earliest entries go,
-  as one `cut` line. The header and the end are always there.
+  `cut` line, then the earliest entries go, as one `cut` line, until it
+  fits. The header and the end are always there; a cap too small for even
+  them stores no history and logs a warning.
 - **Never the run's failure.** A history that cannot be built or stored is
   a warning in the log; no `snapshot_captured` is appended.
 - A same-boot `gap` from the sidecar (its buffer dropped events), silently
@@ -85,11 +98,14 @@ pane's sessions (no stage attempt; its sidecar runs with `--spool off`).
 - `internal/engine/sessionhistory_test.go`: the whole attempt in order;
   the texts the log cuts held whole (and, with no runs directory, as cuts);
   tool payloads from the spool, a missing spool and an older sidecar's
-  marker as cuts; every outcome (output contract, timeout, harness error,
-  abort before `run_abandoned`, pause then play, park then answer, an
-  empty re-entry, an attempt that never prompted); one history per
-  attempt; a take-over; redaction, a JSON-escaped secret included; the
-  size cap; a store that refuses the history; the uncut store's removal.
+  marker as cuts, and a stale spool never read back; every outcome (output
+  contract, timeout, harness error, abort before `run_abandoned`, pause
+  then play, park then answer, an empty re-entry, a re-entry that fails on
+  a deleted MCP secret, an attempt that never prompted); one history per
+  attempt; a take-over; a harness's own elicitation; redaction, a
+  JSON-escaped secret included, in answers and metadata too; the size cap,
+  entries dropped and a cap below the header and end; a store that
+  refuses the history; the uncut store's removal.
 - `workspace/shim/acp_test.go` (`TestToolSpool`), `internal/adapters/acpagent`
   (`TestDriveMapsEvents`, `TestBufferGapIsANotice`).
 - The `session` kind through `filestore`, `eventtest`, `pgstore`
