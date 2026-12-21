@@ -164,6 +164,51 @@ func TestSessionHistoryRecordsTheWholeAttemptInOrder(t *testing.T) {
 	}
 }
 
+// A notice mid-call (a buffer gap on the same sidecar) ends no call: the
+// completion that follows it is the call's record, on the log and in the
+// history, output and file changes with it.
+func TestSessionHistoryKeepsACallCompletedAfterAGap(t *testing.T) {
+	h, snaps := sessionHarness(t, askFlowDoc, 1<<20)
+	const gap = "Events of this session were lost from the workspace sidecar's buffer: 7."
+	h.runner.RunFunc = func(_ context.Context, call fake.RunCall) (agentport.AgentResult, error) {
+		emitAll(call.In,
+			agentport.AgentEvent{Kind: agentport.AgentEvTurnStart, Turn: "T1"},
+			agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "e", Title: "Edit main.go", Kind: "edit", Status: "in_progress", Input: `{"path":"main.go"}`}},
+			agentport.AgentEvent{Kind: agentport.AgentEvNotice, Text: gap},
+			agentport.AgentEvent{Kind: agentport.AgentEvTool, Turn: "T1", Tool: &agentport.AgentTool{ID: "e", Status: "completed", Output: "edited",
+				Diffs: []agentport.AgentDiff{{Path: "main.go", OldText: "a", NewText: "b"}}}},
+			agentport.AgentEvent{Kind: agentport.AgentEvTurnEnd, Turn: "T1"},
+		)
+		return agentport.AgentResult{TurnsUsed: 1, Output: "Done."}, nil
+	}
+	runID := startRun(t, h, "ask", runinput.Ticket{})
+	h.e.Wait(runID)
+
+	evs := h.events(t, runID)
+	if n := countType(evs, event.TypeAgentTool); n != 1 {
+		t.Fatalf("agent_tool events = %d, want 1", n)
+	}
+	ev, _ := findPayload[*event.AgentTool](evs)
+	if ev.Status != "completed" || ev.Output != "edited" || len(ev.Diffs) != 1 || ev.Diffs[0].NewText != "b" {
+		t.Errorf("agent_tool = %+v", ev)
+	}
+	hs := histories(t, snaps, runID, "build")
+	if len(hs) != 1 {
+		t.Fatalf("session histories = %d, want 1", len(hs))
+	}
+	if n := hs[0].of("notice"); len(n) != 1 || n[0]["text"] != gap {
+		t.Errorf("notices = %v", n)
+	}
+	tools := hs[0].of("tool")
+	if len(tools) != 1 {
+		t.Fatalf("tool records = %d, want 1: %s", len(tools), hs[0].types())
+	}
+	diffs, _ := tools[0]["diffs"].([]any)
+	if tools[0]["status"] != "completed" || tools[0]["output"] != "edited" || tools[0]["input"] != `{"path":"main.go"}` || len(diffs) != 1 {
+		t.Errorf("tool record = %v", tools[0])
+	}
+}
+
 // What the log cuts of prompts, messages and thoughts, the history holds
 // whole; the log itself is cut as before.
 func TestSessionHistoryHoldsTheTextsTheLogCuts(t *testing.T) {

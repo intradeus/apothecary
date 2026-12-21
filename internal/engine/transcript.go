@@ -356,7 +356,9 @@ func (t *transcript) handle(ev agentport.AgentEvent) error {
 		}
 		return nil
 	case agentport.AgentEvNotice:
-		if err := t.flushAll(); err != nil {
+		// A notice ends no call: one still open (a gap, a muted session's
+		// news) may yet finish, and the turn's end records any that never do.
+		if err := t.settle(); err != nil {
 			return err
 		}
 		return t.x.append(&event.AgentNotice{StageID: t.st, Attempt: t.iter, Cursor: t.cursor, Text: ev.Text})
