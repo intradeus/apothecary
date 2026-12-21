@@ -2,6 +2,21 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v7.3.0 (2026-12-21)
+
+### Features
+
+- **tickets**: give each internal ticket the workshop it was made in
+- **views**: bring saved views to the workshop's tickets and MRs tabs
+
+### Fixes
+
+- **acpagent**: open each session muted until the runner drives it
+- **shim**: mute a session whose mode or model setup fails
+- **providers**: hold the auth broker's generation while no token moves
+- **engine**: cancel each wake of a muted session, unmute after setup
+- **engine**: mute a finished attempt's session and record tree changes
+
 ## v7.2.0 (2026-12-18)
 
 ### Features
