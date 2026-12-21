@@ -226,6 +226,17 @@ func TestCaptureKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	sess, err := snaps.Capture(ctx, Snapshot{
+		RunID: "r1", Kind: KindSession, StageID: "plan", Attempt: 1,
+		Filename: "plan.session.jsonl", Mime: "application/x-ndjson",
+	}, ident, []byte(`{"type":"header"}`+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Kind != KindSession || sess.Filename != "plan.session.jsonl" || sess.Mime != "application/x-ndjson" {
+		t.Fatalf("session snap = %+v", sess)
+	}
+
 	pf, err := snaps.Capture(ctx, Snapshot{
 		RunID: "r1", Kind: KindPingFile, StageID: "plan", PingID: "ping-1",
 		Path: "artifacts/dbs.md", Filename: "dbs.md",
@@ -239,7 +250,7 @@ func TestCaptureKinds(t *testing.T) {
 	}
 
 	byRun, _ := snaps.ForRun(ctx, "r1")
-	if len(byRun) != 3 {
+	if len(byRun) != 4 {
 		t.Fatalf("ForRun = %d rows", len(byRun))
 	}
 }
@@ -252,6 +263,10 @@ func TestCaptureRefusesIncoherentAttribution(t *testing.T) {
 		"output without role":  {RunID: "r", Kind: KindOutput, StageID: "s", Path: "a/b"},
 		"output with ping":     {RunID: "r", Kind: KindOutput, StageID: "s", Name: "n", Path: "a/b", PingID: "p"},
 		"log with path":        {RunID: "r", Kind: KindLog, StageID: "s", Path: "a/b"},
+		"session with path":    {RunID: "r", Kind: KindSession, StageID: "s", Path: "a/b"},
+		"session with role":    {RunID: "r", Kind: KindSession, StageID: "s", Name: "n"},
+		"session with ping":    {RunID: "r", Kind: KindSession, StageID: "s", PingID: "p"},
+		"session with type":    {RunID: "r", Kind: KindSession, StageID: "s", Type: "file"},
 		"ping file without id": {RunID: "r", Kind: KindPingFile, StageID: "s", Path: "a/b"},
 		"ping file with role":  {RunID: "r", Kind: KindPingFile, StageID: "s", PingID: "p", Path: "a/b", Name: "n"},
 		"unknown kind":         {RunID: "r", Kind: "weird", StageID: "s"},
@@ -301,8 +316,8 @@ func TestCaptureTruncatesWithMarkerAndFlag(t *testing.T) {
 	if !snap.Truncated {
 		t.Error("Truncated flag not set")
 	}
-	if snap.Size > 100 {
-		t.Errorf("size %d exceeds cap", snap.Size)
+	if snap.Size > snaps.MaxBytes() || snaps.MaxBytes() != 100 {
+		t.Errorf("size %d exceeds the cap %d", snap.Size, snaps.MaxBytes())
 	}
 	data, _, _ := snaps.Bytes(context.Background(), snap.ID)
 	if !strings.HasPrefix(string(data), truncationMarker) || !strings.HasSuffix(string(data), "TAIL") {

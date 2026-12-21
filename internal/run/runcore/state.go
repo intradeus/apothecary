@@ -226,6 +226,9 @@ type State struct {
 	// the session of an earlier one. A crash cannot tell whether the agent
 	// read that prompt, so recovery sends it again.
 	Continuing map[string]bool
+	// StartedSeq is, per stage, the log position of its latest
+	// stage_started: where its attempt in progress begins on the log.
+	StartedSeq map[string]int64
 
 	// AgentCursor is, per stage, the position in the agent's own event
 	// stream of the last transcript event recorded: after a restart, a turn
@@ -488,6 +491,7 @@ func NewState(fl *flow.Flow) *State {
 		PausedAsks:    map[string][]string{},
 		Prompted:      map[string]bool{},
 		Continuing:    map[string]bool{},
+		StartedSeq:    map[string]int64{},
 		AgentCursor:   map[string]string{},
 		TriggerSeen:   map[string]bool{},
 		PhaseRuns:     map[string]int{},
@@ -566,6 +570,7 @@ func (rs *State) Apply(ev *event.Event) {
 			rs.ContinueFromDebug()
 		}
 		rs.AnyStarted = true
+		rs.StartedSeq[p.StageID] = ev.Seq
 		rs.VerdictRecorded = false
 		delete(rs.ParkSince, p.StageID)
 		delete(rs.Elided, p.StageID)

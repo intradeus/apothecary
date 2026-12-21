@@ -10,12 +10,15 @@ stage_started stage=shoot
 agent_prompted stage=shoot
 stage_failed stage=shoot
 edge_taken edge=shoot:on_fail->shoot
+snapshot_captured stage=shoot
 stage_started stage=shoot
 agent_prompted stage=shoot
 snapshot_captured stage=shoot
 stage_completed stage=shoot
+snapshot_captured stage=shoot
 stage_started stage=view
 agent_prompted stage=view
 stage_completed stage=view
+snapshot_captured stage=view
 phase_completed phase=main
 run_completed

@@ -112,6 +112,7 @@ func (e *Engine) runLoop(ctx context.Context, runID string, h *runHandle) {
 		if x.rs.View.State.Terminal() {
 			e.ScrubWorkspaceSecrets(bg, x.rs.View)
 			e.stopRunServices(bg, x.rs)
+			e.dropUncut(runID)
 			if archive && (x.rs.View.State == run.Abandoned || x.abortLeft) {
 				if err := e.archive(bg, runID); err != nil {
 					e.log.ErrorContext(bg, "run loop: archiving the aborted run", logs.RunID, runID, "err", err)

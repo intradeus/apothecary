@@ -45,8 +45,8 @@ type Boot struct {
 	// legacy alias.)
 	UploadMimeAllow []string
 	// SnapshotMaxBytes is the tail-truncation cap for engine captures (stage
-	// outputs, logs, ping files). APOTHECARY_SNAPSHOT_MAX_BYTES; defaults to
-	// UploadMaxBytes.
+	// outputs, logs, ping files, session histories — which are fitted to it
+	// instead). APOTHECARY_SNAPSHOT_MAX_BYTES; defaults to UploadMaxBytes.
 	SnapshotMaxBytes int64
 	// PortAutoExpose auto-exposes runtime-discovered listening ports instead
 	// of only listing them for click-to-expose. APOTHECARY_PORT_AUTOEXPOSE

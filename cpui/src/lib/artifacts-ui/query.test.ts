@@ -104,7 +104,7 @@ describe('defaultOrder', () => {
 describe('runRecord', () => {
 	it('lists every kind of the run’s snapshots, oldest first', () => {
 		expect(toParams(runRecord('r1')).toString()).toBe(
-			'run=r1&kind=output%2Clog%2Cping_file&order=asc'
+			'run=r1&kind=output%2Clog%2Cping_file%2Csession&order=asc'
 		);
 	});
 });

@@ -54,7 +54,7 @@ type invocation struct {
 	holdSpend event.HoldSpend
 }
 
-func (x *exec) stageAgent(st *flow.Stage) error {
+func (x *exec) stageAgent(st *flow.Stage) (err error) {
 	rs := x.rs
 	reenter := rs.Ph == runcore.PhIn
 	iter := rs.Attempts[st.ID]
@@ -110,6 +110,10 @@ func (x *exec) stageAgent(st *flow.Stage) error {
 	if err := x.takeStartHold(st, iter); err != nil {
 		return err
 	}
+	// The attempt is under way: whichever way it stops from here — its
+	// end, a park, a pause, an abort, a shutdown — its session so far is
+	// captured (sessionhistory.go).
+	defer func() { x.publishSession(st.ID, iter, err) }()
 
 	// ONE STAGE, ONE SESSION. A new stage opens a session of its own, and an
 	// attempt sent back to the stage continues it, so the agent remembers

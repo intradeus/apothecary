@@ -43,8 +43,9 @@ const (
 	// reconcile rather than blindly re-run and duplicate.
 	TypeActionStarted Type = "action_started"
 	// TypeSnapshotCaptured links one engine-captured snapshot — a stage
-	// attempt's declared output, its log, or a ping file (what the agent
-	// showed the human) — to the run's timeline (DESIGN-FILES §4). It is the
+	// attempt's declared output, its log, its agent session history, or a
+	// ping file (what the agent showed the human) — to the run's timeline
+	// (DESIGN-FILES §4). It is the
 	// AUTHORITY the snapshots table is projected from, and it carries the
 	// REFERENCE, never the bytes: events stay replay-cheap while the content
 	// they point at can be any size — which is what makes "the plan the human
@@ -950,7 +951,7 @@ type VerdictReceived struct {
 }
 
 // SnapshotCaptured records one engine capture. Kind is a
-// filestore.SnapshotKind value (output|log|ping_file); the per-kind fields
+// filestore.SnapshotKind value (output|log|ping_file|session); the per-kind fields
 // mirror the snapshots projection exactly — the event carries everything a
 // rebuild needs to reconstruct the row, minus the bytes.
 type SnapshotCaptured struct {

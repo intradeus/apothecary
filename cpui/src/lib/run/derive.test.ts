@@ -946,6 +946,10 @@ describe('describe', () => {
 			's (attempt 1) captured output plan — plan.md'
 		],
 		[{ kind: 'output', stage_id: 's' }, 's (attempt 0) captured output'],
+		[
+			{ kind: 'session', stage_id: 'build', attempt: 2 },
+			'build (attempt 2) captured the session history'
+		],
 		[{ kind: 'ping_file', path: 'a.md' }, 'captured a.md for a ping (as shown to you)']
 	])('words a capture and links its snapshot', (payload, text) => {
 		const d = describeEvent(anEvent(1, 'snapshot_captured', { ...payload, snapshot_id: 'snap' }));

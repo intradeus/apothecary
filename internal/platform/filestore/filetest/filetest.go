@@ -43,6 +43,11 @@ func pingFile(id, run, ping string, at time.Time) filestore.Snapshot {
 		Filename: "f.md", Mime: "text/markdown", Size: 1, SHA256: "sha-" + id, CreatedAt: at}
 }
 
+func sessionOf(id, run, stage string, attempt int, at time.Time) filestore.Snapshot {
+	return filestore.Snapshot{ID: id, RunID: run, Kind: filestore.KindSession, StageID: stage, Attempt: attempt,
+		Filename: stage + ".session.jsonl", Mime: "application/x-ndjson", Size: 1, SHA256: "sha-" + id, CreatedAt: at}
+}
+
 func insertAll(t *testing.T, db DB, rows ...filestore.Attachment) {
 	t.Helper()
 	for _, a := range rows {
@@ -802,8 +807,9 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 			Name: "plan", Path: "artifacts/plan.md", Filename: "plan.md", Mime: "text/markdown", Size: 1, SHA256: "ab", CreatedAt: t0}
 		log := logOf("s2", "r1", "_provision", 0, t0)
 		ping := pingFile("s3", "r1", "p1", t0)
-		captureAll(t, db, output, untyped, log, ping)
-		for _, want := range []filestore.Snapshot{output, untyped, log, ping} {
+		session := sessionOf("s5", "r1", "plan", 2, t0)
+		captureAll(t, db, output, untyped, log, ping, session)
+		for _, want := range []filestore.Snapshot{output, untyped, log, ping, session} {
 			got, err := db.GetSnapshot(ctx, want.ID)
 			want.CreatedAt = asRead(want.CreatedAt)
 			if err != nil || !reflect.DeepEqual(got, want) {
@@ -853,6 +859,10 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 			"ping file, no ping":  func(s *filestore.Snapshot) { s.Kind, s.Path = filestore.KindPingFile, "p" },
 			"ping file, no path":  func(s *filestore.Snapshot) { s.Kind, s.PingID = filestore.KindPingFile, "x" },
 			"ping file with name": func(s *filestore.Snapshot) { s.Kind, s.PingID, s.Path, s.Name = filestore.KindPingFile, "x", "p", "n" },
+			"session with name":   func(s *filestore.Snapshot) { s.Kind, s.Name = filestore.KindSession, "n" },
+			"session with path":   func(s *filestore.Snapshot) { s.Kind, s.Path = filestore.KindSession, "p" },
+			"session with ping":   func(s *filestore.Snapshot) { s.Kind, s.PingID = filestore.KindSession, "x" },
+			"session with type":   func(s *filestore.Snapshot) { s.Kind, s.Type = filestore.KindSession, "file" },
 		} {
 			bad := good
 			s(&bad)
@@ -960,6 +970,7 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 			out("o7", "r2", "build", "env", "file", "a/.env", ".env", "text/plain", 1, 6*time.Minute),
 			lg,
 			pingFile("p1", "r1", "q1", t0.Add(5*time.Minute)),
+			sessionOf("x1", "r1", "build", 1, t0.Add(7*time.Minute)),
 		)
 		both := []string{"r1", "r2"}
 		list := func(q filestore.SnapshotQuery) []string {
@@ -973,6 +984,9 @@ func RunContract(t *testing.T, open func(t *testing.T) DB, seedTicket func(t *te
 			"no runs, no rows":                  {filestore.SnapshotQuery{}, []string{}},
 			"one run":                           {filestore.SnapshotQuery{RunIDs: []string{"r1"}}, []string{"o1", "o2", "o3"}},
 			"logs":                              {filestore.SnapshotQuery{RunIDs: both, Kinds: []filestore.SnapshotKind{filestore.KindLog}}, []string{"l1"}},
+			"sessions":                          {filestore.SnapshotQuery{RunIDs: both, Kinds: []filestore.SnapshotKind{filestore.KindSession}}, []string{"x1"}},
+			"logs and sessions": {filestore.SnapshotQuery{RunIDs: both, Kinds: []filestore.SnapshotKind{filestore.KindLog, filestore.KindSession}},
+				[]string{"l1", "x1"}},
 			"outputs and ping files": {filestore.SnapshotQuery{RunIDs: both, Kinds: []filestore.SnapshotKind{filestore.KindOutput, filestore.KindPingFile}},
 				[]string{"o1", "o2", "o3", "o4", "o5", "p1", "o7"}},
 			"stage":                          {filestore.SnapshotQuery{RunIDs: both, StageID: "review"}, []string{"o2", "o3"}},

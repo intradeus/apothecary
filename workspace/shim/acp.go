@@ -23,12 +23,14 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // --- JSON-RPC over stdio ------------------------------------------------------
@@ -297,6 +299,26 @@ type toolInfo struct {
 	Output    string     `json:"output,omitempty"` // text content, truncated
 	Locations []string   `json:"locations,omitempty"`
 	Diffs     []toolDiff `json:"diffs,omitempty"`
+	// Cut: what the size caps cut from this update's payloads, and the
+	// spool file keeping the whole of them; nil when nothing was cut.
+	Cut *toolCut `json:"cut,omitempty"`
+}
+
+// toolCut is what one tool call update lost to the caps: the original byte
+// size of each payload cut (0: not cut). Spool is the call's spool file, ""
+// when it could not be written (the cut text is then gone for good).
+type toolCut struct {
+	Spool       string `json:"spool"`
+	InputBytes  int    `json:"input_bytes,omitempty"`
+	OutputBytes int    `json:"output_bytes,omitempty"`
+	// Diffs: one entry per diff of the update, in its order; set only when
+	// one of them was cut.
+	Diffs []diffCut `json:"diffs,omitempty"`
+}
+
+type diffCut struct {
+	OldBytes int `json:"old_bytes,omitempty"`
+	NewBytes int `json:"new_bytes,omitempty"`
 }
 
 type toolDiff struct {
@@ -320,10 +342,13 @@ type turnUsage struct {
 }
 
 // Size caps: events travel to the engine and (coalesced) into its durable log;
-// a tool that cats a megabyte file must not become a megabyte event.
+// a tool that cats a megabyte file must not become a megabyte event. What the
+// caps cut is spooled whole, up to maxSpoolText per payload: one runaway tool
+// must not fill the workspace's disk.
 const (
 	maxToolText  = 16 << 10
 	maxDiffText  = 32 << 10
+	maxSpoolText = 8 << 20
 	maxEventsBuf = 20000
 )
 
@@ -364,19 +389,22 @@ func (l *eventLog) emit(ev sideEvent) sideEvent {
 	return ev
 }
 
-// since returns the buffered events after seq, and whether some were lost
+// since returns the buffered events after seq, and how many were lost
 // (dropped from the buffer before the caller read them).
-func (l *eventLog) since(after int64) ([]sideEvent, bool) {
+func (l *eventLog) since(after int64) ([]sideEvent, int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	gap := after+1 < l.first && l.seq >= l.first
+	var lost int64
+	if after+1 < l.first && l.seq >= l.first {
+		lost = l.first - after - 1
+	}
 	var out []sideEvent
 	for _, ev := range l.buf {
 		if ev.Seq > after {
 			out = append(out, ev)
 		}
 	}
-	return out, gap
+	return out, lost
 }
 
 func (l *eventLog) subscribe() (chan struct{}, func()) {
@@ -416,6 +444,11 @@ type agentHost struct {
 	// assistant pod's sessions, --agent-idle): the next start relaunches it
 	// and the engine loads its session again.
 	idle time.Duration
+	// spool, when set, is the directory keeping the whole tool payloads
+	// the event caps cut (--spool): one file per session and tool call.
+	// spoolMu serializes their read-merge-write.
+	spool   string
+	spoolMu sync.Mutex
 
 	mu       sync.Mutex
 	procs    map[string]*agentProc // by id
@@ -1356,7 +1389,8 @@ func (h *agentHost) onRequest(method string, params json.RawMessage, done <-chan
 			}
 			return ""
 		}
-		tool := normalizeTool(r.ToolCall)
+		tool, whole := normalizeTool(r.ToolCall)
+		h.spoolTool(r.SessionID, tool, whole)
 		ev := sideEvent{Type: "permission", Session: r.SessionID, Tool: tool, Turn: h.turnIDFor(r.SessionID)}
 		h.mu.Lock()
 		st := h.sessions[r.SessionID]
@@ -1424,7 +1458,7 @@ func (h *agentHost) onNotify(method string, params json.RawMessage) {
 	}
 	muted := st != nil && st.muted
 	h.mu.Unlock()
-	ev, ok := normalizeUpdate(n.Update)
+	ev, whole, ok := normalizeUpdate(n.Update)
 	if !ok {
 		return
 	}
@@ -1438,6 +1472,7 @@ func (h *agentHost) onNotify(method string, params json.RawMessage) {
 	if replaying {
 		return
 	}
+	h.spoolTool(n.SessionID, ev.Tool, whole)
 	if muted && turn == "" {
 		// Out of turn: the session acts with no turn of the engine's in
 		// flight — another session of its process woke it. A turn in flight
@@ -1500,10 +1535,11 @@ func readOnlyAllows(t *toolInfo) bool {
 	return false
 }
 
-// normalizeUpdate maps one ACP session/update to the engine's vocabulary.
+// normalizeUpdate maps one ACP session/update to the engine's vocabulary,
+// with a tool update's whole payloads when the caps cut one (normalizeTool).
 // Unknown update kinds are dropped: they are UI sugar for editors
 // (available commands, mode changes) the engine has no use for.
-func normalizeUpdate(raw json.RawMessage) (sideEvent, bool) {
+func normalizeUpdate(raw json.RawMessage) (sideEvent, *spoolFile, bool) {
 	var u struct {
 		Kind string `json:"sessionUpdate"`
 		// Content is one block for message chunks but an ARRAY for tool
@@ -1522,7 +1558,7 @@ func normalizeUpdate(raw json.RawMessage) (sideEvent, bool) {
 		} `json:"cost"`
 	}
 	if err := json.Unmarshal(raw, &u); err != nil {
-		return sideEvent{}, false
+		return sideEvent{}, nil, false
 	}
 	var block struct {
 		Type string `json:"type"`
@@ -1531,38 +1567,44 @@ func normalizeUpdate(raw json.RawMessage) (sideEvent, bool) {
 	switch u.Kind {
 	case "agent_message_chunk":
 		if json.Unmarshal(u.Content, &block) != nil || block.Type != "text" || block.Text == "" {
-			return sideEvent{}, false
+			return sideEvent{}, nil, false
 		}
-		return sideEvent{Type: "message", Text: block.Text}, true
+		return sideEvent{Type: "message", Text: block.Text}, nil, true
 	case "agent_thought_chunk":
 		if json.Unmarshal(u.Content, &block) != nil || block.Text == "" {
-			return sideEvent{}, false
+			return sideEvent{}, nil, false
 		}
-		return sideEvent{Type: "thought", Text: block.Text}, true
-	case "tool_call":
-		return sideEvent{Type: "tool_call", Tool: normalizeTool(raw)}, true
-	case "tool_call_update":
-		return sideEvent{Type: "tool_update", Tool: normalizeTool(raw)}, true
+		return sideEvent{Type: "thought", Text: block.Text}, nil, true
+	case "tool_call", "tool_call_update":
+		typ := "tool_call"
+		if u.Kind == "tool_call_update" {
+			typ = "tool_update"
+		}
+		ti, whole := normalizeTool(raw)
+		return sideEvent{Type: typ, Tool: ti}, whole, true
 	case "plan":
 		ev := sideEvent{Type: "plan"}
 		for _, e := range u.Entries {
 			ev.Plan = append(ev.Plan, planEntry{Content: e.Content, Status: e.Status, Priority: e.Priority})
 		}
-		return ev, true
+		return ev, nil, true
 	case "usage_update":
 		ev := sideEvent{Type: "usage", ContextUsed: u.Used, ContextSize: u.Size}
 		if u.Cost != nil && (u.Cost.Currency == "" || strings.EqualFold(u.Cost.Currency, "USD")) {
 			c := u.Cost.Amount
 			ev.CostUSD = &c
 		}
-		return ev, true
+		return ev, nil, true
 	}
-	return sideEvent{}, false
+	return sideEvent{}, nil, false
 }
 
 // normalizeTool flattens an ACP ToolCall / ToolCallUpdate. Updates carry only
 // the fields that changed, so empty fields mean "unchanged", not "cleared".
-func normalizeTool(raw json.RawMessage) *toolInfo {
+// When the caps cut a payload, ti.Cut records the original sizes and whole is
+// every payload the update set, uncut, for the call's spool (spoolTool);
+// otherwise whole is nil.
+func normalizeTool(raw json.RawMessage) (ti *toolInfo, whole *spoolFile) {
 	var t struct {
 		ID        string          `json:"toolCallId"`
 		Title     string          `json:"title"`
@@ -1586,13 +1628,21 @@ func normalizeTool(raw json.RawMessage) *toolInfo {
 		} `json:"locations"`
 	}
 	if err := json.Unmarshal(raw, &t); err != nil {
-		return &toolInfo{}
+		return &toolInfo{}, nil
 	}
-	ti := &toolInfo{ID: t.ID, Title: t.Title, Kind: t.Kind, Status: t.Status}
+	ti = &toolInfo{ID: t.ID, Title: t.Title, Kind: t.Kind, Status: t.Status}
+	cut := &toolCut{}
+	all := &spoolFile{}
 	if len(t.RawInput) > 0 && string(t.RawInput) != "null" && string(t.RawInput) != "{}" {
-		ti.Input = truncate(string(t.RawInput), maxToolText)
+		in := string(t.RawInput)
+		ti.Input = truncate(in, maxToolText)
+		all.Input = spoolTextOf(in)
+		if len(in) > maxToolText {
+			cut.InputBytes = len(in)
+		}
 	}
 	var texts []string
+	diffCuts := false
 	for _, c := range t.Content {
 		switch c.Type {
 		case "content":
@@ -1601,11 +1651,26 @@ func normalizeTool(raw json.RawMessage) *toolInfo {
 			}
 		case "diff":
 			d := toolDiff{Path: c.Path, NewText: truncate(c.NewText, maxDiffText)}
+			sd := spoolDiff{Path: c.Path, New: *spoolTextOf(c.NewText)}
+			var dc diffCut
+			if len(c.NewText) > maxDiffText {
+				dc.NewBytes = len(c.NewText)
+			}
 			if c.OldText != nil {
 				d.OldText = truncate(*c.OldText, maxDiffText)
+				sd.Old = spoolTextOf(*c.OldText)
+				if len(*c.OldText) > maxDiffText {
+					dc.OldBytes = len(*c.OldText)
+				}
 			}
 			ti.Diffs = append(ti.Diffs, d)
+			all.Diffs = append(all.Diffs, sd)
+			cut.Diffs = append(cut.Diffs, dc)
+			diffCuts = diffCuts || dc != diffCut{}
 		}
+	}
+	if !diffCuts {
+		cut.Diffs = nil
 	}
 	if len(texts) == 0 && len(t.RawOutput) > 0 && string(t.RawOutput) != "null" {
 		var s string
@@ -1621,7 +1686,12 @@ func normalizeTool(raw json.RawMessage) *toolInfo {
 		}
 	}
 	if len(texts) > 0 {
-		ti.Output = truncate(strings.Join(texts, "\n"), maxToolText)
+		out := strings.Join(texts, "\n")
+		ti.Output = truncate(out, maxToolText)
+		all.Output = spoolTextOf(out)
+		if len(out) > maxToolText {
+			cut.OutputBytes = len(out)
+		}
 	}
 	for _, l := range t.Locations {
 		loc := l.Path
@@ -1630,7 +1700,10 @@ func normalizeTool(raw json.RawMessage) *toolInfo {
 		}
 		ti.Locations = append(ti.Locations, loc)
 	}
-	return ti
+	if cut.InputBytes > 0 || cut.OutputBytes > 0 || cut.Diffs != nil {
+		ti.Cut, whole = cut, all
+	}
+	return ti, whole
 }
 
 // truncate keeps the head and tail of s within n bytes: tool output's useful
@@ -1641,6 +1714,120 @@ func truncate(s string, n int) string {
 	}
 	half := n / 2
 	return s[:half] + fmt.Sprintf("\n… [%d bytes elided] …\n", len(s)-n) + s[len(s)-half:]
+}
+
+// spoolFile is a tool call's spool: the whole of the payloads the event caps
+// cut, merged across the call's updates (the engine reads it back when it
+// records the session). A payload is set only once an update cutting
+// something carried it.
+type spoolFile struct {
+	Input  *spoolText  `json:"input,omitempty"`
+	Output *spoolText  `json:"output,omitempty"`
+	Diffs  []spoolDiff `json:"diffs,omitempty"`
+}
+
+// spoolText is one payload: Bytes its original size; Text all of it, or its
+// head when it is over maxSpoolText (len(Text) < Bytes: the spool's own cut).
+type spoolText struct {
+	Text  string `json:"text"`
+	Bytes int    `json:"bytes"`
+}
+
+type spoolDiff struct {
+	Path string     `json:"path"`
+	Old  *spoolText `json:"old,omitempty"` // nil: a new file
+	New  spoolText  `json:"new"`
+}
+
+func spoolTextOf(s string) *spoolText {
+	t := &spoolText{Text: s, Bytes: len(s)}
+	if len(s) > maxSpoolText {
+		n := maxSpoolText
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		t.Text = s[:n]
+	}
+	return t
+}
+
+// spoolTool keeps the whole payloads of a tool call update the caps cut in
+// the call's spool file, <spool>/<session>/<call>.json, and records the file
+// in ti.Cut. Nothing to keep, or nowhere to: a no-op. A failure is logged
+// and leaves the cut's Spool "": what was cut is gone.
+func (h *agentHost) spoolTool(sid string, ti *toolInfo, whole *spoolFile) {
+	if ti == nil || ti.Cut == nil || whole == nil || h.spool == "" || sid == "" || ti.ID == "" {
+		return
+	}
+	path := filepath.Join(h.spool, spoolName(sid), spoolName(ti.ID)+".json")
+	h.spoolMu.Lock()
+	err := mergeSpool(path, whole)
+	h.spoolMu.Unlock()
+	if err != nil {
+		log.Printf("sidecar: spool tool call %s of session %s: %v", ti.ID, sid, err)
+		return
+	}
+	ti.Cut.Spool = path
+}
+
+// mergeSpool writes upd over the spool file at path, atomically. Updates
+// carry only what changed: a payload upd sets replaces the file's, the others
+// are kept; diffs are replaced as a whole, an update carrying all of them.
+func mergeSpool(path string, upd *spoolFile) error {
+	var f spoolFile
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &f) // unreadable: rewritten from this update
+	}
+	if upd.Input != nil {
+		f.Input = upd.Input
+	}
+	if upd.Output != nil {
+		f.Output = upd.Output
+	}
+	if upd.Diffs != nil {
+		f.Diffs = upd.Diffs
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".spool-*")
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(tmp)
+	enc.SetEscapeHTML(false)
+	err = enc.Encode(f)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// spoolName is a session or tool call id as a file name: itself when it is
+// a plain one, else its plain characters and a hash of it, so two ids never
+// share a file and none escapes the spool.
+func spoolName(id string) string {
+	plain := strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return '_'
+	}, id)
+	if plain == id && id != "" && id[0] != '.' && len(id) <= 128 {
+		return id
+	}
+	if len(plain) > 64 {
+		plain = plain[:64]
+	}
+	sum := sha256.Sum256([]byte(id))
+	return plain + "-" + hex.EncodeToString(sum[:8])
 }
 
 // tailStr is the last n bytes of s, starting at a line: a cut must not keep

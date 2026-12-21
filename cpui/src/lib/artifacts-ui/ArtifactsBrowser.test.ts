@@ -336,6 +336,18 @@ describe('ArtifactsBrowser', () => {
 			expect(props.query).toEqual({ kind: ['log', 'ping_file'] });
 		});
 
+		it('toggles session histories in and out of the query', async () => {
+			const { props } = await setup();
+			const sessions = screen.getByRole('checkbox', { name: 'Session histories' });
+			expect(sessions).not.toBeChecked();
+			await userEvent.click(sessions);
+			expect(props.query).toEqual({ kind: ['output', 'session'] });
+			await settled();
+			expect(lastQuery()).toEqual({ kind: ['output', 'session'] });
+			await userEvent.click(sessions);
+			expect(props.query).toEqual({ kind: ['output'] });
+		});
+
 		it('filters by date range', async () => {
 			const { props } = await setup();
 			await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });

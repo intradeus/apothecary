@@ -167,6 +167,25 @@ type AgentTool struct {
 	Output    string // text output (truncated)
 	Locations []string
 	Diffs     []AgentDiff
+	// Cut: what the runner cut from this update's payloads, and where the
+	// whole of them is kept; nil when nothing was cut.
+	Cut *ToolCut
+}
+
+// ToolCut is what a tool call update lost to the stream's size caps: each
+// payload's original size in bytes (0: not cut), and Spool, the workspace
+// file that holds the call's payloads whole.
+type ToolCut struct {
+	Spool       string
+	InputBytes  int
+	OutputBytes int
+	// Diffs is one entry per diff of the update, in its order.
+	Diffs []DiffCut
+}
+
+type DiffCut struct {
+	OldBytes int
+	NewBytes int
 }
 
 type AgentDiff struct {

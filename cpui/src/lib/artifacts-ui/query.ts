@@ -7,7 +7,7 @@
 import type { SnapshotKind, SnapshotQuery, SnapshotSort, SortOrder } from '$lib/domain';
 
 export const SNAPSHOT_SORTS: readonly SnapshotSort[] = ['created_at', 'filename', 'size', 'run'];
-export const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['output', 'log', 'ping_file'];
+export const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['output', 'log', 'ping_file', 'session'];
 
 /** The order a sort runs in when none is given: newest first by date, A→Z
  *  (smallest first) otherwise. */

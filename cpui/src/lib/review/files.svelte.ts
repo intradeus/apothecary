@@ -11,7 +11,7 @@
 import { errorMessage } from '$lib/core/errors';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { api } from '$lib/api';
-import type { PingFile, Snapshot, SnapshotRow } from '$lib/domain';
+import type { PingFile, Snapshot, SnapshotKind, SnapshotRow } from '$lib/domain';
 import {
 	fileKind,
 	looksBinary,
@@ -27,6 +27,9 @@ export interface ShownFile extends PingFile {
 	kind: FileKind;
 	/** When the file was captured (artifacts, a run's outputs). */
 	createdAt?: string;
+	/** The snapshot's kind (artifacts, a run's outputs): a session history
+	 *  has a view of its own. */
+	snapshotKind?: SnapshotKind;
 }
 
 /** Where the files come from: a ping's (its payload), artifacts the library
@@ -51,7 +54,7 @@ function fromSnapshots(list: (Snapshot | SnapshotRow)[]): ShownFile[] {
 			size: s.size,
 			...(s.type ? { type: s.type } : {})
 		};
-		return { ...f, kind: fileKind(f), createdAt: s.createdAt };
+		return { ...f, kind: fileKind(f), createdAt: s.createdAt, snapshotKind: s.kind };
 	});
 }
 
@@ -195,5 +198,5 @@ async function fetchDoc(f: ShownFile): Promise<LoadedDoc | null> {
 	if (!res.ok) throw new Error(t('doc.docUnavailable', { status: res.status }));
 	const bytes = new Uint8Array(await res.arrayBuffer());
 	if (looksBinary(bytes)) return null;
-	return readDoc(new TextDecoder().decode(bytes), f.path, f.type, f.mime);
+	return readDoc(new TextDecoder().decode(bytes), f.path, f.type, f.mime, f.snapshotKind);
 }

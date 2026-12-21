@@ -361,7 +361,8 @@ describe('ReviewFiles', () => {
 					mime: 'text/markdown',
 					size: 12,
 					kind: 'text',
-					createdAt: '2026-11-01T10:00:00Z'
+					createdAt: '2026-11-01T10:00:00Z',
+					snapshotKind: 'output'
 				},
 				expect.objectContaining({ path: 'v.yaml', type: 'verdict', snapshotId: 'r2' }),
 				expect.objectContaining({ path: 'gone.md', captured: false })
@@ -369,6 +370,38 @@ describe('ReviewFiles', () => {
 			expect(set.current).toBe('artifacts/plan.md');
 			expect(set.docs.get('artifacts/plan.md')?.blocks[0].heading).toBe('Plan');
 			expect(fetched.mock.calls[0][0]).toBe('/api/snapshots/r1');
+		});
+
+		it('reads a session history as its view, rendered, and a JSON Lines output as written', async () => {
+			serveSnapshots({
+				s1: '{"type":"header","stage":"build","attempt":2}\n{"type":"message","text":"All done."}\n',
+				s2: '{"type":"message","text":"All done."}\n'
+			});
+			const set = new ReviewFiles({
+				snapshots: [
+					aRow({
+						id: 's1',
+						kind: 'session',
+						path: '',
+						name: '',
+						filename: 'build.session.jsonl',
+						mime: 'application/x-ndjson'
+					}),
+					aRow({ id: 's2', path: 'out.jsonl', filename: 'out.jsonl', mime: 'application/x-ndjson' })
+				]
+			});
+
+			await set.init();
+			await set.open('out.jsonl');
+
+			const session = set.docs.get('build.session.jsonl')!;
+			expect(set.files[0]).toMatchObject({ kind: 'text', snapshotKind: 'session' });
+			expect(session.rendered).toBe(true);
+			expect(session.blocks[0].raw).toBe('## Session history — build, attempt 2');
+			expect(session.blocks.map((b) => b.raw)).toContain('All done.');
+			const output = set.docs.get('out.jsonl')!;
+			expect(output.rendered).toBe(false);
+			expect(output.blocks[0].raw).toBe('```jsonl\n{"type":"message","text":"All done."}\n```');
 		});
 
 		it('tells a path shown twice apart by its snapshot', async () => {

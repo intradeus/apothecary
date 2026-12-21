@@ -182,8 +182,19 @@ func TestByteRoutesServeSafely(t *testing.T) {
 	if got := res.Header.Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") {
 		t.Errorf("forced download = %q", got)
 	}
+	// A session history serves as its JSON Lines, and downloads on ?download.
+	sess, err := files.snaps.Capture(ctx, filestore.Snapshot{RunID: "r1", StageID: "s", Attempt: 1, Kind: filestore.KindSession,
+		Filename: "s.session.jsonl", Mime: "application/x-ndjson"}, func(s string) string { return s }, []byte(`{"type":"header"}`+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, body := x.do(t, "GET", "/api/snapshots/"+sess.ID+"?download=1", nil, nil)
+	if disp := res.Header.Get("Content-Disposition"); res.StatusCode != http.StatusOK || string(body) != `{"type":"header"}`+"\n" ||
+		!strings.HasPrefix(disp, "attachment") || !strings.Contains(disp, `filename="s.session.jsonl"`) {
+		t.Errorf("session download = %d %q, disposition %q", res.StatusCode, body, disp)
+	}
 	// Ranges work, since the page previews large logs.
-	res, body := x.do(t, "GET", "/api/snapshots/"+snap("b.txt", "text/plain", "0123456789"), nil, map[string]string{"Range": "bytes=2-4"})
+	res, body = x.do(t, "GET", "/api/snapshots/"+snap("b.txt", "text/plain", "0123456789"), nil, map[string]string{"Range": "bytes=2-4"})
 	if res.StatusCode != http.StatusPartialContent || string(body) != "234" {
 		t.Errorf("range = %d %q", res.StatusCode, body)
 	}
@@ -536,6 +547,7 @@ func TestRunFilesZip(t *testing.T) {
 	capture(filestore.Snapshot{StageID: "build", Attempt: 1, Kind: filestore.KindLog, Filename: "build.log"}, "first try")
 	capture(filestore.Snapshot{StageID: "build", Attempt: 2, Kind: filestore.KindLog, Filename: "build.log"}, "second try")
 	capture(filestore.Snapshot{StageID: "plan", Attempt: 1, Kind: filestore.KindOutput, Name: "plan", Path: "docs/plan.md", Filename: "plan.md", Mime: "text/markdown"}, "# plan")
+	capture(filestore.Snapshot{StageID: "build", Attempt: 2, Kind: filestore.KindSession, Filename: "build.session.jsonl", Mime: "application/x-ndjson"}, `{"type":"header"}`+"\n")
 	capture(filestore.Snapshot{StageID: "s", Kind: filestore.KindPingFile, PingID: "p", Path: "a.md"}, "on the ping only")
 	for _, body := range []string{"one", "two"} {
 		a, err := files.att.Save(ctx, testUser, "../notes.txt", "text/plain", strings.NewReader(body))
@@ -582,6 +594,13 @@ func TestRunFilesZip(t *testing.T) {
 	}
 	if got["outputs/plan-1/plan.md"] != "# plan" {
 		t.Errorf("output = %q (all: %v)", got["outputs/plan-1/plan.md"], slices.Sorted(maps.Keys(got)))
+	}
+	// A session history goes under sessions/, never among the outputs.
+	if got["sessions/build-2/build.session.jsonl"] != `{"type":"header"}`+"\n" {
+		t.Errorf("session = %q (all: %v)", got["sessions/build-2/build.session.jsonl"], slices.Sorted(maps.Keys(got)))
+	}
+	if _, ok := got["outputs/build-2/build.session.jsonl"]; ok {
+		t.Error("a session history among the outputs")
 	}
 	// A second of a name is numbered, not overwritten.
 	if got["attachments/notes.txt"] != "one" || got["attachments/notes (2).txt"] != "two" {

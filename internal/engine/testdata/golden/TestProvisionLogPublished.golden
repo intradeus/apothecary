@@ -7,6 +7,7 @@ snapshot_captured stage=_provision
 stage_started stage=build
 agent_prompted stage=build
 stage_completed stage=build
+snapshot_captured stage=build
 stage_started stage=test
 stage_completed stage=test
 phase_completed phase=main

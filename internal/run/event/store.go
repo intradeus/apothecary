@@ -273,13 +273,13 @@ func hasNUL(data []byte) bool {
 // meets inside the append.
 func (p *SnapshotCaptured) check() error {
 	switch p.Kind {
-	case "output", "log", "ping_file":
+	case "output", "log", "ping_file", "session":
 	default:
 		return fmt.Errorf("snapshot %s: unknown kind %q", p.SnapshotID, p.Kind)
 	}
 	if (p.Kind == "ping_file") != (p.PingID != "") ||
 		(p.Kind == "output") != (p.Name != "") ||
-		(p.Kind != "log") != (p.Path != "") {
+		(p.Kind == "output" || p.Kind == "ping_file") != (p.Path != "") {
 		return fmt.Errorf("snapshot %s: %s with ping %q, name %q, path %q", p.SnapshotID, p.Kind, p.PingID, p.Name, p.Path)
 	}
 	return nil

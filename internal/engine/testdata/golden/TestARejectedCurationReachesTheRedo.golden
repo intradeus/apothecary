@@ -11,6 +11,7 @@ stage_started stage=review.read
 agent_prompted stage=review.read
 snapshot_captured stage=review.read
 stage_completed stage=review.read
+snapshot_captured stage=review.read
 stage_started stage=review.gate
 ping_raised stage=review.gate ping=gate
 snapshot_captured stage=review.gate
@@ -24,6 +25,7 @@ stage_started stage=review.read
 agent_prompted stage=review.read
 snapshot_captured stage=review.read
 stage_completed stage=review.read
+snapshot_captured stage=review.read
 stage_started stage=review.gate
 ping_raised stage=review.gate ping=gate
 snapshot_captured stage=review.gate

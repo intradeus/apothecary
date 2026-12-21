@@ -53,9 +53,13 @@ documents each.
 - **Engine:** `APOTHECARY_LISTEN` (default `127.0.0.1:8080`),
   `APOTHECARY_RUNS_DIR`, `APOTHECARY_CPUI_DIR`, `APOTHECARY_LOG_FORMAT`
   (`text`|`json`), `APOTHECARY_LOG_LEVEL`, `APOTHECARY_DEBUG_ADDR` (loopback
-  pprof), `APOTHECARY_GRAFANA_URL`.
+  pprof), `APOTHECARY_GRAFANA_URL`. The runs directory also holds
+  `sessions/<run>/`: the whole of each prompt, message and thought the
+  run's log cut, for its agent stages' session histories; it is removed
+  when the run ends.
 - **Uploads:** `APOTHECARY_UPLOAD_MAX_BYTES`, `APOTHECARY_UPLOAD_MIME_ALLOW`,
-  `APOTHECARY_SNAPSHOT_MAX_BYTES`.
+  `APOTHECARY_SNAPSHOT_MAX_BYTES` (also the size of a session history: one
+  that would exceed it has its longest texts shortened, each cut recorded).
 - **Kubernetes:** `APOTHECARY_K8S_*` (namespace, engine URL, protected
   ranges, `RUNTIME`, `RUNTIMES`, `RUNTIME_CLASS`, …; the runtimes are in
   [Sandbox runtimes](kubernetes.md#sandbox-runtimes)) and the images

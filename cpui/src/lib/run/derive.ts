@@ -314,7 +314,9 @@ export function describe(e: RunEvent): Described {
 			const what =
 				p.kind === 'log'
 					? t('run.event.log')
-					: t('run.event.output', { name: String(p.name || '') }).trim();
+					: p.kind === 'session'
+						? t('run.event.session')
+						: t('run.event.output', { name: String(p.name || '') }).trim();
 			const where = p.path ? ` — ${p.path}` : '';
 			return {
 				text: t('run.event.captured', {

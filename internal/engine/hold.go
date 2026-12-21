@@ -401,7 +401,7 @@ func (x *exec) promptOpening(st *flow.Stage, iter int, kind, text string) (strin
 	}
 	// The holder's words a prompt carries while the hold is opening are
 	// banked on its account by the fold, as they land.
-	err := x.append(append(batch, promptedEvent(st.ID, iter, kind, text))...)
+	err := x.append(append(batch, x.promptedEvent(st.ID, iter, kind, text))...)
 	for _, req := range sent {
 		req.ack <- err
 	}

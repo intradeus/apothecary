@@ -144,9 +144,15 @@ func runSidecar(args []string) {
 	writeRoot := fs.String("write-root", "", "the one directory POST /fs/write may write in (empty: none)")
 	tokenFile := fs.String("token-file", "", "a file holding the token every request must carry (empty: none)")
 	confinedOnly := fs.Bool("confined-only", false, "refuse an agent start without confine rules")
+	spool := fs.String("spool", "", "directory keeping the whole tool payloads the event caps cut (default: sidecar-spool beside --log; off disables)")
 	_ = fs.Parse(args)
 	if *sshSock == "" {
 		*sshSock = filepath.Join(filepath.Dir(*listen), "ssh.sock")
+	}
+	if *spool == "" {
+		// Beside the log: the sidecar's own, outside every directory a
+		// confined agent session's rules let it write in.
+		*spool = filepath.Join(filepath.Dir(*logPath), "sidecar-spool")
 	}
 	if *repo == "" || *repos == "" {
 		home, _ := os.UserHomeDir()
@@ -163,7 +169,7 @@ func runSidecar(args []string) {
 		return
 	}
 	if *daemon {
-		os.Exit(detach(*listen, *repo, *repos, *logPath, *sshSock, *agentIdle))
+		os.Exit(detach(*listen, *repo, *repos, *logPath, *sshSock, *spool, *agentIdle))
 	}
 	_ = os.Remove(*listen)
 	ln, err := net.Listen("unix", *listen)
@@ -184,6 +190,9 @@ func runSidecar(args []string) {
 	}
 	evl := newEventLog()
 	s := &sidecar{repo: *repo, repos: *repos, log: evl, agent: newAgentHost(evl), writeRoot: *writeRoot, confinedOnly: *confinedOnly, terms: newTermRegistry()}
+	if *spool != "off" {
+		s.agent.spool = *spool
+	}
 	if *tokenFile != "" {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil || strings.TrimSpace(string(b)) == "" {
@@ -203,7 +212,7 @@ func runSidecar(args []string) {
 // detach re-execs the sidecar in its own session with output to a log file,
 // then waits for the socket so the caller knows it is serving. Uses no
 // setsid/nohup binaries: the workspace image is the repo's own.
-func detach(listen, repo, repos, logPath, sshSock string, agentIdle time.Duration) int {
+func detach(listen, repo, repos, logPath, sshSock, spool string, agentIdle time.Duration) int {
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -213,7 +222,7 @@ func detach(listen, repo, repos, logPath, sshSock string, agentIdle time.Duratio
 	if err != nil {
 		self = os.Args[0]
 	}
-	cmd := exec.Command(self, "sidecar", "--listen", listen, "--repo", repo, "--repos", repos, "--ssh", sshSock, "--agent-idle", agentIdle.String())
+	cmd := exec.Command(self, "sidecar", "--listen", listen, "--repo", repo, "--repos", repos, "--ssh", sshSock, "--spool", spool, "--agent-idle", agentIdle.String())
 	cmd.Stdout, cmd.Stderr = lf, lf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -434,9 +443,9 @@ func (s *sidecar) agentEvents(w http.ResponseWriter, r *http.Request) {
 	defer keepalive.Stop()
 	first := true
 	for {
-		evs, gap := s.log.since(after)
-		if gap && first {
-			_ = enc.Encode(sideEvent{Type: "gap", Boot: s.log.boot, Text: "events were dropped from the sidecar buffer"})
+		evs, lost := s.log.since(after)
+		if lost > 0 && first {
+			_ = enc.Encode(sideEvent{Type: "gap", Boot: s.log.boot, Text: fmt.Sprintf("events dropped from the sidecar buffer: %d", lost)})
 		}
 		first = false
 		for _, ev := range evs {

@@ -20,6 +20,7 @@ import (
 	"apothecary/internal/account/auth"
 	"apothecary/internal/adapters/pgstore/pgtest"
 	"apothecary/internal/engine/ask"
+	"apothecary/internal/platform/filestore"
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/run/event"
 )
@@ -1039,5 +1040,50 @@ func TestTicketWorkshopMigration(t *testing.T) {
 	}
 	if tk, err := s.GetTicket(ctx, "t5"); err != nil || tk.ID != "t5" {
 		t.Errorf("the record = %+v, %v", tk, err)
+	}
+}
+
+// 0027: a session snapshot is allowed, carrying no path, beside the rows
+// that were there; the output, log and ping file rules still hold.
+func TestSnapshotSessionMigration(t *testing.T) {
+	dsn := pgtest.Empty(t)
+	ctx := context.Background()
+	old := openSrc(t, dsn, upTo(t, 26))
+	if _, err := old.pool.Exec(ctx, `
+		INSERT INTO snapshots (id, run_id, kind, stage_id, attempt, ping_id, name, type, path, filename, mime, size, sha256) VALUES
+		  ('o', 'r1', 'output', 'plan', 1, NULL, 'plan', 'file', 'artifacts/plan.md', 'plan.md', 'text/markdown', 1, 'aa'),
+		  ('l', 'r1', 'log', 'plan', 1, NULL, NULL, NULL, NULL, 'plan.log', 'text/plain', 1, 'bb'),
+		  ('p', 'r1', 'ping_file', 'plan', 0, 'q1', NULL, NULL, 'artifacts/plan.md', 'plan.md', 'text/markdown', 1, 'aa')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.pool.Exec(ctx, `
+		INSERT INTO snapshots (id, run_id, kind, stage_id, filename, mime, size, sha256)
+		VALUES ('s', 'r1', 'session', 'plan', 'plan.session.jsonl', 'application/x-ndjson', 1, 'cc')`); err == nil {
+		t.Fatal("a session row stored before 0027")
+	}
+	old.Close()
+
+	s := openDSN(t, dsn)
+	if rows, err := s.SnapshotsForRun(ctx, "r1"); err != nil || len(rows) != 3 {
+		t.Fatalf("rows after the migration = %+v, %v", rows, err)
+	}
+	session := filestore.Snapshot{ID: "s", RunID: "r1", Kind: filestore.KindSession, StageID: "plan", Attempt: 1,
+		Filename: "plan.session.jsonl", Mime: "application/x-ndjson", Size: 1, SHA256: "cc", CreatedAt: testNow}
+	if err := s.InsertSnapshot(ctx, session); err != nil {
+		t.Fatalf("a session after 0027: %v", err)
+	}
+	for name, sql := range map[string]string{
+		"session with a path": `INSERT INTO snapshots (id, run_id, kind, stage_id, path, filename, mime, size, sha256) VALUES ('x', 'r1', 'session', 'b', 'p', 'f', 'm', 1, 'dd')`,
+		"log with a path":     `INSERT INTO snapshots (id, run_id, kind, stage_id, path, filename, mime, size, sha256) VALUES ('x', 'r1', 'log', 'b', 'p', 'f', 'm', 1, 'dd')`,
+		"output without path": `INSERT INTO snapshots (id, run_id, kind, stage_id, name, filename, mime, size, sha256) VALUES ('x', 'r1', 'output', 'b', 'n', 'f', 'm', 1, 'dd')`,
+		"ping file, no path":  `INSERT INTO snapshots (id, run_id, kind, stage_id, ping_id, filename, mime, size, sha256) VALUES ('x', 'r1', 'ping_file', 'b', 'q', 'f', 'm', 1, 'dd')`,
+		"an unknown kind":     `INSERT INTO snapshots (id, run_id, kind, stage_id, filename, mime, size, sha256) VALUES ('x', 'r1', 'transcript', 'b', 'f', 'm', 1, 'dd')`,
+		"session with a name": `INSERT INTO snapshots (id, run_id, kind, stage_id, name, filename, mime, size, sha256) VALUES ('x', 'r1', 'session', 'b', 'n', 'f', 'm', 1, 'dd')`,
+		"session with a type": `INSERT INTO snapshots (id, run_id, kind, stage_id, type, filename, mime, size, sha256) VALUES ('x', 'r1', 'session', 'b', 'file', 'f', 'm', 1, 'dd')`,
+		"session with a ping": `INSERT INTO snapshots (id, run_id, kind, stage_id, ping_id, filename, mime, size, sha256) VALUES ('x', 'r1', 'session', 'b', 'q', 'f', 'm', 1, 'dd')`,
+	} {
+		if _, err := s.pool.Exec(ctx, sql); err == nil {
+			t.Errorf("%s: stored", name)
+		}
 	}
 }

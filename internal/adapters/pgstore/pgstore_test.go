@@ -308,6 +308,9 @@ func TestRebuildProjections(t *testing.T) {
 			&event.SnapshotCaptured{StageID: "build", Attempt: 1, Kind: "log",
 				SnapshotID: "sn-" + id, Filename: "build-1.log", Mime: "text/plain",
 				SHA256: "ee55", Size: 9},
+			&event.SnapshotCaptured{StageID: "build", Attempt: 1, Kind: "session",
+				SnapshotID: "ss-" + id, Filename: "build.session.jsonl", Mime: "application/x-ndjson",
+				SHA256: "ff66", Size: 9},
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -331,8 +334,9 @@ func TestRebuildProjections(t *testing.T) {
 		t.Errorf("after rebuild: %d views, %d pings", len(views), len(pending))
 	}
 	snaps, _ := s.SnapshotsForRun(ctx, "r0")
-	if len(snaps) != 1 || snaps[0].ID != "sn-r0" || snaps[0].Kind != filestore.KindLog {
-		t.Errorf("snapshots after rebuild = %+v, want the captured log back", snaps)
+	if len(snaps) != 2 || snaps[0].ID != "sn-r0" || snaps[0].Kind != filestore.KindLog ||
+		snaps[1].ID != "ss-r0" || snaps[1].Kind != filestore.KindSession {
+		t.Errorf("snapshots after rebuild = %+v, want the captured log and session back", snaps)
 	}
 }
 
