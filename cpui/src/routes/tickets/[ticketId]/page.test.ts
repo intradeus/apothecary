@@ -60,6 +60,23 @@ describe('a ticket by its record id', () => {
 		);
 	});
 
+	it('opens an internal ticket in its own workshop, whatever the link names', async () => {
+		visit(
+			record({
+				ticket: aTicket({ sourceKind: 'internal' }),
+				key: '01TESTTICK000000000000ABCD',
+				source: { id: '01TESTSRC0000000000000ABCD', kind: 'internal', name: 'Apothecary tickets' },
+				workshops: [{ id: 'p1', name: 'shop' }]
+			}),
+			'?workshop=p2'
+		);
+		await waitFor(() =>
+			expect(goto).toHaveBeenCalledWith('/w/p1/tickets/01TESTTICK000000000000ABCD', {
+				replaceState: true
+			})
+		);
+	});
+
 	it('shows the ticket as last seen when no workshop reads its source any more', async () => {
 		visit(record({ workshops: [] }));
 		expect(await screen.findByText('No workshop reads this ticket')).toBeInTheDocument();

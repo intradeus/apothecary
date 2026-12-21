@@ -186,20 +186,25 @@ func runDerived() []field {
 	}
 }
 
-// ticketsSource is one row per ticket and workshop that ran it (a ticket
-// belongs to its source, and every workshop on that source may run it): its
-// runs there, whether any shipped (completed), and what it took to ship —
-// the runs up to and including the first success (after marks a run that
-// came after one).
+// ticketsSource is one row per ticket and workshop that ran it: its runs
+// there, whether any shipped (completed), and what it took to ship — the
+// runs up to and including the first success (after marks a run that came
+// after one). A remote record belongs to no workshop, and every workshop on
+// its source may run it, so it counts under each. An internal ticket
+// belongs to its workshop: a run of it elsewhere (only a run from before
+// tickets had workshops can be) is left out. A run whose ticket is gone, or
+// has no workshop, counts where it ran.
 const ticketsSource = `(SELECT ticket_id, project_id,
   min(ticket_change_type) ticket_change_type, min(created_at) created_at,
   count(*) runs, bool_or(success) shipped,
   count(*) FILTER (WHERE NOT after) runs_to_ship,
   coalesce(sum(cost_usd) FILTER (WHERE NOT after),0) cost_to_ship,
   sum(cost_usd) total_cost_usd
- FROM (SELECT *, coalesce(bool_or(success) OVER (PARTITION BY ticket_id, project_id ORDER BY created_at
+ FROM (SELECT rf.*, coalesce(bool_or(rf.success) OVER (PARTITION BY rf.ticket_id, rf.project_id ORDER BY rf.created_at
          ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), false) after
-       FROM run_facts WHERE project_id = ANY($1) AND ticket_id <> '') r
+       FROM run_facts rf LEFT JOIN tickets home ON home.id = rf.ticket_id
+       WHERE rf.project_id = ANY($1) AND rf.ticket_id <> ''
+         AND (home.project_id IS NULL OR home.project_id = rf.project_id)) r
  GROUP BY ticket_id, project_id) t
 LEFT JOIN tickets tk ON tk.id = t.ticket_id`
 

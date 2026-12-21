@@ -190,9 +190,13 @@ func (s *Service) validateAutomation(ctx context.Context, a *Automation) error {
 			if err != nil {
 				return err
 			}
-			// A pinned ticket is the workshop's: its owner's, from its source.
+			// A pinned ticket is the workshop's: its owner's, from its
+			// source, and an internal one made in it.
 			if !sameOwner(t.UserID, p.UserID) || t.SourceID != p.TicketSourceID {
 				return invalidf("ticket %s is not one of this workshop's ticket source", a.TicketID)
+			}
+			if t.Internal() && t.ProjectID != a.ProjectID {
+				return invalidf("ticket %s belongs to another workshop", a.TicketID)
 			}
 		}
 		if a.Query != "" {

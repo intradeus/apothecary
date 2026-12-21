@@ -102,6 +102,74 @@ func keys(p TicketPage) []string {
 	return out
 }
 
+// An internal ticket belongs to the workshop it was made in. Another
+// workshop of the same owner, on the same internal tracker, neither lists it
+// nor offers its labels, and every route through it — read, edit, delete,
+// history, files, status, labels, comments, a run, the assistant's tools —
+// is 404, leaving the ticket as it was. Its record opens in its own
+// workshop alone.
+func TestInternalTicketBelongsToItsWorkshop(t *testing.T) {
+	x := newEnv(t, engine.Config{})
+	conftest.SeedProject(t, x.srv.Conf, confstore.Project{ID: "prj-b", UserID: testUser, Name: "b"})
+	key := x.newTicket(t, "only in A", "")
+	if res, data := x.do(t, "PUT", ticketPath(testProject, key)+"/labels", TicketLabelsRequest{Labels: []string{"a-only"}}, nil); res.StatusCode != http.StatusOK {
+		t.Fatalf("labels = %d %s", res.StatusCode, data)
+	}
+	before, err := x.srv.Conf.GetTicket(context.Background(), key)
+	if err != nil || before.ProjectID != testProject {
+		t.Fatalf("ticket = %+v, %v; want it in %s", before, err, testProject)
+	}
+
+	if res, data := x.do(t, "GET", "/api/projects/prj-b/tickets?done=any", nil, nil); res.StatusCode != http.StatusOK || strings.Contains(string(data), key) {
+		t.Errorf("B's list = %d %s", res.StatusCode, data)
+	}
+	if res, data := x.do(t, "GET", "/api/projects/prj-b/ticket-labels", nil, nil); res.StatusCode != http.StatusOK || strings.Contains(string(data), "a-only") {
+		t.Errorf("B's labels = %d %s", res.StatusCode, data)
+	}
+	b := ticketPath("prj-b", key)
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", b, nil},
+		{"PUT", b, map[string]any{"title": "taken"}},
+		{"GET", b + "/versions", nil},
+		{"GET", b + "/versions/1", nil},
+		{"POST", b + "/versions/1/restore", nil},
+		{"GET", b + "/attachments", nil},
+		{"POST", b + "/status", TicketStatusRequest{Status: "Done"}},
+		{"PUT", b + "/labels", TicketLabelsRequest{Labels: []string{"b"}}},
+		{"GET", b + "/comments", nil},
+		{"POST", b + "/comments", TicketCommentRequest{Body: "from B"}},
+		{"POST", b + "/runs", StartRunRequest{}},
+		{"DELETE", b, nil},
+	} {
+		if res, data := x.do(t, c.method, c.path, c.body, nil); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s %s = %d %s, want 404", c.method, c.path, res.StatusCode, data)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"get_ticket":    {"id": "prj-b", "key": key},
+		"update_ticket": {"id": "prj-b", "key": key, "title": "taken"},
+	} {
+		if res := x.mcpTool(t, nil, name, args); !res.IsError {
+			t.Errorf("%s through B = %+v, want refused", name, res)
+		}
+	}
+	after, err := x.srv.Conf.GetTicket(context.Background(), key)
+	if err != nil || after.Title != before.Title || after.StatusID != before.StatusID || !slices.Equal(after.Labels, before.Labels) {
+		t.Errorf("after B's attempts = %+v, %v; want %+v", after, err, before)
+	}
+	if got := x.detail(t, key); got.TicketID != key {
+		t.Errorf("A's read = %+v", got)
+	}
+
+	res, data := x.do(t, "GET", "/api/tickets/"+key, nil, nil)
+	if rec := decode[TicketRecord](t, data); res.StatusCode != http.StatusOK || len(rec.Workshops) != 1 || rec.Workshops[0].ID != testProject || rec.Ticket.ProjectID != testProject {
+		t.Errorf("record = %d %s; want it opening in %s alone", res.StatusCode, data, testProject)
+	}
+}
+
 // The live list joins each issue to its record — its base branch and its
 // active run, from any workshop — and pages with the tracker's cursor.
 func TestLiveListJoinsRecordsAndPages(t *testing.T) {
@@ -500,7 +568,7 @@ func TestTrackerStatusesAndTypes(t *testing.T) {
 		t.Fatalf("internal statuses = %d %s", res.StatusCode, data)
 	}
 	list := internal.Statuses
-	in, err := x.srv.Conf.CreateTicket(context.Background(), confstore.Ticket{UserID: testUser, Title: "Local one"}, confstore.Change{Kind: confstore.AuthorUser})
+	in, err := x.srv.Conf.CreateTicket(context.Background(), confstore.Ticket{UserID: testUser, ProjectID: testProject, Title: "Local one"}, confstore.Change{Kind: confstore.AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}

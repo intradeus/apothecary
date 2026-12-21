@@ -27,9 +27,11 @@ type TicketReader interface {
 // rerunTicket is the ticket a rerun of v starts from: the ticket as it is
 // now, in v's workshop, when a TicketReader is wired and the ticket still
 // exists, else the old run's copy (run_created's ticket fields). A failing
-// read refuses the rerun rather than silently starting from a stale copy.
-// Per-attempt fields (source branch, run goal, run attachments) are the
-// caller's.
+// read refuses the rerun rather than silently starting from a stale copy, and
+// so does a ticket that now belongs to another workshop
+// (runinput.ErrTicketElsewhere: a run made before each internal ticket had
+// its own). Per-attempt fields (source branch, run goal, run attachments) are
+// the caller's.
 func (e *Engine) rerunTicket(ctx context.Context, v run.View) (runinput.Ticket, error) {
 	if e.tickets != nil {
 		t, found, err := e.tickets.RunTicket(ctx, v.TicketID, v.ProjectID)

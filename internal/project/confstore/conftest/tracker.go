@@ -251,17 +251,18 @@ func trackers(t *testing.T, open opener) {
 		same(t, "after the refusals", ids(got, func(r confstore.TrackerType) string { return r.Name }), []string{"Spike", "Feature"})
 	})
 
-	t.Run("an internal ticket is its tracker's own issue", func(t *testing.T) {
+	t.Run("an internal ticket is its tracker's own issue, in its workshop", func(t *testing.T) {
 		s := seeded(t, open)
 		svc := service(t, s)
 		in, err := svc.InternalTracker(ctx, "u1")
 		ok(t, err)
-		k, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", Title: " Fix it ", ChangeType: "fix",
+		k, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", ProjectID: "p1", Title: " Fix it ", ChangeType: "fix",
 			SourceID: "ghost", SourceKind: "jira", SourceKey: "X-1", RemoteID: "r", SourceURL: "u", SourceType: "Bug"}, confstore.Change{Kind: confstore.AuthorUser})
 		ok(t, err)
 		k = s.ticket(k.ID)
 		same(t, "source", []string{k.SourceID, k.SourceKind, k.RemoteID, k.SourceKey, k.SourceURL, k.SourceType},
 			[]string{in.ID, confstore.KindInternal, k.ID, "", "", ""})
+		same(t, "workshop", k.ProjectID, "p1")
 		same(t, "first status", k.StatusID, in.ID+"-todo")
 		same(t, "title", k.Title, "Fix it")
 		same(t, "key", k.TrackerKey(), k.ID)
@@ -270,6 +271,17 @@ func trackers(t *testing.T, open opener) {
 		}
 		ok(t, svc.SetTicketStatus(ctx, k.ID, in.ID+"-done", confstore.ChangedByUser))
 		same(t, "moved", s.ticket(k.ID).StatusID, in.ID+"-done")
+
+		// The workshop is the owner's, and is kept by every edit.
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
+		ok(t, s.UpsertProject(ctx, plainProject("p9", "u9", "theirs", 1)))
+		_, err = svc.UpdateTicket(ctx, k.ID, confstore.Ticket{Title: "Fixed", ProjectID: "p2"}, confstore.Change{Kind: confstore.AuthorUser})
+		ok(t, err)
+		same(t, "after an edit", s.ticket(k.ID).ProjectID, "p1")
+		for name, project := range map[string]string{"none": "", "missing": "ghost", "another owner's": "p9"} {
+			_, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", ProjectID: project, Title: "t"}, confstore.Change{Kind: confstore.AuthorUser})
+			is(t, "a workshop "+name, err, confstore.ErrInvalid)
+		}
 	})
 
 	t.Run("a remote issue's record is made once and follows the issue", func(t *testing.T) {
@@ -282,6 +294,7 @@ func trackers(t *testing.T, open opener) {
 		ok(t, err)
 		same(t, "created", created, true)
 		same(t, "stored", s.ticket(k.ID), k)
+		same(t, "no workshop", k.ProjectID, "")
 		same(t, "provenance", []string{k.UserID, k.SourceID, k.SourceKind, k.RemoteID, k.SourceKey, k.AutomationID, k.StatusID},
 			[]string{"u1", remote.ID, "jira", "10001", "PROJ-1", "auto1", ""})
 		types, err := svc.TrackerTypes(ctx, remote.ID)
@@ -388,6 +401,9 @@ func trackers(t *testing.T, open opener) {
 		add := func(id, source, status, typ string, n int, labels ...string) {
 			k := ticket(id, source, "u1", n)
 			k.StatusID, k.TypeID, k.Labels = status, typ, labels
+			if source == "i8" {
+				k.ProjectID = "p1"
+			}
 			ok(t, s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}))
 		}
 		add("a1", "i8", "todo", "bug", 1, "ui", "p1")
@@ -395,9 +411,13 @@ func trackers(t *testing.T, open opener) {
 		add("a3", "i8", "done", "bug", 3, "api")
 		add("a4", "i8", "", "", 4)
 		add("b1", "i9", "", "", 5, "elsewhere")
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
+		other := ticket("c1", "i8", "u1", 6)
+		other.ProjectID, other.StatusID, other.TypeID, other.Labels = "p2", "todo", "bug", []string{"ui", "theirs"}
+		ok(t, s.UpsertTicket(ctx, other, confstore.Change{Kind: confstore.AuthorUser}))
 		list := func(q confstore.InternalTicketQuery) []string {
 			t.Helper()
-			rows, err := s.ListInternalTickets(ctx, "i8", q)
+			rows, err := s.ListInternalTickets(ctx, "i8", "p1", q)
 			ok(t, err)
 			return ids(rows, func(r confstore.Ticket) string { return r.ID })
 		}
@@ -412,10 +432,13 @@ func trackers(t *testing.T, open opener) {
 		same(t, "empty lists narrow nothing", list(confstore.InternalTicketQuery{Statuses: []string{}, Labels: []string{}}),
 			[]string{"a4", "a3", "a2", "a1"})
 
-		labels, err := s.InternalTicketLabels(ctx, "i8")
+		labels, err := s.InternalTicketLabels(ctx, "i8", "p1")
 		ok(t, err)
 		same(t, "labels, distinct and sorted", labels, []string{"api", "p1", "ui"})
-		labels, err = s.InternalTicketLabels(ctx, "i7")
+		labels, err = s.InternalTicketLabels(ctx, "i8", "p2")
+		ok(t, err)
+		same(t, "another workshop's", labels, []string{"theirs", "ui"})
+		labels, err = s.InternalTicketLabels(ctx, "i7", "p1")
 		ok(t, err)
 		same(t, "none", len(labels), 0)
 	})

@@ -350,6 +350,8 @@ func (m *Mem) DeleteProject(_ context.Context, id string) error {
 	maps.DeleteFunc(m.automations, func(_ string, a Automation) bool { return a.ProjectID == id })
 	maps.DeleteFunc(m.secrets, func(key string, _ StoredProjectSecret) bool { return strings.HasPrefix(key, id+"\x00") })
 	maps.DeleteFunc(m.members, func(_ string, x Member) bool { return x.ProjectID == id })
+	maps.DeleteFunc(m.tickets, func(_ string, t Ticket) bool { return t.ProjectID == id })
+	m.dropOrphans()
 	return nil
 }
 
@@ -520,9 +522,12 @@ func (m *Mem) UpsertTicket(_ context.Context, t Ticket, c Change) error {
 			return fmt.Errorf("ticket %s: issue %s of %s is already ticket %s: %w", t.ID, t.RemoteID, t.SourceID, x.ID, ErrConflict)
 		}
 	}
-	// Parity with the pg upsert: only created_at survives an update.
+	// Parity with the pg upsert: only created_at and project_id survive an
+	// update.
 	if old, ok := m.tickets[t.ID]; ok {
-		t.CreatedAt = old.CreatedAt
+		t.CreatedAt, t.ProjectID = old.CreatedAt, old.ProjectID
+	} else if _, ok := m.projects[t.ProjectID]; t.ProjectID != "" && !ok {
+		return fmt.Errorf("ticket %s references a missing workshop, status or type: %w", t.ID, ErrInvalid)
 	}
 	m.tickets[t.ID] = t
 	m.appendTicketVersion(t, c, t.UpdatedAt)
@@ -598,7 +603,7 @@ func (m *Mem) ListTicketsByRemote(_ context.Context, sourceID string, remoteIDs 
 	return out, nil
 }
 
-func (m *Mem) ListInternalTickets(_ context.Context, sourceID string, q InternalTicketQuery) ([]Ticket, error) {
+func (m *Mem) ListInternalTickets(_ context.Context, sourceID, projectID string, q InternalTicketQuery) ([]Ticket, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	limit := q.Limit
@@ -608,7 +613,8 @@ func (m *Mem) ListInternalTickets(_ context.Context, sourceID string, q Internal
 	text := strings.ToLower(q.Text)
 	var out []Ticket
 	for _, t := range m.tickets {
-		if t.SourceID != sourceID {
+		// Parity with project_id = $n: an orphan (NULL) is no workshop's.
+		if t.SourceID != sourceID || t.ProjectID != projectID || projectID == "" {
 			continue
 		}
 		done := t.StatusID != "" && m.statuses[t.StatusID].IsDone
@@ -648,12 +654,12 @@ func (m *Mem) ListInternalTickets(_ context.Context, sourceID string, q Internal
 	return out, nil
 }
 
-func (m *Mem) InternalTicketLabels(_ context.Context, sourceID string) ([]string, error) {
+func (m *Mem) InternalTicketLabels(_ context.Context, sourceID, projectID string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []string
 	for _, t := range m.tickets {
-		if t.SourceID == sourceID {
+		if t.SourceID == sourceID && t.ProjectID == projectID && projectID != "" {
 			out = append(out, t.Labels...)
 		}
 	}

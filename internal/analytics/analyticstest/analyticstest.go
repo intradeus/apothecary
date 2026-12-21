@@ -21,10 +21,13 @@ import (
 )
 
 // Fixture is a fresh, empty store: the analytics side and the event log
-// whose projections it reads.
+// whose projections it reads. InternalTicket writes an internal ticket of
+// owner's that belongs to workshop projectID, making the workshop when it
+// is missing.
 type Fixture struct {
-	Store  analytics.Store
-	Events event.Store
+	Store          analytics.Store
+	Events         event.Store
+	InternalTicket func(t *testing.T, ticketID, owner, projectID string)
 }
 
 // RunContract exercises one implementation. open must return a fresh, empty
@@ -35,7 +38,8 @@ func RunContract(t *testing.T, open func(t *testing.T) Fixture) {
 	t.Run("a shared workshop counts for every member, nothing outside the list", func(t *testing.T) { runShared(t, open(t)) })
 	t.Run("aggregates mean what the catalog says", func(t *testing.T) { runAggregates(t, open(t)) })
 	t.Run("drill and values", func(t *testing.T) { runDrill(t, open(t)) })
-	t.Run("a ticket counts in every workshop that ran it", func(t *testing.T) { runTicketAcrossWorkshops(t, open(t)) })
+	t.Run("a remote record counts in every workshop that ran it", func(t *testing.T) { runTicketAcrossWorkshops(t, open(t)) })
+	t.Run("an internal ticket counts in its own workshop alone", func(t *testing.T) { runInternalTicketInItsWorkshop(t, open(t)) })
 	t.Run("dashboards", func(t *testing.T) { runDashboards(t, open(t)) })
 	t.Run("scorecards", func(t *testing.T) { runScorecards(t, open(t)) })
 	t.Run("dashboard versions", func(t *testing.T) { runDashboardVersions(t, open(t)) })
@@ -337,9 +341,10 @@ func runAggregates(t *testing.T, f Fixture) {
 	}
 }
 
-// A ticket belongs to its source, and every workshop on it may run it: the
-// tickets grain counts it once under each workshop's filter, with that
-// workshop's runs, and shipping is per workshop.
+// A remote record belongs to no workshop, and every workshop on its source
+// may run it (t-c, with no workshop of its own, stands for one): the tickets
+// grain counts it once under each workshop's filter, with that workshop's
+// runs, and shipping is per workshop.
 func runTicketAcrossWorkshops(t *testing.T, f Fixture) {
 	pin := event.SkillsetPin{ID: "ss-c", Name: "lint", Seq: 1, Hash: "z1"}
 	seedOf(t, f, []seedRun{
@@ -372,6 +377,36 @@ func runTicketAcrossWorkshops(t *testing.T, f Fixture) {
 		Order: &analytics.OrderBy{By: "project_id"}})
 	if len(res.Rows) != 2 || res.Rows[0].Dims[0] != "p-x" || res.Rows[0].N != 1 || res.Rows[1].Dims[0] != "p-y" || res.Rows[1].N != 1 {
 		t.Errorf("tickets by workshop = %+v", res.Rows)
+	}
+}
+
+// An internal ticket belongs to its workshop: a run of it in another (one
+// from before tickets had workshops) leaves the tickets grain, which counts
+// it under its own workshop alone, with its runs there.
+func runInternalTicketInItsWorkshop(t *testing.T, f Fixture) {
+	f.InternalTicket(t, "t-own", carol, "p-x")
+	pin := event.SkillsetPin{ID: "ss-c", Name: "lint", Seq: 1, Hash: "z1"}
+	seedOf(t, f, []seedRun{
+		{id: "on-1", user: carol, project: "p-y", ticket: "t-own", title: "Own", flow: "fc", hash: "hc1", skillset: pin, cost: 1, completed: true},
+		{id: "on-2", user: carol, project: "p-x", ticket: "t-own", title: "Own", flow: "fc", hash: "hc1", skillset: pin, cost: 2},
+		{id: "on-3", user: carol, project: "p-x", ticket: "t-own", title: "Own", flow: "fc", hash: "hc1", skillset: pin, cost: 4, completed: true},
+	})
+	s := service(f)
+	res := query(t, s, carol, analytics.Query{Grain: analytics.GrainTickets, GroupBy: []string{"project_id"},
+		Measures: []analytics.MeasureRef{{Field: "runs", Agg: analytics.AggSum}, {Field: "cost_to_ship", Agg: analytics.AggSum}}})
+	if len(res.Rows) != 1 || res.Rows[0].Dims[0] != "p-x" || res.Rows[0].N != 1 {
+		t.Fatalf("tickets by workshop = %+v, want the ticket in p-x alone", res.Rows)
+	}
+	for i, want := range []float64{2, 6} {
+		if got := value(t, res, 0, i); !near(got, want) {
+			t.Errorf("measure %d = %v, want %v", i, got, want)
+		}
+	}
+	// The Runs grain is unchanged: a run stays its workshop's.
+	runs := query(t, s, carol, analytics.Query{Grain: analytics.GrainRuns, GroupBy: []string{"project_id"},
+		Order: &analytics.OrderBy{By: "project_id"}})
+	if len(runs.Rows) != 2 || runs.Rows[0].N != 2 || runs.Rows[1].N != 1 {
+		t.Errorf("runs by workshop = %+v", runs.Rows)
 	}
 }
 

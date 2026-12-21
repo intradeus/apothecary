@@ -28,7 +28,12 @@ type Ticket struct {
 	ID string `json:"id"`
 	// UserID is the owner: the workshop owner's for an internal ticket, the
 	// integration owner's for a record.
-	UserID     string `json:"user_id"`
+	UserID string `json:"user_id"`
+	// ProjectID is the internal ticket's workshop, the one it was made in:
+	// only that workshop lists, opens, edits and runs it. "" on a record,
+	// which belongs to no workshop (every workshop on its source sees it),
+	// and on an orphan (an upgrade found its owner with no workshop).
+	ProjectID  string `json:"project_id,omitempty"`
 	Title      string `json:"title"`
 	Goal       string `json:"goal"`
 	BaseBranch string `json:"base_branch"` // "" = each run renders its workshop's repo.branch_format
@@ -186,8 +191,7 @@ type InternalTicketQuery struct {
 	Done trackerport.DoneFilter
 	// Statuses keeps a ticket in a status of one of these names, Types one
 	// of one of these type names (any-of; none = no clause). Labels keeps a
-	// ticket carrying every one of them. Internal tickets belong to no
-	// workshop, so there is no project clause.
+	// ticket carrying every one of them. The list is one workshop's.
 	Statuses, Types, Labels []string
 	// After keeps the rows strictly after it in (created_at DESC, id DESC)
 	// order.
@@ -196,12 +200,23 @@ type InternalTicketQuery struct {
 }
 
 // CreateTicket validates and inserts a ticket of the owner's (t.UserID; ""
-// is the ownerless scope, as for a project) internal tracker. Branch-format
-// validation is the caller's job (the httpapi layer runs
+// is the ownerless scope, as for a project) internal tracker, in the owner's
+// workshop t.ProjectID (ErrInvalid without one, or with another's).
+// Branch-format validation is the caller's job (the httpapi layer runs
 // checkout.CheckBranch, which confstore cannot import). The ticket lands in
 // the first status unless told otherwise, and the first type of its change
 // type unless told otherwise. Its first version is c's.
 func (s *Service) CreateTicket(ctx context.Context, t Ticket, c Change) (Ticket, error) {
+	if t.ProjectID == "" {
+		return Ticket{}, invalidf("ticket: a workshop is required")
+	}
+	p, err := s.db.GetProject(ctx, t.ProjectID)
+	if errors.Is(err, ErrNotFound) || (err == nil && p.UserID != t.UserID) {
+		return Ticket{}, invalidf("ticket: workshop %s is not the owner's", t.ProjectID)
+	}
+	if err != nil {
+		return Ticket{}, err
+	}
 	in, err := s.InternalTracker(ctx, t.UserID)
 	if err != nil {
 		return Ticket{}, err
@@ -226,7 +241,7 @@ func (s *Service) CreateTicket(ctx context.Context, t Ticket, c Change) (Ticket,
 }
 
 // UpdateTicket edits a ticket. An internal ticket keeps its id, owner,
-// created_at and provenance, and is re-validated: a status or type left
+// workshop, created_at and provenance, and is re-validated: a status or type left
 // empty, and labels left nil, keep the stored ones (an edit form may not know
 // them); on a ticket with no type, or one whose change type changed while its
 // type did not, the type follows the change type. A remote record changes
@@ -246,7 +261,7 @@ func (s *Service) UpdateTicket(ctx context.Context, id string, upd Ticket, c Cha
 		}
 		return cur, nil
 	}
-	upd.ID, upd.UserID, upd.CreatedAt = cur.ID, cur.UserID, cur.CreatedAt
+	upd.ID, upd.UserID, upd.ProjectID, upd.CreatedAt = cur.ID, cur.UserID, cur.ProjectID, cur.CreatedAt
 	// Provenance is immutable: an edit form that doesn't know about the source
 	// fields must not silently erase where the ticket came from.
 	upd.SourceID, upd.SourceKind = cur.SourceID, cur.SourceKind
@@ -315,16 +330,17 @@ func (s *Service) TicketsByRemote(ctx context.Context, sourceID string, remoteID
 	return out, nil
 }
 
-// InternalTickets is a page of an internal tracker's tickets, newest first.
-func (s *Service) InternalTickets(ctx context.Context, sourceID string, q InternalTicketQuery) ([]Ticket, error) {
+// InternalTickets is a page of workshop projectID's tickets on an internal
+// tracker, newest first.
+func (s *Service) InternalTickets(ctx context.Context, sourceID, projectID string, q InternalTicketQuery) ([]Ticket, error) {
 	q.Text = strings.TrimSpace(q.Text)
-	return s.db.ListInternalTickets(ctx, sourceID, q)
+	return s.db.ListInternalTickets(ctx, sourceID, projectID, q)
 }
 
-// InternalTicketLabels is every label on an internal tracker's tickets,
-// distinct and sorted: what a label filter can pick from.
-func (s *Service) InternalTicketLabels(ctx context.Context, sourceID string) ([]string, error) {
-	return s.db.InternalTicketLabels(ctx, sourceID)
+// InternalTicketLabels is every label on workshop projectID's tickets on an
+// internal tracker, distinct and sorted: what a label filter can pick from.
+func (s *Service) InternalTicketLabels(ctx context.Context, sourceID, projectID string) ([]string, error) {
+	return s.db.InternalTicketLabels(ctx, sourceID, projectID)
 }
 
 // DeleteTicket removes the ticket (its comments, links and versions go with

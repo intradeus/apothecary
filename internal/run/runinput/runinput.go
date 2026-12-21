@@ -5,10 +5,16 @@
 package runinput
 
 import (
+	"errors"
 	"time"
 
 	"apothecary/internal/skills"
 )
+
+// ErrTicketElsewhere is a ticket a workshop may not run: an internal ticket
+// that belongs to another workshop. What reads a ticket for a run start
+// answers it (wrapped), and the start is refused.
+var ErrTicketElsewhere = errors.New("the ticket belongs to another workshop")
 
 // Ticket is the work a run does.
 type Ticket struct {

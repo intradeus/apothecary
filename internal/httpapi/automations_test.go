@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"apothecary/internal/project/confstore"
+	"apothecary/internal/project/confstore/conftest"
 )
 
 // The automation endpoints: create (validated by the config store), list,
@@ -81,7 +82,8 @@ func TestAutomationAPI(t *testing.T) {
 
 // A cron automation names its ticket by a key of the workshop's live list:
 // a remote issue with no record gets one, whose id the automation keeps; an
-// internal ticket's key is its id; a key the source does not have is 400.
+// internal ticket's key is its id; a key the source does not have is 400,
+// and so is another workshop's internal ticket on the same tracker.
 func TestCronAutomationByTicketKey(t *testing.T) {
 	x := newTrackerEnv(t)
 	ctx := context.Background()
@@ -133,5 +135,10 @@ func TestCronAutomationByTicketKey(t *testing.T) {
 	res, data = x.do(t, "POST", base, cron(id), nil)
 	if got := decode[confstore.Automation](t, data); res.StatusCode != http.StatusCreated || got.TicketID != id {
 		t.Errorf("internal = %d %s", res.StatusCode, data)
+	}
+	conftest.SeedProject(t, x.srv.Conf, confstore.Project{ID: "prj-b", UserID: testUser, Name: "b"})
+	theirs := x.newTicketOn(t, "prj-b", "Theirs", "")
+	if res, data := x.do(t, "POST", base, cron(theirs), nil); res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "ticket_key") {
+		t.Errorf("another workshop's ticket by key = %d %s, want 400", res.StatusCode, data)
 	}
 }

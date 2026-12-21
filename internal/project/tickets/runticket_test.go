@@ -18,7 +18,7 @@ import (
 func TestTicketNow(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, devSource())
-	tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: "T", Goal: "g", Labels: []string{"backend"}}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+	tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: "T", Goal: "g", Labels: []string{"backend"}}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,25 +180,31 @@ func TestRunStartCopiesTheFilesOnce(t *testing.T) {
 	}
 }
 
-// Each workshop names a remote issue's base branch by its own format; a base
-// branch the user set wins in both. An internal ticket has no key.
+// Each workshop names a remote issue's base branch by its own format, and an
+// internal ticket's by its own workshop's; a base branch the user set wins
+// in every one. An internal ticket has no key.
 func TestEachWorkshopNamesTheBaseBranch(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, devSource())
 	conftest.SeedProject(t, w.conf, confstore.Project{ID: "prj-2", UserID: owner, Name: "q",
 		Repo: confstore.RepoConfig{BranchFormat: "{ticket_number}/{ticket_title}"}})
 	rec := w.record(t)
-	hand, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: "Add keys", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
-	if err != nil {
-		t.Fatal(err)
+	create := func(project string) confstore.Ticket {
+		t.Helper()
+		hand, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: project, Title: "Add keys", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hand
 	}
+	hand, hand2 := create(testProject), create("prj-2")
 	for _, tc := range []struct {
 		ticket, project, want string
 	}{
 		{rec.ID, testProject, "feat/proj-7-add-a-farewell-function"},
 		{rec.ID, "prj-2", "proj-7/add-a-farewell-function"},
 		{hand.ID, testProject, "feat/add-keys"},
-		{hand.ID, "prj-2", "add-keys"},
+		{hand2.ID, "prj-2", "add-keys"},
 		{rec.ID, "gone", "feat/proj-7-add-a-farewell-function"}, // the default format
 	} {
 		got, _, err := w.f.RunTicket(ctx, tc.ticket, tc.project)
@@ -207,15 +213,43 @@ func TestEachWorkshopNamesTheBaseBranch(t *testing.T) {
 		}
 	}
 
-	for _, id := range []string{rec.ID, hand.ID} {
+	for id, projects := range map[string][]string{rec.ID: {testProject, "prj-2"}, hand.ID: {testProject}} {
 		if _, err := w.f.Update(ctx, id, confstore.Ticket{Title: "Add keys", Goal: "g", BaseBranch: "mine/farewell"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil); err != nil {
 			t.Fatal(err)
 		}
-		for _, project := range []string{testProject, "prj-2"} {
+		for _, project := range projects {
 			if got, _, err := w.f.RunTicket(ctx, id, project); err != nil || got.Branch != "mine/farewell" {
 				t.Errorf("%s in %s: branch %q (%v), want the user's", id, project, got.Branch, err)
 			}
 		}
+	}
+}
+
+// An internal ticket runs only in its own workshop: another workshop of the
+// same owner and tracker, or any workshop for a ticket an upgrade left with
+// none, is refused — not found there, and not a run start's to fall back
+// from.
+func TestAnInternalTicketRunsOnlyInItsWorkshop(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, devSource())
+	conftest.SeedProject(t, w.conf, confstore.Project{ID: "prj-2", UserID: owner, Name: "q"})
+	hand, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: "T", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := hand
+	orphan.ID, orphan.RemoteID, orphan.ProjectID = "orphan", "orphan", ""
+	if err := w.conf.DB().UpsertTicket(ctx, orphan, confstore.Change{Kind: confstore.AuthorUser}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ ticket, project string }{{hand.ID, "prj-2"}, {orphan.ID, testProject}} {
+		got, found, err := w.f.RunTicket(ctx, tc.ticket, tc.project)
+		if !errors.Is(err, ErrOtherWorkshop) || !errors.Is(err, confstore.ErrNotFound) || found || got.TicketID != "" {
+			t.Errorf("%s in %s = %+v, found=%v, %v; want ErrOtherWorkshop", tc.ticket, tc.project, got, found, err)
+		}
+	}
+	if got, found, err := w.f.RunTicket(ctx, hand.ID, testProject); err != nil || !found || got.TicketID != hand.ID {
+		t.Errorf("in its own workshop = %+v, found=%v, %v", got, found, err)
 	}
 }
 
@@ -224,7 +258,7 @@ func TestEachWorkshopNamesTheBaseBranch(t *testing.T) {
 func TestAnInternalRunTicketHasNoSource(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, devSource())
-	hand, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: "T", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+	hand, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: "T", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -113,4 +114,28 @@ func TestRunStartFallsBackToTheCallersTicket(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A ticket the workshop may not run — an internal ticket of another
+// workshop — refuses the start: no run is made, and the ticket's lock is
+// let go, so a start the reader allows goes through.
+func TestRunStartRefusesATicketOfAnotherWorkshop(t *testing.T) {
+	reader := &workshopTickets{found: false, err: fmt.Errorf("elsewhere: %w", runinput.ErrTicketElsewhere)}
+	h := newHarnessWith(t, func(_ *harness, d *Deps) { d.Tickets = reader }, mustFlow(t, loopFlowDoc))
+	ctx := context.Background()
+	in := runinput.Ticket{TicketID: "tk-1", Title: "Old title", Goal: "old"}
+	if _, err := h.e.CreateRun(ctx, in, "loop", testProject); !errors.Is(err, runinput.ErrTicketElsewhere) || !strings.Contains(err.Error(), "tk-1") {
+		t.Fatalf("CreateRun = %v, want ErrTicketElsewhere naming the ticket", err)
+	}
+	if all, err := h.e.runs.All(ctx); err != nil || len(all) != 0 {
+		t.Fatalf("runs = %+v, %v; want none", all, err)
+	}
+	reader.mu.Lock()
+	reader.found, reader.err = true, nil
+	reader.mu.Unlock()
+	id, err := h.e.CreateRun(ctx, in, "loop", testProject)
+	if err != nil {
+		t.Fatalf("a start after the refusal = %v", err)
+	}
+	h.e.Wait(id)
 }

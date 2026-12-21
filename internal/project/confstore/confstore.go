@@ -368,7 +368,8 @@ type DB interface {
 	// ListVisibleProjects is userID's projects ("" matches no owner, unlike
 	// ListProjects) and those whose id is in projectIDs, oldest first.
 	ListVisibleProjects(ctx Ctx, userID string, projectIDs []string) ([]Project, error)
-	// DeleteProject takes its members with it.
+	// DeleteProject takes its members with it, and its internal tickets
+	// (their comments, links and versions).
 	DeleteProject(ctx Ctx, id string) error
 
 	// Members: a workshop shared with other accounts. Both writes are a
@@ -391,7 +392,8 @@ type DB interface {
 
 	// Ticket writes check the ticket's status and type rows exist
 	// (ErrInvalid), not that they are its tracker's — that is the Service's.
-	// A second row with the same (source_id, remote_id) is ErrConflict.
+	// A second row with the same (source_id, remote_id) is ErrConflict. A
+	// ticket's project_id is written when it is inserted and never changed.
 	// UpsertTicket, SetTicketSeen and SetTicketLabels append a version made
 	// by c, in the same write, when the stored title, goal, base branch,
 	// change type, type or labels differ from the latest version, and keep
@@ -414,12 +416,13 @@ type DB interface {
 	// ListTicketsByRemote is the records of those issues that have one, in
 	// any order.
 	ListTicketsByRemote(ctx Ctx, sourceID string, remoteIDs []string) ([]Ticket, error)
-	// ListInternalTickets is an internal tracker's tickets matching q, in
-	// (created_at DESC, id DESC) order, at most q.Limit (<= 0 = 50).
-	ListInternalTickets(ctx Ctx, sourceID string, q InternalTicketQuery) ([]Ticket, error)
-	// InternalTicketLabels is every label on a source's tickets, distinct
-	// and sorted.
-	InternalTicketLabels(ctx Ctx, sourceID string) ([]string, error)
+	// ListInternalTickets is workshop projectID's tickets on an internal
+	// tracker matching q, in (created_at DESC, id DESC) order, at most
+	// q.Limit (<= 0 = 50).
+	ListInternalTickets(ctx Ctx, sourceID, projectID string, q InternalTicketQuery) ([]Ticket, error)
+	// InternalTicketLabels is every label on workshop projectID's tickets
+	// on a source, distinct and sorted.
+	InternalTicketLabels(ctx Ctx, sourceID, projectID string) ([]string, error)
 	// SetTicketSeen writes what was last seen of a remote issue: title, goal,
 	// source key/url/type, type_id ("" = NULL), change type, labels and
 	// updated_at = at. remote_id is unchanged.

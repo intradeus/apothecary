@@ -740,7 +740,7 @@ func (l listFails) ListProjects(context.Context, string) ([]confstore.Project, e
 func (l listFails) ListIntegrations(context.Context, string) ([]confstore.StoredIntegration, error) {
 	return nil, l.err
 }
-func (l listFails) ListInternalTickets(context.Context, string, confstore.InternalTicketQuery) ([]confstore.Ticket, error) {
+func (l listFails) ListInternalTickets(context.Context, string, string, confstore.InternalTicketQuery) ([]confstore.Ticket, error) {
 	return nil, l.err
 }
 func (l listFails) ListFlows(context.Context, string) ([]confstore.FlowRow, error) {
@@ -1078,18 +1078,20 @@ func TestTicketRoutes(t *testing.T) {
 	id := x.newTicket(t, "first", "")
 	conftest.SeedProject(t, x.srv.Conf, confstore.Project{ID: "prj-2", UserID: testUser, Name: "second"})
 
-	// Two workshops on one internal tracker list the same tickets.
+	// Two workshops on one internal tracker each list their own tickets.
 	second := x.newTicketOn(t, "prj-2", "second", "")
 	res, data := x.do(t, "GET", "/api/projects/prj-2/tickets", nil, nil)
-	got := keys(decode[TicketPage](t, data))
-	slices.Sort(got)
-	want := []string{second, id}
-	slices.Sort(want)
-	if res.StatusCode != http.StatusOK || !slices.Equal(got, want) {
+	if res.StatusCode != http.StatusOK || !slices.Equal(keys(decode[TicketPage](t, data)), []string{second}) {
 		t.Errorf("list = %d %s", res.StatusCode, data)
 	}
-	if got := x.page(t, "?q=second"); !slices.Equal(keys(got), []string{second}) {
+	if got := x.page(t, ""); !slices.Equal(keys(got), []string{id}) {
+		t.Errorf("the first workshop's list = %+v", got)
+	}
+	if got := x.page(t, "?q=first"); !slices.Equal(keys(got), []string{id}) {
 		t.Errorf("search = %+v", got)
+	}
+	if got := x.page(t, "?q=second"); len(got.Tickets) != 0 {
+		t.Errorf("search for the other workshop's = %+v", got)
 	}
 	if res, data := x.do(t, "GET", "/api/projects/"+testProject+"/tickets?cursor=nonsense", nil, nil); res.StatusCode != http.StatusBadRequest {
 		t.Errorf("a cursor the list never gave = %d %s", res.StatusCode, data)

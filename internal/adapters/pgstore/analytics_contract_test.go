@@ -9,12 +9,26 @@ import (
 
 	"apothecary/internal/analytics"
 	"apothecary/internal/analytics/analyticstest"
+	"apothecary/internal/project/confstore"
 )
 
 func TestAnalyticsContract(t *testing.T) {
 	analyticstest.RunContract(t, func(t *testing.T) analyticstest.Fixture {
 		s := open(t)
-		return analyticstest.Fixture{Store: s, Events: s}
+		return analyticstest.Fixture{Store: s, Events: s, InternalTicket: func(t *testing.T, ticketID, owner, projectID string) {
+			t.Helper()
+			ctx := context.Background()
+			if _, err := s.GetProject(ctx, projectID); errors.Is(err, confstore.ErrNotFound) {
+				seedIntegration(t, s, "i-"+owner, owner)
+				seedProject(t, s, mkProject(projectID, projectID, owner, "i-"+owner))
+			}
+			now := time.Now()
+			if err := s.UpsertTicket(ctx, confstore.Ticket{ID: ticketID, UserID: owner, ProjectID: projectID, Title: ticketID,
+				SourceID: "internal-" + owner, SourceKind: confstore.KindInternal, RemoteID: ticketID, CreatedAt: now, UpdatedAt: now},
+				confstore.Change{Kind: confstore.AuthorUser}); err != nil {
+				t.Fatal(err)
+			}
+		}}
 	})
 }
 

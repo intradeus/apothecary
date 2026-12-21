@@ -360,7 +360,7 @@ func (s *Store) DeleteProjectSecret(ctx context.Context, projectID, name string)
 const ticketCols = `t.id, t.title, t.goal, t.base_branch, ` +
 	`t.source_id, t.source_kind, t.source_key, t.source_url, t.automation_id, t.created_at, t.updated_at, t.user_id, ` +
 	`t.change_type, t.source_type, COALESCE(t.status_id, ''), COALESCE(t.type_id, ''), t.labels, t.remote_id, ` +
-	`t.status_changed_at, t.status_changed_by`
+	`t.status_changed_at, t.status_changed_by, COALESCE(t.project_id, '')`
 
 func scanTicket(row pgx.Row) (confstore.Ticket, error) {
 	var t confstore.Ticket
@@ -368,7 +368,7 @@ func scanTicket(row pgx.Row) (confstore.Ticket, error) {
 		&t.SourceID, &t.SourceKind, &t.SourceKey, &t.SourceURL, &t.AutomationID,
 		&t.CreatedAt, &t.UpdatedAt, &t.UserID, &t.ChangeType, &t.SourceType,
 		&t.StatusID, &t.TypeID, &t.Labels, &t.RemoteID,
-		&t.StatusChangedAt, &t.StatusChangedBy)
+		&t.StatusChangedAt, &t.StatusChangedBy, &t.ProjectID)
 	if len(t.Labels) == 0 {
 		t.Labels = nil
 	}
@@ -376,14 +376,15 @@ func scanTicket(row pgx.Row) (confstore.Ticket, error) {
 }
 
 // ticketWriteErr maps a ticket write's constraint failures: the unique
-// (source_id, remote_id) is a second record of one issue, an FK a status or
-// type that vanished between the service-layer validation and this write.
+// (source_id, remote_id) is a second record of one issue, an FK a workshop,
+// status or type that vanished between the service-layer validation and
+// this write.
 func ticketWriteErr(id string, err error) error {
 	if isUnique(err) {
 		return fmt.Errorf("ticket %s: that issue already has a record: %w", id, confstore.ErrConflict)
 	}
 	if isFK(err) {
-		return fmt.Errorf("ticket %s references a missing status or type: %w", id, confstore.ErrInvalid)
+		return fmt.Errorf("ticket %s references a missing workshop, status or type: %w", id, confstore.ErrInvalid)
 	}
 	return err
 }
@@ -398,12 +399,13 @@ func (s *Store) UpsertTicket(ctx context.Context, t confstore.Ticket, c confstor
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// project_id is the ticket's from its insert on: no write moves it.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO tickets (id, title, goal, base_branch,
 			source_id, source_kind, source_key, source_url, automation_id, created_at, updated_at, user_id,
 			change_type, source_type, status_id, type_id, labels, remote_id,
-			status_changed_at, status_changed_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15,''),NULLIF($16,''),$17,$18,$19,$20)
+			status_changed_at, status_changed_by, project_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15,''),NULLIF($16,''),$17,$18,$19,$20,NULLIF($21,''))
 		ON CONFLICT (id) DO UPDATE SET
 			title=$2, goal=$3, base_branch=$4,
 			source_id=$5, source_kind=$6, source_key=$7, source_url=$8, automation_id=$9, updated_at=$11, user_id=$12,
@@ -412,7 +414,7 @@ func (s *Store) UpsertTicket(ctx context.Context, t confstore.Ticket, c confstor
 		t.ID, t.Title, t.Goal, t.BaseBranch,
 		t.SourceID, t.SourceKind, t.SourceKey, t.SourceURL, t.AutomationID, t.CreatedAt, t.UpdatedAt, t.UserID,
 		t.ChangeType, t.SourceType, t.StatusID, t.TypeID, labels, t.RemoteID,
-		t.StatusChangedAt, t.StatusChangedBy)
+		t.StatusChangedAt, t.StatusChangedBy, t.ProjectID)
 	if err != nil {
 		return ticketWriteErr(t.ID, err)
 	}

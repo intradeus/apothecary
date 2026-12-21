@@ -11,6 +11,7 @@ import (
 	"apothecary/internal/platform/secrets"
 	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/project/confstore"
+	"apothecary/internal/project/confstore/conftest"
 	"apothecary/internal/project/resolution"
 	"apothecary/internal/project/tickets/internaltracker"
 )
@@ -32,7 +33,8 @@ func newWorld(t *testing.T) world {
 		t.Fatal(err)
 	}
 	conf := confstore.New(confstore.NewMem(), key)
-	tk, err := conf.CreateTicket(context.Background(), confstore.Ticket{UserID: owner, Title: "T", Goal: "g",
+	conftest.SeedProject(t, conf, confstore.Project{ID: "prj-1", UserID: owner, Name: "p"})
+	tk, err := conf.CreateTicket(context.Background(), confstore.Ticket{UserID: owner, ProjectID: "prj-1", Title: "T", Goal: "g",
 		ChangeType: trackerport.ChangeFeat}, confstore.Change{Kind: confstore.AuthorUser})
 	if err != nil {
 		t.Fatal(err)

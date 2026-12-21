@@ -16,9 +16,19 @@ func TestAutomationValidates(t *testing.T) {
 	ctx := context.Background()
 	p := seedProject(t, svc)
 	cs := seedKindConfigs(t, svc, p)
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "T"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, ProjectID: p.ID, Title: "T"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A sibling workshop: the same owner and internal tracker.
+	sib, err := svc.CreateProject(ctx, Project{Name: "sibling", RepoAccountID: p.RepoAccountID, ProvisionerID: p.ProvisionerID,
+		HarnessIDs: p.HarnessIDs, Repo: RepoConfig{URL: "https://gitlab.com/g/q.git"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, ProjectID: sib.ID, Title: "theirs"}, Change{Kind: AuthorUser})
+	if err != nil || theirs.SourceID != tk.SourceID {
+		t.Fatalf("sibling's ticket = %+v, %v", theirs, err)
 	}
 	for _, tc := range []struct {
 		name string
@@ -33,6 +43,7 @@ func TestAutomationValidates(t *testing.T) {
 		{"merge requests for a flow started on nothing", Automation{Kind: AutomationMergeRequest, ConfigurationID: cs.nothing.ID}, "starts its runs on nothing (operates_on: nothing)"},
 		{"a query for a flow started on merge requests", Automation{Kind: AutomationTrackerQuery, ConfigurationID: cs.mr.ID}, `configuration "on-mr" runs flow "rev", which starts its runs on a merge request`},
 		{"merge requests for a flow started on tickets", Automation{Kind: AutomationMergeRequest, ConfigurationID: cs.ticket.ID}, "starts its runs on a ticket"},
+		{"a ticket of another workshop", Automation{Kind: AutomationCron, Schedule: "0 9 * * *", TicketID: theirs.ID, ConfigurationID: cs.ticket.ID}, "belongs to another workshop"},
 	} {
 		a := tc.a
 		a.ProjectID, a.Name = p.ID, "x"
@@ -68,7 +79,7 @@ func TestAutomationLifecycle(t *testing.T) {
 	ctx := context.Background()
 	p := seedProject(t, svc)
 	cs := seedKindConfigs(t, svc, p)
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "T"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, ProjectID: p.ID, Title: "T"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}

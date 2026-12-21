@@ -182,18 +182,29 @@ func TestWorkshopCannotBorrowATracker(t *testing.T) {
 	}
 }
 
-// An automation pins a ticket only of its owner's.
+// An automation pins a ticket only of its owner's, and an internal one only
+// of its own workshop's.
 func TestAutomationCannotPinSomeoneElsesTicket(t *testing.T) {
 	x := newConfEnv(t)
 	bob := x.addUser(t, "bob", false)
 	project := x.makeProject(t, "bobs", bob)
-	mine := x.newTicketOn(t, x.makeProject(t, "mine", nil), "mine", "")
+	minePrj := x.makeProject(t, "mine", nil)
+	mine := x.newTicketOn(t, minePrj, "mine", "")
 	cfg := decode[[]confstore.ConfigurationView](t, x.expect(t, "bob", bob, "GET", "/api/projects/"+project+"/configurations", nil, http.StatusOK))[0].ID
 	res, data := x.do(t, "POST", "/api/projects/"+project+"/automations", map[string]any{
 		"name": "steal", "kind": "cron", "schedule": "0 * * * *", "ticket_id": mine, "configuration_id": cfg,
 	}, bob)
 	if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusNotFound {
 		t.Errorf("automation on someone's ticket = %d %s, want it refused", res.StatusCode, data)
+	}
+
+	sibling := x.makeProject(t, "sibling", nil)
+	sibCfg := decode[[]confstore.ConfigurationView](t, x.expect(t, "me", nil, "GET", "/api/projects/"+sibling+"/configurations", nil, http.StatusOK))[0].ID
+	res, data = x.do(t, "POST", "/api/projects/"+sibling+"/automations", map[string]any{
+		"name": "borrow", "kind": "cron", "schedule": "0 * * * *", "ticket_id": mine, "configuration_id": sibCfg,
+	}, nil)
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(data), "belongs to another workshop") {
+		t.Errorf("automation on a sibling workshop's ticket = %d %s, want 400", res.StatusCode, data)
 	}
 }
 
@@ -231,21 +242,25 @@ func TestTicketOfSomeoneElsesTracker(t *testing.T) {
 	}
 }
 
-// Two workshops on one internal tracker share its tickets, and an edit
-// through either never changes who owns one.
+// Two workshops on one internal tracker do not share its tickets: an edit
+// through the other is not found, and one through the ticket's own never
+// changes who owns it or where it belongs.
 func TestTicketEditKeepsItsOwner(t *testing.T) {
 	x := newConfEnv(t)
 	first, second := x.makeProject(t, "first", nil), x.makeProject(t, "second", nil)
 	ticket := x.newTicketOn(t, first, "t", "")
-	res, data := x.do(t, "PUT", ticketPath(second, ticket), map[string]any{"title": "renamed"}, nil)
+	if res, data := x.do(t, "PUT", ticketPath(second, ticket), map[string]any{"title": "renamed"}, nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("edit through the other workshop = %d %s, want 404", res.StatusCode, data)
+	}
+	res, data := x.do(t, "PUT", ticketPath(first, ticket), map[string]any{"title": "renamed"}, nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("edit = %d %s", res.StatusCode, data)
 	}
 	if got := decode[TicketDetail](t, data); got.TicketID != ticket || got.Title != "renamed" {
 		t.Errorf("edited = %+v", got)
 	}
-	if got, err := x.conf.GetTicket(t.Context(), ticket); err != nil || got.UserID != testUser {
-		t.Errorf("owner = %+v, %v", got, err)
+	if got, err := x.conf.GetTicket(t.Context(), ticket); err != nil || got.UserID != testUser || got.ProjectID != first {
+		t.Errorf("owner and workshop = %+v, %v", got, err)
 	}
 }
 

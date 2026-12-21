@@ -2404,6 +2404,7 @@ export type Ticket = {
 	goal: string;
 	id: string;
 	labels?: Array<string>;
+	project_id?: string;
 	remote_id: string;
 	source_id: string;
 	source_key?: string;

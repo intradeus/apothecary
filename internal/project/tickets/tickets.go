@@ -4,12 +4,13 @@
 // A workshop has exactly one ticket source: a remote tracker (Jira, GitHub
 // Issues, GitLab) or its owner's internal tracker. An internal ticket is the
 // issue itself, written in place (Create; its status, type, labels, comments
-// and links through package internaltracker). A remote issue is read live
-// through Live and never mirrored: Apothecary keeps only a small RECORD of it
-// (Record), made the first time something points at it — a run starts, an
-// automation fires, someone sets a base branch — holding what was last seen
-// of it, the base branch, and the files copied from it. A record belongs to
-// no workshop: every workshop on its source sees the same one.
+// and links through package internaltracker), and belongs to the workshop it
+// was made in: no other workshop lists, opens or runs it. A remote issue is
+// read live through Live and never mirrored: Apothecary keeps only a small
+// RECORD of it (Record), made the first time something points at it — a run
+// starts, an automation fires, someone sets a base branch — holding what was
+// last seen of it, the base branch, and the files copied from it. A record
+// belongs to no workshop: every workshop on its source sees the same one.
 package tickets
 
 import (
@@ -56,9 +57,9 @@ func (f *Factory) log() *slog.Logger {
 }
 
 // Create writes a ticket on its owner's internal tracker (in.UserID: the
-// workshop owner) and claims the uploads of c's author for the TICKET rather
-// than any run (c.AuthorID: the person writing it, who need not be its
-// owner; c is its first version's author too).
+// workshop owner), in workshop in.ProjectID, and claims the uploads of c's
+// author for the TICKET rather than any run (c.AuthorID: the person writing
+// it, who need not be its owner; c is its first version's author too).
 // It lands in the tracker's first status and the type of its change type,
 // unless given others (confstore validates them). A base branch not given
 // stays empty: each run names it by its own workshop's branch format.

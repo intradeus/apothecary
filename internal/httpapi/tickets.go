@@ -28,9 +28,11 @@ import (
 // A workshop reads its tickets live from its one ticket source (the
 // project's ticket_source_id): a remote tracker, or its owner's internal
 // tracker. The routes are keyed by the workshop and the tracker's key — on
-// the internal tracker the ticket's id. A remote issue has a local record
-// only once something needs one (a run, an automation, a base branch); a row
-// says which, and every workshop on the same source sees the same record.
+// the internal tracker the ticket's id. An internal ticket is its
+// workshop's: another workshop on the same tracker does not have it. A
+// remote issue has a local record only once something needs one (a run, an
+// automation, a base branch); a row says which, and every workshop on the
+// same source sees the same record.
 
 // ticketBody creates an internal ticket, or edits one. BaseBranch is the
 // ticket's BASE branch ("" = each run names it by its workshop's branch
@@ -143,7 +145,9 @@ type WorkshopRef struct {
 
 // TicketRecord is a ticket record by id — what a run links to — with the
 // key it is opened by, its source (absent once the integration is gone)
-// and the owner's workshops that read that source.
+// and the workshops it opens in: an internal ticket's own (none once that
+// workshop reads another source), or the owner's workshops that read a
+// record's source.
 type TicketRecord struct {
 	Ticket    confstore.Ticket `json:"ticket"`
 	Key       string           `json:"key"`
@@ -191,9 +195,10 @@ func (s *Server) workshop(w http.ResponseWriter, r *http.Request) (workshop, boo
 }
 
 // issueAt reads the source's issue at key, and its record when it has one.
-// An internal ticket of another tracker is not found.
+// An internal ticket of another tracker, or of another workshop, is not
+// found.
 func (s *Server) issueAt(ctx context.Context, ws workshop, key string, bypass bool) (trackerport.SourceTicket, *confstore.Ticket, error) {
-	issue, err := s.Live.Issue(ctx, ws.source.ID, key, bypass)
+	issue, err := s.Live.Issue(ctx, ws.source.ID, ws.project.ID, key, bypass)
 	if err != nil {
 		return issue, nil, err
 	}
@@ -438,7 +443,7 @@ func (s *Server) listWorkshopTickets(w http.ResponseWriter, r *http.Request) {
 		}
 		sq.Limit = n
 	}
-	page, err := s.Live.List(r.Context(), ws.source.ID, sq, q.Get("refresh") == "1")
+	page, err := s.Live.List(r.Context(), ws.source.ID, ws.project.ID, sq, q.Get("refresh") == "1")
 	if err != nil {
 		ws.fail(w, err)
 		return
@@ -452,14 +457,14 @@ func (s *Server) listWorkshopTickets(w http.ResponseWriter, r *http.Request) {
 }
 
 // listWorkshopTicketLabels is the labels of the workshop's ticket source
-// that a ticket filter may name: the internal tracker's in use, a remote
-// tracker's list (none from one that cannot list them).
+// that a ticket filter may name: those on the workshop's internal tickets,
+// a remote tracker's list (none from one that cannot list them).
 func (s *Server) listWorkshopTicketLabels(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.workshop(w, r)
 	if !ok {
 		return
 	}
-	labels, err := s.Live.Labels(r.Context(), ws.source.ID, r.URL.Query().Get("refresh") == "1")
+	labels, err := s.Live.Labels(r.Context(), ws.source.ID, ws.project.ID, r.URL.Query().Get("refresh") == "1")
 	if err != nil {
 		ws.fail(w, err)
 		return
@@ -489,8 +494,8 @@ func notInternal(w http.ResponseWriter, ws workshop, what string) {
 }
 
 // createWorkshopTicket writes a ticket on the workshop's internal tracker —
-// the workshop owner's, whoever writes it — and claims the caller's uploads
-// for the ticket.
+// the workshop owner's, whoever writes it — in the workshop, and claims the
+// caller's uploads for the ticket.
 func (s *Server) createWorkshopTicket(w http.ResponseWriter, r *http.Request) {
 	var body ticketBody
 	if !readJSON(w, r, &body) {
@@ -505,7 +510,7 @@ func (s *Server) createWorkshopTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.tickets().Create(r.Context(), confstore.Ticket{
-		UserID: ws.project.UserID, Title: body.Title, Goal: body.Goal, BaseBranch: body.BaseBranch,
+		UserID: ws.project.UserID, ProjectID: ws.project.ID, Title: body.Title, Goal: body.Goal, BaseBranch: body.BaseBranch,
 		ChangeType: trackerport.ChangeType(body.ChangeType), StatusID: body.StatusID, TypeID: body.TypeID, Labels: body.Labels,
 	}, confstore.ByUser(r.Context(), auth.UserID(r.Context()), body.Assisted), body.AttachmentIDs)
 	if err != nil {
@@ -895,7 +900,7 @@ func (s *Server) getWorkshopTicketAttachments(w http.ResponseWriter, r *http.Req
 }
 
 // getTicketRecord is a record by id, for links from runs: the UI opens it in
-// a workshop on its source.
+// a workshop that has it.
 func (s *Server) getTicketRecord(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	t, err := s.Conf.GetTicket(ctx, r.PathValue("id"))
@@ -918,14 +923,19 @@ func (s *Server) getTicketRecord(w http.ResponseWriter, r *http.Request) {
 		confErr(w, err)
 		return
 	}
-	// The owner's workshops on the source, as far as the caller sees them:
-	// a member is not told the names of the owner's other workshops.
+	// The workshops it opens in, as far as the caller sees them: a member is
+	// not told the names of the owner's other workshops. An internal ticket
+	// opens only in its own, while that workshop reads the ticket's source;
+	// a record in every owner's workshop on its source.
 	v, err := s.visible(ctx, authz.KindProject)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	for _, p := range projects {
+		if t.Internal() && p.ID != t.ProjectID {
+			continue
+		}
 		if p.TicketSourceID == t.SourceID && v.Sees(p.UserID, p.ID) {
 			out.Workshops = append(out.Workshops, WorkshopRef{ID: p.ID, Name: p.Name})
 		}
@@ -943,9 +953,10 @@ type runBusy interface {
 // runStartErr answers a refused run start: 409 for a ticket or a merge
 // request that already has an active run — the body's run_id names it, so the client can open or
 // abort it — and for the environment cap, 404 for a configuration the
-// workshop does not have, 403 for a flow reading a secret the starter may
-// not hand it, 400 for every other refusal (preflight, a bad branch, a
-// missing flow, no default configuration, a configuration and a flow both).
+// workshop does not have and for an internal ticket of another workshop, 403
+// for a flow reading a secret the starter may not hand it, 400 for every
+// other refusal (preflight, a bad branch, a missing flow, no default
+// configuration, a configuration and a flow both).
 func runStartErr(w http.ResponseWriter, err error) {
 	var busy runBusy
 	switch {
@@ -953,7 +964,7 @@ func runStartErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, ErrorResponse{Error: err.Error(), RunID: busy.ActiveRunID()})
 	case errors.Is(err, engine.ErrEnvCapacity):
 		writeErr(w, http.StatusConflict, err.Error())
-	case errors.Is(err, engine.ErrNoConfiguration):
+	case errors.Is(err, engine.ErrNoConfiguration), errors.Is(err, tickets.ErrOtherWorkshop):
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, engine.ErrSecretsNotAllowed):
 		writeErr(w, http.StatusForbidden, err.Error())
@@ -993,7 +1004,7 @@ func (s *Server) ticketRoutes() []Route {
 				"Each row has the ticket's key, title, status and the run working on it, if any. Pass next back as cursor for the following page.", Args: map[string]string{"id": argWorkshop}}},
 		{Method: "POST", Path: "/api/projects/{id}/tickets", ID: "createWorkshopTicket", Tag: tagTickets,
 			Summary: "Create a ticket on a workshop's internal tracker",
-			Doc:     "A workshop reading a remote tracker creates its tickets there (400).",
+			Doc:     "The ticket belongs to the workshop: no other workshop on the same tracker lists or opens it. A workshop reading a remote tracker creates its tickets there (400).",
 			Handler: s.createWorkshopTicket, Body: ticketBody{}, Returns: TicketDetail{},
 			Status: http.StatusCreated, Enabled: haveConf, Scope: ScopeProject, Action: authz.TicketWrite,
 			Tool: &Tool{Name: "create_ticket", Doc: "Create a ticket on a workshop's built-in tracker: title (one line), goal (what done looks like, in Markdown: the agent working the ticket reads it), change_type, and optionally type_id (list_ticket_types) and base_branch. A workshop reading a remote tracker refuses it: its tickets are made there.", Args: map[string]string{"id": argWorkshop}}},
@@ -1019,7 +1030,7 @@ func (s *Server) ticketRoutes() []Route {
 			Tool: &Tool{Name: "list_ticket_labels", Doc: "The labels a workshop's tickets can be filtered by.", Args: map[string]string{"id": argWorkshop}}},
 		{Method: "GET", Path: one, ID: "getWorkshopTicket", Tag: tagTickets,
 			Summary: "One ticket of a workshop's source, by its key",
-			Doc:     "Read live; a record takes what the issue shows now. An issue the tracker does not have is 404.",
+			Doc:     "Read live; a record takes what the issue shows now. An issue the tracker does not have, or an internal ticket of another workshop, is 404.",
 			Query:   []Param{refresh},
 			Handler: s.getWorkshopTicket, Returns: TicketDetail{}, Enabled: haveConf, Scope: ScopeProject, Action: authz.TicketRead,
 			Tool: &Tool{Name: "get_ticket", Doc: "One ticket of a workshop: its title, goal, status, type, labels, base branch and its runs.", Args: map[string]string{"id": argWorkshop, "key": argTicket}}},
@@ -1081,7 +1092,7 @@ func (s *Server) ticketRoutes() []Route {
 			Status: http.StatusCreated, Enabled: haveConf, Scope: ScopeProject, Action: authz.TicketWrite},
 		{Method: "GET", Path: "/api/tickets/{id}", ID: "getTicketRecord", Tag: tagTickets,
 			Summary: "A ticket record by id, for links from runs",
-			Doc:     "With the key it is opened by, its source (absent once the integration is deleted) and the workshops that read that source.",
+			Doc:     "With the key it is opened by, its source (absent once the integration is deleted) and the workshops it opens in: an internal ticket's own while that workshop reads its source, a record's every workshop of its owner that reads that source.",
 			Handler: s.getTicketRecord, Returns: TicketRecord{}, Enabled: haveConf, Scope: ScopeTicket, Action: authz.TicketRead},
 	}
 }

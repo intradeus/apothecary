@@ -177,7 +177,7 @@ func ticketVersions(t *testing.T, open opener) {
 	t.Run("a person's and an assistant's edits, restored as a new version", func(t *testing.T) {
 		s := seeded(t, open)
 		svc := service(t, s)
-		k, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", Title: "First", Goal: "one\ntwo", Labels: []string{"a"}}, byU1)
+		k, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", ProjectID: "p1", Title: "First", Goal: "one\ntwo", Labels: []string{"a"}}, byU1)
 		ok(t, err)
 		_, err = svc.UpdateTicket(ctx, k.ID, confstore.Ticket{Title: "First", Goal: "one\ntwo"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: "u2"})
 		ok(t, err)
@@ -226,7 +226,7 @@ func ticketVersions(t *testing.T, open opener) {
 			confstore.TrackerType{Name: "Incident", ChangeType: trackerport.ChangeFix}), nil)
 		ok(t, err)
 		incident := types[len(types)-1].ID
-		k, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", Title: "Old", TypeID: incident}, byU1)
+		k, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", ProjectID: "p1", Title: "Old", TypeID: incident}, byU1)
 		ok(t, err)
 		_, err = svc.UpdateTicket(ctx, k.ID, confstore.Ticket{Title: "New", ChangeType: "feat"}, byU1)
 		ok(t, err)

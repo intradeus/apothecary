@@ -5546,7 +5546,7 @@ export const listWorkshopTickets = <ThrowOnError extends boolean = false>(
 /**
  * Create a ticket on a workshop's internal tracker
  *
- * A workshop reading a remote tracker creates its tickets there (400).
+ * The ticket belongs to the workshop: no other workshop on the same tracker lists or opens it. A workshop reading a remote tracker creates its tickets there (400).
  */
 export const createWorkshopTicket = <ThrowOnError extends boolean = false>(
 	options: Options<CreateWorkshopTicketData, ThrowOnError>
@@ -5608,7 +5608,7 @@ export const deleteWorkshopTicket = <ThrowOnError extends boolean = false>(
 /**
  * One ticket of a workshop's source, by its key
  *
- * Read live; a record takes what the issue shows now. An issue the tracker does not have is 404.
+ * Read live; a record takes what the issue shows now. An issue the tracker does not have, or an internal ticket of another workshop, is 404.
  */
 export const getWorkshopTicket = <ThrowOnError extends boolean = false>(
 	options: Options<GetWorkshopTicketData, ThrowOnError>
@@ -8200,7 +8200,7 @@ export const getSwarm = <ThrowOnError extends boolean = false>(
 /**
  * A ticket record by id, for links from runs
  *
- * With the key it is opened by, its source (absent once the integration is deleted) and the workshops that read that source.
+ * With the key it is opened by, its source (absent once the integration is deleted) and the workshops it opens in: an internal ticket's own while that workshop reads its source, a record's every workshop of its owner that reads that source.
  */
 export const getTicketRecord = <ThrowOnError extends boolean = false>(
 	options: Options<GetTicketRecordData, ThrowOnError>

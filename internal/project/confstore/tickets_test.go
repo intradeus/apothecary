@@ -9,13 +9,14 @@ import (
 func TestTicketCRUD(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
+	ws := userWorkshop(t, svc, "u1")
 
 	// Missing title → ErrInvalid.
-	if _, err := svc.CreateTicket(ctx, Ticket{UserID: "u1"}, Change{Kind: AuthorUser}); !errors.Is(err, ErrInvalid) {
+	if _, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws}, Change{Kind: AuthorUser}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("create without title = %v, want ErrInvalid", err)
 	}
 
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "Add health", Goal: "g", BaseBranch: "fix/x"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: "Add health", Goal: "g", BaseBranch: "fix/x"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +27,7 @@ func TestTicketCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := svc.InternalTickets(ctx, in.ID, InternalTicketQuery{})
+	list, err := svc.InternalTickets(ctx, in.ID, ws, InternalTicketQuery{})
 	if err != nil || len(list) != 1 || list[0].ID != tk.ID {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
