@@ -771,7 +771,9 @@ func TestTicketWithBinaryTextIsStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := confstore.New(s, key)
-	tk, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", Title: "t\x00", Goal: "g\xff"}, confstore.Change{Kind: confstore.AuthorUser})
+	seedIntegration(t, s, "i1", "u1")
+	seedProject(t, s, mkProject("p1", "web", "u1", "i1"))
+	tk, err := svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", ProjectID: "p1", Title: "t\x00", Goal: "g\xff"}, confstore.Change{Kind: confstore.AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}

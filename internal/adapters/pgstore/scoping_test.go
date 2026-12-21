@@ -278,10 +278,10 @@ func TestTicketsScopeAndLifecycle(t *testing.T) {
 	}
 }
 
-// The internal tracker's list is read from Postgres: newest first, a stable
-// (created_at, id) cursor, a case-insensitive substring of title, goal or id
-// (LIKE's wildcards taken literally), and done by the status's is_done (no
-// status is open).
+// The internal tracker's list is read from Postgres: one workshop's, newest
+// first, a stable (created_at, id) cursor, a case-insensitive substring of
+// title, goal or id (LIKE's wildcards taken literally), and done by the
+// status's is_done (no status is open).
 func TestListInternalTickets(t *testing.T) {
 	s := openConf(t)
 	ctx := context.Background()
@@ -289,6 +289,9 @@ func TestListInternalTickets(t *testing.T) {
 		Kind: confstore.KindInternal, Name: "Apothecary tickets", Config: map[string]any{}, CreatedAt: testNow, UpdatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
+	seedIntegration(t, s, "i1", "u1")
+	seedProject(t, s, mkProject("p1", "web", "u1", "i1"))
+	seedProject(t, s, mkProject("p2", "api", "u1", "i1"))
 	for _, st := range []confstore.TrackerStatus{
 		{ID: "in1-todo", IntegrationID: "in1", RemoteID: "in1-todo", Name: "To do"},
 		{ID: "in1-done", IntegrationID: "in1", RemoteID: "in1-done", Name: "Done", Position: 1, IsDone: true},
@@ -299,14 +302,17 @@ func TestListInternalTickets(t *testing.T) {
 	}
 	mk := func(id, title, status string, minute int) confstore.Ticket {
 		at := testNow.Add(time.Duration(minute) * time.Minute)
-		return confstore.Ticket{ID: id, UserID: "u1", Title: title, SourceID: "in1", SourceKind: confstore.KindInternal, RemoteID: id,
+		return confstore.Ticket{ID: id, UserID: "u1", ProjectID: "p1", Title: title, SourceID: "in1", SourceKind: confstore.KindInternal, RemoteID: id,
 			StatusID: status, CreatedAt: at, UpdatedAt: at}
 	}
+	theirs := mk("e", "Login, the other workshop's", "", 3)
+	theirs.ProjectID = "p2"
 	for _, tk := range []confstore.Ticket{
 		mk("a", "Fix login", "in1-todo", 0),
 		mk("b", "100% LOGIN", "in1-done", 1),
 		mk("c", "Docs", "", 2),
 		mk("d", "Logout", "in1-todo", 2), // same instant as c: id breaks the tie
+		theirs,
 		{ID: "r", UserID: "u1", Title: "remote login", SourceID: "jira", SourceKind: "jira", RemoteID: "1", CreatedAt: testNow, UpdatedAt: testNow},
 	} {
 		if err := s.UpsertTicket(ctx, tk, confstore.Change{Kind: confstore.AuthorUser}); err != nil {
@@ -315,7 +321,7 @@ func TestListInternalTickets(t *testing.T) {
 	}
 	list := func(q confstore.InternalTicketQuery) []string {
 		t.Helper()
-		got, err := s.ListInternalTickets(ctx, "in1", q)
+		got, err := s.ListInternalTickets(ctx, "in1", "p1", q)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -519,10 +519,11 @@ func TestLiveTicketsMigration(t *testing.T) {
 	if cs, _ := s.ListTicketComments(ctx, "t4"); len(cs) != 1 || cs[0].ID != "c3" {
 		t.Errorf("internal ticket's comments = %+v", cs)
 	}
+	// tickets.project_id comes back in 0026, as an internal ticket's workshop.
 	var left int
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(*) FROM information_schema.columns
-		 WHERE (table_name = 'tickets' AND column_name IN ('project_id', 'remote_updated_at', 'synced_at', 'sync_state', 'sync_error'))
+		 WHERE (table_name = 'tickets' AND column_name IN ('remote_updated_at', 'synced_at', 'sync_state', 'sync_error'))
 		    OR (table_name = 'tracker_statuses' AND column_name IN ('flow_step', 'remote_category'))
 		    OR (table_name = 'ticket_comments' AND column_name = 'remote_id')
 		    OR (table_name = 'automations' AND column_name = 'source_id')`).Scan(&left); err != nil || left != 0 {
@@ -930,5 +931,113 @@ func TestFlowLibraryMigration(t *testing.T) {
 		if !slices.Equal(actions[id], want) {
 			t.Errorf("%s = %v, want %v", id, actions[id], want)
 		}
+	}
+}
+
+// 0026: each internal ticket gets a workshop — the first of its owner's
+// workshops, still there, that ran it, else the owner's oldest, else none —
+// while a remote record keeps none; a cron automation pinned to an internal
+// ticket of another workshop is disabled saying why. A workshop's deletion
+// then takes its internal tickets, their comments, versions and files.
+func TestTicketWorkshopMigration(t *testing.T) {
+	dsn := pgtest.Empty(t)
+	ctx := context.Background()
+	old := openSrc(t, dsn, upTo(t, 25))
+	if _, err := old.pool.Exec(ctx, `
+		INSERT INTO integrations (id, port, kind, name, created_at, updated_at, user_id) VALUES
+		  ('repo1', 'repository', 'github', 'gh', now(), now(), 'u1'),
+		  ('internal-u1', 'ticketsource', 'internal', 'Apothecary tickets', now(), now(), 'u1'),
+		  ('jira1', 'ticketsource', 'jira', 'Jira', now(), now(), 'u1'),
+		  ('repo2', 'repository', 'github', 'gh', now(), now(), 'u2'),
+		  ('internal-u2', 'ticketsource', 'internal', 'Apothecary tickets', now(), now(), 'u2'),
+		  ('internal-u3', 'ticketsource', 'internal', 'Apothecary tickets', now(), now(), 'u3');
+		INSERT INTO projects (id, name, repo_account_id, provisioner_id, ticket_source_id, repo, created_at, updated_at, user_id) VALUES
+		  ('pa', 'A', 'repo1', 'repo1', 'internal-u1', '{}', '2026-01-02T00:00:00Z', now(), 'u1'),
+		  ('pc', 'C', 'repo1', 'repo1', 'internal-u1', '{}', '2026-01-01T00:00:00Z', now(), 'u1'),
+		  ('pb', 'B', 'repo1', 'repo1', 'internal-u1', '{}', '2026-01-01T00:00:00Z', now(), 'u1'),
+		  ('pu2', 'theirs', 'repo2', 'repo2', 'internal-u2', '{}', '2025-01-01T00:00:00Z', now(), 'u2'),
+		  ('pj', 'on Jira', 'repo1', 'repo1', 'jira1', '{}', '2026-03-01T00:00:00Z', now(), 'u1');
+		INSERT INTO tickets (id, title, source_id, source_kind, remote_id, created_at, updated_at, user_id) VALUES
+		  ('t1', 'run in B, then A', 'internal-u1', 'internal', 't1', now(), now(), 'u1'),
+		  ('t2', 'run in a deleted workshop, then A', 'internal-u1', 'internal', 't2', now(), now(), 'u1'),
+		  ('t3', 'never run', 'internal-u1', 'internal', 't3', now(), now(), 'u1'),
+		  ('t4', 'its owner has no workshop', 'internal-u3', 'internal', 't4', now(), now(), 'u3'),
+		  ('t5', 'a record', 'jira1', 'jira', '100', now(), now(), 'u1'),
+		  ('t6', 'run in another owner''s workshop, then C', 'internal-u1', 'internal', 't6', now(), now(), 'u1');
+		INSERT INTO runs (run_id, project_id, state, created_at, updated_at, user_id, ticket_id, archived_at) VALUES
+		  ('r1', 'pa', 'completed', '2026-02-02T00:00:00Z', now(), 'u1', 't1', NULL),
+		  ('r2', 'pb', 'completed', '2026-02-01T00:00:00Z', now(), 'u1', 't1', NULL),
+		  ('r3', 'p-gone', 'completed', '2026-02-01T00:00:00Z', now(), 'u1', 't2', NULL),
+		  ('r4', 'pa', 'completed', '2026-02-03T00:00:00Z', now(), 'u1', 't2', NULL),
+		  ('r5', 'pa', 'completed', '2026-02-01T00:00:00Z', now(), 'u1', 't5', NULL),
+		  ('r6', 'pu2', 'completed', '2026-02-01T00:00:00Z', now(), 'u2', 't6', NULL),
+		  ('r7', 'pc', 'completed', '2026-02-02T00:00:00Z', now(), 'u1', 't6', now());
+		INSERT INTO ticket_comments (id, ticket_id, body_md, created_at, updated_at, origin) VALUES
+		  ('c6', 't6', 'typed', now(), now(), 'user');
+		INSERT INTO ticket_versions (ticket_id, seq, title, goal, base_branch, change_type, author_kind, created_at) VALUES
+		  ('t6', 1, 'run in another owner''s workshop, then C', '', '', 'feat', 'user', now());
+		INSERT INTO attachments (id, ticket_id, filename, mime, size, sha256) VALUES
+		  ('f6', 't6', 'a.txt', 'text/plain', 1, 'x');
+		INSERT INTO flow_configurations (id, project_id, name, flow_name, created_at, updated_at) VALUES
+		  ('cfa', 'pa', 'build', 'builder', now(), now()),
+		  ('cfb', 'pb', 'build', 'builder', now(), now());
+		INSERT INTO automations (id, project_id, name, kind, schedule, ticket_id, configuration_id, enabled, last_error, created_at, updated_at) VALUES
+		  ('a1', 'pa', 'pinned elsewhere', 'cron', '0 3 * * *', 't1', 'cfa', true, '', now(), now()),
+		  ('a2', 'pb', 'pinned here', 'cron', '0 3 * * *', 't1', 'cfb', true, '', now(), now()),
+		  ('a3', 'pj', 'pinned on another source', 'cron', '0 3 * * *', 't3', NULL, false, 'an earlier reason', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s := openDSN(t, dsn)
+	for id, want := range map[string]string{
+		"t1": "pb", // its first run's, not its latest's
+		"t2": "pa", // its first run's workshop is gone
+		"t3": "pb", // never run: the owner's oldest, B before C on a tie
+		"t4": "",   // its owner has no workshop
+		"t5": "",   // a record belongs to no workshop
+		"t6": "pc", // its first run was in another owner's workshop
+	} {
+		if tk, err := s.GetTicket(ctx, id); err != nil || tk.ProjectID != want {
+			t.Errorf("%s workshop = %q, %v; want %q", id, tk.ProjectID, err, want)
+		}
+	}
+	var homeless int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM tickets t
+		WHERE t.source_kind = 'internal' AND t.project_id IS NULL
+		  AND EXISTS (SELECT 1 FROM projects p WHERE p.user_id = t.user_id)`).Scan(&homeless); err != nil || homeless != 0 {
+		t.Errorf("internal tickets of an owner with workshops left without one = %d, %v", homeless, err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO tickets (id, title, source_id, source_kind, remote_id, created_at, updated_at, user_id, project_id)
+		VALUES ('t7', 'a record in a workshop', 'jira1', 'jira', '101', now(), now(), 'u1', 'pa')`); err == nil ||
+		!strings.Contains(err.Error(), "tickets_project_internal") {
+		t.Errorf("a record with a workshop = %v, want the check refusing it", err)
+	}
+
+	if a, err := s.GetAutomation(ctx, "a1"); err != nil || a.Enabled ||
+		!strings.Contains(a.LastError, "ticket t1") || !strings.Contains(a.LastError, "workshop B") {
+		t.Errorf("cron pinned to another workshop's ticket = %+v, %v", a, err)
+	}
+	if a, err := s.GetAutomation(ctx, "a2"); err != nil || !a.Enabled || a.LastError != "" {
+		t.Errorf("cron pinned to its workshop's ticket = %+v, %v", a, err)
+	}
+	if a, err := s.GetAutomation(ctx, "a3"); err != nil || a.Enabled || a.LastError != "an earlier reason" {
+		t.Errorf("cron its workshop refused already = %+v, %v; want its reason kept", a, err)
+	}
+
+	if err := s.DeleteProject(ctx, "pc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetTicket(ctx, "t6"); !errors.Is(err, confstore.ErrNotFound) {
+		t.Errorf("the deleted workshop's ticket = %v, want ErrNotFound", err)
+	}
+	var left int
+	if err := s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM ticket_comments WHERE ticket_id = 't6')
+		+ (SELECT count(*) FROM ticket_versions WHERE ticket_id = 't6')
+		+ (SELECT count(*) FROM attachments WHERE ticket_id = 't6')`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("the deleted ticket's comments, versions and files left = %d, %v", left, err)
+	}
+	if tk, err := s.GetTicket(ctx, "t5"); err != nil || tk.ID != "t5" {
+		t.Errorf("the record = %+v, %v", tk, err)
 	}
 }

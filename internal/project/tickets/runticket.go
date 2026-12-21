@@ -3,12 +3,19 @@ package tickets
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"apothecary/internal/project/branchname"
 	"apothecary/internal/project/confstore"
 	"apothecary/internal/run/runinput"
 )
+
+// ErrOtherWorkshop refuses a run of an internal ticket in a workshop other
+// than its own (an orphan's included): runinput.ErrTicketElsewhere, which
+// the engine refuses the start on, and confstore.ErrNotFound, since that
+// workshop does not have the ticket (the API answers 404).
+var ErrOtherWorkshop = fmt.Errorf("%w: %w", runinput.ErrTicketElsewhere, confstore.ErrNotFound)
 
 // RunTicket is what a run of the ticket in workshop projectID starts from
 // (engine.TicketReader): title, goal, change type, base branch, the ticket's
@@ -30,7 +37,8 @@ import (
 // An attachment listing that fails is logged and the run starts without the
 // ticket's files, as a run started from the ticket page does. The run's copy
 // of an internal ticket carries no source fields: run.ticket.tracker and the
-// analytics tracker kind mean a remote tracker.
+// analytics tracker kind mean a remote tracker. An internal ticket runs only
+// in its own workshop: in another, ErrOtherWorkshop.
 func (f *Factory) RunTicket(ctx context.Context, ticketID, projectID string) (runinput.Ticket, bool, error) {
 	t, err := f.Conf.GetTicket(ctx, ticketID)
 	if errors.Is(err, confstore.ErrNotFound) {
@@ -38,6 +46,9 @@ func (f *Factory) RunTicket(ctx context.Context, ticketID, projectID string) (ru
 	}
 	if err != nil {
 		return runinput.Ticket{}, false, err
+	}
+	if t.Internal() && t.ProjectID != projectID {
+		return runinput.Ticket{}, false, ErrOtherWorkshop
 	}
 	if !t.Internal() {
 		t = f.seeAtRunStart(ctx, t)

@@ -244,7 +244,7 @@ func (s *Store) ListTicketsByRemote(ctx context.Context, sourceID string, remote
 // likeEscape makes s a literal inside an ILIKE pattern.
 var likeEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-func (s *Store) ListInternalTickets(ctx context.Context, sourceID string, q confstore.InternalTicketQuery) ([]confstore.Ticket, error) {
+func (s *Store) ListInternalTickets(ctx context.Context, sourceID, projectID string, q confstore.InternalTicketQuery) ([]confstore.Ticket, error) {
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 50
@@ -264,7 +264,7 @@ func (s *Store) ListInternalTickets(ctx context.Context, sourceID string, q conf
 	rows, err := s.pool.Query(ctx, `SELECT `+ticketCols+` FROM tickets t
 		LEFT JOIN tracker_statuses s ON s.id = t.status_id
 		LEFT JOIN tracker_types y ON y.id = t.type_id
-		WHERE t.source_id=$1
+		WHERE t.source_id=$1 AND t.project_id=$10
 		  AND ($2 = '' OR t.title ILIKE $2 OR t.goal ILIKE $2 OR t.id ILIKE $2)
 		  AND CASE $3 WHEN 'open' THEN NOT COALESCE(s.is_done, false)
 		              WHEN 'done' THEN COALESCE(s.is_done, false)
@@ -275,13 +275,13 @@ func (s *Store) ListInternalTickets(ctx context.Context, sourceID string, q conf
 		  AND t.labels @> $9::text[]
 		ORDER BY t.created_at DESC, t.id DESC
 		LIMIT $6`, sourceID, text, string(q.Done), afterAt, afterID, limit,
-		nonNil(q.Statuses), nonNil(q.Types), nonNil(q.Labels))
+		nonNil(q.Statuses), nonNil(q.Types), nonNil(q.Labels), projectID)
 	return collect(rows, err, scanTicket)
 }
 
-func (s *Store) InternalTicketLabels(ctx context.Context, sourceID string) ([]string, error) {
+func (s *Store) InternalTicketLabels(ctx context.Context, sourceID, projectID string) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT l FROM tickets t, unnest(t.labels) l
-		WHERE t.source_id=$1 ORDER BY l`, sourceID)
+		WHERE t.source_id=$1 AND t.project_id=$2 ORDER BY l`, sourceID, projectID)
 	return collect(rows, err, func(row pgx.Row) (string, error) {
 		var l string
 		return l, row.Scan(&l)

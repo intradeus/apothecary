@@ -946,7 +946,8 @@ func (e *Engine) CreateRun(ctx context.Context, t runinput.Ticket, flowName, pro
 // (freshRunTicket: the remote issue read live, the base branch rendered for
 // this workshop) — in the engine rather than in each caller, because every
 // start path (API, automations, reruns, merge requests) builds t from the
-// record before calling; a read that fails never refuses the run.
+// record before calling; a read that fails never refuses the run, but an
+// internal ticket of another workshop does (runinput.ErrTicketElsewhere).
 //
 // in.Skillsets are in.Starter's (the workshop owner's when no one is
 // named), plus on a configuration start the ones it lists at their latest:
@@ -984,7 +985,10 @@ func (e *Engine) createRun(ctx context.Context, t runinput.Ticket, flowName, pro
 		}
 	}
 	if t.TicketID != "" {
-		t = e.freshRunTicket(ctx, t, projectID)
+		var err error
+		if t, err = e.freshRunTicket(ctx, t, projectID); err != nil {
+			return "", err
+		}
 	}
 	conf, err := e.startConfiguration(ctx, t, flowName, projectID, in)
 	if err != nil {

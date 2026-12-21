@@ -1168,11 +1168,13 @@ outcome's move never re-provisions a workspace the reaper took.
 meanings to its tracker — one merges and moves it to done, the other's merge
 request closes and moves it back. So a ticket has at most one run that has not
 ended (pending, provisioning, running, waiting on a person, in review or
-paused), **across workshops**: a ticket belongs to its source, not to a
-workshop, and every workshop sharing that source sees the same ticket and the
-same lock. Starting another — from the ticket page, a rerun, an automation, in
-this workshop or another — is refused naming the active run (`409` from the
-API; the automation records the skipped firing). Abort it or let it end first.
+paused), **across workshops**: a remote issue's record belongs to its source,
+not to a workshop, and every workshop sharing that source sees the same
+ticket and the same lock (an internal ticket belongs to the workshop it was
+made in, and only that workshop runs it). Starting another — from the ticket
+page, a rerun, an automation, in this workshop or another — is refused naming
+the active run (`409` from the API; the automation records the skipped
+firing). Abort it or let it end first.
 Runs without a ticket are exempt.
 
 ```yaml

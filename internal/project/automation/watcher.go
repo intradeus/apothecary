@@ -189,7 +189,7 @@ func (w *Watcher) pollTracker(ctx context.Context, a confstore.Automation) (bool
 	claimed := 0
 	read := map[string]bool{}
 	for claimed < w.limit() {
-		page, err := w.Tickets.Live.List(ctx, p.TicketSourceID, q, false)
+		page, err := w.Tickets.Live.List(ctx, p.TicketSourceID, p.ID, q, false)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("search: %v", err))
 			break
@@ -382,9 +382,10 @@ func (w *Watcher) tick(ctx context.Context, a confstore.Automation) (bool, error
 }
 
 // pinnedInWorkshop refuses a pinned ticket the workshop no longer shows: one
-// of another owner, or from a source other than the workshop's ticket
-// source. The pin was checked when the automation was saved, but the
-// workshop's source may have changed since; the slot is spent, not made up.
+// of another owner, from a source other than the workshop's ticket source,
+// or an internal ticket of another workshop. The pin was checked when the
+// automation was saved, but the workshop's source may have changed since;
+// the slot is spent, not made up.
 func (w *Watcher) pinnedInWorkshop(ctx context.Context, a confstore.Automation, t confstore.Ticket) error {
 	p, err := w.Conf.GetProject(ctx, a.ProjectID)
 	if err != nil {
@@ -395,6 +396,9 @@ func (w *Watcher) pinnedInWorkshop(ctx context.Context, a confstore.Automation, 
 	}
 	if t.SourceID != p.TicketSourceID {
 		return fmt.Errorf("ticket %s is from ticket source %s, not the workshop's (%s): pin a ticket of the workshop's source", t.ID, t.SourceID, p.TicketSourceID)
+	}
+	if t.Internal() && t.ProjectID != p.ID {
+		return fmt.Errorf("ticket %s belongs to another workshop: pin a ticket of this one", t.ID)
 	}
 	return nil
 }

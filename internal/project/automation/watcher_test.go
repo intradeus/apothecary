@@ -617,6 +617,79 @@ func TestCronRefusesATicketTheWorkshopNoLongerShows(t *testing.T) {
 	}
 }
 
+// onTheInternalTracker moves the workshop onto its owner's internal tracker
+// and makes a sibling workshop on it: the same owner, the same tracker.
+func (h *harness) onTheInternalTracker(t *testing.T) (sibling confstore.Project) {
+	t.Helper()
+	ctx := context.Background()
+	internal, err := h.conf.InternalTracker(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.project.TicketSourceID = internal.ID
+	if h.project, err = h.conf.UpdateProject(ctx, h.project.ID, h.project); err != nil {
+		t.Fatal(err)
+	}
+	sib := h.project
+	sib.ID, sib.Name = "", "sibling"
+	if sibling, err = h.conf.CreateProject(ctx, sib); err != nil {
+		t.Fatal(err)
+	}
+	return sibling
+}
+
+// internalTicket writes an internal ticket in workshop projectID, marked
+// with automationID.
+func (h *harness) internalTicket(t *testing.T, projectID, title, automationID string) confstore.Ticket {
+	t.Helper()
+	tk, err := h.w.Tickets.Create(context.Background(), confstore.Ticket{UserID: owner, ProjectID: projectID, Title: title, AutomationID: automationID},
+		confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk
+}
+
+// On the internal tracker a tracker query fires only on its own workshop's
+// tickets: a sibling workshop's, even one marked with the automation, is not
+// listed.
+func TestTrackerQueryOnTheInternalTrackerIsTheWorkshops(t *testing.T) {
+	h := newHarness(t)
+	sibling := h.onTheInternalTracker(t)
+	a := h.automation(t, confstore.Automation{Name: "inbox", Kind: confstore.AutomationTrackerQuery, Enabled: true})
+	mine := h.internalTicket(t, h.project.ID, "Mine", a.ID)
+	h.internalTicket(t, sibling.ID, "Theirs", a.ID)
+	h.pass(t)
+	if h.eng.count() != 1 || h.eng.calls[0].Ticket.TicketID != mine.ID {
+		t.Fatalf("runs = %+v, want the one on the workshop's own ticket (last error %q)", h.eng.calls, h.get(t, a.ID).LastError)
+	}
+}
+
+// A cron automation pinned to a sibling workshop's internal ticket — one an
+// upgrade gave to another workshop — is refused: the slot is spent, nothing
+// runs, and last_error says why.
+func TestCronRefusesASiblingWorkshopsTicket(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	sibling := h.onTheInternalTracker(t)
+	mine := h.internalTicket(t, h.project.ID, "Mine", "")
+	a := h.automation(t, confstore.Automation{Name: "nightly", Kind: confstore.AutomationCron, Schedule: "0 9 * * *", TicketID: mine.ID, Enabled: true})
+	// Saving the pin refuses it; the upgrade's leftovers are written as they were.
+	a.TicketID = h.internalTicket(t, sibling.ID, "Theirs", "").ID
+	if _, err := h.conf.UpdateAutomation(ctx, a.ID, a); !errors.Is(err, confstore.ErrInvalid) {
+		t.Fatalf("pinning a sibling's ticket = %v, want ErrInvalid", err)
+	}
+	if err := h.conf.DB().UpsertAutomation(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(90 * time.Minute) // 09:30
+	h.pass(t)
+	got := h.get(t, a.ID)
+	if h.eng.count() != 0 || got.LastFiredAt == nil || !strings.Contains(got.LastError, "belongs to another workshop") {
+		t.Fatalf("a sibling's ticket: runs %d, fired %v, err %q", h.eng.count(), got.LastFiredAt, got.LastError)
+	}
+}
+
 // Disabled automations are not walked.
 func TestDisabledAndStale(t *testing.T) {
 	h := newHarness(t)

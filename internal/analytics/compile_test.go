@@ -61,9 +61,10 @@ func TestEveryGrainIsScopedToTheProjects(t *testing.T) {
 
 func bound(c Compiled) string { return fmt.Sprint(c.Args[0]) }
 
-// A ticket belongs to its source, not to a workshop: the tickets grain is
-// one row per ticket and workshop that ran it, so a workshop filter keeps
-// each workshop's runs of a shared ticket, and shipping is per workshop.
+// The tickets grain is one row per ticket and workshop that ran it, so a
+// workshop filter keeps each workshop's runs of a remote record, and
+// shipping is per workshop; an internal ticket's runs count only in its own
+// workshop.
 func TestTicketsGrainIsPerWorkshop(t *testing.T) {
 	c, err := Compile(Query{Grain: GrainTickets, Measures: []MeasureRef{{Field: "runs", Agg: AggSum}},
 		Filters: []Filter{{Field: "project_id", Op: OpEq, Values: []string{"p1"}}}}, []string{"p1"})
@@ -72,7 +73,8 @@ func TestTicketsGrainIsPerWorkshop(t *testing.T) {
 	}
 	for _, want := range []string{
 		"SELECT ticket_id, project_id,",
-		"PARTITION BY ticket_id, project_id ORDER BY created_at",
+		"PARTITION BY rf.ticket_id, rf.project_id ORDER BY rf.created_at",
+		"(home.project_id IS NULL OR home.project_id = rf.project_id)",
 		"GROUP BY ticket_id, project_id) t",
 		"(t.project_id)::text = $2",
 	} {

@@ -701,7 +701,7 @@ func TestDeleteProject(t *testing.T) {
 	if _, err := svc.SetConfigurationDefault(ctx, ConfigurationDefault{ProjectID: p.ID, Kind: "ticket", ConfigurationID: c.ID}); err != nil {
 		t.Fatal(err)
 	}
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "t"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, ProjectID: p.ID, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,6 +724,9 @@ func TestDeleteProject(t *testing.T) {
 	}
 	if _, err := svc.GetAutomation(ctx, cron.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("automation = %v", err)
+	}
+	if _, err := svc.GetTicket(ctx, tk.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the workshop's ticket = %v", err)
 	}
 	if got, _ := mem.ListProjectSecrets(ctx, p.ID); len(got) != 0 {
 		t.Errorf("secrets = %+v", got)
@@ -1008,14 +1011,17 @@ func TestFlowSource(t *testing.T) {
 func TestValidateTicket(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
+	ws := userWorkshop(t, svc, "u1")
 	for _, tc := range []struct {
 		name string
 		in   Ticket
 		want string
 	}{
-		{"no title", Ticket{UserID: "u1", Title: " "}, "title is required"},
-		{"bad change type", Ticket{UserID: "u1", Title: "t", ChangeType: "mend"}, `change type "mend"`},
-		{"another tracker's status", Ticket{UserID: "u1", Title: "t", StatusID: "ghost"}, "not one of its tracker's"},
+		{"no title", Ticket{UserID: "u1", ProjectID: ws, Title: " "}, "title is required"},
+		{"bad change type", Ticket{UserID: "u1", ProjectID: ws, Title: "t", ChangeType: "mend"}, `change type "mend"`},
+		{"another tracker's status", Ticket{UserID: "u1", ProjectID: ws, Title: "t", StatusID: "ghost"}, "not one of its tracker's"},
+		{"no workshop", Ticket{UserID: "u1", Title: "t"}, "a workshop is required"},
+		{"another owner's workshop", Ticket{UserID: "u2", ProjectID: ws, Title: "t"}, "is not the owner's"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := svc.CreateTicket(ctx, tc.in, Change{Kind: AuthorUser})
@@ -1025,14 +1031,14 @@ func TestValidateTicket(t *testing.T) {
 			}
 		})
 	}
-	got, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: " t ", BaseBranch: " b ", ChangeType: " FIX "}, Change{Kind: AuthorUser})
+	got, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: " t ", BaseBranch: " b ", ChangeType: " FIX "}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Title != "t" || got.BaseBranch != "b" || got.ChangeType != trackerport.ChangeFix {
 		t.Errorf("normalised = %+v", got)
 	}
-	plain, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "t"}, Change{Kind: AuthorUser})
+	plain, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil || plain.ChangeType != trackerport.ChangeFeat {
 		t.Errorf("default = %+v, %v", plain, err)
 	}
@@ -1041,7 +1047,8 @@ func TestValidateTicket(t *testing.T) {
 func TestTicketStoreFailures(t *testing.T) {
 	ctx := context.Background()
 	svc, db := newBroken(t)
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "t"}, Change{Kind: AuthorUser})
+	ws := userWorkshop(t, svc, "u1")
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1052,7 +1059,7 @@ func TestTicketStoreFailures(t *testing.T) {
 	_, err = svc.UpdateTicket(ctx, tk.ID, bad, Change{Kind: AuthorUser})
 	wantErr(t, "invalid", err, ErrInvalid)
 	db.fail["UpsertTicket"] = true
-	_, err = svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "t"}, Change{Kind: AuthorUser})
+	_, err = svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: "t"}, Change{Kind: AuthorUser})
 	wantErr(t, "create", err, errDB)
 	_, err = svc.UpdateTicket(ctx, tk.ID, tk, Change{Kind: AuthorUser})
 	wantErr(t, "update", err, errDB)
@@ -1091,7 +1098,8 @@ func TestRecordBelongsToTheIntegrationOwner(t *testing.T) {
 func TestTicketTextIsStoredClean(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "t\x00", Goal: "g\xff"}, Change{Kind: AuthorUser})
+	ws := userWorkshop(t, svc, "u1")
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: "t\x00", Goal: "g\xff"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1100,7 +1108,7 @@ func TestTicketTextIsStoredClean(t *testing.T) {
 		t.Errorf("ticket = %+v, %v", got, err)
 	}
 	// A title that was nothing but NUL is still a title: not silently empty.
-	if _, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "\x00"}, Change{Kind: AuthorUser}); err != nil {
+	if _, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: ws, Title: "\x00"}, Change{Kind: AuthorUser}); err != nil {
 		t.Errorf("title of a NUL = %v", err)
 	}
 	in, err := svc.CreateIntegration(ctx, Integration{UserID: "u1", Port: PortTicketSource, Kind: "jira", Name: "j"})
@@ -1118,7 +1126,7 @@ func TestTicketTextIsStoredClean(t *testing.T) {
 func TestUpdateTicketKeepsTheAutomation(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newSvc(t)
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", Title: "t", AutomationID: "auto-1"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: "u1", ProjectID: userWorkshop(t, svc, "u1"), Title: "t", AutomationID: "auto-1"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1664,7 +1672,7 @@ func TestValidateAutomation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "t"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, ProjectID: p.ID, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1759,7 +1767,7 @@ func TestUpdateAutomationKeepsWhatTheWatcherMarked(t *testing.T) {
 	svc, db := newBroken(t)
 	p := seedProject(t, svc)
 	cs := seedKindConfigs(t, svc, p)
-	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, Title: "t"}, Change{Kind: AuthorUser})
+	tk, err := svc.CreateTicket(ctx, Ticket{UserID: p.UserID, ProjectID: p.ID, Title: "t"}, Change{Kind: AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}

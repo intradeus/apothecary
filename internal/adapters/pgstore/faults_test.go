@@ -75,7 +75,10 @@ func TestDeadDatabaseIsAnErrorEverywhere(t *testing.T) {
 		"GetTicket":           func() error { _, err := s.GetTicket(ctx, "t"); return err },
 		"GetTicketByRemote":   func() error { _, err := s.GetTicketByRemote(ctx, "i", "r"); return err },
 		"ListTicketsByRemote": func() error { _, err := s.ListTicketsByRemote(ctx, "i", []string{"r"}); return err },
-		"ListInternalTickets": func() error { _, err := s.ListInternalTickets(ctx, "i", confstore.InternalTicketQuery{}); return err },
+		"ListInternalTickets": func() error {
+			_, err := s.ListInternalTickets(ctx, "i", "p", confstore.InternalTicketQuery{})
+			return err
+		},
 		"SetTicketSeen": func() error {
 			return s.SetTicketSeen(ctx, "t", confstore.TicketSeen{}, "", "", now, confstore.Change{Kind: confstore.AuthorSync})
 		},

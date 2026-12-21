@@ -11,22 +11,23 @@ import (
 	"apothecary/internal/ports/repoport"
 	"apothecary/internal/ports/trackerport"
 	"apothecary/internal/project/confstore"
+	"apothecary/internal/project/confstore/conftest"
 )
 
-// Every workshop on a source reads the same copies: a page and an issue are
-// read from the tracker once, whoever asks, and a page carries the records
-// Apothecary holds.
+// Every workshop on a remote source reads the same copies: a page and an
+// issue are read from the tracker once, whichever workshop asks, and a page
+// carries the records Apothecary holds.
 func TestWorkshopsOnOneSourceShareItsCopies(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, devSource())
 	rec := w.record(t)
 	q := trackerport.SearchQuery{Done: trackerport.DoneOpen, Limit: 10}
-	for range 2 {
-		page, err := w.live.List(ctx, remote, q, false)
+	for _, ws := range []string{testProject, "prj-2"} {
+		page, err := w.live.List(ctx, remote, ws, q, false)
 		if err != nil || len(page.Rows) != 1 || page.Rows[0].Record == nil || page.Rows[0].Record.ID != rec.ID {
 			t.Fatalf("page = %+v (%v)", page, err)
 		}
-		if _, err := w.live.Issue(ctx, remote, "PROJ-7", false); err != nil {
+		if _, err := w.live.Issue(ctx, remote, ws, "PROJ-7", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,7 +36,7 @@ func TestWorkshopsOnOneSourceShareItsCopies(t *testing.T) {
 	}
 	// Past the TTL the copy is still served, while one reread replaces it.
 	w.clock.add(DefaultListTTL + time.Second)
-	if _, err := w.live.List(ctx, remote, q, false); err != nil {
+	if _, err := w.live.List(ctx, remote, testProject, q, false); err != nil {
 		t.Fatal(err)
 	}
 	w.live.cache.Wait()
@@ -43,7 +44,7 @@ func TestWorkshopsOnOneSourceShareItsCopies(t *testing.T) {
 		t.Errorf("%d searches after the TTL, want the one reread", searches)
 	}
 	// A refresh reads now.
-	if _, err := w.live.List(ctx, remote, q, true); err != nil {
+	if _, err := w.live.List(ctx, remote, testProject, q, true); err != nil {
 		t.Fatal(err)
 	}
 	if searches, _ := w.src.calls(); searches != 3 {
@@ -63,10 +64,10 @@ func TestAWriteDropsTheIssueAndTheListPages(t *testing.T) {
 	read := func() {
 		t.Helper()
 		for _, id := range []string{remote, "int-2"} {
-			if _, err := w.live.List(ctx, id, trackerport.SearchQuery{}, false); err != nil {
+			if _, err := w.live.List(ctx, id, testProject, trackerport.SearchQuery{}, false); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := w.live.Issue(ctx, id, "PROJ-7", false); err != nil {
+			if _, err := w.live.Issue(ctx, id, testProject, "PROJ-7", false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -83,7 +84,7 @@ func TestAWriteDropsTheIssueAndTheListPages(t *testing.T) {
 	if searches, fetches := other.calls(); searches != 1 || fetches != 1 {
 		t.Errorf("other source: %d searches, %d fetches; want its copies kept", searches, fetches)
 	}
-	if got, err := w.live.Issue(ctx, remote, "PROJ-7", false); err != nil || got.Status != "Done" || !got.Done {
+	if got, err := w.live.Issue(ctx, remote, testProject, "PROJ-7", false); err != nil || got.Status != "Done" || !got.Done {
 		t.Errorf("after the move = %+v (%v)", got, err)
 	}
 
@@ -100,7 +101,7 @@ func TestAWriteDropsTheIssueAndTheListPages(t *testing.T) {
 		if err := write(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if _, err := w.live.Issue(ctx, remote, "PROJ-7", false); err != nil {
+		if _, err := w.live.Issue(ctx, remote, testProject, "PROJ-7", false); err != nil {
 			t.Fatal(err)
 		}
 		if _, after := w.src.calls(); after != before+1 {
@@ -113,7 +114,7 @@ func TestAWriteDropsTheIssueAndTheListPages(t *testing.T) {
 	if err := wr.Transition(ctx, "PROJ-7", "To Do"); err == nil {
 		t.Fatal("the refused write succeeded")
 	}
-	if _, err := w.live.Issue(ctx, remote, "PROJ-7", false); err != nil {
+	if _, err := w.live.Issue(ctx, remote, testProject, "PROJ-7", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, after := w.src.calls(); after != before {
@@ -142,12 +143,12 @@ func TestARateLimitServesTheCopyUntilTheWaitEnds(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, devSource())
 	q := trackerport.SearchQuery{Limit: 10}
-	if _, err := w.live.List(ctx, remote, q, false); err != nil {
+	if _, err := w.live.List(ctx, remote, testProject, q, false); err != nil {
 		t.Fatal(err)
 	}
 	w.src.fail(&trackerport.ErrRateLimited{Tracker: "fake", RetryAfter: 5 * time.Minute})
 	w.clock.add(2 * time.Minute)
-	if page, err := w.live.List(ctx, remote, q, false); err != nil || len(page.Rows) != 1 {
+	if page, err := w.live.List(ctx, remote, testProject, q, false); err != nil || len(page.Rows) != 1 {
 		t.Fatalf("stale page = %+v (%v)", page, err)
 	}
 	w.live.cache.Wait() // the reread met the rate limit
@@ -156,10 +157,10 @@ func TestARateLimitServesTheCopyUntilTheWaitEnds(t *testing.T) {
 	}
 	w.src.fail(nil)
 	w.clock.add(time.Minute)
-	if page, err := w.live.List(ctx, remote, q, true); err != nil || len(page.Rows) != 1 {
+	if page, err := w.live.List(ctx, remote, testProject, q, true); err != nil || len(page.Rows) != 1 {
 		t.Errorf("held refresh = %+v (%v), want the copy", page, err)
 	}
-	_, err := w.live.List(ctx, remote, trackerport.SearchQuery{Text: "other"}, false)
+	_, err := w.live.List(ctx, remote, testProject, trackerport.SearchQuery{Text: "other"}, false)
 	var rl *trackerport.ErrRateLimited
 	if !errors.As(err, &rl) {
 		t.Errorf("a page with no copy = %v, want the rate limit", err)
@@ -169,7 +170,7 @@ func TestARateLimitServesTheCopyUntilTheWaitEnds(t *testing.T) {
 		t.Errorf("%d searches while held, want none", searches)
 	}
 	w.clock.add(5 * time.Minute) // past the hold, set two minutes in for five
-	if _, err := w.live.List(ctx, remote, q, false); err != nil {
+	if _, err := w.live.List(ctx, remote, testProject, q, false); err != nil {
 		t.Fatal(err)
 	}
 	w.live.cache.Wait()
@@ -201,7 +202,7 @@ func TestTheInternalTrackerIsReadFromTheStore(t *testing.T) {
 	internal := w.internalSource(t)
 	var ids []string
 	for _, title := range []string{"one", "two", "three", "four"} {
-		tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: title, Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+		tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: title, Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +218,7 @@ func TestTheInternalTrackerIsReadFromTheStore(t *testing.T) {
 	}
 
 	open := trackerport.SearchQuery{Done: trackerport.DoneOpen, Limit: 2}
-	first, err := w.live.List(ctx, internal, open, false)
+	first, err := w.live.List(ctx, internal, testProject, open, false)
 	if err != nil || len(first.Rows) != 2 || first.Next == "" {
 		t.Fatalf("first page = %+v (%v)", first, err)
 	}
@@ -228,27 +229,27 @@ func TestTheInternalTrackerIsReadFromTheStore(t *testing.T) {
 	if row.Record == nil || row.Record.ID != row.Issue.Key || row.Issue.RemoteID != row.Issue.Key || row.Issue.Status != "To do" || row.Issue.Done {
 		t.Errorf("row = %+v", row)
 	}
-	if _, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: "five", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil); err != nil {
+	if _, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: "five", Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil); err != nil {
 		t.Fatal(err)
 	}
 	open.Cursor = first.Next
-	second, err := w.live.List(ctx, internal, open, false)
+	second, err := w.live.List(ctx, internal, testProject, open, false)
 	if err != nil || len(second.Rows) != 1 || second.Rows[0].Issue.Title != "one" || second.Next != "" {
 		t.Errorf("second page = %+v (%v), want one alone", second, err)
 	}
-	all, err := w.live.List(ctx, internal, trackerport.SearchQuery{Done: trackerport.DoneOnly}, false)
+	all, err := w.live.List(ctx, internal, testProject, trackerport.SearchQuery{Done: trackerport.DoneOnly}, false)
 	if err != nil || len(all.Rows) != 1 || all.Rows[0].Issue.Title != "two" || !all.Rows[0].Issue.Done || all.Rows[0].Issue.Status != done.Name {
 		t.Errorf("done = %+v (%v)", all, err)
 	}
-	if _, err := w.live.List(ctx, internal, trackerport.SearchQuery{Cursor: "not-a-cursor"}, false); !errors.Is(err, confstore.ErrInvalid) {
+	if _, err := w.live.List(ctx, internal, testProject, trackerport.SearchQuery{Cursor: "not-a-cursor"}, false); !errors.Is(err, confstore.ErrInvalid) {
 		t.Errorf("a bad cursor = %v", err)
 	}
 
-	got, err := w.live.Issue(ctx, internal, ids[0], true)
+	got, err := w.live.Issue(ctx, internal, testProject, ids[0], true)
 	if err != nil || got.Title != "one" || got.Body != "g" {
 		t.Errorf("issue = %+v (%v)", got, err)
 	}
-	if _, err := w.live.Issue(ctx, internal, "missing", false); !errors.Is(err, trackerport.ErrTicketNotFound) {
+	if _, err := w.live.Issue(ctx, internal, testProject, "missing", false); !errors.Is(err, trackerport.ErrTicketNotFound) {
 		t.Errorf("a missing ticket = %v", err)
 	}
 	sts, err := w.live.Statuses(ctx, internal, false)
@@ -394,7 +395,7 @@ func TestTheInternalTrackerFilters(t *testing.T) {
 	w.live.sources = nil
 	internal := w.internalSource(t)
 	add := func(title string, labels ...string) confstore.Ticket {
-		tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, Title: title, Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+		tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: title, Goal: "g"}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -412,7 +413,7 @@ func TestTheInternalTrackerFilters(t *testing.T) {
 	}
 	titles := func(q trackerport.SearchQuery) ([]string, []repoport.Unapplied) {
 		t.Helper()
-		page, err := w.live.List(ctx, internal, q, false)
+		page, err := w.live.List(ctx, internal, testProject, q, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,9 +442,39 @@ func TestTheInternalTrackerFilters(t *testing.T) {
 	if want := []string{repoport.FilterAssignee, repoport.FilterProject}; len(un) != 2 || un[0].Filter != want[0] || un[1].Filter != want[1] || un[0].Reason == "" {
 		t.Errorf("unapplied = %+v", un)
 	}
-	labels, err := w.live.Labels(ctx, internal, false)
+	labels, err := w.live.Labels(ctx, internal, testProject, false)
 	if err != nil || !slices.Equal(labels, []string{"p1", "ui"}) {
 		t.Errorf("labels = %v (%v)", labels, err)
+	}
+}
+
+// An internal ticket is its workshop's: another workshop of the same owner,
+// reading the same internal tracker, neither lists it, nor finds it, nor
+// offers its labels.
+func TestAnInternalTicketIsItsWorkshops(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, devSource())
+	w.live.sources = nil
+	conftest.SeedProject(t, w.conf, confstore.Project{ID: "prj-2", UserID: owner, Name: "q"})
+	internal := w.internalSource(t)
+	tk, err := w.f.Create(ctx, confstore.Ticket{UserID: owner, ProjectID: testProject, Title: "Mine", Goal: "g", Labels: []string{"ui"}}, confstore.Change{Kind: confstore.AuthorUser, AuthorID: owner}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.live.Issue(ctx, internal, "prj-2", tk.ID, false); !errors.Is(err, trackerport.ErrTicketNotFound) {
+		t.Errorf("from another workshop = %v, want not found", err)
+	}
+	if page, err := w.live.List(ctx, internal, "prj-2", trackerport.SearchQuery{}, false); err != nil || len(page.Rows) != 0 {
+		t.Errorf("another workshop's list = %+v (%v), want none", page, err)
+	}
+	if labels, err := w.live.Labels(ctx, internal, "prj-2", false); err != nil || len(labels) != 0 {
+		t.Errorf("another workshop's labels = %v (%v), want none", labels, err)
+	}
+	if got, err := w.live.Issue(ctx, internal, testProject, tk.ID, false); err != nil || got.Key != tk.ID {
+		t.Errorf("from its workshop = %+v (%v)", got, err)
+	}
+	if page, err := w.live.List(ctx, internal, testProject, trackerport.SearchQuery{}, false); err != nil || len(page.Rows) != 1 {
+		t.Errorf("its workshop's list = %+v (%v)", page, err)
 	}
 }
 
@@ -453,14 +484,14 @@ func TestLabelsOfARemoteTracker(t *testing.T) {
 	src := devSource()
 	src.RemoteLabels = []string{"a", "b"}
 	w := newWorld(t, src)
-	if got, err := w.live.Labels(ctx, remote, false); err != nil || !slices.Equal(got, []string{"a", "b"}) {
+	if got, err := w.live.Labels(ctx, remote, testProject, false); err != nil || !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("labels = %v (%v)", got, err)
 	}
 	src.RemoteLabels = []string{"a", "b", "c"}
-	if got, _ := w.live.Labels(ctx, remote, false); len(got) != 2 {
+	if got, _ := w.live.Labels(ctx, remote, testProject, false); len(got) != 2 {
 		t.Errorf("within the TTL = %v", got)
 	}
-	if got, _ := w.live.Labels(ctx, remote, true); len(got) != 3 {
+	if got, _ := w.live.Labels(ctx, remote, testProject, true); len(got) != 3 {
 		t.Errorf("refreshed = %v", got)
 	}
 }

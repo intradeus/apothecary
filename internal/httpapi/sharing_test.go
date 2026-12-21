@@ -660,23 +660,26 @@ func TestScopedTokenLifecycle(t *testing.T) {
 		t.Errorf("after the token's leave = %+v, %v", m, err)
 	}
 
-	// A ticket record of its own is reached through a workshop on its
-	// source: inside the token's workshops it is there (prj-q shares the
-	// owner's internal tracker), outside them it is not.
+	// An internal ticket is reached through its own workshop only: inside
+	// the token's workshops it is there, through another workshop on the
+	// same internal tracker (prj-q) or outside them it is not.
 	ticket := "/api/tickets/" + x.newTicket(t, "in P", "")
 	x.expect(t, "token", tok, "GET", ticket, nil, 403)
-	x.expect(t, "token in Q", limitedTo(t, x, "prj-q"), "GET", ticket, nil, 200)
+	x.expect(t, "token in P", limitedTo(t, x, testProject), "GET", ticket, nil, 200)
+	x.expect(t, "token in Q", limitedTo(t, x, "prj-q"), "GET", ticket, nil, 404)
 	x.expect(t, "token elsewhere", limitedTo(t, x, "prj-elsewhere"), "GET", ticket, nil, 404)
 
-	// A member's token limited to the later of two workshops on the
-	// ticket's source reaches it there, whichever workshop came first.
+	// A member of both workshops, with a token limited to Q, reaches Q's
+	// ticket and not P's.
 	x.share(t, "prj-q", "member", confstore.MemberViewer)
 	secret, _, err = x.srv.Auth.NewToken(ctx, "member", "in Q", nil,
 		auth.Grant{Actions: []string{"ticket:read"}, ProjectIDs: []string{"prj-q"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.expect(t, "member's token in Q", bearer(secret), "GET", ticket, nil, 200)
+	inQ := "/api/tickets/" + x.newTicketOn(t, "prj-q", "in Q", "")
+	x.expect(t, "member's token in Q", bearer(secret), "GET", inQ, nil, 200)
+	x.expect(t, "member's token in Q, P's ticket", bearer(secret), "GET", ticket, nil, 404)
 }
 
 // What a list holds is exactly what its guard lets the caller read: for

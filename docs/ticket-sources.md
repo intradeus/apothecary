@@ -4,8 +4,9 @@ Every workshop has exactly **one ticket source**, chosen on its settings page:
 a remote tracker integration (System → Integrations: Jira, GitHub Issues or
 GitLab Issues) or your **internal tracker** (one per user, created on first
 use, with To do / In progress / In review / Done / Blocked). A new workshop
-starts on the internal tracker. Several workshops may share one source: they
-see the same tickets.
+starts on the internal tracker. Several workshops may share one source: on a
+remote tracker they see the same tickets; on the internal tracker each sees
+only the tickets made in it.
 
 **A remote source is read live, never copied.** The workshop's ticket list is
 the tracker's list, narrowed by nothing you did not set: the **All** tab shows
@@ -42,14 +43,20 @@ tracker, and no status: the status is always read live.
 Only a workshop on it shows **New ticket**; a workshop on a remote source shows
 a link to open the tracker instead, and its tickets are made there. Its
 tickets' title, goal, status, type, labels and comments are edited here.
+Each internal ticket **belongs to the workshop it was made in**: only that
+workshop lists, opens, edits, runs or automates it, even when another
+workshop of yours reads the same internal tracker, and a link to it from a
+run opens it there. The tracker's statuses and types stay yours, shared by
+all your workshops on it.
 
 **Base branch.** A ticket has no stored branch unless you set one: each run
 names its branch by **its own workshop's** `repo.branch_format`, so two
-workshops sharing a source name the same ticket's branches each their way.
-A base branch set on the ticket (on a remote one, the only field editable
-here; setting it makes the record) is used by every workshop instead. Tickets
-from before live sources keep the branch they stored, which now counts as
-set by you: clear it to follow the workshop's format.
+workshops sharing a remote source name the same issue's branches each their
+way. A base branch set on the ticket (on a remote one, the only field
+editable here; setting it makes the record) is used by every workshop that
+runs it instead. Tickets from before live sources keep the branch they
+stored, which now counts as set by you: clear it to follow the workshop's
+format.
 
 **Statuses and types.** Each source has a status list and a type list on its
 integration page. A remote tracker's statuses are read from it and are not
@@ -87,9 +94,13 @@ new one.
 
 **Switching a workshop's source** hides the old source's tickets from that
 workshop's list. Their records and runs are kept, and a run's link to its
-ticket still opens it. **Deleting a source** that a workshop uses is refused,
-naming the workshops; switch them first. A source no workshop uses deletes;
-its records stay, showing what was last seen.
+ticket still opens it. The workshop's internal tickets are kept too, and come
+back when it switches back to the internal tracker; meanwhile a link to one
+shows it as last seen. **Deleting a workshop** deletes its internal tickets
+(their comments, links, history and files); their runs keep their own copy.
+A remote record belongs to no workshop and stays. **Deleting a source** that
+a workshop uses is refused, naming the workshops; switch them first. A source
+no workshop uses deletes; its records stay, showing what was last seen.
 
 > **GitHub Issues:** a fine-grained token with *Issues: read and write*
 > on the repositories (read-only is enough to read the list and start runs). Keys are

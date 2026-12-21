@@ -573,11 +573,12 @@ func (s *Server) projectOwner(ctx context.Context, id string) (string, error) {
 	return p.UserID, nil
 }
 
-// ticketWorkshop is the workshop a ticket is reached through: the first of
-// its owner's workshops on its source that the caller reaches within a
-// limited token's workshops — its owner through any, anyone else as a
-// member. "" when none: the ticket is then its owner's alone (and, a
-// workshop's kind in no workshop, no limited token's).
+// ticketWorkshop is the workshop a ticket is reached through: an internal
+// ticket's own, a record's first of its owner's workshops on its source —
+// either while that workshop reads the ticket's source, and as the caller
+// reaches it within a limited token's workshops: its owner through any,
+// anyone else as a member. "" when none: the ticket is then its owner's
+// alone (and, a workshop's kind in no workshop, no limited token's).
 func (s *Server) ticketWorkshop(ctx context.Context, t confstore.Ticket) (string, error) {
 	p, _ := auth.PrincipalFrom(ctx)
 	projects, err := s.Conf.ListProjects(ctx, t.UserID)
@@ -585,7 +586,7 @@ func (s *Server) ticketWorkshop(ctx context.Context, t confstore.Ticket) (string
 		return "", err
 	}
 	for _, pr := range projects {
-		if pr.TicketSourceID != t.SourceID {
+		if pr.TicketSourceID != t.SourceID || (t.Internal() && pr.ID != t.ProjectID) {
 			continue
 		}
 		if p.Token != nil && p.Token.ProjectIDs != nil && !slices.Contains(p.Token.ProjectIDs, pr.ID) {

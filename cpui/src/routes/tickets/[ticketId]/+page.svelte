@@ -1,8 +1,11 @@
 <!-- A ticket by its record id (where runs link): the page is a workshop's,
-     so this hands over to it — the workshop the link names (?workshop=)
-     when the ticket is on its source, else the first one that is. A record
-     no workshop reaches any more (its source switched away or gone) is
-     shown as last seen. -->
+     so this hands over to one of the workshops the record lists. An
+     internal ticket lists its own workshop alone, so it opens there whatever
+     ?workshop= says; a remote record lists every workshop on its source,
+     and opens in the one the link names (?workshop=) when it is among them,
+     else the first. A ticket no workshop reaches any more (its source
+     switched away or gone, or an internal ticket an upgrade left without a
+     workshop) is shown as last seen. -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';

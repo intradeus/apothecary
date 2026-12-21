@@ -71,7 +71,8 @@ export const to = {
 		`/tickets${q({ project: opts?.project, view: opts?.view })}`,
 	newTicket: (opts?: { project?: string }) => `/tickets/new${q({ project: opts?.project })}`,
 	/** A ticket by its record's id; the page redirects to it through a
-	 *  workshop on its source, the hinted one when it is. */
+	 *  workshop that has it: an internal ticket's own, a remote record's
+	 *  hinted workshop when it is on the record's source. */
 	ticket: (ticketId: string, opts?: { workshop?: string }) =>
 		`/tickets/${ticketId}${q({ workshop: opts?.workshop })}`,
 	/** A ticket through a workshop on its source: its page. */

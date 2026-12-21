@@ -178,14 +178,16 @@ func read[V any](ctx context.Context, l *Live, sourceID, key string, ttl time.Du
 }
 
 // List is one page of the source's issues matching q, each joined to its
-// record. refresh rereads the page now.
-func (l *Live) List(ctx context.Context, sourceID string, q trackerport.SearchQuery, refresh bool) (LivePage, error) {
+// record. On an internal tracker the page is workshop projectID's tickets;
+// a remote tracker's is the same for every workshop. refresh rereads the
+// page now.
+func (l *Live) List(ctx context.Context, sourceID, projectID string, q trackerport.SearchQuery, refresh bool) (LivePage, error) {
 	internal, err := l.Internal(ctx, sourceID)
 	if err != nil {
 		return LivePage{}, err
 	}
 	if internal {
-		return l.internalList(ctx, sourceID, q)
+		return l.internalList(ctx, sourceID, projectID, q)
 	}
 	page, err := read(ctx, l, sourceID, listKey(q), l.listTTL, refresh, func(ctx context.Context) (trackerport.SearchPage, error) {
 		src, err := l.source(ctx, sourceID)
@@ -217,9 +219,11 @@ func (l *Live) List(ctx context.Context, sourceID string, q trackerport.SearchQu
 	return out, nil
 }
 
-// Issue is one issue by its key, with its attachments. bypass reads it now.
-func (l *Live) Issue(ctx context.Context, sourceID, key string, bypass bool) (trackerport.SourceTicket, error) {
-	return l.issue(ctx, sourceID, key, "", bypass)
+// Issue is one issue by its key, with its attachments, as workshop projectID
+// reads it: an internal ticket of another workshop is not found. bypass
+// reads it now.
+func (l *Live) Issue(ctx context.Context, sourceID, projectID, key string, bypass bool) (trackerport.SourceTicket, error) {
+	return l.issue(ctx, sourceID, projectID, key, "", bypass)
 }
 
 // IssueOf is the issue a ticket stands for: the internal ticket itself, or a
@@ -229,16 +233,16 @@ func (l *Live) Issue(ctx context.Context, sourceID, key string, bypass bool) (tr
 // A tracker that cannot (GitHub, GitLab) gets no retry: a global id handed
 // to its Fetch would read as an unrelated issue's number.
 func (l *Live) IssueOf(ctx context.Context, t confstore.Ticket, bypass bool) (trackerport.SourceTicket, error) {
-	return l.issue(ctx, t.SourceID, t.TrackerKey(), t.RemoteID, bypass)
+	return l.issue(ctx, t.SourceID, t.ProjectID, t.TrackerKey(), t.RemoteID, bypass)
 }
 
-func (l *Live) issue(ctx context.Context, sourceID, key, remoteID string, bypass bool) (trackerport.SourceTicket, error) {
+func (l *Live) issue(ctx context.Context, sourceID, projectID, key, remoteID string, bypass bool) (trackerport.SourceTicket, error) {
 	internal, err := l.Internal(ctx, sourceID)
 	if err != nil {
 		return trackerport.SourceTicket{}, err
 	}
 	if internal {
-		return l.internalIssue(ctx, sourceID, key)
+		return l.internalIssue(ctx, sourceID, projectID, key)
 	}
 	return read(ctx, l, sourceID, keyIssue+key, l.itemTTL, bypass, func(ctx context.Context) (trackerport.SourceTicket, error) {
 		src, err := l.source(ctx, sourceID)
@@ -359,16 +363,16 @@ func (l *Live) Types(ctx context.Context, sourceID string, refresh bool) ([]conf
 	return l.conf.TrackerTypes(ctx, sourceID)
 }
 
-// Labels is what a label filter can pick from: the labels on the internal
-// tracker's tickets, or the remote tracker's list (none from one that does
-// not list them). refresh rereads it now.
-func (l *Live) Labels(ctx context.Context, sourceID string, refresh bool) ([]string, error) {
+// Labels is what a label filter can pick from: the labels on workshop
+// projectID's tickets on the internal tracker, or the remote tracker's list
+// (none from one that does not list them). refresh rereads it now.
+func (l *Live) Labels(ctx context.Context, sourceID, projectID string, refresh bool) ([]string, error) {
 	internal, err := l.Internal(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
 	if internal {
-		return l.conf.InternalTicketLabels(ctx, sourceID)
+		return l.conf.InternalTicketLabels(ctx, sourceID, projectID)
 	}
 	return read(ctx, l, sourceID, keyLabels, l.itemTTL, refresh, func(ctx context.Context) ([]string, error) {
 		src, err := l.source(ctx, sourceID)
@@ -445,12 +449,13 @@ func (w liveAttacher) Attach(ctx context.Context, key, name, contentType string,
 
 // --- the internal tracker ----------------------------------------------------
 
-// internalList is a page of the internal tracker's tickets, newest first,
-// after the keyset cursor q.Cursor. Status, type, label, text and done
-// filters apply in confstore; the assignee and project filters have nothing
-// to match (no assignee; a ticket belongs to its tracker, not a workshop),
-// so a set one is reported unapplied and the list goes on without it.
-func (l *Live) internalList(ctx context.Context, sourceID string, q trackerport.SearchQuery) (LivePage, error) {
+// internalList is a page of workshop projectID's tickets on the internal
+// tracker, newest first, after the keyset cursor q.Cursor. Status, type,
+// label, text and done filters apply in confstore; the assignee and project
+// filters have nothing to match (no assignee; the project filter is a
+// tracker's project, and the internal tracker has none), so a set one is
+// reported unapplied and the list goes on without it.
+func (l *Live) internalList(ctx context.Context, sourceID, projectID string, q trackerport.SearchQuery) (LivePage, error) {
 	limit := q.Limit
 	if limit <= 0 {
 		limit = internalPageSize
@@ -465,7 +470,7 @@ func (l *Live) internalList(ctx context.Context, sourceID string, q trackerport.
 		}
 		iq.After = &after
 	}
-	list, err := l.conf.InternalTickets(ctx, sourceID, iq)
+	list, err := l.conf.InternalTickets(ctx, sourceID, projectID, iq)
 	if err != nil {
 		return LivePage{}, err
 	}
@@ -479,7 +484,7 @@ func (l *Live) internalList(ctx context.Context, sourceID string, q trackerport.
 		page.Unapplied = append(page.Unapplied, repoport.Unapplied{Filter: repoport.FilterAssignee, Reason: "the internal tracker has no assignee"})
 	}
 	if f.Project != "" {
-		page.Unapplied = append(page.Unapplied, repoport.Unapplied{Filter: repoport.FilterProject, Reason: "internal tickets belong to no project"})
+		page.Unapplied = append(page.Unapplied, repoport.Unapplied{Filter: repoport.FilterProject, Reason: "the internal tracker has no projects"})
 	}
 	lists, err := l.internalLists(ctx, sourceID)
 	if err != nil {
@@ -492,9 +497,11 @@ func (l *Live) internalList(ctx context.Context, sourceID string, q trackerport.
 	return page, nil
 }
 
-func (l *Live) internalIssue(ctx context.Context, sourceID, key string) (trackerport.SourceTicket, error) {
+// internalIssue is the internal tracker's ticket key as workshop projectID
+// reads it: one of another tracker, or of another workshop, is not found.
+func (l *Live) internalIssue(ctx context.Context, sourceID, projectID, key string) (trackerport.SourceTicket, error) {
 	t, err := l.conf.GetTicket(ctx, key)
-	if errors.Is(err, confstore.ErrNotFound) || (err == nil && t.SourceID != sourceID) {
+	if errors.Is(err, confstore.ErrNotFound) || (err == nil && (t.SourceID != sourceID || t.ProjectID != projectID)) {
 		return trackerport.SourceTicket{}, fmt.Errorf("ticket %s: %w", key, trackerport.ErrTicketNotFound)
 	}
 	if err != nil {

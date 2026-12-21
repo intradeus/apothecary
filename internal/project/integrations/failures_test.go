@@ -766,7 +766,8 @@ func TestTicketTracker(t *testing.T) {
 	b.reg.RegisterTicketSource(sharedSource{src: src})
 	b.r.Live = tickets.NewLive(b.svc, b.r)
 
-	mine, err := b.svc.CreateTicket(ctx, confstore.Ticket{UserID: "u1", Title: "Mine"}, confstore.Change{Kind: confstore.AuthorUser})
+	p := b.project("", "", nil, nil)
+	mine, err := b.svc.CreateTicket(ctx, confstore.Ticket{UserID: p.UserID, ProjectID: p.ID, Title: "Mine"}, confstore.Change{Kind: confstore.AuthorUser})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,7 +782,7 @@ func TestTicketTracker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, err := b.r.Live.Issue(ctx, remote, "DEV-1", false); err != nil {
+		if _, err := b.r.Live.Issue(ctx, remote, "", "DEV-1", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -798,7 +799,7 @@ func TestTicketTracker(t *testing.T) {
 	if got := src.Posted["DEV-1"]; len(got) != 1 || got[0] != "started" {
 		t.Errorf("posted = %v", got)
 	}
-	if _, err := b.r.Live.Issue(ctx, remote, "DEV-1", false); err != nil {
+	if _, err := b.r.Live.Issue(ctx, remote, "", "DEV-1", false); err != nil {
 		t.Fatal(err)
 	}
 	if n := src.fetches.Load(); n != 2 {

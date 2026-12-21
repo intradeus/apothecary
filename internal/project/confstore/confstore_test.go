@@ -60,6 +60,28 @@ func seedProject(t *testing.T, svc *Service) Project {
 	return p
 }
 
+// userWorkshop creates a workshop of user's, with what it cannot go without,
+// and returns its id: where that user's internal tickets are made.
+func userWorkshop(t *testing.T, svc *Service, user string) string {
+	t.Helper()
+	ctx := context.Background()
+	refs := map[string]string{}
+	for _, port := range []string{PortRepository, PortProvisioner, PortHarness} {
+		in, err := svc.CreateIntegration(ctx, Integration{UserID: user, Port: port, Kind: "fake", Name: port + " of " + user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs[port] = in.ID
+	}
+	p, err := svc.CreateProject(ctx, Project{UserID: user, Name: "workshop of " + user,
+		RepoAccountID: refs[PortRepository], ProvisionerID: refs[PortProvisioner], HarnessIDs: []string{refs[PortHarness]},
+		Repo: RepoConfig{URL: "https://example.test/g/" + user + ".git"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
+}
+
 func TestIntegrationSecretsSealedAtRest(t *testing.T) {
 	svc, mem := newSvc(t)
 	seedProject(t, svc)

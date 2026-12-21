@@ -5523,6 +5523,8 @@ components:
           items:
             type: string
           type: array
+        project_id:
+          type: string
         remote_id:
           type: string
         source_id:
@@ -14713,7 +14715,7 @@ paths:
         - tickets
       x-apothecary-action: ticket:read
     post:
-      description: A workshop reading a remote tracker creates its tickets there (400).
+      description: 'The ticket belongs to the workshop: no other workshop on the same tracker lists or opens it. A workshop reading a remote tracker creates its tickets there (400).'
       operationId: createWorkshopTicket
       parameters:
         - in: path
@@ -14815,7 +14817,7 @@ paths:
         - tickets
       x-apothecary-action: ticket:write
     get:
-      description: Read live; a record takes what the issue shows now. An issue the tracker does not have is 404.
+      description: Read live; a record takes what the issue shows now. An issue the tracker does not have, or an internal ticket of another workshop, is 404.
       operationId: getWorkshopTicket
       parameters:
         - in: path
@@ -19621,7 +19623,7 @@ paths:
       x-apothecary-action: run:read
   /api/tickets/{id}:
     get:
-      description: With the key it is opened by, its source (absent once the integration is deleted) and the workshops that read that source.
+      description: 'With the key it is opened by, its source (absent once the integration is deleted) and the workshops it opens in: an internal ticket''s own while that workshop reads its source, a record''s every workshop of its owner that reads that source.'
       operationId: getTicketRecord
       parameters:
         - in: path

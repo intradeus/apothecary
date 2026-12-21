@@ -1046,6 +1046,7 @@ func tickets(t *testing.T, open opener) {
 		s := seeded(t, open)
 		trackerLists(t, s)
 		k := fullTicket()
+		k.SourceKind, k.ProjectID = confstore.KindInternal, "p1" // a workshop is an internal ticket's alone
 		allSet(t, k)
 		ok(t, s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}))
 		same(t, "get", s.ticket(k.ID), k)
@@ -1098,13 +1099,15 @@ func tickets(t *testing.T, open opener) {
 		is(t, "seen", s.SetTicketSeen(ctx, "nope", confstore.TicketSeen{Title: "t"}, "", trackerport.ChangeFeat, at(1), confstore.Change{Kind: confstore.AuthorSync}), confstore.ErrNotFound)
 	})
 
-	t.Run("its status and type must exist", func(t *testing.T) {
+	t.Run("its workshop, status and type must exist", func(t *testing.T) {
 		s := seeded(t, open)
 		k := ticket("k1", "i1", "u1", 0)
 		k.StatusID = "ghost"
 		is(t, "status", s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}), confstore.ErrInvalid)
 		k.StatusID, k.TypeID = "", "ghost"
 		is(t, "type", s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}), confstore.ErrInvalid)
+		k.TypeID, k.ProjectID = "", "ghost"
+		is(t, "workshop", s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}), confstore.ErrInvalid)
 		if _, err := s.GetTicket(ctx, "k1"); !errors.Is(err, confstore.ErrNotFound) {
 			t.Errorf("a refused insert landed: %v", err)
 		}
@@ -1120,16 +1123,50 @@ func tickets(t *testing.T, open opener) {
 		same(t, "update", s.ticket("k1").UserID, "else")
 	})
 
-	t.Run("an update replaces all but created_at", func(t *testing.T) {
+	t.Run("an update replaces all but created_at and the workshop", func(t *testing.T) {
 		s := seeded(t, open)
 		trackerLists(t, s)
 		in := fullTicket()
+		in.SourceKind, in.ProjectID = confstore.KindInternal, "p1"
 		ok(t, s.UpsertTicket(ctx, in, confstore.Change{Kind: confstore.AuthorUser}))
 		upd := ticket("k1", "i8", "u2", 70)
 		ok(t, s.UpsertTicket(ctx, upd, confstore.Change{Kind: confstore.AuthorUser}))
 		want := upd
-		want.CreatedAt = in.CreatedAt
+		want.CreatedAt, want.ProjectID = in.CreatedAt, in.ProjectID
 		same(t, "after update", s.ticket("k1"), want)
+	})
+
+	// A workshop's internal tickets go with it (pg: ON DELETE CASCADE),
+	// their comments, links and versions too; a record belongs to no
+	// workshop and stays.
+	t.Run("a workshop's deletion takes its internal tickets", func(t *testing.T) {
+		s := seeded(t, open)
+		trackerLists(t, s)
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
+		gone, kept := ticket("g1", "i1", "u1", 0), ticket("g2", "i1", "u1", 0)
+		gone.ProjectID, kept.ProjectID = "p2", "p1"
+		for _, k := range []confstore.Ticket{gone, kept, fullTicket()} {
+			ok(t, s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}))
+		}
+		_, err := s.InsertTicketComment(ctx, confstore.TicketComment{ID: "c1", TicketID: "g1", Body: "hi",
+			Origin: confstore.CommentUser, CreatedAt: at(1), UpdatedAt: at(1)})
+		ok(t, err)
+		ok(t, s.UpsertTicketLink(ctx, confstore.TicketLink{TicketID: "g1", URL: "https://example.test/mr/1"}))
+		ok(t, s.DeleteProject(ctx, "p2"))
+		_, err = s.GetTicket(ctx, "g1")
+		is(t, "the workshop's ticket", err, confstore.ErrNotFound)
+		_, err = s.ListTicketVersions(ctx, "g1")
+		is(t, "its versions", err, confstore.ErrNotFound)
+		for what, n := range map[string]func() (int, error){
+			"comments": func() (int, error) { l, err := s.ListTicketComments(ctx, "g1"); return len(l), err },
+			"links":    func() (int, error) { l, err := s.ListTicketLinks(ctx, "g1"); return len(l), err },
+		} {
+			got, err := n()
+			ok(t, err)
+			same(t, "its "+what, got, 0)
+		}
+		same(t, "another workshop's ticket", s.ticket("g2").ProjectID, "p1")
+		same(t, "a record", s.ticket("k1").ProjectID, "")
 	})
 
 	// tickets_source_remote_key: one record of an issue per tracker, whoever
@@ -1173,31 +1210,37 @@ func tickets(t *testing.T, open opener) {
 		same(t, "none asked", len(none), 0)
 	})
 
-	t.Run("an internal tracker's list pages newest first, by done and text", func(t *testing.T) {
+	t.Run("an internal tracker's list is one workshop's, pages newest first, by done and text", func(t *testing.T) {
 		s := seeded(t, open)
+		ok(t, s.UpsertProject(ctx, plainProject("p2", "u1", "api", 1)))
 		ok(t, s.UpsertIntegration(ctx, confstore.StoredIntegration{ID: "i8", UserID: "u1", Port: confstore.PortTicketSource,
 			Kind: confstore.KindInternal, Name: "internal", Config: map[string]any{}, Sealed: []byte{1}, CreatedAt: at(0), UpdatedAt: at(0)}))
 		ok(t, s.ReplaceTrackerStatuses(ctx, "i8", []confstore.TrackerStatus{
 			{ID: "open", IntegrationID: "i8", RemoteID: "open", Name: "To do"},
 			{ID: "done", IntegrationID: "i8", RemoteID: "done", Name: "Done", Position: 1, IsDone: true},
 		}, nil))
-		add := func(id, status, title, goal string, n int) {
+		add := func(id, project, status, title, goal string, n int) {
 			k := ticket(id, "i8", "u1", n)
-			k.StatusID, k.Title, k.Goal = status, title, goal
+			k.ProjectID, k.StatusID, k.Title, k.Goal = project, status, title, goal
 			ok(t, s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}))
 		}
-		add("a1", "open", "Login page", "", 1)
-		add("a2", "done", "Logout", "", 2)
-		add("a3", "", "Search", "find the LOGIN form", 3)
-		add("a5", "open", "Billing", "", 4)
-		add("a4", "done", "Export", "", 4) // same created_at as a5: id breaks the tie
+		add("a1", "p1", "open", "Login page", "", 1)
+		add("a2", "p1", "done", "Logout", "", 2)
+		add("a3", "p1", "", "Search", "find the LOGIN form", 3)
+		add("a5", "p1", "open", "Billing", "", 4)
+		add("a4", "p1", "done", "Export", "", 4) // same created_at as a5: id breaks the tie
+		add("c1", "p2", "open", "Login in the other workshop", "", 5)
+		add("o1", "", "open", "Login, of no workshop", "", 5)
 		ok(t, s.UpsertTicket(ctx, ticket("b1", "i9", "u1", 5), confstore.Change{Kind: confstore.AuthorUser}))
-		list := func(q confstore.InternalTicketQuery) []string {
+		listIn := func(project string, q confstore.InternalTicketQuery) []string {
 			t.Helper()
-			rows, err := s.ListInternalTickets(ctx, "i8", q)
+			rows, err := s.ListInternalTickets(ctx, "i8", project, q)
 			ok(t, err)
 			return ids(rows, func(r confstore.Ticket) string { return r.ID })
 		}
+		list := func(q confstore.InternalTicketQuery) []string { t.Helper(); return listIn("p1", q) }
+		same(t, "another workshop's", listIn("p2", confstore.InternalTicketQuery{}), []string{"c1"})
+		same(t, "no workshop's", listIn("", confstore.InternalTicketQuery{}), []string{})
 		same(t, "all", list(confstore.InternalTicketQuery{}), []string{"a5", "a4", "a3", "a2", "a1"})
 		same(t, "open", list(confstore.InternalTicketQuery{Done: trackerport.DoneOpen}), []string{"a5", "a3", "a1"})
 		same(t, "done", list(confstore.InternalTicketQuery{Done: trackerport.DoneOnly}), []string{"a4", "a2"})
@@ -1211,7 +1254,9 @@ func tickets(t *testing.T, open opener) {
 		same(t, "open after", list(confstore.InternalTicketQuery{Done: trackerport.DoneOpen, After: &confstore.TicketCursor{CreatedAt: at(3), ID: "a3"}}),
 			[]string{"a1"})
 		for i := range 55 {
-			ok(t, s.UpsertTicket(ctx, ticket(fmt.Sprintf("m%02d", i), "i8", "u1", 10), confstore.Change{Kind: confstore.AuthorUser}))
+			k := ticket(fmt.Sprintf("m%02d", i), "i8", "u1", 10)
+			k.ProjectID = "p1"
+			ok(t, s.UpsertTicket(ctx, k, confstore.Change{Kind: confstore.AuthorUser}))
 		}
 		same(t, "default limit", len(list(confstore.InternalTicketQuery{})), 50)
 	})
