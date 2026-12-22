@@ -6583,7 +6583,7 @@ export const getRunFiles = <ThrowOnError extends boolean = false>(
 /**
  * Everything on a run's Record, in one zip
  *
- * outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/ and attachments/. A file whose content is no longer stored is left out and named in MISSING.txt.
+ * outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/, sessions/<stage>-<attempt>/ (agent session histories) and attachments/. A file whose content is no longer stored is left out and named in MISSING.txt.
  */
 export const downloadRunFiles = <ThrowOnError extends boolean = false>(
 	options: Options<DownloadRunFilesData, ThrowOnError>

@@ -601,7 +601,8 @@ func TestDriveMapsEvents(t *testing.T) {
 			ev(sidecar.Event{Type: "thought", Text: "hmm"}),
 			ev(sidecar.Event{Type: "message", Text: "first "}),
 			ev(sidecar.Event{Type: "message", Text: "part"}),
-			ev(sidecar.Event{Type: "tool_call", Tool: &sidecar.Tool{ID: "t1", Title: "edit", Diffs: []sidecar.Diff{{Path: "a", OldText: "x", NewText: "y"}}}}),
+			ev(sidecar.Event{Type: "tool_call", Tool: &sidecar.Tool{ID: "t1", Title: "edit", Diffs: []sidecar.Diff{{Path: "a", OldText: "x", NewText: "y"}},
+				Cut: &sidecar.ToolCut{Spool: "/spool/s/t1.json", OutputBytes: 70000, Diffs: []sidecar.DiffCut{{OldBytes: 40000}}}}}),
 			ev(sidecar.Event{Type: "tool_update"}),
 			ev(sidecar.Event{Type: "permission", Text: "may I", Tool: &sidecar.Tool{ID: "t2"}}),
 			ev(sidecar.Event{Type: "plan", Plan: []sidecar.Plan{{Content: "step", Status: "pending", Priority: "high"}}}),
@@ -639,6 +640,14 @@ func TestDriveMapsEvents(t *testing.T) {
 			}
 		case agentport.AgentEvTool:
 			toolEvents++
+			if ev.Tool != nil && ev.Tool.ID == "t1" {
+				if c := ev.Tool.Cut; c == nil || c.Spool != "/spool/s/t1.json" || c.OutputBytes != 70000 || c.InputBytes != 0 ||
+					len(c.Diffs) != 1 || c.Diffs[0] != (agentport.DiffCut{OldBytes: 40000}) {
+					t.Errorf("tool cut = %+v", c)
+				}
+			} else if ev.Tool != nil && ev.Tool.Cut != nil {
+				t.Errorf("uncut tool has cut %+v", ev.Tool.Cut)
+			}
 		case agentport.AgentEvPermission:
 			perms++
 			if ev.Text != "may I" || ev.Tool.ID != "t2" {
@@ -696,6 +705,27 @@ func TestSidecarRestartMidTurnFails(t *testing.T) {
 	}
 	if !hasNotice(rec, "sidecar restarted") {
 		t.Errorf("no notice: %+v", rec.events)
+	}
+}
+
+// A gap from the same sidecar: this reader fell behind its buffer. The turn
+// goes on, and the record says what it lacks.
+func TestBufferGapIsANotice(t *testing.T) {
+	f := newSideFake(t)
+	f.onPrompt = func(p sidecar.PromptRequest) {
+		f.push(sidecar.Event{Type: "gap", Text: "events dropped from the sidecar buffer: 7"},
+			sidecar.Event{Session: p.SessionID, Turn: p.Turn, Type: "turn_end", StopReason: "end_turn"})
+	}
+	rec := newRecorder()
+	if _, err := scripted(f, Profile{}).Run(bg, "e", agentport.AgentSpec{}, agentport.AgentInput{Events: rec.on}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasNotice(rec, "The workspace sidecar's buffer dropped 7 events: this part of the session is missing from the record.") {
+		t.Errorf("no notice: %+v", rec.events)
+	}
+	// An older sidecar says no count.
+	if got := gapNotice(sidecar.Event{Text: "events were dropped from the sidecar buffer"}); got != "The workspace sidecar's buffer dropped events: this part of the session is missing from the record." {
+		t.Errorf("notice = %q", got)
 	}
 }
 

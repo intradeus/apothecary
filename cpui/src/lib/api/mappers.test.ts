@@ -1519,7 +1519,7 @@ describe('files', () => {
 		});
 	});
 
-	it.each(['output', 'log', 'ping_file'])('keeps the snapshot kind %s', (kind) => {
+	it.each(['output', 'log', 'ping_file', 'session'])('keeps the snapshot kind %s', (kind) => {
 		expect(map.toSnapshot(wire<Wire.Snapshot>({ kind })).kind).toBe(kind);
 	});
 

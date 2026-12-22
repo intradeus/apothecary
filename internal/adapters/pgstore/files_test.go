@@ -124,6 +124,23 @@ func TestSnapshotGetAndKinds(t *testing.T) {
 	if err := s.InsertSnapshot(ctx, pingless); err == nil {
 		t.Error("a ping file without a ping stored")
 	}
+	// A session, like a log, carries no role and no path.
+	sess := filestore.Snapshot{ID: "s3", RunID: "r1", Kind: filestore.KindSession, StageID: "build", Attempt: 2,
+		Filename: "build.session.jsonl", Mime: "application/x-ndjson", Size: 9, SHA256: "cc", CreatedAt: testNow}
+	if err := s.InsertSnapshot(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetSnapshot(ctx, "s3"); err != nil || got.Kind != filestore.KindSession || got.Path != "" || got.Name != "" || got.Attempt != 2 {
+		t.Fatalf("session = %+v, %v", got, err)
+	}
+	withPath, withName := sess, sess
+	withPath.ID, withPath.Path = "s4", "p"
+	withName.ID, withName.Name = "s5", "n"
+	for _, bad := range []filestore.Snapshot{withPath, withName} {
+		if err := s.InsertSnapshot(ctx, bad); err == nil {
+			t.Errorf("a session with path %q, name %q stored", bad.Path, bad.Name)
+		}
+	}
 }
 
 // A snapshot stops pinning bytes once past ITS OWNER's window; another

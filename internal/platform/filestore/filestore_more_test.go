@@ -58,6 +58,7 @@ func TestHashIsReservedInStoredNames(t *testing.T) {
 		{KindLog, "../x/review.log", "review.log"},
 		{KindOutput, "shot#2.png", "shot-2.png"},
 		{KindPingFile, "c#.md", "c-.md"},
+		{KindSession, "review#5.session.jsonl", "review-5.session.jsonl"},
 	} {
 		snap := Snapshot{RunID: "r", Kind: c.kind, StageID: "review", Attempt: 5, Filename: c.name}
 		switch c.kind {

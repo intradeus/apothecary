@@ -366,6 +366,27 @@ type Tool struct {
 	Output    string   `json:"output,omitempty"`
 	Locations []string `json:"locations,omitempty"`
 	Diffs     []Diff   `json:"diffs,omitempty"`
+	// Cut: what the sidecar's size caps cut from this update's payloads, and
+	// the spool file in the workspace keeping the whole of them; nil when
+	// nothing was cut (or the sidecar predates it).
+	Cut *ToolCut `json:"cut,omitempty"`
+}
+
+// ToolCut mirrors the shim's toolCut: the original byte size of each payload
+// cut (0: not cut). Spool is the call's spool file, "" when the sidecar
+// could not write it.
+type ToolCut struct {
+	Spool       string `json:"spool"`
+	InputBytes  int    `json:"input_bytes,omitempty"`
+	OutputBytes int    `json:"output_bytes,omitempty"`
+	// Diffs: one entry per diff of the update, in its order; set only when
+	// one of them was cut.
+	Diffs []DiffCut `json:"diffs,omitempty"`
+}
+
+type DiffCut struct {
+	OldBytes int `json:"old_bytes,omitempty"`
+	NewBytes int `json:"new_bytes,omitempty"`
 }
 
 type Diff struct {

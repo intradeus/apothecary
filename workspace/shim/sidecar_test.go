@@ -1082,7 +1082,7 @@ func TestSidecarEventsGaps(t *testing.T) {
 		ts.sc.log.emit(sideEvent{Type: "message"})
 	}
 	evs = ts.lookBack("after=1")
-	if len(evs) != maxEventsBuf+1 || evs[0].Type != "gap" || !strings.Contains(evs[0].Text, "dropped") {
+	if len(evs) != maxEventsBuf+1 || evs[0].Type != "gap" || evs[0].Text != "events dropped from the sidecar buffer: 1" {
 		t.Errorf("behind the buffer: %d events, first %+v", len(evs), evs[0])
 	}
 	if evs := ts.lookBack("after=" + fmt.Sprint(ts.sc.log.last()-1)); len(evs) != 1 {

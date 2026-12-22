@@ -321,13 +321,13 @@ func (m *Mem) DeleteAttachments(_ context.Context, ids []string) error {
 // Not validate: a run_id or stage_id of "" is NOT NULL as far as it can see.
 func snapshotChecks(s Snapshot) error {
 	switch {
-	case s.Kind != KindOutput && s.Kind != KindLog && s.Kind != KindPingFile:
+	case s.Kind != KindOutput && s.Kind != KindLog && s.Kind != KindPingFile && s.Kind != KindSession:
 		return fmt.Errorf("snapshot: unknown kind %q", s.Kind)
 	case (s.Kind == KindPingFile) != (s.PingID != ""):
 		return fmt.Errorf("snapshot: a ping_id on a %s", s.Kind)
 	case (s.Kind == KindOutput) != (s.Name != ""):
 		return fmt.Errorf("snapshot: a role name on a %s", s.Kind)
-	case (s.Kind != KindLog) != (s.Path != ""):
+	case (s.Kind == KindOutput || s.Kind == KindPingFile) != (s.Path != ""):
 		return fmt.Errorf("snapshot: a path on a %s", s.Kind)
 	case s.Type != "" && s.Kind != KindOutput:
 		return fmt.Errorf("snapshot: a type on a %s", s.Kind)

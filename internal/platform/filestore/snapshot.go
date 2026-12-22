@@ -22,6 +22,9 @@ const (
 	// pinned at raise time — what the human was shown, as shown. PingID names
 	// the ping; Path is the ref verbatim.
 	KindPingFile SnapshotKind = "ping_file"
+	// KindSession is a stage attempt's whole agent session history (JSON
+	// Lines); like a log, no role, no path, no ping, no type.
+	KindSession SnapshotKind = "session"
 )
 
 // Snapshot is one engine-captured, redacted, immutable record of workspace
@@ -63,6 +66,10 @@ func (s Snapshot) validate() error {
 		if s.Name != "" || s.Path != "" || s.PingID != "" || s.Type != "" {
 			return fmt.Errorf("snapshot: a log carries no name/path/ping/type")
 		}
+	case KindSession:
+		if s.Name != "" || s.Path != "" || s.PingID != "" || s.Type != "" {
+			return fmt.Errorf("snapshot: a session carries no name/path/ping/type")
+		}
 	case KindPingFile:
 		if s.PingID == "" || s.Path == "" || s.Name != "" || s.Type != "" {
 			return fmt.Errorf("snapshot: a ping file carries ping_id+path and no role name or type")
@@ -103,6 +110,12 @@ type Snapshots struct {
 
 func NewSnapshots(db SnapshotDB, blobs *Blobs, maxBytes int64) *Snapshots {
 	return &Snapshots{db: db, blobs: blobs, max: maxBytes, now: time.Now}
+}
+
+// MaxBytes is the capture cap: content past it is tail-truncated. A caller
+// that would rather shrink its own content first budgets against it.
+func (s *Snapshots) MaxBytes() int64 {
+	return s.max
 }
 
 // Capture stores one snapshot. scrub is REQUIRED — a snapshot is by

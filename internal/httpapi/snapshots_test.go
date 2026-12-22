@@ -114,6 +114,8 @@ func seedLibrary(t *testing.T, x *libraryEnv) (carol map[string]string) {
 		4*time.Minute, "printed")
 	x.put(t, filestore.Snapshot{ID: "shown", RunID: "r1", Kind: filestore.KindPingFile, StageID: "plan", PingID: "q1", Path: "artifacts/plan.md",
 		Filename: "plan.md"}, 5*time.Minute, "# the plan")
+	x.put(t, filestore.Snapshot{ID: "history", RunID: "r1", Kind: filestore.KindSession, StageID: "plan", Attempt: 1,
+		Filename: "plan.session.jsonl", Mime: "application/x-ndjson"}, 6*time.Minute, `{"type":"header"}`+"\n")
 	return carol
 }
 
@@ -155,7 +157,9 @@ func TestSnapshotLibrary(t *testing.T) {
 		"stage=review":           {"verdict"},
 		"kind=log":               {"log"},
 		"kind=ping_file":         {"shown"},
+		"kind=session":           {"history"},
 		"kind=output,log&run=r1": {"log", "verdict", "plan"},
+		"kind=log,session":       {"history", "log"},
 		"type=verdict":           {"verdict"},
 		"type=unknown":           {"notes"},
 		"type=verdict,unknown":   {"notes", "verdict"},

@@ -90,6 +90,21 @@ describe('FileView', () => {
 			expect(container.querySelector('.listing')).toBeNull();
 		});
 
+		it('folds a block under its summary until it is opened', async () => {
+			const blocks = [
+				{ raw: 'The agent said this.', heading: '', startLine: 1, endLine: 1 },
+				{ raw: 'Read the plan first.', heading: '', startLine: 2, endLine: 2, fold: 'Thought' }
+			];
+			render(FileView, { ...base, doc: { blocks, rendered: true } });
+			const summary = screen.getByText('Thought');
+			const fold = summary.closest('details')!;
+			expect(screen.getByText('The agent said this.').closest('details')).toBeNull();
+			expect(fold).not.toHaveAttribute('open');
+			expect(fold).toHaveTextContent('Read the plan first.');
+			await userEvent.click(summary);
+			expect(fold).toHaveAttribute('open');
+		});
+
 		it('offers anything else as a download with its size', () => {
 			const file = aShownFile({ kind: 'other', snapshotId: 'bin', size: 2048 });
 			render(FileView, { ...base, file });

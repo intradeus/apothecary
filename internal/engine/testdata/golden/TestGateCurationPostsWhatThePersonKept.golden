@@ -11,6 +11,7 @@ stage_started stage=review.read
 agent_prompted stage=review.read
 snapshot_captured stage=review.read
 stage_completed stage=review.read
+snapshot_captured stage=review.read
 stage_started stage=review.gate
 ping_raised stage=review.gate ping=gate
 snapshot_captured stage=review.gate
@@ -34,10 +35,12 @@ agent_prompted stage=rereview.read
 snapshot_captured stage=rereview.read
 stage_failed stage=rereview.read
 edge_taken edge=rereview.read:on_fail->rereview.read
+snapshot_captured stage=rereview.read
 stage_started stage=rereview.read
 agent_prompted stage=rereview.read
 snapshot_captured stage=rereview.read
 stage_completed stage=rereview.read
+snapshot_captured stage=rereview.read
 stage_started stage=rereview.gate
 ping_raised stage=rereview.gate ping=gate
 snapshot_captured stage=rereview.gate

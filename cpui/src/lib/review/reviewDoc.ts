@@ -5,7 +5,8 @@
 // into what the agent reads; nothing here writes the agent's prompt.
 import type { Token } from 'marked';
 import { marked } from '$lib/core/markdown';
-import type { Attachable, PingFile, ReviewComment } from '$lib/domain';
+import type { Attachable, PingFile, ReviewComment, SnapshotKind } from '$lib/domain';
+import { sessionBlocks } from '$lib/review/sessionHistory';
 import { structuredBlocks } from '$lib/review/structured';
 
 export interface DocBlock {
@@ -15,6 +16,8 @@ export interface DocBlock {
 	heading: string; // nearest heading above (or at) this block
 	startLine: number;
 	endLine: number;
+	/** Shown folded, under this summary, until opened. */
+	fold?: string;
 }
 
 // A CommentAnchor pins a comment to the exact stretch of rendered text the
@@ -136,13 +139,22 @@ export function isMarkdown(path: string): boolean {
 /** An HTML page: shown as the page itself, in a sandboxed frame. */
 export const isHtml = (path: string) => /\.html?$/i.test(path.split('/').pop() ?? '');
 
-/** A read file's blocks, and whether they are rendered — markdown, or a
+/** A read file's blocks, and whether they are rendered — markdown, a
+ *  session history's view (sessionHistory.ts, by its snapshot kind), or a
  *  structured type's view of its own (structured.ts) — rather than shown as
  *  written: what styles the page and offers an outline. A structured file
  *  that does not hold its type's shape is shown as written. An HTML page
  *  (by its name, or its snapshot's media type) has no blocks: it is its
  *  source, shown in a frame (HtmlFrame). */
-export function readDoc(src: string, path: string, type?: string, mime?: string) {
+export function readDoc(
+	src: string,
+	path: string,
+	type?: string,
+	mime?: string,
+	kind?: SnapshotKind
+) {
+	if (kind === 'session')
+		return { blocks: sessionBlocks(src), rendered: true, format: 'markdown' as const };
 	const view = type ? structuredBlocks(src, type) : null;
 	if (view) return { blocks: view, rendered: true, format: 'markdown' as const };
 	if (isHtml(path) || mime?.split(';')[0].trim().toLowerCase() === 'text/html')

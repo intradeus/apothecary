@@ -10,5 +10,6 @@ ping_raised stage=build ping=clarification
 snapshot_captured stage=build
 ping_answered
 stage_completed stage=build
+snapshot_captured stage=build
 phase_completed phase=main
 run_completed

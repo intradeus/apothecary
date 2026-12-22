@@ -14643,7 +14643,7 @@ export type ListSnapshotsData = {
 		 */
 		stage?: string;
 		/**
-		 * output (default), log, ping_file; comma-separated
+		 * output (default), log, ping_file, session (agent session histories); comma-separated
 		 */
 		kind?: string;
 		/**

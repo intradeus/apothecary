@@ -137,6 +137,9 @@ func runAppend(t *testing.T, open func(t *testing.T) event.Store) {
 			"output without a name":  &event.SnapshotCaptured{SnapshotID: "s", StageID: "b", Kind: "output", Path: "p", Filename: "f", Mime: "m"},
 			"output without a path":  &event.SnapshotCaptured{SnapshotID: "s", StageID: "b", Kind: "output", Name: "n", Filename: "f", Mime: "m"},
 			"ping file without ping": &event.SnapshotCaptured{SnapshotID: "s", StageID: "b", Kind: "ping_file", Path: "p", Filename: "f", Mime: "m"},
+			"session with a path":    &event.SnapshotCaptured{SnapshotID: "s", StageID: "b", Kind: "session", Path: "p", Filename: "f", Mime: "m"},
+			"session with a name":    &event.SnapshotCaptured{SnapshotID: "s", StageID: "b", Kind: "session", Name: "n", Filename: "f", Mime: "m"},
+			"session with a ping":    &event.SnapshotCaptured{SnapshotID: "s", StageID: "b", Kind: "session", PingID: "p", Filename: "f", Mime: "m"},
 		} {
 			if _, err := s.Append(ctx, "r1", &event.EnvRequested{}, bad); err == nil {
 				t.Errorf("%s: appended", name)
@@ -158,6 +161,7 @@ func runAppend(t *testing.T, open func(t *testing.T) event.Store) {
 			&event.SnapshotCaptured{SnapshotID: "s1", StageID: "b", Kind: "log", Filename: "f", Mime: "m"},
 			&event.SnapshotCaptured{SnapshotID: "s2", StageID: "b", Kind: "output", Name: "n", Path: "p", Filename: "f", Mime: "m"},
 			&event.SnapshotCaptured{SnapshotID: "s3", StageID: "b", Kind: "ping_file", PingID: "ping", Path: "p", Filename: "f", Mime: "m"},
+			&event.SnapshotCaptured{SnapshotID: "s4", StageID: "b", Attempt: 1, Kind: "session", Filename: "b.session.jsonl", Mime: "application/x-ndjson"},
 		}
 		if evs := mustAppend(t, s, "r1", ps...); len(evs) != len(ps) {
 			t.Errorf("appended %d", len(evs))

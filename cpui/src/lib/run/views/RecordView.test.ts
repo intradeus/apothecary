@@ -105,6 +105,25 @@ describe('RecordView', () => {
 			expect(rowOf('build.log').getByText('log')).toBeInTheDocument();
 		});
 
+		it('labels a session history, tints it apart, and puts its attempt’s reference first', () => {
+			show({
+				snapshots: [
+					aSnapshot({
+						kind: 'session',
+						name: undefined,
+						path: undefined,
+						filename: 'build.session.jsonl',
+						stageId: 'build',
+						attempt: 3
+					})
+				]
+			});
+			const row = rowOf('build.session.jsonl');
+			expect(row.getByText('Session history')).toHaveClass('tint-running');
+			expect(row.getByText('build · attempt 3')).toBeInTheDocument();
+			expect(row.getByRole('button', { name: 'Copy reference build#3' })).toBeInTheDocument();
+		});
+
 		it('links a file a ping showed back to that ping', () => {
 			show({ snapshots: [aSnapshot({ kind: 'ping_file', pingId: 'p1' })] });
 			expect(rowOf('plan.md').getByText('ping file')).toBeInTheDocument();
@@ -171,7 +190,7 @@ describe('RecordView', () => {
 			show({ snapshots: [aSnapshot({ id: 's1' })] });
 
 			const page =
-				'/artifacts-library/s1?run=01TESTRUN0000000000000ABCD&kind=output,log,ping_file&order=asc';
+				'/artifacts-library/s1?run=01TESTRUN0000000000000ABCD&kind=output,log,ping_file,session&order=asc';
 			expect(fileLink('plan.md')).toHaveAttribute('href', page);
 			expect(fileLink('plan.md')).not.toHaveAttribute('target');
 			const open = screen.getByRole('link', { name: 'Open' });
@@ -180,6 +199,20 @@ describe('RecordView', () => {
 			expect(screen.getByRole('link', { name: 'Download plan.md' })).toHaveAttribute(
 				'href',
 				'/snap/s1?download'
+			);
+		});
+
+		it('opens a session history on its artifact page and downloads it', () => {
+			show({
+				snapshots: [aSnapshot({ id: 's7', kind: 'session', filename: 'build.session.jsonl' })]
+			});
+			const page =
+				'/artifacts-library/s7?run=01TESTRUN0000000000000ABCD&kind=output,log,ping_file,session&order=asc';
+			expect(fileLink('build.session.jsonl')).toHaveAttribute('href', page);
+			expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', page);
+			expect(screen.getByRole('link', { name: 'Download build.session.jsonl' })).toHaveAttribute(
+				'href',
+				'/snap/s7?download'
 			);
 		});
 
@@ -201,24 +234,27 @@ describe('RecordView', () => {
 			snapshots: [
 				aSnapshot({ id: 's1', filename: 'plan.md' }),
 				aSnapshot({ id: 's2', kind: 'ping_file' as const, filename: 'shown.md' }),
-				aSnapshot({ id: 's3', kind: 'log' as const, filename: 'build.log' })
+				aSnapshot({ id: 's3', kind: 'log' as const, filename: 'build.log' }),
+				aSnapshot({ id: 's4', kind: 'session' as const, filename: 'build.session.jsonl' })
 			],
 			attachments: [anAttachment({ filename: 'brief.pdf' })]
 		};
 		const shown = () =>
-			screen.getAllByRole('link', { name: /^\S+\.(md|log|pdf)$/ }).map((a) => a.textContent);
+			screen.getAllByRole('link', { name: /^\S+\.(md|log|pdf|jsonl)$/ }).map((a) => a.textContent);
 
 		it('counts each kind, a ping’s file as an output', () => {
 			show(everything);
-			expect(kind(/^All/)).toHaveTextContent('All4');
+			expect(kind(/^All/)).toHaveTextContent('All5');
 			expect(kind(/^Outputs/)).toHaveTextContent('Outputs2');
 			expect(kind(/^Logs/)).toHaveTextContent('Logs1');
+			expect(kind(/^Sessions/)).toHaveTextContent('Sessions1');
 			expect(kind(/^Attachments/)).toHaveTextContent('Attachments1');
 		});
 
 		it.each([
 			[/^Outputs/, ['plan.md', 'shown.md']],
 			[/^Logs/, ['build.log']],
+			[/^Sessions/, ['build.session.jsonl']],
 			[/^Attachments/, ['brief.pdf']]
 		])('shows the %s alone', async (name, files) => {
 			show(everything);
@@ -230,7 +266,7 @@ describe('RecordView', () => {
 			show(everything);
 			await userEvent.click(kind(/^Logs/));
 			await userEvent.click(kind(/^All/));
-			expect(shown()).toHaveLength(4);
+			expect(shown()).toHaveLength(5);
 		});
 
 		it('follows a file landing while the view is open', async () => {

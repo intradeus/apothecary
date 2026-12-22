@@ -10,6 +10,7 @@ snapshot_captured stage=write
 snapshot_captured stage=write
 snapshot_captured stage=write
 stage_completed stage=write
+snapshot_captured stage=write
 stage_started stage=gate
 ping_raised stage=gate ping=gate
 snapshot_captured stage=gate
@@ -22,5 +23,6 @@ stage_completed stage=gate
 stage_started stage=build
 agent_prompted stage=build
 stage_completed stage=build
+snapshot_captured stage=build
 phase_completed phase=main
 run_completed

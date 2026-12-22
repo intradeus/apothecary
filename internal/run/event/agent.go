@@ -61,6 +61,10 @@ type AgentPrompted struct {
 	Kind      string `json:"kind"`
 	Text      string `json:"text"`
 	Truncated bool   `json:"truncated,omitempty"`
+	// Bytes is the text's whole size when Truncated; Uncut names the whole
+	// text in the engine's uncut store ("" when it was not kept).
+	Bytes int    `json:"bytes,omitempty"`
+	Uncut string `json:"uncut,omitempty"`
 }
 
 // AgentMessage is one contiguous segment of the agent's reply (or, Thought,
@@ -74,6 +78,11 @@ type AgentMessage struct {
 	Text    string `json:"text"`
 	Thought bool   `json:"thought,omitempty"`
 	Cursor  string `json:"cursor,omitempty"`
+	// Truncated: Text is the head of a longer segment, Bytes its whole
+	// size, Uncut its name in the engine's uncut store ("" when not kept).
+	Truncated bool   `json:"truncated,omitempty"`
+	Bytes     int    `json:"bytes,omitempty"`
+	Uncut     string `json:"uncut,omitempty"`
 }
 
 // AgentTool is one tool call in its final state (or its last known state,
@@ -90,7 +99,24 @@ type AgentTool struct {
 	Output     string      `json:"output,omitempty"`
 	Locations  []string    `json:"locations,omitempty"`
 	Diffs      []AgentDiff `json:"diffs,omitempty"`
-	Cursor     string      `json:"cursor,omitempty"`
+	// Cut: what the workspace sidecar cut from the payloads above, and the
+	// workspace file holding them whole (agentport.ToolCut).
+	Cut    *ToolCut `json:"cut,omitempty"`
+	Cursor string   `json:"cursor,omitempty"`
+}
+
+// ToolCut is a tool call's payloads' original sizes in bytes (0: not cut)
+// and Spool, the workspace file that holds them whole.
+type ToolCut struct {
+	Spool       string    `json:"spool"`
+	InputBytes  int       `json:"input_bytes,omitempty"`
+	OutputBytes int       `json:"output_bytes,omitempty"`
+	Diffs       []DiffCut `json:"diffs,omitempty"`
+}
+
+type DiffCut struct {
+	OldBytes int `json:"old_bytes,omitempty"`
+	NewBytes int `json:"new_bytes,omitempty"`
 }
 
 type AgentDiff struct {

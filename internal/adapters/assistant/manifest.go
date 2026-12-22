@@ -453,7 +453,10 @@ func (c Config) podManifest(person string, tn tunnel, userspace bool) kube.Pod {
 						// Its API takes the relay's token, from a folder no
 						// session's rules let it read, and starts confined
 						// processes only.
-						"--token-file", agentTokenDir + "/relay-token", "--confined-only"},
+						"--token-file", agentTokenDir + "/relay-token", "--confined-only",
+						// No stage records its sessions here, and the root
+						// filesystem is read-only: no tool payload spool.
+						"--spool", "off"},
 					Env:             []kube.EnvVar{{Name: "HOME", Value: stateRoot}},
 					SecurityContext: locked(),
 					Resources:       c.Resources,

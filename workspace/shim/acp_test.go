@@ -758,21 +758,21 @@ func TestMutedSessionReportsEachBurst(t *testing.T) {
 }
 
 func TestNormalizeTool(t *testing.T) {
-	if got := normalizeTool(json.RawMessage(`[1]`)); got == nil || got.ID != "" {
+	if got, _ := normalizeTool(json.RawMessage(`[1]`)); got == nil || got.ID != "" {
 		t.Errorf("unreadable call = %+v", got)
 	}
-	ti := normalizeTool(json.RawMessage(`{"toolCallId":"t","rawInput":{"a":1},"rawOutput":"plain",
+	ti, whole := normalizeTool(json.RawMessage(`{"toolCallId":"t","rawInput":{"a":1},"rawOutput":"plain",
 		"locations":[{"path":"a.go"},{"path":"b.go","line":3}],
 		"content":[{"type":"diff","path":"a.go","newText":"n"},{"type":"content","content":{"type":"image"}}]}`))
 	if ti.Input != `{"a":1}` || ti.Output != "plain" || strings.Join(ti.Locations, ",") != "a.go,b.go:3" ||
-		len(ti.Diffs) != 1 || ti.Diffs[0].OldText != "" || ti.Diffs[0].NewText != "n" {
+		len(ti.Diffs) != 1 || ti.Diffs[0].OldText != "" || ti.Diffs[0].NewText != "n" || ti.Cut != nil || whole != nil {
 		t.Errorf("tool = %+v", ti)
 	}
-	if ti := normalizeTool(json.RawMessage(`{"rawOutput":{"output":"from object"},"rawInput":{}}`)); ti.Output != "from object" || ti.Input != "" {
+	if ti, _ := normalizeTool(json.RawMessage(`{"rawOutput":{"output":"from object"},"rawInput":{}}`)); ti.Output != "from object" || ti.Input != "" {
 		t.Errorf("object output = %+v", ti)
 	}
 	for _, raw := range []string{`{"rawOutput":null}`, `{"rawOutput":{"other":1}}`, `{"rawOutput":5}`} {
-		if ti := normalizeTool(json.RawMessage(raw)); ti.Output != "" {
+		if ti, _ := normalizeTool(json.RawMessage(raw)); ti.Output != "" {
 			t.Errorf("%s output = %q", raw, ti.Output)
 		}
 	}
@@ -780,8 +780,116 @@ func TestNormalizeTool(t *testing.T) {
 	big := strings.Repeat("x", maxToolText+100)
 	data, _ := json.Marshal(map[string]any{"rawOutput": "raw", "content": []any{
 		map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": big}}}})
-	if ti := normalizeTool(data); len(ti.Output) > maxToolText+64 || !strings.Contains(ti.Output, "bytes elided") {
+	if ti, _ := normalizeTool(data); len(ti.Output) > maxToolText+64 || !strings.Contains(ti.Output, "bytes elided") {
 		t.Errorf("bounded output = %d bytes", len(ti.Output))
+	}
+}
+
+// What the caps cut from a tool's payloads is kept whole in the call's spool
+// file, and the event says so; the event itself is capped as ever.
+func TestToolSpool(t *testing.T) {
+	h := newAgentHost(newEventLog())
+	h.spool = t.TempDir()
+	h.sessions["s/1"] = &sessState{}
+	h.turns["s/1"] = &turnState{id: "T1", session: "s/1"}
+	notify := func(u any) *toolInfo {
+		t.Helper()
+		raw, _ := json.Marshal(u)
+		data, _ := json.Marshal(map[string]any{"sessionId": "s/1", "update": json.RawMessage(raw)})
+		h.onNotify("session/update", data)
+		evs, _ := h.log.since(h.log.last() - 1)
+		if len(evs) != 1 || evs[0].Tool == nil {
+			t.Fatalf("events = %+v", evs)
+		}
+		return evs[0].Tool
+	}
+	readSpool := func(path string) spoolFile {
+		t.Helper()
+		var f spoolFile
+		b, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(b, &f) != nil {
+			t.Fatalf("spool %s: %v %s", path, err, b)
+		}
+		return f
+	}
+
+	big := strings.Repeat("line of output\n", maxToolText/10)
+	ti := notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c1", "rawInput": map[string]any{"cmd": "cat"},
+		"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": big}}}})
+	want := filepath.Join(h.spool, spoolName("s/1"), "c1.json")
+	if ti.Output != truncate(big, maxToolText) || ti.Cut == nil || ti.Cut.Spool != want ||
+		ti.Cut.OutputBytes != len(big) || ti.Cut.InputBytes != 0 || ti.Cut.Diffs != nil {
+		t.Fatalf("tool = %+v, cut %+v", ti, ti.Cut)
+	}
+	if j, _ := json.Marshal(ti.Cut); string(j) != fmt.Sprintf(`{"spool":%q,"output_bytes":%d}`, want, len(big)) {
+		t.Errorf("cut JSON = %s", j)
+	}
+	f := readSpool(want)
+	if f.Output == nil || f.Output.Text != big || f.Output.Bytes != len(big) ||
+		f.Input == nil || f.Input.Text != `{"cmd":"cat"}` || f.Diffs != nil {
+		t.Errorf("spool = %+v", f)
+	}
+
+	// A later update cutting a diff: the output spooled before is kept.
+	bigNew := strings.Repeat("n", maxDiffText+1)
+	ti = notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed",
+		"content": []any{map[string]any{"type": "diff", "path": "a.go", "oldText": "o", "newText": "small"},
+			map[string]any{"type": "diff", "path": "b.go", "newText": bigNew}}})
+	if ti.Cut == nil || ti.Cut.Spool != want || ti.Cut.OutputBytes != 0 ||
+		len(ti.Cut.Diffs) != 2 || ti.Cut.Diffs[0] != (diffCut{}) || ti.Cut.Diffs[1] != (diffCut{NewBytes: len(bigNew)}) ||
+		ti.Diffs[1].NewText != truncate(bigNew, maxDiffText) {
+		t.Fatalf("cut = %+v", ti.Cut)
+	}
+	f = readSpool(want)
+	if f.Output == nil || f.Output.Text != big || len(f.Diffs) != 2 ||
+		f.Diffs[0].Old == nil || f.Diffs[0].Old.Text != "o" || f.Diffs[0].New.Text != "small" ||
+		f.Diffs[1].Path != "b.go" || f.Diffs[1].Old != nil || f.Diffs[1].New.Text != bigNew {
+		t.Errorf("merged spool = %+v", f)
+	}
+
+	// Under the caps: nothing to keep, nothing said.
+	ti = notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c2",
+		"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "short"}}}})
+	if ti.Cut != nil {
+		t.Errorf("uncut tool has cut %+v", ti.Cut)
+	}
+	if _, err := os.Stat(filepath.Join(h.spool, spoolName("s/1"), "c2.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("uncut tool spooled: %v", err)
+	}
+
+	// Over the spool's own ceiling: its head is kept, on a rune, and the
+	// original size says what is missing.
+	huge := "a" + strings.Repeat("é", maxSpoolText/2)
+	ti = notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c3", "rawOutput": huge})
+	f = readSpool(ti.Cut.Spool)
+	if f.Output == nil || f.Output.Bytes != len(huge) || f.Output.Text != huge[:maxSpoolText-1] || ti.Cut.OutputBytes != len(huge) {
+		t.Errorf("huge output: kept %d of %d", len(f.Output.Text), f.Output.Bytes)
+	}
+
+	// A spool that cannot be written: the cut is still said, unrecoverable.
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.spool = blocked
+	ti = notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c4", "rawOutput": big})
+	if ti.Cut == nil || ti.Cut.Spool != "" || ti.Cut.OutputBytes != len(big) {
+		t.Errorf("unwritable spool: cut %+v", ti.Cut)
+	}
+}
+
+func TestSpoolName(t *testing.T) {
+	if got := spoolName("ses_01-a.b"); got != "ses_01-a.b" {
+		t.Errorf("plain id = %q", got)
+	}
+	for _, id := range []string{"", ".", "..", "../x", "a/b", "a_b\x00"} {
+		got := spoolName(id)
+		if got == "" || got == "." || got == ".." || strings.ContainsAny(got, "/\x00") || got == spoolName("a_b") {
+			t.Errorf("spoolName(%q) = %q", id, got)
+		}
+	}
+	if spoolName("a/b") == spoolName("a:b") {
+		t.Error("two ids share a spool file")
 	}
 }
 
@@ -928,11 +1036,11 @@ func TestEventLogDropsTheOldest(t *testing.T) {
 	for range maxEventsBuf + 3 {
 		l.emit(sideEvent{Type: "message"})
 	}
-	if evs, gap := l.since(0); !gap || len(evs) != maxEventsBuf || evs[0].Seq != 4 {
-		t.Errorf("%d events from %d, gap %v", len(evs), evs[0].Seq, gap)
+	if evs, lost := l.since(0); lost != 3 || len(evs) != maxEventsBuf || evs[0].Seq != 4 {
+		t.Errorf("%d events from %d, %d lost", len(evs), evs[0].Seq, lost)
 	}
-	if evs, gap := l.since(3); gap || len(evs) != maxEventsBuf {
-		t.Errorf("right at the edge: %d events, gap %v", len(evs), gap)
+	if evs, lost := l.since(3); lost != 0 || len(evs) != maxEventsBuf {
+		t.Errorf("right at the edge: %d events, %d lost", len(evs), lost)
 	}
 	// A subscriber's wake never blocks the emitter, however far behind.
 	wake, unsub := l.subscribe()

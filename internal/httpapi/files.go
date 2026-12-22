@@ -263,8 +263,8 @@ func snapshotQuery(p url.Values) (filestore.SnapshotQuery, error) {
 	}
 	for _, k := range commaList(p.Get("kind")) {
 		kind := filestore.SnapshotKind(k)
-		if kind != filestore.KindOutput && kind != filestore.KindLog && kind != filestore.KindPingFile {
-			return q, fmt.Errorf("kind: one of output, log, ping_file")
+		if kind != filestore.KindOutput && kind != filestore.KindLog && kind != filestore.KindPingFile && kind != filestore.KindSession {
+			return q, fmt.Errorf("kind: one of output, log, ping_file, session")
 		}
 		q.Kinds = append(q.Kinds, kind)
 	}
@@ -435,7 +435,8 @@ func (s *Server) runFiles(ctx context.Context, runID string) (RunFiles, error) {
 }
 
 // getRunFilesZip is the Record's "Download all": every file the run's Record
-// lists, in one zip — outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/
+// lists, in one zip — outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/,
+// sessions/<stage>-<attempt>/ (agent session histories)
 // and attachments/. A file whose content is gone (expired, lost, failed its
 // integrity check) is left out and named in MISSING.txt, so the archive
 // still comes whole. The bytes go out as stored: a zip is never rendered.
@@ -473,8 +474,11 @@ func (s *Server) getRunFilesZip(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, sn := range files.Snapshots {
 		dir := "outputs/"
-		if sn.Kind == filestore.KindLog {
+		switch sn.Kind {
+		case filestore.KindLog:
 			dir = "logs/"
+		case filestore.KindSession:
+			dir = "sessions/"
 		}
 		dir += zipEntryName(sn.StageID)
 		if sn.Attempt > 0 {
@@ -691,7 +695,7 @@ func (s *Server) fileRoutes() []Route {
 				{Name: "ticket", Doc: "only runs of this ticket"},
 				{Name: "flow", Doc: "only runs of this flow (by name)"},
 				{Name: "stage", Doc: "only this stage"},
-				{Name: "kind", Doc: "output (default), log, ping_file; comma-separated"},
+				{Name: "kind", Doc: "output (default), log, ping_file, session (agent session histories); comma-separated"},
 				{Name: "type", Doc: "output port types (file, verdict...), unknown for none recorded; comma-separated"},
 				{Name: "ext", Doc: "filename extensions (md, json); comma-separated"},
 				{Name: "mime", Doc: "a MIME type prefix (image/, text/markdown)"},
@@ -715,7 +719,8 @@ func (s *Server) fileRoutes() []Route {
 			Handler: s.getRunFiles, Returns: RunFiles{}, Scope: ScopeRun, Action: authz.RunRead},
 		{Method: "GET", Path: "/api/runs/{id}/files.zip", ID: "downloadRunFiles", Tag: tagFiles,
 			Summary: "Everything on a run's Record, in one zip",
-			Doc: "outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/ and attachments/. A file whose content is no longer stored is " +
+			Doc: "outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/, sessions/<stage>-<attempt>/ (agent session histories) and " +
+				"attachments/. A file whose content is no longer stored is " +
 				"left out and named in MISSING.txt.",
 			Handler: s.getRunFilesZip, Produces: "application/zip", Scope: ScopeRun, Action: authz.RunRead},
 	}

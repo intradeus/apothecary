@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { sessionBlocks } from './sessionHistory';
 import { aBlock, aComment, aReviewComment, select } from '$test/fixtures/review';
 import {
 	byPlace,
@@ -155,7 +156,9 @@ describe('fileKind', () => {
 		['an archive', 'a.zip', 'application/zip', 'other'],
 		['a wasm module', 'a.wasm', 'application/wasm', 'other'],
 		['an office document', 'a.docx', 'application/vnd.ms-word', 'other'],
-		['json', 'a.json', 'application/json', 'text']
+		['json', 'a.json', 'application/json', 'text'],
+		['a session history', 'build.session.jsonl', 'application/x-ndjson', 'text'],
+		['JSON Lines with no type', 'a.jsonl', undefined, 'text']
 	])('reads %s', (_, path, mime, want) => {
 		expect(fileKind({ path, mime })).toBe(want);
 	});
@@ -285,6 +288,28 @@ describe('readDoc', () => {
 		expect(readDoc(src, 'plan.md')).toEqual({
 			blocks: docBlocks(src, 'plan.md'),
 			rendered: true,
+			format: 'markdown'
+		});
+	});
+
+	it('reads a session snapshot as its history’s view, whatever its name', () => {
+		const src =
+			'{"type":"header","stage":"build","attempt":2}\n{"type":"message","text":"Done."}\n';
+		expect(
+			readDoc(src, 'build.session.jsonl', undefined, 'application/x-ndjson', 'session')
+		).toEqual({
+			blocks: sessionBlocks(src),
+			rendered: true,
+			format: 'markdown'
+		});
+		expect(sessionBlocks(src).map((b) => b.raw)).toContain('Done.');
+	});
+
+	it('reads JSON Lines of any other kind as written', () => {
+		const src = '{"a":1}\n';
+		expect(readDoc(src, 'out.jsonl', undefined, 'application/x-ndjson', 'output')).toEqual({
+			blocks: docBlocks(src, 'out.jsonl'),
+			rendered: false,
 			format: 'markdown'
 		});
 	});

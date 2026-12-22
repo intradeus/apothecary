@@ -332,7 +332,14 @@
 					class:active={spans(activeComment, i)}
 					class:pending={!!pending && i >= pending.startBlock && i <= pending.endBlock}
 				>
-					<Markdown src={b.raw} doc />
+					{#if b.fold}
+						<details class="fold">
+							<summary class="disclosure">{b.fold}</summary>
+							<Markdown src={b.raw} doc />
+						</details>
+					{:else}
+						<Markdown src={b.raw} doc />
+					{/if}
 				</div>
 			{/each}
 		</div>
@@ -382,6 +389,20 @@
 	.block.active,
 	.block.pending {
 		background: var(--brand-bg);
+	}
+	/* A folded block (a prompt, a thought, a long listing): its summary is a
+	   row to press, the size of any other target. */
+	.fold > summary {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: var(--hit);
+		color: var(--text-muted);
+		font-size: var(--fs-label);
+		font-weight: 500;
+	}
+	.fold > summary:hover {
+		color: var(--text);
 	}
 
 	/* Exact-selection highlights. ::highlight() isn't attached to an element,

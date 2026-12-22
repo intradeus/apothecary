@@ -428,6 +428,20 @@ func outOfTurnNotice(ev sidecar.Event) string {
 	return fmt.Sprintf("Agent session %s, muted between its stage's turns, woke on its own (another agent's message) and tried %s; its turn was cancelled.", ev.Session, tried)
 }
 
+// gapNotice says that events of this session fell out of the sidecar's
+// buffer before the engine read them: the record of the session lacks them.
+// The sidecar's gap text ends with how many ("…: N"); an older one's does
+// not.
+func gapNotice(ev sidecar.Event) string {
+	dropped := "events"
+	if _, n, ok := strings.Cut(ev.Text, ": "); ok {
+		if k, err := strconv.Atoi(n); err == nil && k > 0 {
+			dropped = strconv.Itoa(k) + " events"
+		}
+	}
+	return "The workspace sidecar's buffer dropped " + dropped + ": this part of the session is missing from the record."
+}
+
 func newTurnID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
@@ -625,6 +639,12 @@ func (r *Runner) drive(ctx context.Context, c *sidecar.Client, proc, sid string,
 				}
 				return done(fmt.Errorf("%s: turn did not end within %s of being cancelled", r.p.Harness, r.cancelGrace))
 			case ev := <-evc:
+				if ev.Type == "gap" {
+					// The same sidecar, but this reader fell behind its
+					// buffer (a restarted one ended the turn in pump).
+					emit(agentport.AgentEvent{Kind: agentport.AgentEvNotice, Text: gapNotice(ev)})
+					continue
+				}
 				if ev.Type == "out_of_turn" {
 					// Whichever session it was — another stage's,
 					// muted — what it tried is this attempt's news.
@@ -795,6 +815,12 @@ func toTool(t *sidecar.Tool) *agentport.AgentTool {
 		Input: t.Input, Output: t.Output, Locations: t.Locations}
 	for _, d := range t.Diffs {
 		out.Diffs = append(out.Diffs, agentport.AgentDiff{Path: d.Path, OldText: d.OldText, NewText: d.NewText})
+	}
+	if c := t.Cut; c != nil {
+		out.Cut = &agentport.ToolCut{Spool: c.Spool, InputBytes: c.InputBytes, OutputBytes: c.OutputBytes}
+		for _, d := range c.Diffs {
+			out.Cut.Diffs = append(out.Cut.Diffs, agentport.DiffCut{OldBytes: d.OldBytes, NewBytes: d.NewBytes})
+		}
 	}
 	return out
 }

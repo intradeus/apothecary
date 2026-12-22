@@ -71,8 +71,8 @@ type Config struct {
 	// review threads (a second, heavier call than its status) when a phase
 	// reacts to review comments. Default 4 × MRPollInterval.
 	ThreadPollInterval time.Duration
-	// RunsDir receives stage logs (<run>/<stage>-<iter>.log, §12/§13);
-	// empty disables log files.
+	// RunsDir holds the uncut store (sessions/<run>/, sessionstore.go): the
+	// whole of each transcript text the log cuts. Empty: none is kept.
 	RunsDir string
 
 	// AskHumanHold is how long an agent's turn stays live, blocked in
@@ -758,6 +758,9 @@ type SnapshotStore interface {
 	// Open is a verified handle on a snapshot's bytes; ErrContentGone when
 	// retention swept them.
 	Open(ctx context.Context, id string) (*os.File, filestore.Snapshot, error)
+	// MaxBytes is the most a capture keeps; a session history is fitted
+	// to it rather than tail-truncated.
+	MaxBytes() int64
 }
 
 // PingLookup reads the DURABLE ping projection. The engine needs it because a
@@ -2067,6 +2070,7 @@ func (e *Engine) abandonDormant(ctx context.Context, runID string, archive bool)
 	if err := e.AppendEvents(ctx, runID, end); err != nil {
 		return v, false, err
 	}
+	e.dropUncut(runID)
 	if archive {
 		e.settling[runID] = true
 	}

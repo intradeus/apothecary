@@ -166,6 +166,7 @@ func diffState(live, rep *runcore.State) []string {
 		{"heads", live.Heads, rep.Heads},
 		{"parked", storedPark(live.Parked), rep.Parked},
 		{"continuing", live.Continuing, rep.Continuing},
+		{"startedSeq", live.StartedSeq, rep.StartedSeq},
 		{"chainMerged", live.ChainMerged, rep.ChainMerged},
 		{"parkSince", storedSince(live.ParkSince), rep.ParkSince},
 		{"anyStarted", live.AnyStarted, rep.AnyStarted},

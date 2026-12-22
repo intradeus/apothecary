@@ -223,6 +223,7 @@ type transcript struct {
 	lastDelta time.Time
 
 	tools   map[string]*event.AgentTool
+	spools  map[string]*toolSpool // by call, beside tools
 	order   []string
 	lastPln string
 	// finished holds calls that reported completed (or failed) but are not
@@ -237,7 +238,7 @@ type transcript struct {
 
 func (x *exec) newTranscript(stageID string, iter int) *transcript {
 	return &transcript{x: x, st: stageID, iter: iter, tools: map[string]*event.AgentTool{},
-		finished: map[string]bool{}, recorded: map[string]bool{}}
+		spools: map[string]*toolSpool{}, finished: map[string]bool{}, recorded: map[string]bool{}}
 }
 
 func (t *transcript) publish(d LiveDelta) {
@@ -283,10 +284,10 @@ func (t *transcript) handle(ev agentport.AgentEvent) error {
 		cur := t.tools[ev.Tool.ID]
 		if cur == nil {
 			cur = &event.AgentTool{StageID: t.st, Attempt: t.iter, ToolCallID: ev.Tool.ID}
-			t.tools[ev.Tool.ID] = cur
+			t.tools[ev.Tool.ID], t.spools[ev.Tool.ID] = cur, &toolSpool{}
 			t.order = append(t.order, ev.Tool.ID)
 		}
-		mergeTool(cur, ev.Tool, ev.Turn)
+		mergeTool(cur, t.spools[ev.Tool.ID], ev.Tool, ev.Turn)
 		cur.Cursor = t.cursor
 		snap := *cur
 		snap.Input, snap.Output = t.x.redact.Scrub(snap.Input), t.x.redact.Scrub(snap.Output)
@@ -355,7 +356,9 @@ func (t *transcript) handle(ev agentport.AgentEvent) error {
 		}
 		return nil
 	case agentport.AgentEvNotice:
-		if err := t.flushAll(); err != nil {
+		// A notice ends no call: one still open (a gap, a muted session's
+		// news) may yet finish, and the turn's end records any that never do.
+		if err := t.settle(); err != nil {
 			return err
 		}
 		return t.x.append(&event.AgentNotice{StageID: t.st, Attempt: t.iter, Cursor: t.cursor, Text: ev.Text})
@@ -363,7 +366,7 @@ func (t *transcript) handle(ev agentport.AgentEvent) error {
 	return nil
 }
 
-func mergeTool(cur *event.AgentTool, u *agentport.AgentTool, turn string) {
+func mergeTool(cur *event.AgentTool, sp *toolSpool, u *agentport.AgentTool, turn string) {
 	if turn != "" {
 		cur.Turn = turn
 	}
@@ -391,6 +394,67 @@ func mergeTool(cur *event.AgentTool, u *agentport.AgentTool, turn string) {
 			cur.Diffs = append(cur.Diffs, event.AgentDiff{Path: d.Path, OldText: d.OldText, NewText: d.NewText})
 		}
 	}
+	mergeCut(cur, sp, u)
+}
+
+// toolSpool is what a call's spool file holds: its path, once a write
+// succeeded, and which payloads it holds no copy of as the call last
+// reported them (that report cut nothing, or its write failed: the file
+// keeps an earlier copy, if any).
+type toolSpool struct {
+	path                 string
+	input, output, diffs bool // stale
+}
+
+// mergeCut folds an update's cut sizes into the call's: a payload the update
+// replaces takes the update's size with it (none: it came whole), one it
+// does not report keeps its own. The spool is the call's own file, named
+// only while it holds every cut payload as the call last reported it: an
+// earlier copy read back would pass for the whole of a later one.
+func mergeCut(cur *event.AgentTool, sp *toolSpool, u *agentport.AgentTool) {
+	c := u.Cut
+	if c == nil {
+		c = &agentport.ToolCut{}
+	}
+	if c.Spool != "" {
+		sp.path = c.Spool
+	}
+	stale := c.Spool == ""
+	if u.Input != "" {
+		sp.input = stale
+	}
+	if u.Output != "" {
+		sp.output = stale
+	}
+	if len(u.Diffs) > 0 {
+		sp.diffs = stale
+	}
+	if cur.Cut == nil {
+		if u.Cut == nil {
+			return
+		}
+		cur.Cut = &event.ToolCut{}
+	}
+	if u.Input != "" {
+		cur.Cut.InputBytes = c.InputBytes
+	}
+	if u.Output != "" {
+		cur.Cut.OutputBytes = c.OutputBytes
+	}
+	if len(u.Diffs) > 0 {
+		cur.Cut.Diffs = nil
+		for _, d := range c.Diffs {
+			cur.Cut.Diffs = append(cur.Cut.Diffs, event.DiffCut{OldBytes: d.OldBytes, NewBytes: d.NewBytes})
+		}
+	}
+	if cur.Cut.InputBytes == 0 && cur.Cut.OutputBytes == 0 && len(cur.Cut.Diffs) == 0 {
+		cur.Cut = nil
+		return
+	}
+	cur.Cut.Spool = sp.path
+	if cur.Cut.InputBytes > 0 && sp.input || cur.Cut.OutputBytes > 0 && sp.output || len(cur.Cut.Diffs) > 0 && sp.diffs {
+		cur.Cut.Spool = ""
+	}
 }
 
 // flushText records the open text segment — after the calls that finished
@@ -407,11 +471,13 @@ func (t *transcript) flushText() error {
 	if t.segThink {
 		limit = maxThoughtText
 	}
-	if len(text) > limit {
-		text = text[:limit] + "\n… [truncated]"
-	}
 	m := &event.AgentMessage{StageID: t.st, Attempt: t.iter, Turn: t.segTurn, Segment: t.seg,
 		Text: text, Thought: t.segThink, Cursor: t.cursor}
+	if len(text) > limit {
+		// The log keeps the head; the session history, the whole.
+		m.Text = text[:limit] + "\n… [truncated]"
+		m.Truncated, m.Bytes, m.Uncut = true, len(text), t.x.keepUncut(text)
+	}
 	t.seg = ""
 	t.buf.Reset()
 	if strings.TrimSpace(m.Text) == "" {
@@ -447,6 +513,7 @@ func (t *transcript) flushTool(id string) error {
 		return nil
 	}
 	delete(t.tools, id)
+	delete(t.spools, id)
 	delete(t.finished, id)
 	t.recorded[id] = true
 	for i, o := range t.order {
@@ -474,15 +541,16 @@ func (t *transcript) flushAll() error {
 
 // prompted records what the engine sent the agent.
 func (x *exec) prompted(stageID string, iter int, kind, text string) error {
-	return x.append(promptedEvent(stageID, iter, kind, text))
+	return x.append(x.promptedEvent(stageID, iter, kind, text))
 }
 
 // promptedEvent is the agent_prompted recording text, cut to what the log
-// keeps.
-func promptedEvent(stageID string, iter int, kind, text string) *event.AgentPrompted {
+// keeps; the whole of a text it cuts goes to the uncut store.
+func (x *exec) promptedEvent(stageID string, iter int, kind, text string) *event.AgentPrompted {
 	p := &event.AgentPrompted{StageID: stageID, Attempt: iter, Kind: kind, Text: text}
 	if len(p.Text) > maxPromptText {
 		p.Text, p.Truncated = p.Text[:maxPromptText], true
+		p.Bytes, p.Uncut = len(text), x.keepUncut(text)
 	}
 	return p
 }

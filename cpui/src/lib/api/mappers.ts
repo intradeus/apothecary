@@ -233,7 +233,7 @@ const PING_TYPES: PingType[] = [
 ];
 const PING_STATUSES: PingStatus[] = ['pending', 'answered', 'withdrawn'];
 const PORTS: Port[] = ['repository', 'provisioner', 'harness', 'ticketsource'];
-const SNAPSHOT_KINDS: SnapshotKind[] = ['output', 'log', 'ping_file'];
+const SNAPSHOT_KINDS: SnapshotKind[] = ['output', 'log', 'ping_file', 'session'];
 const SERVICE_STATES: ServiceState[] = [
 	'stopped',
 	'starting',

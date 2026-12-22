@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Record (DESIGN §6): everything this run put on the record — each stage
 	// attempt's declared outputs and log (captured on success and failure),
-	// and the files you attached. Snapshots outlive the workspace.
+	// each agent attempt's session history, and the files you attached.
+	// Snapshots outlive the workspace.
 	import { t } from '$lib/i18n/index.svelte';
 	import { api } from '$lib/api';
 	import { to } from '$lib/core/urls';
@@ -16,7 +17,7 @@
 
 	let { rs }: { rs: RunStore } = $props();
 
-	type Kind = 'output' | 'log' | 'attachment';
+	type Kind = 'output' | 'log' | 'session' | 'attachment';
 	interface Row {
 		id: string;
 		filename: string;
@@ -41,15 +42,17 @@
 		const rows: Row[] = rs.snapshots.map((sn) => ({
 			id: sn.id,
 			filename: sn.filename,
-			kind: sn.kind === 'log' ? 'log' : 'output',
+			kind: sn.kind === 'log' || sn.kind === 'session' ? sn.kind : 'output',
 			snapshot: true,
 			ref: sn.stageId && sn.attempt ? attemptRef(sn.stageId, sn.attempt) : undefined,
 			label:
 				sn.kind === 'log'
 					? t('runview.record.lbl_log')
-					: sn.kind === 'ping_file'
-						? t('runview.record.lbl_ping_file')
-						: (sn.name ?? t('runview.record.lbl_output')),
+					: sn.kind === 'session'
+						? t('runview.record.lbl_session')
+						: sn.kind === 'ping_file'
+							? t('runview.record.lbl_ping_file')
+							: (sn.name ?? t('runview.record.lbl_output')),
 			source:
 				sn.kind === 'ping_file'
 					? t('runview.record.src_ping')
@@ -80,7 +83,12 @@
 	});
 	const rows = $derived(filter ? all.filter((r) => r.kind === filter) : all);
 	const n = (k: Kind) => all.filter((r) => r.kind === k).length;
-	const hue: Record<Kind, Hue> = { output: 'accent', log: 'accent-2', attachment: 'brand' };
+	const hue: Record<Kind, Hue> = {
+		output: 'accent',
+		log: 'accent-2',
+		session: 'running',
+		attachment: 'brand'
+	};
 </script>
 
 <div class="view">
@@ -94,6 +102,7 @@
 				{ value: '', label: t('runview.record.all'), count: all.length },
 				{ value: 'output', label: t('runview.record.outputs'), count: n('output') },
 				{ value: 'log', label: t('runview.record.logs'), count: n('log') },
+				{ value: 'session', label: t('runview.record.sessions'), count: n('session') },
 				{ value: 'attachment', label: t('runview.record.attachments'), count: n('attachment') }
 			]}
 		/>

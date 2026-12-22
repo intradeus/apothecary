@@ -85,7 +85,7 @@ describe('TimelineView', () => {
 			const link = screen.getByRole('link', { name: 'open' });
 			expect(link).toHaveAttribute(
 				'href',
-				`/artifacts-library/snap-1?run=${RUN}&kind=output,log,ping_file&order=asc`
+				`/artifacts-library/snap-1?run=${RUN}&kind=output,log,ping_file,session&order=asc`
 			);
 			expect(link).not.toHaveAttribute('target');
 		});

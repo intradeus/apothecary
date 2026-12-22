@@ -16565,7 +16565,7 @@ paths:
       x-apothecary-action: run:read
   /api/runs/{id}/files.zip:
     get:
-      description: outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/ and attachments/. A file whose content is no longer stored is left out and named in MISSING.txt.
+      description: outputs/<stage>-<attempt>/, logs/<stage>-<attempt>/, sessions/<stage>-<attempt>/ (agent session histories) and attachments/. A file whose content is no longer stored is left out and named in MISSING.txt.
       operationId: downloadRunFiles
       parameters:
         - in: path
@@ -19450,7 +19450,7 @@ paths:
           name: stage
           schema:
             type: string
-        - description: output (default), log, ping_file; comma-separated
+        - description: output (default), log, ping_file, session (agent session histories); comma-separated
           in: query
           name: kind
           schema:

@@ -18,7 +18,10 @@ export interface Attachment {
 	chat?: 'takeover' | 'ask';
 }
 
-export type SnapshotKind = 'output' | 'log' | 'ping_file';
+/** output: a stage's declared output; log: an attempt's log; ping_file: a
+ *  file a ping showed; session: an agent attempt's whole session history
+ *  (JSON Lines). */
+export type SnapshotKind = 'output' | 'log' | 'ping_file' | 'session';
 
 /** An engine-captured, immutable record of workspace content. Outlives the
  *  run; content may expire under retention while the record remains. */

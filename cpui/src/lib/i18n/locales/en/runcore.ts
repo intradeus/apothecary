@@ -565,6 +565,7 @@ export default {
 	// Timeline event descriptions
 	'run.event.capturedPing': 'captured {path} for a ping (as shown to you)',
 	'run.event.log': 'log',
+	'run.event.session': 'the session history',
 	'run.event.output': 'output {name}',
 	'run.event.captured': '{stage} (attempt {attempt}) captured {what}{where}',
 	'run.event.runCreated': 'run created — “{title}” (flow {flow})',
