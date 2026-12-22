@@ -52,7 +52,11 @@ before.
 Object storage has no rename and no settable mtime. Freshness is the
 object's `LastModified`; `Refresh` copies the object onto itself
 (`MetadataDirective=REPLACE`, a `retained-at` value: a self-copy must change
-something), which sets it to the store's now.
+something), which sets it to the store's now. The copy's
+`x-amz-copy-source` is percent-encoded byte by byte (all but unreserved
+characters and the separating slashes): the store URL-decodes it and the
+SDK sends it as given, so a prefix such as `tenant%2Fprod` or one with a
+`+` or a space would otherwise copy from another key.
 
 The guarantee to keep: a `Retain` that returns nil is never followed by
 the sweep deleting that blob. The protocol:
@@ -61,9 +65,7 @@ the sweep deleting that blob. The protocol:
   past the grace, create its claim key with `If-None-Match: *` (another
   sweep's claim skips the blob), `HEAD` the claim and the blob, and delete
   the blob only if it is older than the claim's own `LastModified` minus
-  the grace — both store clocks, so engine/store skew only affects the
-  shortlist, which is re-checked under the claim. The blob is deleted
-  **before** the claim.
+  the grace. The blob is deleted **before** the claim.
 - **Retain:** refresh **first**, then look for a claim; while one younger
   than the stale bound exists, poll until it is gone; then `Blobs.Retain`
   opens the blob, verified.
@@ -81,13 +83,30 @@ AWS, conditioning a delete on its modified time is for directory buckets
 only.
 
 **Crashed sweeps:** a claim older than ten minutes was left by a sweep
-that died (one blob's claim–check–delete takes milliseconds). `Retain`
-does not wait for it, and the next sweep deletes it and claims the blob
-afresh. This assumes one sweeper at a time, which holds: the engine is one
-pod (Recreate, one replica). Two concurrent sweeps settling the same stale
-claim could open a window; the provider must also support conditional
-writes (`If-None-Match`) — AWS S3, R2 and RustFS do, GCS interop is
-unverified.
+that died (one blob's claim–check–delete takes milliseconds, and its
+requests share one 30 s deadline). `Retain` does not wait for it, and the
+next sweep deletes it and claims the blob afresh. Only a key that is
+exactly `<prefix>/sweep/<sha>` is a claim: anything else under `sweep/` —
+an operator's file, a key with more segments, the keys of a store whose
+prefix is `<prefix>/sweep` — is never touched. This assumes one sweeper at
+a time, which holds: the engine is one pod (Recreate, one replica). Two
+concurrent sweeps settling the same stale claim could open a window; the
+provider must also support conditional writes (`If-None-Match`) — AWS S3,
+R2 and RustFS do, GCS interop is unverified.
+
+**Clocks:** every age the protocol decides on is the store's clock read
+against itself, so the engine's clock may be off by any amount. The sweep's
+delete compares the blob's and the claim's `LastModified`. A claim's age
+is the `Date` of the response that read it (the `HEAD` in `Retain`, the
+list page in the sweep) minus its `LastModified`; the shortlist's cutoff
+is the list page's `Date` minus the grace. Only the comparison of a
+`LastModified` with a `Date` crosses clocks, and only the store's own (two
+nodes of a clustered store share NTP; a proxy that rewrites `Date` is
+not supported). A store that sends no `Date` proves no claim stale: the
+sweep leaves such a claim (and its blob) in place, and `Retain` waits
+until it has watched the same claim (same `LastModified`) for the stale
+bound on its own monotonic clock, by which time the claim is at least
+that old whatever either wall clock says.
 
 **Kept on purpose:** `Put` of bytes already stored returns without
 refreshing them, as on the volume, so a sweep can take an old orphan that a
@@ -143,9 +162,18 @@ rest go on, and the command fails at the end. It reads the bucket whatever
 - `s3blobs_test.go`: a fresh claim makes `Retain` wait for the sweep's
   decision either way; a stale claim is not waited for and the next sweep
   removes it, while a fresh one makes the sweep skip the blob; prefixes
-  keep stores apart and foreign keys are neither listed nor swept; the
-  spool holds no file; an unreachable store is never `ErrContentGone`; a
-  missing bucket refuses `New`.
+  keep stores apart and foreign keys are neither listed nor swept; only
+  `<prefix>/sweep/<sha>` is cleaned up, never a foreign key under `sweep/`
+  nor a store at `<prefix>/sweep` (`TestOnlyClaimsAreCleanedUp`); a prefix
+  of reserved or percent-encoded-looking characters puts, retains and
+  opens (`TestAPrefixOfReservedCharacters`); with the store's clock eleven
+  minutes behind or ahead of the engine's (a transport shifting `Date` and
+  every `LastModified`), a live claim still holds `Retain` and survives a
+  sweep, and a stale one still does not (`TestClaimAgeIsTheStoresClock`);
+  a store that sends no `Date` has `Retain` wait the stale bound itself and
+  the sweep leave the claim (`TestAStoreWithNoDate`); the spool holds no
+  file; an unreachable store is never `ErrContentGone`; a missing bucket
+  refuses `New`.
 - The volume's own tests are unchanged (tombs, `put-*` strays,
   `snapshot_list_test.go`), as are httpapi, engine and skillstore's.
 - `config/blobs_test.go` (every `APOTHECARY_BLOBS_*` rule),

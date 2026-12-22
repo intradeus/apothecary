@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"apothecary/internal/platform/filestore"
@@ -26,6 +28,22 @@ var _ filestore.Backend = (*Backend)(nil)
 
 func (b *Backend) key(sha string) string   { return b.prefix + sha[:2] + "/" + sha }
 func (b *Backend) claim(sha string) string { return b.prefix + "sweep/" + sha }
+
+// copySource is CopyObject's x-amz-copy-source for a key of the bucket. The
+// store URL-decodes it and the SDK sends it as given, so every byte but an
+// unreserved one or a separating slash is percent-encoded: a prefix holding
+// "%2F", "+" or a space names the same key it does in Put.
+func (b *Backend) copySource(key string) string {
+	var sb strings.Builder
+	for _, c := range []byte(b.bucket + "/" + key) {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-_.~/", c) >= 0 {
+			sb.WriteByte(c)
+		} else {
+			fmt.Fprintf(&sb, "%%%02X", c)
+		}
+	}
+	return sb.String()
+}
 
 // shaOf is the sha a key under the prefix stores, if it is a blob's:
 // claims, and anything else someone put beside the blobs, are not.
@@ -191,7 +209,7 @@ func (b *Backend) Refresh(sha string) error {
 	defer cancel()
 	_, err := b.client.CopyObject(ctx, &s3.CopyObjectInput{
 		Bucket: aws.String(b.bucket), Key: aws.String(b.key(sha)),
-		CopySource: aws.String(b.bucket + "/" + b.key(sha)),
+		CopySource: aws.String(b.copySource(b.key(sha))),
 		// A self-copy must change something to be allowed: the metadata.
 		MetadataDirective: types.MetadataDirectiveReplace,
 		Metadata:          map[string]string{"retained-at": time.Now().UTC().Format(time.RFC3339Nano)},
@@ -203,32 +221,55 @@ func (b *Backend) Refresh(sha string) error {
 	if err != nil {
 		return fmt.Errorf("blobs: refresh %s: %w", sha, err)
 	}
-	for {
-		held, err := b.held(sha)
+	// A claim the store's clock cannot prove stale (it sent no Date) is
+	// waited on until this process has watched that same claim for the
+	// stale bound on its own monotonic clock: by then it is at least that
+	// old, whatever either wall clock says.
+	var seen, since time.Time
+	for first := true; ; first = false {
+		at, held, err := b.held(sha)
 		if err != nil || !held {
 			return err
+		}
+		switch {
+		case first || !at.Equal(seen):
+			seen, since = at, time.Now()
+		case time.Since(since) >= b.staleAfter:
+			return nil
 		}
 		time.Sleep(b.poll)
 	}
 }
 
-// held reports whether a live sweep holds a claim on the blob; one older
-// than the stale bound was left by a sweep that died, and does not count.
-func (b *Backend) held(sha string) (bool, error) {
+// held reports whether a sweep may still hold a claim on the blob, and the
+// claim's time. A claim is dropped only when the store's own clock proves
+// it older than the stale bound: a sweep that died left it.
+func (b *Backend) held(sha string) (at time.Time, held bool, err error) {
 	ctx, cancel := meta()
 	defer cancel()
 	head, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(b.claim(sha))})
 	if status(err) == http.StatusNotFound {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("blobs: claim on %s: %w", sha, err)
+		return time.Time{}, false, fmt.Errorf("blobs: claim on %s: %w", sha, err)
 	}
-	return head.LastModified != nil && time.Since(*head.LastModified) < b.stale, nil
+	at = aws.ToTime(head.LastModified)
+	return at, !b.stale(head.LastModified, head.ResultMetadata), nil
 }
 
-// list pages through the keys under prefix.
-func (b *Backend) list(prefix string, each func(types.Object) error) error {
+// stale reports whether a claim the store stamped at is past the stale
+// bound by the Date the store sent with md: both times are the store's, so
+// the engine's clock, however far off, does not enter. No Date, or no
+// time on the claim, proves nothing.
+func (b *Backend) stale(at *time.Time, md middleware.Metadata) bool {
+	now, ok := awsmiddleware.GetServerTime(md)
+	return ok && at != nil && now.Sub(*at) >= b.staleAfter
+}
+
+// list pages through the keys under prefix, each with the store's time
+// (its Date) for the page it came in, zero when the store sent none.
+func (b *Backend) list(prefix string, each func(o types.Object, now time.Time) error) error {
 	pages := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.bucket), Prefix: aws.String(prefix),
 	})
@@ -239,11 +280,12 @@ func (b *Backend) list(prefix string, each func(types.Object) error) error {
 		if err != nil {
 			return fmt.Errorf("blobs: list: %w", err)
 		}
+		now, _ := awsmiddleware.GetServerTime(page.ResultMetadata)
 		for _, o := range page.Contents {
 			if o.Key == nil || o.LastModified == nil {
 				continue
 			}
-			if err := each(o); err != nil {
+			if err := each(o, now); err != nil {
 				return err
 			}
 		}
@@ -253,7 +295,7 @@ func (b *Backend) list(prefix string, each func(types.Object) error) error {
 
 // List lists the blobs under the prefix, claims and foreign keys left out.
 func (b *Backend) List(each func(sha string, modified time.Time) error) error {
-	return b.list(b.prefix, func(o types.Object) error {
+	return b.list(b.prefix, func(o types.Object, _ time.Time) error {
 		if sha, ok := b.shaOf(*o.Key); ok {
 			return each(sha, *o.LastModified)
 		}
@@ -268,8 +310,13 @@ func (b *Backend) List(each func(sha string, modified time.Time) error) error {
 // clock — and deletes the blob before the claim, so a Retain that saw no
 // claim also refreshed before this read.
 func (b *Backend) Sweep(live map[string]bool, grace time.Duration) (removed int, err error) {
-	if err := b.list(b.prefix+"sweep/", func(o types.Object) error {
-		if time.Since(*o.LastModified) >= b.stale {
+	claims := b.prefix + "sweep/"
+	if err := b.list(claims, func(o types.Object, now time.Time) error {
+		// Only <prefix>/sweep/<sha> is a claim: anything else under it —
+		// an operator's file, the keys of a store at <prefix>/sweep — is
+		// not this store's to delete.
+		sha, _ := strings.CutPrefix(*o.Key, claims)
+		if filestore.ValidSHA(sha) && !now.IsZero() && now.Sub(*o.LastModified) >= b.staleAfter {
 			// Its blob is listed below and claimed afresh.
 			b.delete(*o.Key)
 		}
@@ -277,10 +324,13 @@ func (b *Backend) Sweep(live map[string]bool, grace time.Duration) (removed int,
 	}); err != nil {
 		return 0, err
 	}
-	cutoff := time.Now().Add(-grace)
-	err = b.list(b.prefix, func(o types.Object) error {
+	err = b.list(b.prefix, func(o types.Object, now time.Time) error {
+		if now.IsZero() {
+			// The shortlist only: settle decides on the store's times.
+			now = time.Now()
+		}
 		sha, ok := b.shaOf(*o.Key)
-		if !ok || live[sha] || !o.LastModified.Before(cutoff) {
+		if !ok || live[sha] || !o.LastModified.Before(now.Add(-grace)) {
 			return nil
 		}
 		if b.settle(sha, grace) {

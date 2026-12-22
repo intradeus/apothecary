@@ -50,10 +50,11 @@ type Backend struct {
 	bucket string
 	prefix string // "" or ending in "/"
 	spool  string
-	// stale is how old a claim must be to have been left by a sweep that
-	// died: Retain stops waiting for it and the next sweep removes it. One
-	// blob's claim, check and delete take milliseconds.
-	stale time.Duration
+	// staleAfter is how old, by the store's clock, a claim must be to have
+	// been left by a sweep that died: Retain stops waiting for it and the
+	// next sweep removes it. One blob's claim, check and delete take
+	// milliseconds, bounded by metaTimeout.
+	staleAfter time.Duration
 	// poll is how often Retain looks again at a claim it waits for.
 	poll time.Duration
 }
@@ -112,7 +113,7 @@ func New(ctx context.Context, cfg Config) (*Backend, error) {
 	})
 	b := &Backend{
 		client: client, bucket: cfg.Bucket, spool: cfg.SpoolDir,
-		stale: 10 * time.Minute, poll: 100 * time.Millisecond,
+		staleAfter: 10 * time.Minute, poll: 100 * time.Millisecond,
 	}
 	if p := strings.Trim(cfg.Prefix, "/"); p != "" {
 		b.prefix = p + "/"

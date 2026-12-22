@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +120,7 @@ func TestAStaleClaimIsSettled(t *testing.T) {
 	if !blobs.Has(sha) {
 		t.Fatal("a claimed blob went")
 	}
-	b.stale = time.Second
+	b.staleAfter = time.Second
 	start := time.Now()
 	if err := blobs.Retain(sha); err != nil {
 		t.Fatal(err)
@@ -171,6 +174,213 @@ func TestPrefixesAndForeignKeys(t *testing.T) {
 	}
 	if n := aws.ToInt32(out.KeyCount); n != 5 {
 		t.Errorf("%d keys left, want the 4 foreign ones and a/b's blob", n)
+	}
+}
+
+// Only <prefix>/sweep/<sha> is a claim the sweep may clean up: an
+// operator's file under sweep/, a key with more segments, and the blobs and
+// claims of a store whose prefix is <prefix>/sweep all stay, however old.
+func TestOnlyClaimsAreCleanedUp(t *testing.T) {
+	bucket := s3test.Bucket(t)
+	a, nested := open(t, bucket, "a"), open(t, bucket, "a/sweep")
+	a.staleAfter = time.Second
+	inA := filestore.NewBlobsOn(a, blobtest.Grace)
+	inNested := filestore.NewBlobsOn(nested, blobtest.Grace)
+	live := put(t, inNested, "a live blob of a/sweep/")
+	stale := put(t, inA, "a blob of a/ whose sweep died")
+	raw(t, a, a.claim(stale), nil)
+	foreign := []string{
+		"a/sweep/operator-readme", "a/sweep/" + stale + "/more", "a/sweep/" + strings.ToUpper(stale),
+		nested.claim(live),
+	}
+	for _, key := range foreign {
+		raw(t, a, key, []byte("not a's"))
+	}
+	time.Sleep(a.staleAfter + 1500*time.Millisecond)
+	if _, err := inA.Sweep(map[string]bool{stale: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !inNested.Has(live) {
+		t.Error("sweeping a/ took a blob of a/sweep/")
+	}
+	for _, key := range append(foreign, nested.key(live)) {
+		if _, err := a.client.HeadObject(context.Background(), &s3.HeadObjectInput{
+			Bucket: aws.String(bucket), Key: aws.String(key),
+		}); err != nil {
+			t.Errorf("%s: %v, want it left alone", key, err)
+		}
+	}
+	if _, err := a.client.HeadObject(context.Background(), &s3.HeadObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String(a.claim(stale)),
+	}); status(err) != http.StatusNotFound {
+		t.Errorf("a/'s own stale claim: %v, want it removed", err)
+	}
+}
+
+// A prefix holding what looks percent-encoded, or other reserved
+// characters, names the same keys in every call: Retain's self-copy
+// included, whose source the store URL-decodes.
+func TestAPrefixOfReservedCharacters(t *testing.T) {
+	for _, prefix := range []string{"tenant%2Fprod", "a b+c&d=e;f,g@h$i!j'k(l)m*n:o", "q?r#s/é%", "100%"} {
+		b := open(t, s3test.Bucket(t), prefix)
+		blobs := filestore.NewBlobsOn(b, time.Hour)
+		sha := put(t, blobs, "under "+prefix)
+		if _, err := b.client.HeadObject(context.Background(), &s3.HeadObjectInput{
+			Bucket: aws.String(b.bucket), Key: aws.String(prefix + "/" + sha[:2] + "/" + sha),
+		}); err != nil {
+			t.Errorf("%q: the blob is not at its literal key: %v", prefix, err)
+		}
+		if err := blobs.Retain(sha); err != nil {
+			t.Errorf("%q: Retain = %v", prefix, err)
+		}
+		data, err := blobs.Bytes(sha)
+		if err != nil || string(data) != "under "+prefix {
+			t.Errorf("%q: Bytes = %q, %v", prefix, data, err)
+		}
+	}
+}
+
+// skewed moves every time the store sends — its Date, Last-Modified and
+// the LastModified of listed and copied objects — by shift, as from a store
+// whose clock is that far off the engine's; noDate drops the Date instead.
+type skewed struct {
+	base   http.RoundTripper
+	shift  time.Duration
+	noDate bool
+}
+
+var xmlTime = regexp.MustCompile(`<LastModified>([^<]+)</LastModified>`)
+
+func (s skewed) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := s.base.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range []string{"Date", "Last-Modified"} {
+		if t, err := http.ParseTime(resp.Header.Get(h)); err == nil {
+			resp.Header.Set(h, t.Add(s.shift).UTC().Format(http.TimeFormat))
+		}
+	}
+	if s.noDate {
+		resp.Header.Del("Date")
+	}
+	if r.Method == http.MethodHead || resp.Body == nil {
+		return resp, nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	body = xmlTime.ReplaceAllFunc(body, func(m []byte) []byte {
+		t, err := time.Parse(time.RFC3339Nano, string(xmlTime.FindSubmatch(m)[1]))
+		if err != nil {
+			return m
+		}
+		return []byte("<LastModified>" + t.Add(s.shift).UTC().Format("2006-01-02T15:04:05.000Z") + "</LastModified>")
+	})
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return resp, nil
+}
+
+// skew has b talk to the store through s.
+func skew(b *Backend, s skewed) {
+	s.base = http.DefaultTransport.(*http.Transport).Clone()
+	o := b.client.Options()
+	o.HTTPClient = &http.Client{Transport: s}
+	b.client = s3.New(o)
+}
+
+// Claim age is the store's clock against itself: whichever way, and
+// however far, the engine's clock is off, a fresh claim holds Retain and
+// is not cleaned up, and a stale one is.
+func TestClaimAgeIsTheStoresClock(t *testing.T) {
+	for _, shift := range []time.Duration{-11 * time.Minute, 11 * time.Minute} {
+		t.Run(shift.String(), func(t *testing.T) {
+			b := open(t, s3test.Bucket(t), "")
+			skew(b, skewed{shift: shift})
+			blobs := filestore.NewBlobsOn(b, blobtest.Grace)
+			for _, kept := range []bool{true, false} {
+				sha := put(t, blobs, shift.String()+" kept="+strconv.FormatBool(kept))
+				raw(t, b, b.claim(sha), nil)
+				done := make(chan error, 1)
+				go func() { done <- blobs.Retain(sha) }()
+				select {
+				case err := <-done:
+					t.Fatalf("kept=%v: Retain returned under a live sweep's claim: %v", kept, err)
+				case <-time.After(5 * b.poll):
+				}
+				if _, err := blobs.Sweep(nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := b.client.HeadObject(context.Background(), &s3.HeadObjectInput{
+					Bucket: aws.String(b.bucket), Key: aws.String(b.claim(sha)),
+				}); err != nil {
+					t.Fatalf("kept=%v: a sweep took a live claim: %v", kept, err)
+				}
+				if !kept {
+					// The claiming sweep deletes the blob, then its claim.
+					remove(t, b, b.key(sha))
+				}
+				remove(t, b, b.claim(sha))
+				err := <-done
+				if kept && err != nil {
+					t.Errorf("claim released, blob kept: %v", err)
+				}
+				if !kept && !errors.Is(err, filestore.ErrContentGone) {
+					t.Errorf("claim released, blob deleted: Retain = %v", err)
+				}
+			}
+
+			sha := put(t, blobs, shift.String()+" a dead sweep's claim")
+			raw(t, b, b.claim(sha), nil)
+			b.staleAfter = time.Second
+			time.Sleep(b.staleAfter + 1500*time.Millisecond)
+			start := time.Now()
+			if err := blobs.Retain(sha); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(start); took > time.Second {
+				t.Errorf("Retain waited %v on a stale claim", took)
+			}
+			if _, err := blobs.Sweep(nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.client.HeadObject(context.Background(), &s3.HeadObjectInput{
+				Bucket: aws.String(b.bucket), Key: aws.String(b.claim(sha)),
+			}); status(err) != http.StatusNotFound {
+				t.Errorf("the stale claim is still there: %v", err)
+			}
+		})
+	}
+}
+
+// A store that sends no Date proves no claim stale: Retain waits until it
+// has watched the same claim for the stale bound itself, and the sweep
+// leaves the claim be.
+func TestAStoreWithNoDate(t *testing.T) {
+	b := open(t, s3test.Bucket(t), "")
+	skew(b, skewed{shift: -time.Hour, noDate: true})
+	b.staleAfter = time.Second
+	blobs := filestore.NewBlobsOn(b, blobtest.Grace)
+	sha := put(t, blobs, "no date")
+	raw(t, b, b.claim(sha), nil)
+	start := time.Now()
+	if err := blobs.Retain(sha); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took < b.staleAfter {
+		t.Errorf("Retain waited %v, less than the stale bound, on a claim it could not date", took)
+	}
+	if _, err := blobs.Sweep(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.client.HeadObject(context.Background(), &s3.HeadObjectInput{
+		Bucket: aws.String(b.bucket), Key: aws.String(b.claim(sha)),
+	}); err != nil {
+		t.Errorf("a claim with no proven age was removed: %v", err)
 	}
 }
 
