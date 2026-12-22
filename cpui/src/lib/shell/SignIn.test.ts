@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import type { Me } from '$lib/domain';
 import { session } from '$lib/app/session.svelte';
+import { settled } from '$test/fixtures/run-components';
 import { deferred } from '$test/helpers';
 import SignIn from './SignIn.svelte';
 
@@ -116,7 +117,7 @@ const waitsForAbort = (o: CredentialRequestOptions) =>
 		o.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
 	);
 
-function browser(autofill: boolean | undefined) {
+function browser(autofill: boolean | Promise<boolean> | undefined) {
 	const pkc = Object.assign(function () {}, {
 		...(autofill === undefined
 			? {}
@@ -277,6 +278,38 @@ describe('SignIn with a passkey', () => {
 		render(SignIn);
 		expect(await screen.findByText('passkeys are off')).toBeInTheDocument();
 		expect(api.auth.passkeyChallenge).toHaveBeenCalledOnce();
+	});
+
+	it('says a request the browser refuses outright, and asks no more', async () => {
+		browser(true);
+		get.mockRejectedValueOnce(new DOMException('bad rp id', 'SecurityError'));
+		get.mockImplementation(waitsForAbort);
+		render(SignIn);
+		expect(await screen.findByText('bad rp id')).toBeInTheDocument();
+		await settled();
+		expect(api.auth.passkeyChallenge).toHaveBeenCalledOnce();
+		expect(get).toHaveBeenCalledOnce();
+	});
+
+	it('arms no autofill under the button’s request, however late it is found', async () => {
+		const found = deferred<boolean>();
+		browser(found.promise);
+		const asked = deferred<unknown>();
+		get.mockReturnValueOnce(asked.promise).mockImplementation(waitsForAbort);
+		render(SignIn);
+		await userEvent.click(passkeyButton()!);
+		await waitFor(() => expect(get).toHaveBeenCalledOnce());
+
+		found.resolve(true);
+		await settled();
+		expect(get).toHaveBeenCalledOnce();
+		expect(api.auth.passkeyChallenge).toHaveBeenCalledOnce();
+
+		asked.reject(new DOMException('no', 'NotAllowedError'));
+		expect(await screen.findByText('Passkey sign-in was cancelled')).toBeInTheDocument();
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		expect(get.mock.calls[1][0].mediation).toBe('conditional');
+		expect(passkeyButton()).toBeEnabled();
 	});
 
 	it('arms the autofill again when its ceremony lapses', async () => {

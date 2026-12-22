@@ -212,8 +212,10 @@ describe('signing in with a passkey', () => {
 		get.mockResolvedValue(assertion);
 		vi.mocked(api.auth.passkeyLogin).mockResolvedValue(me({ name: 'Pk' }));
 		const onBegin = vi.fn();
-		await session.loginWithPasskey({ onBegin });
+		const onChosen = vi.fn(() => expect(api.auth.passkeyLogin).not.toHaveBeenCalled());
+		await session.loginWithPasskey({ onBegin, onChosen });
 		expect(onBegin).toHaveBeenCalledWith(120000);
+		expect(onChosen).toHaveBeenCalledOnce();
 		const arg = get.mock.calls[0][0];
 		expect(arg.mediation).toBeUndefined();
 		expect(arg.signal).toBeUndefined();
@@ -238,10 +240,16 @@ describe('signing in with a passkey', () => {
 	});
 
 	it('rejects a cancel without finishing', async () => {
+		const onChosen = vi.fn();
 		get.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
-		await expect(session.loginWithPasskey()).rejects.toMatchObject({ name: 'NotAllowedError' });
+		await expect(session.loginWithPasskey({ onChosen })).rejects.toMatchObject({
+			name: 'NotAllowedError'
+		});
 		get.mockResolvedValue(null);
-		await expect(session.loginWithPasskey()).rejects.toMatchObject({ name: 'NotAllowedError' });
+		await expect(session.loginWithPasskey({ onChosen })).rejects.toMatchObject({
+			name: 'NotAllowedError'
+		});
+		expect(onChosen).not.toHaveBeenCalled();
 		expect(api.auth.passkeyLogin).not.toHaveBeenCalled();
 		expect(session.me).toBeNull();
 	});

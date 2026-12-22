@@ -76,13 +76,16 @@ class Session {
 	/** Sign in with a passkey: begin a ceremony, let the browser ask for a
 	 *  passkey (in the login field's autofill when `conditional`), finish.
 	 *  `onBegin` hears how long the ceremony lives, so a conditional request
-	 *  can be re-armed when it lapses. A cancel rejects with the browser's
-	 *  error (core/webauthn: cancelled) and finishes nothing. */
+	 *  can be re-armed when it lapses; `onChosen`, that the browser gave a
+	 *  passkey and the engine is asked to finish with it. A cancel rejects
+	 *  with the browser's error (core/webauthn: cancelled) and finishes
+	 *  nothing. */
 	async loginWithPasskey(
 		opts: {
 			conditional?: boolean;
 			signal?: AbortSignal;
 			onBegin?: (timeoutMs?: number) => void;
+			onChosen?: () => void;
 		} = {}
 	) {
 		const { ceremony, options } = await api.auth.passkeyChallenge();
@@ -93,6 +96,7 @@ class Session {
 			...(opts.signal ? { signal: opts.signal } : {})
 		})) as PublicKeyCredential | null;
 		if (!credential) throw new DOMException('no passkey was chosen', 'NotAllowedError');
+		opts.onChosen?.();
 		this.me = await api.auth.passkeyLogin(ceremony, assertionJSON(credential));
 	}
 

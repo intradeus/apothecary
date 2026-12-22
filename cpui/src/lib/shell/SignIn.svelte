@@ -22,7 +22,8 @@
 
 	// The autofill's conditional request. One at a time: it is aborted when
 	// its ceremony lapses (and armed again), before the button's own request,
-	// and when the page goes.
+	// and when the page goes; and none is armed while the button's request
+	// owns the browser (a second one is refused as already pending).
 	let autofill = false;
 	let gone = false;
 	let pending: AbortController | null = null;
@@ -36,25 +37,29 @@
 
 	function arm() {
 		disarm();
-		if (gone || !autofill) return;
+		if (gone || !autofill || pkBusy) return;
 		const ctl = new AbortController();
 		pending = ctl;
-		let begun = false;
+		let chosen = false;
 		session
 			.loginWithPasskey({
 				conditional: true,
 				signal: ctl.signal,
 				onBegin: (ms) => {
-					begun = true;
 					if (ms && !ctl.signal.aborted) lapse = setTimeout(arm, ms);
-				}
+				},
+				onChosen: () => (chosen = true)
 			})
 			.catch((err) => {
 				if (ctl.signal.aborted) return; // ours: whoever aborted it goes on
 				if (!cancelled(err)) pkError = errorMessage(err);
-				// A failed attempt: offer the autofill again. No ceremony at
-				// all (passkeys off, throttled): stop, or it would ask forever.
-				if (begun) arm();
+				// Offer the autofill again after an attempt that failed: the
+				// engine refused the passkey (its throttle bounds those), or the
+				// person dismissed the prompt. Anything else would fail the same
+				// way at once, and ask the engine for ceremonies forever: no
+				// ceremony at all (passkeys off, throttled), or the browser
+				// refusing the request itself (SecurityError, OperationError…).
+				if (chosen || (err as { name?: unknown } | null)?.name === 'NotAllowedError') arm();
 			});
 	}
 
@@ -72,17 +77,18 @@
 	});
 
 	async function withPasskey() {
-		disarm();
 		pkBusy = true;
+		disarm();
 		pkError = '';
 		try {
 			await session.loginWithPasskey();
+			return;
 		} catch (err) {
 			pkError = cancelled(err) ? t('auth.signIn.passkeyCancelled') : errorMessage(err);
-			arm();
 		} finally {
 			pkBusy = false;
 		}
+		arm(); // a failed attempt: the autofill may ask again
 	}
 
 	async function submit(e: SubmitEvent) {
