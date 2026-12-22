@@ -340,8 +340,12 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 
 	// File stores (DESIGN-FILES): one content-addressed blob store, two typed
 	// stores over it — attachments (upload policy) and snapshots (capture
-	// policy, its rows a projection of snapshot_captured).
-	blobs := filestore.NewBlobs(boot.RunsDir)
+	// policy, its rows a projection of snapshot_captured). The blobs live on
+	// the runs volume unless an S3 bucket is configured.
+	blobs, err := openBlobs(ctx, boot)
+	if err != nil {
+		return nil, nil, err
+	}
 	attachments := filestore.NewAttachments(store, blobs, boot.UploadMaxBytes, boot.UploadMimeAllow)
 	snapshots := filestore.NewSnapshots(store, blobs, boot.SnapshotMaxBytes)
 	skillLib := skillstore.New(store, blobs)

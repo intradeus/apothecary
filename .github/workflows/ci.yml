@@ -228,8 +228,8 @@ jobs:
         with:
           version: 3.54.0 # .devcontainer/Dockerfile TASK_VERSION
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      # Unit and Postgres-backed tests in one pass (TEST_POSTGRES=1: throwaway
-      # containers), so the floor counts both.
+      # Unit, Postgres- and RustFS-backed tests in one pass (TEST_POSTGRES=1,
+      # TEST_S3=1: throwaway containers), so the floor counts them all.
       - run: task go:test
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: '!cancelled() && github.ref == ''refs/heads/main'' && steps.gocache.outputs.cache-hit != ''true'''

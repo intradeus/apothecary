@@ -9,10 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/url"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -757,7 +757,7 @@ type SnapshotStore interface {
 	Bytes(ctx context.Context, id string) ([]byte, filestore.Snapshot, error)
 	// Open is a verified handle on a snapshot's bytes; ErrContentGone when
 	// retention swept them.
-	Open(ctx context.Context, id string) (*os.File, filestore.Snapshot, error)
+	Open(ctx context.Context, id string) (io.ReadSeekCloser, filestore.Snapshot, error)
 	// MaxBytes is the most a capture keeps; a session history is fitted
 	// to it rather than tail-truncated.
 	MaxBytes() int64

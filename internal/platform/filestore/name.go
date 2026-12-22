@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -60,20 +59,31 @@ func UniqueName(name string, taken map[string]bool) string {
 	return out
 }
 
-// detectMime resolves the best content type for a stored file: a specific
-// declared type wins, else content sniffing, else the extension, else
-// octet-stream. The result is allowlist-checked by the caller.
-func detectMime(path, filename, declared string) string {
+// sniffLen is how much of a file content sniffing reads
+// (http.DetectContentType's window).
+const sniffLen = 512
+
+// sniffHead keeps the first sniffLen bytes written to it: an upload's head,
+// captured as it streams into the blob store, for detectMime.
+type sniffHead []byte
+
+func (h *sniffHead) Write(p []byte) (int, error) {
+	if room := sniffLen - len(*h); room > 0 {
+		*h = append(*h, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// detectMime resolves the best content type for a stored file from its
+// first bytes (head): a specific declared type wins, else content sniffing,
+// else the extension, else octet-stream. The result is allowlist-checked by
+// the caller.
+func detectMime(head []byte, filename, declared string) string {
 	if d := strings.TrimSpace(strings.Split(declared, ";")[0]); d != "" && d != "application/octet-stream" {
 		return d
 	}
-	if f, err := os.Open(path); err == nil {
-		buf := make([]byte, 512)
-		n, _ := f.Read(buf)
-		f.Close()
-		if ct := http.DetectContentType(buf[:n]); ct != "application/octet-stream" {
-			return strings.TrimSpace(strings.Split(ct, ";")[0])
-		}
+	if ct := http.DetectContentType(head); ct != "application/octet-stream" {
+		return strings.TrimSpace(strings.Split(ct, ";")[0])
 	}
 	if ext := filepath.Ext(filename); ext != "" {
 		if ct := mime.TypeByExtension(ext); ct != "" {

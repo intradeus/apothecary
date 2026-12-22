@@ -1,0 +1,34 @@
+# File blobs (uploads, snapshots, skill files) in an S3-compatible bucket
+# instead of on the runs volume, which still holds exec logs, markers and
+# the blob spool. Here an in-cluster RustFS, addressed path-style, with a
+# key pair from a Secret of your own; the bucket must exist:
+#
+#   kubectl -n apothecary create secret generic apothecaryd-blobs \
+#     --from-literal=APOTHECARY_BLOBS_S3_ACCESS_KEY_ID=… \
+#     --from-literal=APOTHECARY_BLOBS_S3_SECRET_ACCESS_KEY=…
+#
+# On AWS S3 with IRSA instead: no endpoint, no pathStyle, no existingSecret,
+# the bucket's region, and the role on the engine's service account:
+#
+#   engine:
+#     blobs:
+#       s3: { region: eu-west-3, bucket: my-apothecary-blobs }
+#     serviceAccount:
+#       annotations:
+#         eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/apothecary-blobs
+#
+# An install with blobs on its volume already: backend filesystem first,
+# then `apothecaryd blobs copy` (docs/notes/2026-12-22-file-blobs-can-live-in-object-storage.md).
+masterKey: ci-placeholder
+postgres:
+  password: ci-placeholder
+
+engine:
+  blobs:
+    backend: s3
+    s3:
+      endpoint: http://rustfs.storage.svc:9000
+      bucket: apothecary-blobs
+      prefix: prod
+      pathStyle: true
+      existingSecret: apothecaryd-blobs

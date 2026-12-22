@@ -3,7 +3,7 @@ package filestore
 import (
 	"context"
 	"fmt"
-	"os"
+	"io"
 	"time"
 )
 
@@ -167,7 +167,7 @@ func (s *Snapshots) Get(ctx context.Context, id string) (Snapshot, error) {
 
 // Open returns a verified, seekable handle for streaming; ErrContentGone
 // when retention swept the bytes (the metadata still stands).
-func (s *Snapshots) Open(ctx context.Context, id string) (*os.File, Snapshot, error) {
+func (s *Snapshots) Open(ctx context.Context, id string) (io.ReadSeekCloser, Snapshot, error) {
 	snap, err := s.db.GetSnapshot(ctx, id)
 	if err != nil {
 		return nil, Snapshot{}, err

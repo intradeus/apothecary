@@ -67,6 +67,10 @@ type Boot struct {
 	// A repo asking for the door while it is closed is refused at provision
 	// with both ways out named. Any other value refuses to boot.
 	WorkspaceDocker string
+	// Blobs is where file blobs live (snapshots, attachments, skill files):
+	// the runs volume, or an S3-compatible bucket.
+	Blobs Blobs
+
 	// BrowserImage overrides the project browser's image
 	// (APOTHECARY_BROWSER_IMAGE), e.g. a mirror of it; default "" = the one
 	// the engine pins (browser.DefaultImage), which its session command
@@ -309,6 +313,9 @@ func FromEnv() (*Boot, error) {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
 			b.SnapshotMaxBytes = n
 		}
+	}
+	if err := b.blobsFromEnv(); err != nil {
+		return nil, err
 	}
 	b.PortAutoExpose = os.Getenv("APOTHECARY_PORT_AUTOEXPOSE") == "on"
 	switch b.WorkspaceDocker = strings.TrimSpace(os.Getenv("APOTHECARY_WORKSPACE_DOCKER")); b.WorkspaceDocker {
