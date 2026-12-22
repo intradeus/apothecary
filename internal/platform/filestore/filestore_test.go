@@ -374,10 +374,14 @@ func TestSnapshotContentExpiry(t *testing.T) {
 
 // --- helpers ----------------------------------------------------------------
 
+// fsDir and path reach the filesystem backend's on-disk layout.
+func (b *Blobs) fsDir() string          { return b.backend.(*FSBackend).dir }
+func (b *Blobs) path(sha string) string { return b.backend.(*FSBackend).path(sha) }
+
 func countBlobs(t *testing.T, b *Blobs) int {
 	t.Helper()
 	n := 0
-	_ = filepath.WalkDir(b.dir, func(path string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(b.fsDir(), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), "put-") {
 			n++
 		}
@@ -389,8 +393,8 @@ func countBlobs(t *testing.T, b *Blobs) int {
 // ageBlobs pushes every blob's mtime past the sweep grace window.
 func ageBlobs(t *testing.T, b *Blobs) {
 	t.Helper()
-	past := time.Now().Add(-2 * sweepGrace)
-	_ = filepath.WalkDir(b.dir, func(path string, d os.DirEntry, err error) error {
+	past := time.Now().Add(-2 * SweepGrace)
+	_ = filepath.WalkDir(b.fsDir(), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			_ = os.Chtimes(path, past, past)
 		}

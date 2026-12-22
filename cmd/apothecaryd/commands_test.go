@@ -97,7 +97,7 @@ func TestMainInProcess(t *testing.T) {
 
 func TestUsageNamesEveryCommand(t *testing.T) {
 	r := runMain(t, nil, "")
-	for _, cmd := range []string{"serve", "keygen", "validate", "rebuild-projections", "envcheck", "user", "shim-hash", "tools-hash", "version"} {
+	for _, cmd := range []string{"serve", "keygen", "validate", "rebuild-projections", "envcheck", "user", "blobs copy", "shim-hash", "tools-hash", "version"} {
 		if !strings.Contains(r.stderr, cmd) {
 			t.Errorf("usage does not mention %s:\n%s", cmd, r.stderr)
 		}

@@ -113,12 +113,20 @@ Kubernetes: `>=1.29.0-0`
 | assistant.storageClass | string | `""` | Storage class of those volumes; empty for the cluster default. |
 | assistant.tunnel | string | `"auto"` | How each pod's tunnel to its gateway gets WireGuard. `auto` probes the cluster once with a throwaway pod: the kernel's module when it makes a link in a user-namespaced pod, else `wireguard-go` on a TUN device. `kernel` never hands the pod a device; `userspace` always does (the kernel's link is still tried first). See docs/kubernetes.md, "The assistant's tunnel". |
 | assistant.tunResource | string | `""` | In userspace mode, an extended resource a device plugin serves that hands the tunnel `/dev/net/tun` as a device (e.g. `squat.ai/tun`). Empty mounts the node's device as a hostPath, which a runc node refuses for a user-namespaced pod when its `/dev` is devtmpfs. |
-| engine.runsDir.size | string | `"20Gi"` | The engine's runs volume: uploads, snapshots, exec logs, markers. |
+| engine.runsDir.size | string | `"20Gi"` | The engine's runs volume: exec logs, markers, the blob spool, and the file blobs (uploads, snapshots, skill files) unless engine.blobs puts them in a bucket. Needed either way. |
 | engine.runsDir.storageClass | string | `""` | Storage class; empty for the cluster default. |
 | engine.portAutoExpose | bool | `false` | Publish ports the workspace starts listening on without a click (with an apps domain). |
 | engine.uploads.maxBytes | string | `""` | Upload size cap in bytes; empty for 25 MiB. |
 | engine.uploads.mimeAllow | string | `""` | Allowed MIME types, comma-separated; empty for the engine's list. |
 | engine.uploads.snapshotMaxBytes | string | `""` | Cap for engine captures in bytes; empty for the upload cap. |
+| engine.blobs.backend | string | `""` | filesystem or s3; empty is s3 when a bucket is set, else filesystem. Set filesystem with a bucket to run `apothecaryd blobs copy` before switching. |
+| engine.blobs.s3.endpoint | string | `""` | The store's URL, e.g. http://rustfs.storage:9000; empty for AWS S3. |
+| engine.blobs.s3.region | string | `""` | Region; empty for us-east-1. |
+| engine.blobs.s3.bucket | string | `""` | The bucket; it must exist. |
+| engine.blobs.s3.prefix | string | `""` | A key prefix, so several installs can share a bucket. |
+| engine.blobs.s3.pathStyle | bool | `false` | Address the bucket in the path, as most self-hosted stores want. |
+| engine.blobs.s3.existingSecret | string | `""` | A Secret holding APOTHECARY_BLOBS_S3_ACCESS_KEY_ID and APOTHECARY_BLOBS_S3_SECRET_ACCESS_KEY; empty asks the pod's ambient credentials (IRSA, EKS pod identity, instance metadata). |
+| engine.serviceAccount.annotations | object | `{}` | Annotations on the engine's service account, e.g. eks.amazonaws.com/role-arn for IRSA access to the blob bucket. |
 | engine.extraEnv | object | `{}` | Any other APOTHECARY_* variable, e.g. APOTHECARY_WORKSPACE_DOCKER: "on" to hand a run's docker daemon to a docker-outside-of-docker devcontainer under privileged sandboxes too (auto, the default, does so only unprivileged). |
 | engine.resources | object | `{}` | The engine container's resources. |
 | engine.nodeSelector | object | `{}` | The engine pod's node selector. |

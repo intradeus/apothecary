@@ -219,7 +219,9 @@ assistant:
 # runs volume, so it never runs twice.
 engine:
   runsDir:
-    # -- The engine's runs volume: uploads, snapshots, exec logs, markers.
+    # -- The engine's runs volume: exec logs, markers, the blob spool, and
+    # the file blobs (uploads, snapshots, skill files) unless engine.blobs
+    # puts them in a bucket. Needed either way.
     size: 20Gi
     # -- Storage class; empty for the cluster default.
     storageClass: ""
@@ -233,6 +235,33 @@ engine:
     mimeAllow: ""
     # -- Cap for engine captures in bytes; empty for the upload cap.
     snapshotMaxBytes: ""
+  # Where the file blobs live: the runs volume (the default), or an
+  # S3-compatible bucket (AWS S3, R2, RustFS, ...). Moving a running install
+  # over: docs/notes/2026-12-22-file-blobs-can-live-in-object-storage.md.
+  blobs:
+    # -- filesystem or s3; empty is s3 when a bucket is set, else filesystem.
+    # Set filesystem with a bucket to run `apothecaryd blobs copy` before
+    # switching.
+    backend: ""
+    s3:
+      # -- The store's URL, e.g. http://rustfs.storage:9000; empty for AWS S3.
+      endpoint: ""
+      # -- Region; empty for us-east-1.
+      region: ""
+      # -- The bucket; it must exist.
+      bucket: ""
+      # -- A key prefix, so several installs can share a bucket.
+      prefix: ""
+      # -- Address the bucket in the path, as most self-hosted stores want.
+      pathStyle: false
+      # -- A Secret holding APOTHECARY_BLOBS_S3_ACCESS_KEY_ID and
+      # APOTHECARY_BLOBS_S3_SECRET_ACCESS_KEY; empty asks the pod's ambient
+      # credentials (IRSA, EKS pod identity, instance metadata).
+      existingSecret: ""
+  serviceAccount:
+    # -- Annotations on the engine's service account, e.g.
+    # eks.amazonaws.com/role-arn for IRSA access to the blob bucket.
+    annotations: {}
   # -- Any other APOTHECARY_* variable, e.g. APOTHECARY_WORKSPACE_DOCKER: "on"
   # to hand a run's docker daemon to a docker-outside-of-docker devcontainer
   # under privileged sandboxes too (auto, the default, does so only

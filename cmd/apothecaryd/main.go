@@ -6,6 +6,7 @@
 //	apothecaryd rebuild-projections
 //	apothecaryd envcheck -project <name|id>     environment compliance check against the live workspace
 //	apothecaryd user <list|reset-password|set-role>    accounts, from the terminal (a lockout's way back in)
+//	apothecaryd blobs copy                      copy the runs volume's blobs to the S3 bucket (idempotent, verified)
 //
 // -dev registers the fake kinds and seeds a dev project so a full flow runs
 // end-to-end with no real workspace/harness/repository host.
@@ -69,6 +70,8 @@ func main() {
 		err = cmdEnvcheck(os.Args[2:])
 	case "user":
 		err = cmdUser(os.Args[2:])
+	case "blobs":
+		err = cmdBlobs(os.Args[2:])
 	case "shim-hash":
 		// The shim source hash a published shim image must carry (CI passes it
 		// as SHIM_HASH; a Kubernetes sandbox's seeded shim is checked against it).
@@ -101,6 +104,7 @@ commands:
   rebuild-projections
   envcheck -project <name|id> [-configuration <name|id>] [-keep]
   user list | user reset-password <handle> | user set-role <handle> admin|member|guest
+  blobs copy                       copy the runs volume's blobs to the S3 bucket (APOTHECARY_BLOBS_S3_*)
   shim-hash                        print the shim source hash (for publishing shim images)
   tools-hash                       print the tools bundle hash (for publishing tools images)
   version`)

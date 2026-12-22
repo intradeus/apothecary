@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 )
 
@@ -161,11 +160,12 @@ func (s *Attachments) SaveImported(ctx context.Context, userID, remoteID, filena
 }
 
 func (s *Attachments) save(ctx context.Context, userID, remoteID, filename, declaredMime string, r io.Reader) (Attachment, error) {
-	sha, size, err := s.blobs.PutStream(r, s.max)
+	var head sniffHead
+	sha, size, err := s.blobs.PutStream(io.TeeReader(r, &head), s.max)
 	if err != nil {
 		return Attachment{}, err
 	}
-	mimeType := detectMime(s.blobs.path(sha), filename, declaredMime)
+	mimeType := detectMime(head, filename, declaredMime)
 	if !s.allow(mimeType) {
 		return Attachment{}, ErrMimeType
 	}
@@ -262,7 +262,7 @@ func (s *Attachments) Bytes(ctx context.Context, id string) ([]byte, Attachment,
 
 // Open returns a verified, seekable handle for streaming (the API byte
 // route); the caller closes it.
-func (s *Attachments) Open(ctx context.Context, id string) (*os.File, Attachment, error) {
+func (s *Attachments) Open(ctx context.Context, id string) (io.ReadSeekCloser, Attachment, error) {
 	a, err := s.db.GetAttachment(ctx, id)
 	if err != nil {
 		return nil, Attachment{}, err

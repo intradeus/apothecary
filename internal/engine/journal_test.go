@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -868,7 +868,7 @@ func (downSnapshots) Bytes(context.Context, string) ([]byte, filestore.Snapshot,
 	return nil, filestore.Snapshot{}, errors.New("db down")
 }
 
-func (downSnapshots) Open(context.Context, string) (*os.File, filestore.Snapshot, error) {
+func (downSnapshots) Open(context.Context, string) (io.ReadSeekCloser, filestore.Snapshot, error) {
 	return nil, filestore.Snapshot{}, errors.New("db down")
 }
 

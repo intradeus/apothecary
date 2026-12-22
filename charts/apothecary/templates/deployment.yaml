@@ -42,6 +42,11 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ include "apothecary.secretName" . }}
+            {{- with .Values.engine.blobs.s3.existingSecret }}
+            # APOTHECARY_BLOBS_S3_ACCESS_KEY_ID and _SECRET_ACCESS_KEY.
+            - secretRef:
+                name: {{ . | quote }}
+            {{- end }}
           env:
             - name: APOTHECARY_LISTEN
               value: "0.0.0.0:8080"
@@ -72,6 +77,35 @@ spec:
             {{- with .Values.engine.uploads.mimeAllow }}
             - name: APOTHECARY_UPLOAD_MIME_ALLOW
               value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.engine.blobs }}
+            {{- if and (eq .backend "s3") (not .s3.bucket) }}
+            {{- fail "engine.blobs.backend s3 needs engine.blobs.s3.bucket" }}
+            {{- end }}
+            {{- with .backend }}
+            - name: APOTHECARY_BLOBS_BACKEND
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .s3.endpoint }}
+            - name: APOTHECARY_BLOBS_S3_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .s3.region }}
+            - name: APOTHECARY_BLOBS_S3_REGION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .s3.bucket }}
+            - name: APOTHECARY_BLOBS_S3_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .s3.prefix }}
+            - name: APOTHECARY_BLOBS_S3_PREFIX
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .s3.pathStyle }}
+            - name: APOTHECARY_BLOBS_S3_PATH_STYLE
+              value: "on"
+            {{- end }}
             {{- end }}
             {{- with .Values.otel.endpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

@@ -82,29 +82,38 @@ func TestSafeNameStaysValidUTF8(t *testing.T) {
 }
 
 func TestDetectMime(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name string, data []byte) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	png := write("p", []byte("\x89PNG\r\n\x1a\n"))
-	opaque := write("o", []byte{0, 1, 2, 3, 4})
+	png := []byte("\x89PNG\r\n\x1a\n")
+	opaque := []byte{0, 1, 2, 3, 4}
 
-	for _, c := range []struct{ name, path, filename, declared, want string }{
+	for _, c := range []struct {
+		name                     string
+		head                     []byte
+		filename, declared, want string
+	}{
 		{"a specific declaration wins", opaque, "a.bin", "application/pdf; q=1", "application/pdf"},
 		{"octet-stream is no declaration", png, "a", "application/octet-stream", "image/png"},
 		{"nothing declared: sniff", png, "a", "", "image/png"},
 		{"unsniffable: the extension", opaque, "a.json", "", "application/json"},
 		{"unsniffable, no extension", opaque, "a", "", "application/octet-stream"},
 		{"unknown extension", opaque, "a.nosuchext", "", "application/octet-stream"},
-		{"unreadable file: the extension", filepath.Join(dir, "missing"), "a.json", "", "application/json"},
 	} {
-		if got := detectMime(c.path, c.filename, c.declared); got != c.want {
+		if got := detectMime(c.head, c.filename, c.declared); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The head an upload leaves for sniffing is its first bytes, however the
+// stream was cut into writes.
+func TestSniffHeadKeepsTheFirstBytes(t *testing.T) {
+	var h sniffHead
+	for _, p := range [][]byte{[]byte("\x89PNG"), bytes.Repeat([]byte("x"), sniffLen), []byte("tail")} {
+		if n, err := h.Write(p); n != len(p) || err != nil {
+			t.Fatalf("write = %d, %v", n, err)
+		}
+	}
+	if len(h) != sniffLen || !bytes.HasPrefix(h, []byte("\x89PNG")) {
+		t.Errorf("head = %d bytes, %q…", len(h), h[:8])
 	}
 }
 
@@ -150,7 +159,7 @@ func TestValidSHA(t *testing.T) {
 		good: true, "": false, "abc": false, strings.Repeat("A", 64): false,
 		strings.Repeat("g", 64): false, "../" + good[3:]: false,
 	} {
-		if got := validSHA(sha); got != want {
+		if got := ValidSHA(sha); got != want {
 			t.Errorf("validSHA(%q) = %v, want %v", sha, got, want)
 		}
 	}
@@ -216,7 +225,7 @@ func TestPutStreamLeavesNothingWhenTheReaderFails(t *testing.T) {
 	if _, _, err := b.PutStream(strings.NewReader("too large"), 3); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("over the cap = %v", err)
 	}
-	entries, err := os.ReadDir(b.dir)
+	entries, err := os.ReadDir(b.fsDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,8 +251,8 @@ func TestSweepAgesOutStrayTempFiles(t *testing.T) {
 	if _, err := b.Put([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-2 * sweepGrace)
-	stale, fresh, other := filepath.Join(b.dir, "put-old"), filepath.Join(b.dir, "put-new"), filepath.Join(b.dir, "unrelated")
+	old := time.Now().Add(-2 * SweepGrace)
+	stale, fresh, other := filepath.Join(b.fsDir(), "put-old"), filepath.Join(b.fsDir(), "put-new"), filepath.Join(b.fsDir(), "unrelated")
 	for _, p := range []string{stale, fresh, other} {
 		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)

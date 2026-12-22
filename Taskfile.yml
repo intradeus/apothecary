@@ -559,13 +559,15 @@ tasks:
   # --- go ---------------------------------------------------------------------
   go:test:
     deps: [pin:task]
-    desc: 'Every Go test, the Postgres-backed ones included, under the GO_COVER_MIN floor; pages in coverage/go/ (needs docker) — CI: go-test'
+    desc: 'Every Go test, the Postgres- and S3-backed ones included, under the GO_COVER_MIN floor; pages in coverage/go/ (needs docker) — CI: go-test'
     env:
       TEST_POSTGRES: '1'
+      TEST_S3: '1'
       # Tests that run the real shim as a subprocess build it to report here.
       APOTHECARY_COVERDIR: '{{.ROOT_DIR}}/coverage/go/subprocess'
     cmds:
       - task: pg:warm
+      - task: s3:warm
       - rm -rf coverage/go/subprocess && mkdir -p coverage/go/subprocess
       # -count=1: a cached package runs no subprocess, so its shim coverage
       # would vanish; and Go's test cache can't see the Postgres server.
@@ -576,9 +578,10 @@ tasks:
       - go run ./cmd/coverreport -profile coverage/go/profile.out -out coverage/go/index.html -min {{.GO_COVER_MIN}}
 
   go:test:run:
-    desc: 'Go tests, nothing running (the Postgres-backed ones skip); args go to go test: task go:test:run -- ./internal/engine/ -run TestX -v'
+    desc: 'Go tests, nothing running (the Postgres- and S3-backed ones skip); args go to go test: task go:test:run -- ./internal/engine/ -run TestX -v'
     env:
       TEST_POSTGRES: ''
+      TEST_S3: ''
     cmds:
       - go test {{.CLI_ARGS | default "./..."}}
 
@@ -610,6 +613,30 @@ tasks:
     cmds:
       - go test -count=1 -run '^TestEmptyDatabasesAreSeparate$' ./internal/adapters/pgstore/pgtest/
 
+  # Each test binary starts its own throwaway RustFS container
+  # (internal/platform/filestore/s3blobs/s3test) and gives each test its own
+  # bucket. A test skips when TEST_S3 is empty; these are the packages using
+  # s3test.
+  go:test:s3:
+    desc: 'Only the S3-backed Go tests, on throwaway RustFS containers (needs docker; args go to go test)'
+    env:
+      TEST_S3: '1'
+    vars:
+      S3_PACKAGES:
+        sh: grep -rlE --include='*_test.go' 's3blobs/s3test"|^package s3test' cmd internal | xargs -n1 dirname | sort -u | sed 's|^|./|' | tr '\n' ' '
+    cmds:
+      - task: s3:warm
+      # -count=1: Go's test cache can't see the server either.
+      - go test -count=1 {{.CLI_ARGS | default .S3_PACKAGES}}
+
+  # As pg:warm, for the RustFS image: pulled once before binaries race to.
+  s3:warm:
+    internal: true
+    env:
+      TEST_S3: '1'
+    cmds:
+      - go test -count=1 -run '^TestBucketsAreSeparate$' ./internal/platform/filestore/s3blobs/s3test/
+
   # A flake hides until a loaded CI runner finds it; this is that runner,
   # locally: the tests pinned to two CPUs shared with six busy loops, repeated,
   # under the race detector. What fails here fails on CI sooner or later.
@@ -623,6 +650,7 @@ tasks:
         msg: "go:test:stress needs taskset (Linux, util-linux)"
     env:
       TEST_POSTGRES: ''
+      TEST_S3: ''
       GOMAXPROCS: '2'
     cmds:
       # The burners carry a marker in their argv (sh's $0) for pkill: Task's
@@ -645,7 +673,7 @@ tasks:
         docker run --rm --init --tmpfs /tmp:exec
         -v "$(deploy/self-container.sh path "{{.ROOT_DIR}}")":/src:ro -w /src
         -v apothecary-gomod:/go/pkg/mod -v apothecary-gocache:/root/.cache/go-build
-        -e TEST_POSTGRES=''
+        -e TEST_POSTGRES='' -e TEST_S3=''
         golang:{{.GO_VERSION}}
         go test -count=1 {{.CLI_ARGS | default "./..."}}
 
@@ -747,7 +775,7 @@ tasks:
       # cluster-scoped object, for an install without cluster-level RBAC.
       - 'helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint | grep -Ex "kind: Cluster(Role|RoleBinding)" | wc -l | grep -qx 2 || { echo "the chart must grant node reads by default"; exit 1; }'
       - '! helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint --set workspaces.readNodes=false --set workspaces.createNamespace=false | grep -Ex "kind: (Cluster.*|Namespace|RuntimeClass)" || { echo "workspaces.readNodes=false must leave the chart namespaced"; exit 1; }'
-      - for: [workspaces.runtime=gvisor, 'workspaces.runtimes={gvisor}', 'workspaces.runtimes={privileged}', access.http.ingress.enabled=true, access.http.appsDomain=apps.example.com, ssh.enabled=true, engine.replicas=2, assistant.idle=soon, assistant.volumeDays=-1, workspaces.kataRuntimeClass.handler=Kata_Runtime, 'workspaces.runtime=kata,workspaces.runtimeClassName=kata-clh,workspaces.kataRuntimeClass.create=true', workspaces.usernsRuntimeClass.handler=Runc_Userns, 'workspaces.runtime=userns,workspaces.runtimeClassName=runc-other,workspaces.usernsRuntimeClass.create=true']
+      - for: [workspaces.runtime=gvisor, 'workspaces.runtimes={gvisor}', 'workspaces.runtimes={privileged}', access.http.ingress.enabled=true, access.http.appsDomain=apps.example.com, ssh.enabled=true, engine.replicas=2, assistant.idle=soon, assistant.volumeDays=-1, workspaces.kataRuntimeClass.handler=Kata_Runtime, 'workspaces.runtime=kata,workspaces.runtimeClassName=kata-clh,workspaces.kataRuntimeClass.create=true', workspaces.usernsRuntimeClass.handler=Runc_Userns, 'workspaces.runtime=userns,workspaces.runtimeClassName=runc-other,workspaces.usernsRuntimeClass.create=true', engine.blobs.backend=gcs, engine.blobs.backend=s3]
         cmd: '! helm template lint {{.CHART}} --set masterKey=lint --set postgres.password=lint --set {{.ITEM}} >/dev/null 2>&1 || { echo "the schema must refuse {{.ITEM}}"; exit 1; }'
       - 'helm-docs -c charts -s file --skip-version-footer -l warning -d | diff -u {{.CHART}}/README.md - || { echo "charts/apothecary/README.md is stale: run task chart:docs"; exit 1; }'
 
@@ -798,7 +826,7 @@ tasks:
         -v "$(deploy/self-container.sh path "{{.ROOT_DIR}}")":/src:ro -w /src
         -v apothecary-gomod:/go/pkg/mod -v apothecary-gocache:/root/.cache/go-build
         -v apothecary-harness-tools:/opt/apothecary:ro
-        -e TEST_POSTGRES=''
+        -e TEST_POSTGRES='' -e TEST_S3=''
         golang:{{.GO_VERSION}}
         go test -tags conformance -count=1 -timeout 20m -v -run Conformance {{.CLI_ARGS}} ./internal/project/kinds/
 

@@ -18,6 +18,7 @@ exec deploy/apothecaryd -- apothecaryd <cmd>`):
 | `apothecaryd user list` | every account, with its role |
 | `apothecaryd user reset-password <handle> [-password <pw>]` | set an account's password from the terminal (the way back in after a lockout) |
 | `apothecaryd user set-role <handle> admin\|member\|guest` | change an account's instance role (the way back to an admin) |
+| `apothecaryd blobs copy` | copy the runs volume's file blobs to the S3 bucket `APOTHECARY_BLOBS_S3_*` names, each checked; re-runnable, deletes nothing ([moving to a bucket](notes/2026-12-22-file-blobs-can-live-in-object-storage.md)) |
 | `apothecaryd shim-hash` | the shim source hash a published shim image must carry |
 | `apothecaryd tools-hash` | the tools bundle hash a published tools image carries |
 | `apothecaryd version` | build version |
@@ -60,6 +61,13 @@ documents each.
 - **Uploads:** `APOTHECARY_UPLOAD_MAX_BYTES`, `APOTHECARY_UPLOAD_MIME_ALLOW`,
   `APOTHECARY_SNAPSHOT_MAX_BYTES` (also the size of a session history: one
   that would exceed it has its longest texts shortened, each cut recorded).
+- **File blobs:** uploads, snapshots and skill files live under the runs
+  directory unless `APOTHECARY_BLOBS_BACKEND` (`filesystem`|`s3`; unset:
+  `s3` when a bucket is set) puts them in an S3-compatible bucket:
+  `APOTHECARY_BLOBS_S3_ENDPOINT` (empty for AWS S3), `_REGION`, `_BUCKET`,
+  `_PREFIX`, `_PATH_STYLE` (`on`|`off`), and `_ACCESS_KEY_ID` with
+  `_SECRET_ACCESS_KEY` (neither: the ambient credentials, IRSA included).
+  The chart's `engine.blobs` sets them.
 - **Kubernetes:** `APOTHECARY_K8S_*` (namespace, engine URL, protected
   ranges, `RUNTIME`, `RUNTIMES`, `RUNTIME_CLASS`, …; the runtimes are in
   [Sandbox runtimes](kubernetes.md#sandbox-runtimes)) and the images

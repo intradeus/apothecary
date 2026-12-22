@@ -14,9 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -34,25 +32,62 @@ var (
 	ErrContentCorrupt = errors.New("content failed its integrity check")
 )
 
-// Blobs is the content-addressed byte store: <dir>/<sha256[:2]>/<sha256>.
-// Identity IS the hash, so identical content stores once and every reference
-// (attachment or snapshot row) points at it by sha. Blobs carry no semantics
-// and are deleted only by Sweep — never on row deletion or a failed insert,
-// because another reference may share the bytes (§3.1).
+// Backend is where a Blobs keeps the bytes: the runs volume (FSBackend) or
+// an object store (s3blobs). It stores and lists them by sha and is the one
+// that deletes them, in Sweep; Blobs checks shas, hashes what it is given
+// and verifies what it serves, so a backend never decides what a blob is.
+type Backend interface {
+	// Put stores data under sha, its hash, unless something is stored
+	// there already: existing content is left in place.
+	Put(sha string, data []byte) error
+	// PutStream stores r capped at max bytes (ErrTooLarge beyond it, and
+	// nothing stored), hashing as it streams and never holding the whole
+	// content in memory. Returns the sha and the byte count; identical
+	// content already stored is kept as it is.
+	PutStream(r io.Reader, max int64) (sha string, size int64, err error)
+	// Has reports whether bytes are stored under sha; a failure to tell is
+	// false.
+	Has(sha string) bool
+	// Refresh makes a stored blob fresh, so Sweep's grace window covers it
+	// again, and returns once no sweep that could still take it holds it.
+	// ErrContentGone when nothing is stored under sha.
+	Refresh(sha string) error
+	// Open returns the stored bytes as they are, at their start, for Blobs
+	// to verify. ErrContentGone when nothing is stored under sha.
+	Open(sha string) (io.ReadSeekCloser, error)
+	// List calls each for every stored blob, with the time it was last
+	// written or refreshed; an error from each stops it and is returned.
+	List(each func(sha string, modified time.Time) error) error
+	// Sweep deletes every blob whose sha is not in live and that has not
+	// been written or refreshed for grace, never one a Refresh that
+	// returned nil was made for (Blobs.Sweep). It reports how many went.
+	Sweep(live map[string]bool, grace time.Duration) (removed int, err error)
+}
+
+// Blobs is the content-addressed byte store: <sha256[:2]>/<sha256> on its
+// backend. Identity IS the hash, so identical content stores once and every
+// reference (attachment or snapshot row) points at it by sha. Blobs carry no
+// semantics and are deleted only by Sweep — never on row deletion or a
+// failed insert, because another reference may share the bytes (§3.1).
 type Blobs struct {
-	dir string
+	backend Backend
+	grace   time.Duration
 }
 
-// NewBlobs roots the store at <runsDir>/blobs.
+// NewBlobs roots the store at <runsDir>/blobs on the runs volume.
 func NewBlobs(runsDir string) *Blobs {
-	return &Blobs{dir: filepath.Join(runsDir, "blobs")}
+	return NewBlobsOn(NewFSBackend(filepath.Join(runsDir, "blobs")), SweepGrace)
 }
 
-func (b *Blobs) path(sha string) string { return filepath.Join(b.dir, sha[:2], sha) }
+// NewBlobsOn builds the store on any backend, with the age an unreferenced
+// blob must reach before Sweep may take it (SweepGrace outside tests).
+func NewBlobsOn(backend Backend, grace time.Duration) *Blobs {
+	return &Blobs{backend: backend, grace: grace}
+}
 
-// validSHA guards path construction: a sha is 64 lowercase hex chars, and
-// anything else must not reach filepath.Join.
-func validSHA(sha string) bool {
+// ValidSHA guards key construction: a sha is 64 lowercase hex chars, and
+// anything else must not reach a path or an object key.
+func ValidSHA(sha string) bool {
 	if len(sha) != 64 {
 		return false
 	}
@@ -69,25 +104,7 @@ func validSHA(sha string) bool {
 func (b *Blobs) Put(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
-	if b.exists(sha) {
-		return sha, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(b.path(sha)), 0o755); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(b.dir, "put-*")
-	if err != nil {
-		return "", err
-	}
-	tmpName := tmp.Name()
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmpName)
-		return "", errors.Join(werr, cerr)
-	}
-	if err := os.Rename(tmpName, b.path(sha)); err != nil {
-		os.Remove(tmpName)
+	if err := b.backend.Put(sha, data); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -97,49 +114,18 @@ func (b *Blobs) Put(data []byte) (string, error) {
 // hashing as it streams — the upload path, which must never buffer a whole
 // file in memory. Returns the sha and the byte count.
 func (b *Blobs) PutStream(r io.Reader, max int64) (sha string, size int64, err error) {
-	if err := os.MkdirAll(b.dir, 0o755); err != nil {
-		return "", 0, err
-	}
-	tmp, err := os.CreateTemp(b.dir, "put-*")
-	if err != nil {
-		return "", 0, err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op once renamed away
-
-	h := sha256.New()
-	// Read at most max+1: max+1 means the source had more than the cap.
-	n, err := io.Copy(tmp, io.LimitReader(io.TeeReader(r, h), max+1))
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return "", 0, err
-	}
-	if n > max {
-		return "", 0, ErrTooLarge
-	}
-	sha = hex.EncodeToString(h.Sum(nil))
-	if b.exists(sha) {
-		return sha, n, nil // dedup: identical content already stored
-	}
-	if err := os.MkdirAll(filepath.Dir(b.path(sha)), 0o755); err != nil {
-		return "", 0, err
-	}
-	if err := os.Rename(tmpName, b.path(sha)); err != nil {
-		return "", 0, err
-	}
-	return sha, n, nil
+	return b.backend.PutStream(r, max)
 }
 
-func (b *Blobs) exists(sha string) bool {
-	_, err := os.Stat(b.path(sha))
-	return err == nil
-}
-
-// Has reports whether a blob's bytes are on disk (a list row's "still
+// Has reports whether a blob's bytes are stored (a list row's "still
 // stored"); it does not hash them — Open does, before serving.
-func (b *Blobs) Has(sha string) bool { return validSHA(sha) && b.exists(sha) }
+func (b *Blobs) Has(sha string) bool { return ValidSHA(sha) && b.backend.Has(sha) }
+
+// List calls each for every stored blob, with the time it was last written
+// or refreshed (the copy between backends walks it).
+func (b *Blobs) List(each func(sha string, modified time.Time) error) error {
+	return b.backend.List(each)
+}
 
 // Retain readies a blob for a new reference to bytes already stored (an
 // attachment made from a snapshot): it makes them fresh, so Sweep's grace
@@ -148,14 +134,13 @@ func (b *Blobs) Has(sha string) bool { return validSHA(sha) && b.exists(sha) }
 // (ErrContentGone, ErrContentCorrupt). The refresh comes first because it is
 // what Sweep settles on: a sweep that claimed the blob before it leaves
 // nothing to refresh or open (ErrContentGone), and one that claims it after
-// reads the fresh mtime and puts the blob back.
+// reads the fresh time and puts the blob back.
 func (b *Blobs) Retain(sha string) error {
-	if !validSHA(sha) {
+	if !ValidSHA(sha) {
 		return fmt.Errorf("%w: invalid blob reference", ErrContentGone)
 	}
-	now := time.Now()
-	if os.Chtimes(b.path(sha), now, now) != nil {
-		return ErrContentGone
+	if err := b.backend.Refresh(sha); err != nil {
+		return err
 	}
 	f, err := b.Open(sha)
 	if err != nil {
@@ -169,13 +154,13 @@ func (b *Blobs) Retain(sha string) error {
 // upload/capture caps, so affordable — and bytes that no longer match their
 // name are never served (ErrContentCorrupt). A missing blob is
 // ErrContentGone: the reference outlives the bytes by design.
-func (b *Blobs) Open(sha string) (*os.File, error) {
-	if !validSHA(sha) {
+func (b *Blobs) Open(sha string) (io.ReadSeekCloser, error) {
+	if !ValidSHA(sha) {
 		return nil, fmt.Errorf("%w: invalid blob reference", ErrContentGone)
 	}
-	f, err := os.Open(b.path(sha))
+	f, err := b.backend.Open(sha)
 	if err != nil {
-		return nil, ErrContentGone
+		return nil, err
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
@@ -203,91 +188,26 @@ func (b *Blobs) Bytes(sha string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// sweepGrace is how old an unreferenced blob must be before Sweep may take
+// SweepGrace is how old an unreferenced blob must be before Sweep may take
 // it. The write protocol is blob-first-row-second, so a fresh blob whose row
 // insert is still in flight is briefly unreferenced BY DESIGN — an age guard
-// (mtime-based) closes that race without any coordination. One hour dwarfs
-// any insert latency and delays reclamation by at most one sweep period.
-const sweepGrace = time.Hour
+// (on the time a blob was written or refreshed) closes that race without any
+// coordination. One hour dwarfs any insert latency and delays reclamation by
+// at most one sweep period.
+const SweepGrace = time.Hour
 
-// tombSuffix names a blob Sweep has claimed: moved aside, out of Open's and
-// Retain's reach, until its mtime is read again and settles it.
-const tombSuffix = ".sweep"
-
-// Sweep removes every blob whose sha is not in live and whose mtime is older
-// than the grace window — the ONE place blobs are deleted (orphaned uploads,
-// retention-expired snapshot content, and the garbage of crashed writes all
-// end here). Idempotent and crash-safe: a pass that dies mid-sweep leaves
-// strictly less garbage for the next one, and a blob it had claimed is
-// settled by the next one.
+// Sweep removes every blob whose sha is not in live and that was written or
+// refreshed longer ago than the grace window — the ONE place blobs are
+// deleted (orphaned uploads, retention-expired snapshot content, and the
+// garbage of crashed writes all end here). Idempotent and crash-safe: a pass
+// that dies mid-sweep leaves strictly less garbage for the next one, and a
+// blob it had claimed is settled by the next one.
 //
 // The age check is not the decision: a Retain may refresh the blob right
-// after it. So Sweep first claims the blob by renaming it (atomic, on a
-// shared volume too) and decides on the claimed file's mtime, read after the
-// rename (settle). Every Retain is then ordered against the claim: before
-// it, the mtime is fresh and the blob goes back; after it, Retain finds no
-// blob and fails, so no attachment is made over bytes about to go.
+// after it. So the backend first claims the blob and decides on its age as
+// read after the claim. Every Retain is then ordered against the claim:
+// before it, the blob is fresh and stays; after it, Retain finds no blob and
+// fails, so no attachment is made over bytes about to go.
 func (b *Blobs) Sweep(live map[string]bool) (removed int, err error) {
-	cutoff := time.Now().Add(-sweepGrace)
-	shards, err := os.ReadDir(b.dir)
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	old := func(e os.DirEntry) bool {
-		info, err := e.Info()
-		return err == nil && info.ModTime().Before(cutoff)
-	}
-	for _, shard := range shards {
-		if !shard.IsDir() {
-			// Stray temp files from crashed writes age out here too.
-			if strings.HasPrefix(shard.Name(), "put-") && old(shard) {
-				os.Remove(filepath.Join(b.dir, shard.Name()))
-			}
-			continue
-		}
-		dir := filepath.Join(b.dir, shard.Name())
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if sha, ok := strings.CutSuffix(e.Name(), tombSuffix); ok {
-				// A claim a crashed or concurrent sweep has not settled.
-				if settle(dir, sha, live[sha], cutoff) {
-					removed++
-				}
-				continue
-			}
-			if live[e.Name()] || !old(e) {
-				continue
-			}
-			if os.Rename(filepath.Join(dir, e.Name()), filepath.Join(dir, e.Name()+tombSuffix)) != nil {
-				continue
-			}
-			if settle(dir, e.Name(), false, cutoff) {
-				removed++
-			}
-		}
-	}
-	return removed, nil
-}
-
-// settle decides a claimed blob on its mtime as it is now: still unreferenced
-// and old, it is removed; referenced, or refreshed by a Retain since the age
-// check, it goes back under its name. Reports whether it removed the blob.
-func settle(dir, sha string, live bool, cutoff time.Time) bool {
-	tomb := filepath.Join(dir, sha+tombSuffix)
-	info, err := os.Stat(tomb)
-	if err != nil {
-		return false // another sweep settled it
-	}
-	if live || !info.ModTime().Before(cutoff) {
-		// Identical bytes stored again meanwhile are overwritten by themselves.
-		os.Rename(tomb, filepath.Join(dir, sha))
-		return false
-	}
-	return os.Remove(tomb) == nil
+	return b.backend.Sweep(live, b.grace)
 }
