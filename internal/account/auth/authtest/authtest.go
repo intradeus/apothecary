@@ -711,12 +711,19 @@ func RunContract(t *testing.T, open func(t *testing.T) auth.DB) {
 	t.Run("deleting a method", func(t *testing.T) {
 		db := open(t)
 		seedUsers(t, db)
-		for _, m := range []auth.Method{password("m1", "u1"), oauth("m2", "u1", "sub"), password("m3", "u2")} {
+		for _, m := range []auth.Method{password("m1", "u1"), oauth("m2", "u1", "sub"), password("m3", "u2"), oauth("m4", "u2", "sub4")} {
 			if err := db.PutMethod(ctx, m); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := db.DeleteMethod(ctx, "m1"); err != nil {
+		// Owner-scoped: another user's method is not found, and stays.
+		if err := db.DeleteMethod(ctx, "u2", "m1"); !errors.Is(err, auth.ErrNotFound) {
+			t.Errorf("another user's method = %v", err)
+		}
+		if ms, _ := db.ListMethods(ctx, "u1"); len(ms) != 2 {
+			t.Errorf("a refused delete removed a method: %v", methodIDs(ms))
+		}
+		if err := db.DeleteMethod(ctx, "u1", "m1"); err != nil {
 			t.Fatal(err)
 		}
 		if ms, _ := db.ListMethods(ctx, "u1"); !slices.Equal(methodIDs(ms), []string{"m2"}) {
@@ -725,13 +732,129 @@ func RunContract(t *testing.T, open func(t *testing.T) auth.DB) {
 		if _, err := db.GetMethod(ctx, "u1", auth.KindPassword); !errors.Is(err, auth.ErrNotFound) {
 			t.Errorf("deleted method = %v", err)
 		}
-		// Unlike a session, token or key, a missing method is no error.
-		if err := db.DeleteMethod(ctx, "m1"); err != nil {
-			t.Errorf("second delete = %v", err)
+		for _, c := range [][2]string{{"u1", "m1"}, {"u1", "nope"}, {"ghost", "m2"}} {
+			if err := db.DeleteMethod(ctx, c[0], c[1]); !errors.Is(err, auth.ErrNotFound) {
+				t.Errorf("delete %v = %v", c, err)
+			}
+		}
+		// The last one stays: nobody locks themselves out.
+		if err := db.DeleteMethod(ctx, "u1", "m2"); !errors.Is(err, auth.ErrLastMethod) || !errors.Is(err, auth.ErrInvalid) {
+			t.Errorf("last method = %v", err)
+		}
+		if ms, _ := db.ListMethods(ctx, "u1"); !slices.Equal(methodIDs(ms), []string{"m2"}) {
+			t.Errorf("the last method went: %v", methodIDs(ms))
 		}
 		// The slot is free again.
-		if err := db.PutMethod(ctx, password("m4", "u1")); err != nil {
+		if err := db.PutMethod(ctx, password("m5", "u1")); err != nil {
 			t.Errorf("new password after delete = %v", err)
+		}
+		// The rule is the write's: of two deletes of a user's last two
+		// methods at once, exactly one passes.
+		for round := range 20 {
+			start := make(chan struct{})
+			errs := make(chan error, 2)
+			for _, id := range []string{"m3", "m4"} {
+				go func() {
+					<-start
+					errs <- db.DeleteMethod(ctx, "u2", id)
+				}()
+			}
+			close(start)
+			var refused int
+			for range 2 {
+				switch err := <-errs; {
+				case errors.Is(err, auth.ErrLastMethod):
+					refused++
+				case err != nil:
+					t.Fatal(err)
+				}
+			}
+			ms, _ := db.ListMethods(ctx, "u2")
+			if refused != 1 || len(ms) != 1 {
+				t.Fatalf("round %d: %d of two simultaneous deletes refused, %v left", round, refused, methodIDs(ms))
+			}
+			// Back to two for the next round.
+			back := password("m3", "u2")
+			if ms[0].ID == "m3" {
+				back = oauth("m4", "u2", "sub4")
+			}
+			if err := db.PutMethod(ctx, back); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
+	// A use that moves a method's state on is a compare-and-swap on the
+	// secret: of two uses read at once, the second to write finds it moved.
+	t.Run("using a method swaps its secret", func(t *testing.T) {
+		db := open(t)
+		seedUsers(t, db)
+		m := oauth("m1", "u1", "sub")
+		m.Secret = []byte("count 1")
+		if err := db.PutMethod(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		used := t0.Add(time.Minute)
+		if err := db.UseMethod(ctx, "m1", []byte("count 1"), []byte("count 2"), used); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := db.GetMethod(ctx, "u1", "oauth")
+		if string(got.Secret) != "count 2" || got.LastUsedAt == nil || !got.LastUsedAt.Equal(used) ||
+			!got.UpdatedAt.Equal(t0) || got.Subject != "sub" || got.Config["provider"] != "idp" {
+			t.Errorf("used = %+v", got)
+		}
+		if err := db.UseMethod(ctx, "m1", []byte("count 1"), []byte("count 9"), t0.Add(time.Hour)); !errors.Is(err, auth.ErrConflict) {
+			t.Errorf("stale previous secret = %v", err)
+		}
+		if again, _ := db.GetMethod(ctx, "u1", "oauth"); string(again.Secret) != "count 2" || !again.LastUsedAt.Equal(used) {
+			t.Errorf("a refused use wrote: %+v", again)
+		}
+		if err := db.UseMethod(ctx, "nope", nil, []byte("x"), used); !errors.Is(err, auth.ErrNotFound) {
+			t.Errorf("missing method = %v", err)
+		}
+		// An empty secret is a secret like any other.
+		if err := db.PutMethod(ctx, oauth("m2", "u2", "sub2")); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.UseMethod(ctx, "m2", nil, []byte("set"), used); err != nil {
+			t.Errorf("from an empty secret = %v", err)
+		}
+	})
+
+	t.Run("a method's config is set alone, by its owner", func(t *testing.T) {
+		db := open(t)
+		seedUsers(t, db)
+		used := t0.Add(time.Minute)
+		m := oauth("m1", "u1", "sub")
+		m.Secret, m.LastUsedAt = []byte("key"), &used
+		if err := db.PutMethod(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetMethodConfig(ctx, "u2", "m1", map[string]any{"label": "theirs"}, t0.Add(time.Hour)); !errors.Is(err, auth.ErrNotFound) {
+			t.Errorf("another user's method = %v", err)
+		}
+		if err := db.SetMethodConfig(ctx, "u1", "nope", nil, t0); !errors.Is(err, auth.ErrNotFound) {
+			t.Errorf("missing method = %v", err)
+		}
+		at := t0.Add(2 * time.Hour)
+		if err := db.SetMethodConfig(ctx, "u1", "m1", map[string]any{"label": "phone"}, at); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := db.GetMethod(ctx, "u1", "oauth")
+		want := m
+		want.Config, want.Secret = map[string]any{"label": "phone"}, []byte("key")
+		want.CreatedAt, want.UpdatedAt, want.LastUsedAt = asRead(t0), asRead(at), readPtr(&used)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("set config = %+v, want %+v", got, want)
+		}
+		if err := db.SetMethodConfig(ctx, "u1", "m1", nil, at); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := db.GetMethod(ctx, "u1", "oauth"); got.Config == nil || len(got.Config) != 0 {
+			t.Errorf("cleared config = %+v", got.Config)
+		}
+		if err := db.SetMethodConfig(ctx, "u1", "m1", map[string]any{"x": make(chan int)}, at); err == nil {
+			t.Error("unmarshalable config stored")
 		}
 	})
 

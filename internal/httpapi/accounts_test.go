@@ -110,12 +110,17 @@ func TestLoginRefusals(t *testing.T) {
 	}{
 		"wrong password":  {LoginRequest{Login: "lu", Proof: "wrong one"}, http.StatusUnauthorized},
 		"unknown account": {LoginRequest{Login: "nobody", Proof: goodPassword}, http.StatusUnauthorized},
-		"unknown method":  {LoginRequest{Method: "passkey", Login: "lu", Proof: "x"}, http.StatusBadRequest},
+		"unknown method":  {LoginRequest{Method: "carrier-pigeon", Login: "lu", Proof: "x"}, http.StatusBadRequest},
+		"passkey method":  {LoginRequest{Method: auth.KindPasskey, Login: "lu", Proof: "x"}, http.StatusBadRequest},
 	} {
 		res, body := x.do(t, "POST", "/api/auth/login", c.body, map[string]string{"Authorization": "none"})
 		if res.StatusCode != c.want {
 			t.Errorf("%s = %d %s, want %d", name, res.StatusCode, body, c.want)
 		}
+	}
+	// A passkey is not a proof: the answer points at its routes.
+	if _, body := x.do(t, "POST", "/api/auth/login", LoginRequest{Method: auth.KindPasskey, Login: "lu", Proof: "x"}, map[string]string{"Authorization": "none"}); !strings.Contains(string(body), "/api/auth/passkey/challenge") {
+		t.Errorf("passkey through login = %s", body)
 	}
 	// A wrong login and a wrong proof fail the same way.
 	_, a := x.do(t, "POST", "/api/auth/login", LoginRequest{Login: "lu", Proof: "wrong one"}, nil)

@@ -450,6 +450,14 @@ func buildApp(ctx context.Context, boot *config.Boot, dev bool, log *slog.Logger
 	// members).
 	authsvc := auth.New(store)
 	authsvc.CheckGrant = authz.ValidateGrant
+	// Passkeys need a relying party a browser accepts: the public URL's
+	// host. Without one they stay off, and a URL that cannot be one says
+	// so here.
+	if boot.PublicURL != "" {
+		if err := authsvc.EnablePasskeys(boot.PublicURL, "Apothecary"); err != nil {
+			log.Warn("passkey sign-in is off", "err", err)
+		}
+	}
 	az, err := authz.New(conf)
 	if err != nil {
 		return nil, nil, err

@@ -125,6 +125,7 @@ func (s *Server) routes() []Route {
 	return slices.Concat(
 		s.authRoutes(),
 		s.cliLoginRoutes(),
+		s.passkeyRoutes(),
 		s.userRoutes(),
 		s.viewRoutes(),
 		s.runRoutes(),

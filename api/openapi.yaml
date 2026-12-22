@@ -3274,6 +3274,60 @@ components:
         - field
         - param
       type: object
+    Passkey:
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        label:
+          type: string
+        last_used_at:
+          format: date-time
+          type: string
+      required:
+        - created_at
+        - id
+        - label
+      type: object
+    PasskeyChallenge:
+      properties:
+        ceremony:
+          type: string
+        options: {}
+      required:
+        - ceremony
+        - options
+      type: object
+    PasskeyLoginRequest:
+      properties:
+        ceremony:
+          type: string
+        credential: {}
+      required:
+        - ceremony
+        - credential
+      type: object
+    PasskeyRegisterRequest:
+      properties:
+        ceremony:
+          type: string
+        credential: {}
+        label:
+          type: string
+      required:
+        - ceremony
+        - credential
+        - label
+      type: object
+    PasskeyRenameRequest:
+      properties:
+        label:
+          type: string
+      required:
+        - label
+      type: object
     PasswordChangeRequest:
       properties:
         current:
@@ -8556,6 +8610,66 @@ paths:
       tags:
         - auth
       x-apothecary-action: account:read
+  /api/auth/passkey/challenge:
+    post:
+      description: 'Discoverable: no login is asked, the browser offers the passkeys it holds for this instance. Hand options to navigator.credentials.get, then POST the credential to /api/auth/passkey/login within two minutes. 503 when passkeys are off (no usable public URL) or too many sign-ins are waiting; 429 while this address is throttled.'
+      operationId: passkeyChallenge
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasskeyChallenge'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security: []
+      summary: Start a passkey sign-in
+      tags:
+        - auth
+  /api/auth/passkey/login:
+    post:
+      description: A ceremony takes one try. A credential that does not check out is 401, a disabled account 403, as for a password; repeated failures from one address are throttled (429).
+      operationId: passkeyLogin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeyLoginRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security: []
+      summary: Finish a passkey sign-in and start a browser session
+      tags:
+        - auth
   /api/auth/setup:
     post:
       description: Only while no account exists (409 after).
@@ -10943,6 +11057,219 @@ paths:
         - session: []
         - personalToken: []
       summary: Change one's own handle, email or name
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+  /api/me/passkeys:
+    get:
+      operationId: listMyPasskeys
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Passkey'
+                nullable: true
+                type: array
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: One's passkeys
+      tags:
+        - auth
+      x-apothecary-action: account:read
+    post:
+      description: 400 when the ceremony expired or the credential does not verify; 409 when the passkey is registered already.
+      operationId: addMyPasskey
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeyRegisterRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Passkey'
+          description: Created
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Finish registering a passkey
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+  /api/me/passkeys/{id}:
+    delete:
+      description: 400 when it is the account's last way to sign in.
+      operationId: deleteMyPasskey
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Remove a passkey
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+    put:
+      operationId: renameMyPasskey
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeyRenameRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Passkey'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "404":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Relabel a passkey
+      tags:
+        - auth
+      x-apothecary-action: account:manage
+  /api/me/passkeys/challenge:
+    post:
+      description: Hand options to navigator.credentials.create, then POST the credential to /api/me/passkeys within two minutes. 503 when passkeys are off (no usable public URL).
+      operationId: passkeyRegistration
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasskeyChallenge'
+          description: OK
+        "400":
+          content:
+            application/json: {}
+          description: error
+        "401":
+          content:
+            application/json: {}
+          description: error
+        "403":
+          content:
+            application/json: {}
+          description: error
+        "409":
+          content:
+            application/json: {}
+          description: error
+        "503":
+          content:
+            application/json: {}
+          description: error
+      security:
+        - session: []
+        - personalToken: []
+      summary: Start registering a passkey
       tags:
         - auth
       x-apothecary-action: account:manage

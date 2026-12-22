@@ -74,7 +74,7 @@ Kubernetes: `>=1.29.0-0`
 | postgres.database | string | `"apothecary"` | Database name. |
 | postgres.storage | string | `"10Gi"` | Volume size. |
 | postgres.storageClass | string | `""` | Storage class; empty for the cluster default. |
-| access.publicURL | string | `""` | The UI's own address as browsers reach it (https://apothecary.example.com). Derived from the ingress when that is enabled; set it when the HTTP Service is reached directly. Required with an apps domain. |
+| access.publicURL | string | `""` | The UI's own address as browsers reach it (https://apothecary.example.com). Derived from the ingress when that is enabled; set it when the HTTP Service is reached directly. Required with an apps domain. Its host is also the passkeys' relying party: with an https address (or http://localhost) people can sign in with a passkey. |
 | access.http.service.type | string | `"ClusterIP"` | The engine's Service type: ClusterIP behind an ingress, or LoadBalancer / NodePort to reach it directly (a LAN dev box). |
 | access.http.service.annotations | object | `{}` | Service annotations (a cloud load balancer's, a VPN operator's). |
 | access.http.ingress.enabled | bool | `false` | Serve the UI through an Ingress. |

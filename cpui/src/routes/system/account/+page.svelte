@@ -1,13 +1,15 @@
 <script lang="ts">
-	// One's account (TODO 25): the profile, the password, personal API
-	// tokens ($lib/system/TokenSection) and SSH keys (TODO 46). Everything
-	// on this page is the signed-in user's own.
+	// One's account (TODO 25): the profile, the password, passkeys
+	// ($lib/system/PasskeySection), personal API tokens
+	// ($lib/system/TokenSection) and SSH keys (TODO 46). Everything on this
+	// page is the signed-in user's own.
 	import { errorMessage } from '$lib/core/errors';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api';
 	import { session } from '$lib/app/session.svelte';
 	import type { SshKey } from '$lib/domain';
 	import { ago } from '$lib/core/format';
+	import PasskeySection from '$lib/system/PasskeySection.svelte';
 	import TokenSection from '$lib/system/TokenSection.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
@@ -205,6 +207,8 @@
 			</div>
 		</form>
 	</section>
+
+	<PasskeySection />
 
 	<TokenSection />
 

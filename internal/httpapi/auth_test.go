@@ -44,6 +44,9 @@ func TestEveryRouteDeclaresItsAccess(t *testing.T) {
 		"GET /api/auth/status": true,
 		"POST /api/auth/setup": true,
 		"POST /api/auth/login": true,
+		// A passkey sign-in: its challenge, and the signed answer.
+		"POST /api/auth/passkey/challenge": true,
+		"POST /api/auth/passkey/login":     true,
 		// The terminal client's sign-in: started and collected before it
 		// holds a token (the device code is the poll's credential).
 		"POST /api/cli/logins":       true,
@@ -60,6 +63,8 @@ func TestEveryRouteDeclaresItsAccess(t *testing.T) {
 		"DELETE /api/me/tokens/{id}":    true,
 		"DELETE /api/me/ssh-keys/{id}":  true,
 		"GET /api/me/tokens/{id}/calls": true,
+		"PUT /api/me/passkeys/{id}":     true,
+		"DELETE /api/me/passkeys/{id}":  true,
 		"PUT /api/me/views/{id}":        true,
 		"DELETE /api/me/views/{id}":     true,
 	}

@@ -7,6 +7,12 @@
 import { errorMessage } from '$lib/core/errors';
 import { api } from '$lib/api';
 import { onUnauthorized } from '$lib/api/client';
+import {
+	assertionJSON,
+	ceremonyTimeout,
+	passkeysSupported,
+	requestOptions
+} from '$lib/core/webauthn';
 import type { Me, User, UserRole } from '$lib/domain';
 
 class Session {
@@ -28,6 +34,11 @@ class Session {
 	/** Creates no workshop of its own (the engine answers 403): works only in
 	 *  the ones shared with it. */
 	readonly guest = $derived(this.role === 'guest');
+
+	/** The instance has passkeys on and this browser can use one. */
+	get passkeyOffered(): boolean {
+		return this.methods.includes('passkey') && passkeysSupported();
+	}
 
 	constructor() {
 		onUnauthorized(() => this.expire());
@@ -60,6 +71,33 @@ class Session {
 
 	async login(login: string, password: string) {
 		this.me = await api.auth.login(login, password);
+	}
+
+	/** Sign in with a passkey: begin a ceremony, let the browser ask for a
+	 *  passkey (in the login field's autofill when `conditional`), finish.
+	 *  `onBegin` hears how long the ceremony lives, so a conditional request
+	 *  can be re-armed when it lapses; `onChosen`, that the browser gave a
+	 *  passkey and the engine is asked to finish with it. A cancel rejects
+	 *  with the browser's error (core/webauthn: cancelled) and finishes
+	 *  nothing. */
+	async loginWithPasskey(
+		opts: {
+			conditional?: boolean;
+			signal?: AbortSignal;
+			onBegin?: (timeoutMs?: number) => void;
+			onChosen?: () => void;
+		} = {}
+	) {
+		const { ceremony, options } = await api.auth.passkeyChallenge();
+		opts.onBegin?.(ceremonyTimeout(options));
+		const credential = (await navigator.credentials.get({
+			publicKey: requestOptions(options),
+			...(opts.conditional ? { mediation: 'conditional' as CredentialMediationRequirement } : {}),
+			...(opts.signal ? { signal: opts.signal } : {})
+		})) as PublicKeyCredential | null;
+		if (!credential) throw new DOMException('no passkey was chosen', 'NotAllowedError');
+		opts.onChosen?.();
+		this.me = await api.auth.passkeyLogin(ceremony, assertionJSON(credential));
 	}
 
 	async logout() {

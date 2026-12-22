@@ -857,9 +857,12 @@ func (s *Server) me(ctx context.Context, u auth.User) (Me, error) {
 	if err != nil {
 		return Me{}, err
 	}
+	// One kind once, in the order first held: two passkeys are "passkey".
 	kinds := make([]string, 0, len(methods))
 	for _, m := range methods {
-		kinds = append(kinds, m.Kind)
+		if !slices.Contains(kinds, m.Kind) {
+			kinds = append(kinds, m.Kind)
+		}
 	}
 	return Me{User: u, Methods: kinds}, nil
 }

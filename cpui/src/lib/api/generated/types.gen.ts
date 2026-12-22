@@ -1432,6 +1432,33 @@ export type ParamRef = {
 	stage?: string;
 };
 
+export type Passkey = {
+	created_at: string;
+	id: string;
+	label: string;
+	last_used_at?: string;
+};
+
+export type PasskeyChallenge = {
+	ceremony: string;
+	options: unknown;
+};
+
+export type PasskeyLoginRequest = {
+	ceremony: string;
+	credential: unknown;
+};
+
+export type PasskeyRegisterRequest = {
+	ceremony: string;
+	credential: unknown;
+	label: string;
+};
+
+export type PasskeyRenameRequest = {
+	label: string;
+};
+
 export type PasswordChangeRequest = {
 	current: string;
 	password: string;
@@ -4620,6 +4647,68 @@ export type LogoutResponses = {
 
 export type LogoutResponse = LogoutResponses[keyof LogoutResponses];
 
+export type PasskeyChallengeData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: '/api/auth/passkey/challenge';
+};
+
+export type PasskeyChallengeErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type PasskeyChallengeResponses = {
+	/**
+	 * OK
+	 */
+	200: PasskeyChallenge;
+};
+
+export type PasskeyChallengeResponse = PasskeyChallengeResponses[keyof PasskeyChallengeResponses];
+
+export type PasskeyLoginData = {
+	body: PasskeyLoginRequest;
+	path?: never;
+	query?: never;
+	url: '/api/auth/passkey/login';
+};
+
+export type PasskeyLoginErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type PasskeyLoginResponses = {
+	/**
+	 * OK
+	 */
+	200: Me;
+};
+
+export type PasskeyLoginResponse = PasskeyLoginResponses[keyof PasskeyLoginResponses];
+
 export type SetupInstanceData = {
 	body: SetupRequest;
 	path?: never;
@@ -6885,6 +6974,210 @@ export type UpdateMeResponses = {
 };
 
 export type UpdateMeResponse = UpdateMeResponses[keyof UpdateMeResponses];
+
+export type ListMyPasskeysData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: '/api/me/passkeys';
+};
+
+export type ListMyPasskeysErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type ListMyPasskeysResponses = {
+	/**
+	 * OK
+	 */
+	200: Array<Passkey> | null;
+};
+
+export type ListMyPasskeysResponse = ListMyPasskeysResponses[keyof ListMyPasskeysResponses];
+
+export type AddMyPasskeyData = {
+	body: PasskeyRegisterRequest;
+	path?: never;
+	query?: never;
+	url: '/api/me/passkeys';
+};
+
+export type AddMyPasskeyErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type AddMyPasskeyResponses = {
+	/**
+	 * Created
+	 */
+	201: Passkey;
+};
+
+export type AddMyPasskeyResponse = AddMyPasskeyResponses[keyof AddMyPasskeyResponses];
+
+export type DeleteMyPasskeyData = {
+	body?: never;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/me/passkeys/{id}';
+};
+
+export type DeleteMyPasskeyErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type DeleteMyPasskeyResponses = {
+	/**
+	 * No Content
+	 */
+	204: void;
+};
+
+export type DeleteMyPasskeyResponse = DeleteMyPasskeyResponses[keyof DeleteMyPasskeyResponses];
+
+export type RenameMyPasskeyData = {
+	body: PasskeyRenameRequest;
+	path: {
+		id: string;
+	};
+	query?: never;
+	url: '/api/me/passkeys/{id}';
+};
+
+export type RenameMyPasskeyErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	404: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type RenameMyPasskeyResponses = {
+	/**
+	 * OK
+	 */
+	200: Passkey;
+};
+
+export type RenameMyPasskeyResponse = RenameMyPasskeyResponses[keyof RenameMyPasskeyResponses];
+
+export type PasskeyRegistrationData = {
+	body?: never;
+	path?: never;
+	query?: never;
+	url: '/api/me/passkeys/challenge';
+};
+
+export type PasskeyRegistrationErrors = {
+	/**
+	 * error
+	 */
+	400: unknown;
+	/**
+	 * error
+	 */
+	401: unknown;
+	/**
+	 * error
+	 */
+	403: unknown;
+	/**
+	 * error
+	 */
+	409: unknown;
+	/**
+	 * error
+	 */
+	503: unknown;
+};
+
+export type PasskeyRegistrationResponses = {
+	/**
+	 * OK
+	 */
+	200: PasskeyChallenge;
+};
+
+export type PasskeyRegistrationResponse =
+	PasskeyRegistrationResponses[keyof PasskeyRegistrationResponses];
 
 export type ChangeMyPasswordData = {
 	body: PasswordChangeRequest;

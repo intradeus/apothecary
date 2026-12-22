@@ -228,7 +228,8 @@ func TestLogin(t *testing.T) {
 		kind, login, proof string
 		want               error
 	}{
-		"unknown kind":    {"passkey", "lu", pw, ErrInvalid},
+		"unknown kind":    {"carrier-pigeon", "lu", pw, ErrInvalid},
+		"passkey kind":    {KindPasskey, "lu", pw, ErrInvalid},
 		"unknown account": {KindPassword, "nobody", pw, ErrUnauthorized},
 		"wrong password":  {KindPassword, "lu", "wrong one", ErrUnauthorized},
 		"empty password":  {KindPassword, "lu", "", ErrUnauthorized},
@@ -236,6 +237,10 @@ func TestLogin(t *testing.T) {
 		if _, err := signIn(s, ctx, c.kind, c.login, c.proof); !errors.Is(err, c.want) {
 			t.Errorf("%s = %v, want %v", name, err, c.want)
 		}
+	}
+	// A passkey is no proof SignIn takes: its message names the ceremony.
+	if _, err := signIn(s, ctx, KindPasskey, "lu", pw); err == nil || !strings.Contains(err.Error(), "/api/auth/passkey") {
+		t.Errorf("passkey through SignIn = %v", err)
 	}
 	*now = now.Add(time.Minute)
 	for _, login := range []string{"lu", "LU", "  lu  ", "lu@example.test", "LU@EXAMPLE.TEST"} {
@@ -250,10 +255,10 @@ func TestLogin(t *testing.T) {
 	}
 
 	// An account with no method of that kind fails like a wrong proof.
-	if err := mem.DeleteMethod(ctx, m.ID); err != nil {
+	if err := mem.CreateUser(ctx, User{ID: "bare", Handle: "bare", Email: "bare@example.test", CreatedAt: *now, UpdatedAt: *now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := signIn(s, ctx, KindPassword, "lu", pw); !errors.Is(err, ErrUnauthorized) {
+	if _, err := signIn(s, ctx, KindPassword, "bare", pw); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("no password method = %v", err)
 	}
 }
@@ -446,13 +451,13 @@ func TestSetPassword(t *testing.T) {
 	}
 
 	// An account with no password gets one.
-	if err := mem.DeleteMethod(ctx, m.ID); err != nil {
+	if err := mem.CreateUser(ctx, User{ID: "bare", Handle: "bare", Email: "bare@example.test", CreatedAt: *now, UpdatedAt: *now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetPassword(ctx, u.ID, pw); err != nil {
+	if err := s.SetPassword(ctx, "bare", pw); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := signIn(s, ctx, KindPassword, "lu", pw); err != nil {
+	if _, err := signIn(s, ctx, KindPassword, "bare", pw); err != nil {
 		t.Errorf("first password = %v", err)
 	}
 }
@@ -959,7 +964,7 @@ func TestPasswordVerifier(t *testing.T) {
 
 type stubVerifier struct{}
 
-func (stubVerifier) Kind() string                { return "passkey" }
+func (stubVerifier) Kind() string                { return "oauth" }
 func (stubVerifier) Verify(Method, string) error { return nil }
 
 func TestMethodsListWhatIsRegistered(t *testing.T) {
@@ -968,7 +973,7 @@ func TestMethodsListWhatIsRegistered(t *testing.T) {
 		t.Errorf("methods = %v", got)
 	}
 	s.Register(stubVerifier{})
-	if got := s.Methods(); !slices.Equal(got, []string{"passkey", KindPassword}) {
+	if got := s.Methods(); !slices.Equal(got, []string{"oauth", KindPassword}) {
 		t.Errorf("sorted methods = %v", got)
 	}
 	if s.DB() != DB(mem) {

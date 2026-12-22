@@ -23,8 +23,8 @@ export interface User {
 	createdAt: string;
 }
 
-/** The signed-in user, with the kinds of method they can sign in by
- *  ('password' today; 'oauth', 'passkey' later). */
+/** The signed-in user, with the kinds of method they can sign in by, each
+ *  kind once in first-seen order ('password', 'passkey'). */
 export interface Me {
 	user: User;
 	methods: string[];
@@ -113,6 +113,15 @@ export interface SshKey {
 	publicKey: string;
 	/** SHA256:… — what `ssh-keygen -lf` prints; the handle a person recognises. */
 	fingerprint: string;
+	createdAt: string;
+	lastUsedAt?: string;
+}
+
+/** A passkey registered on one's account (WebAuthn): the private key never
+ *  leaves the authenticator; the label is what one called it. */
+export interface Passkey {
+	id: string;
+	label: string;
 	createdAt: string;
 	lastUsedAt?: string;
 }

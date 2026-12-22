@@ -151,6 +151,7 @@ describe('a list the engine answers null', () => {
 		['automations', () => automations.list('p'), 'listAutomations'],
 		['tokens', () => auth.tokens(), 'listMyTokens'],
 		['ssh keys', () => auth.sshKeys(), 'listMySshKeys'],
+		['passkeys', () => auth.passkeys(), 'listMyPasskeys'],
 		['assistant messages', () => assistant.messages('s'), 'listAssistantMessages'],
 		['assistant repos', () => assistant.refresh('w'), 'refreshAssistantRepos'],
 		['users', () => users.list(), 'listUsers'],
@@ -431,6 +432,12 @@ describe('what each call sends', () => {
 		],
 		['a token’s revoking', () => auth.revokeToken('t'), 'deleteMyToken', { path: { id: 't' } }],
 		['an SSH key’s removal', () => auth.removeSshKey('k'), 'deleteMySshKey', { path: { id: 'k' } }],
+		[
+			'a passkey’s removal',
+			() => auth.removePasskey('k'),
+			'deleteMyPasskey',
+			{ path: { id: 'k' } }
+		],
 		[
 			'a terminal sign-in’s approval',
 			() => auth.approveCliLogin('ABCD-EFGH'),
@@ -1398,6 +1405,42 @@ describe('what each call sends', () => {
 			expect(fn).toHaveBeenCalledWith({
 				body: { public_key: 'ssh-ed25519 AAA', name: undefined }
 			});
+		});
+
+		it('begins and finishes a passkey sign-in', async () => {
+			const begin = reply(
+				'passkeyChallenge',
+				answer({ ceremony: 'c', options: { publicKey: {} } })
+			);
+			await expect(auth.passkeyChallenge()).resolves.toEqual({
+				ceremony: 'c',
+				options: { publicKey: {} }
+			});
+			expect(begin).toHaveBeenCalled();
+			const fn = reply('passkeyLogin', answer({ user: { id: 'u' }, methods: ['passkey'] }));
+			await expect(auth.passkeyLogin('c', { id: 'x' })).resolves.toMatchObject({
+				user: { id: 'u' },
+				methods: ['passkey']
+			});
+			expect(fn).toHaveBeenCalledWith({ body: { ceremony: 'c', credential: { id: 'x' } } });
+		});
+
+		it('registers, renames a passkey', async () => {
+			const begin = reply('passkeyRegistration', answer({ ceremony: 'r', options: {} }));
+			await expect(auth.passkeyRegistration()).resolves.toEqual({ ceremony: 'r', options: {} });
+			expect(begin).toHaveBeenCalled();
+			const add = reply('addMyPasskey', answer({ id: 'k', label: 'l', created_at: 'a' }));
+			await expect(auth.addPasskey('r', 'l', { id: 'x' })).resolves.toMatchObject({
+				id: 'k',
+				label: 'l',
+				createdAt: 'a'
+			});
+			expect(add).toHaveBeenCalledWith({
+				body: { ceremony: 'r', label: 'l', credential: { id: 'x' } }
+			});
+			const ren = reply('renameMyPasskey', answer({ id: 'k', label: 'm', created_at: 'a' }));
+			await expect(auth.renamePasskey('k', 'm')).resolves.toMatchObject({ label: 'm' });
+			expect(ren).toHaveBeenCalledWith({ path: { id: 'k' }, body: { label: 'm' } });
 		});
 
 		it('creates a user with exactly what it was given', async () => {

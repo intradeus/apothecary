@@ -20,6 +20,9 @@ import type {
 	AddMemberData,
 	AddMemberErrors,
 	AddMemberResponses,
+	AddMyPasskeyData,
+	AddMyPasskeyErrors,
+	AddMyPasskeyResponses,
 	AddMySshKeyData,
 	AddMySshKeyErrors,
 	AddMySshKeyResponses,
@@ -161,6 +164,9 @@ import type {
 	DeleteIntegrationData,
 	DeleteIntegrationErrors,
 	DeleteIntegrationResponses,
+	DeleteMyPasskeyData,
+	DeleteMyPasskeyErrors,
+	DeleteMyPasskeyResponses,
 	DeleteMySshKeyData,
 	DeleteMySshKeyErrors,
 	DeleteMySshKeyResponses,
@@ -494,6 +500,9 @@ import type {
 	ListMembersData,
 	ListMembersErrors,
 	ListMembersResponses,
+	ListMyPasskeysData,
+	ListMyPasskeysErrors,
+	ListMyPasskeysResponses,
 	ListMySshKeysData,
 	ListMySshKeysErrors,
 	ListMySshKeysResponses,
@@ -617,6 +626,15 @@ import type {
 	OpenEditorData,
 	OpenEditorErrors,
 	OpenEditorResponses,
+	PasskeyChallengeData,
+	PasskeyChallengeErrors,
+	PasskeyChallengeResponses,
+	PasskeyLoginData,
+	PasskeyLoginErrors,
+	PasskeyLoginResponses,
+	PasskeyRegistrationData,
+	PasskeyRegistrationErrors,
+	PasskeyRegistrationResponses,
 	PauseRunData,
 	PauseRunErrors,
 	PauseRunResponses,
@@ -671,6 +689,9 @@ import type {
 	RenameCredentialData,
 	RenameCredentialErrors,
 	RenameCredentialResponses,
+	RenameMyPasskeyData,
+	RenameMyPasskeyErrors,
+	RenameMyPasskeyResponses,
 	ReorderMyViewsData,
 	ReorderMyViewsErrors,
 	ReorderMyViewsResponses,
@@ -2036,6 +2057,35 @@ export const logout = <ThrowOnError extends boolean = false>(
 		],
 		url: '/api/auth/logout',
 		...options
+	});
+
+/**
+ * Start a passkey sign-in
+ *
+ * Discoverable: no login is asked, the browser offers the passkeys it holds for this instance. Hand options to navigator.credentials.get, then POST the credential to /api/auth/passkey/login within two minutes. 503 when passkeys are off (no usable public URL) or too many sign-ins are waiting; 429 while this address is throttled.
+ */
+export const passkeyChallenge = <ThrowOnError extends boolean = false>(
+	options?: Options<PasskeyChallengeData, ThrowOnError>
+): RequestResult<PasskeyChallengeResponses, PasskeyChallengeErrors, ThrowOnError> =>
+	(options?.client ?? client).post<PasskeyChallengeResponses, PasskeyChallengeErrors, ThrowOnError>(
+		{ url: '/api/auth/passkey/challenge', ...options }
+	);
+
+/**
+ * Finish a passkey sign-in and start a browser session
+ *
+ * A ceremony takes one try. A credential that does not check out is 401, a disabled account 403, as for a password; repeated failures from one address are throttled (429).
+ */
+export const passkeyLogin = <ThrowOnError extends boolean = false>(
+	options: Options<PasskeyLoginData, ThrowOnError>
+): RequestResult<PasskeyLoginResponses, PasskeyLoginErrors, ThrowOnError> =>
+	(options.client ?? client).post<PasskeyLoginResponses, PasskeyLoginErrors, ThrowOnError>({
+		url: '/api/auth/passkey/login',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
 	});
 
 /**
@@ -3478,6 +3528,139 @@ export const updateMe = <ThrowOnError extends boolean = false>(
 			'Content-Type': 'application/json',
 			...options.headers
 		}
+	});
+
+/**
+ * One's passkeys
+ */
+export const listMyPasskeys = <ThrowOnError extends boolean = false>(
+	options?: Options<ListMyPasskeysData, ThrowOnError>
+): RequestResult<ListMyPasskeysResponses, ListMyPasskeysErrors, ThrowOnError> =>
+	(options?.client ?? client).get<ListMyPasskeysResponses, ListMyPasskeysErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/passkeys',
+		...options
+	});
+
+/**
+ * Finish registering a passkey
+ *
+ * 400 when the ceremony expired or the credential does not verify; 409 when the passkey is registered already.
+ */
+export const addMyPasskey = <ThrowOnError extends boolean = false>(
+	options: Options<AddMyPasskeyData, ThrowOnError>
+): RequestResult<AddMyPasskeyResponses, AddMyPasskeyErrors, ThrowOnError> =>
+	(options.client ?? client).post<AddMyPasskeyResponses, AddMyPasskeyErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/passkeys',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Remove a passkey
+ *
+ * 400 when it is the account's last way to sign in.
+ */
+export const deleteMyPasskey = <ThrowOnError extends boolean = false>(
+	options: Options<DeleteMyPasskeyData, ThrowOnError>
+): RequestResult<DeleteMyPasskeyResponses, DeleteMyPasskeyErrors, ThrowOnError> =>
+	(options.client ?? client).delete<DeleteMyPasskeyResponses, DeleteMyPasskeyErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/passkeys/{id}',
+		...options
+	});
+
+/**
+ * Relabel a passkey
+ */
+export const renameMyPasskey = <ThrowOnError extends boolean = false>(
+	options: Options<RenameMyPasskeyData, ThrowOnError>
+): RequestResult<RenameMyPasskeyResponses, RenameMyPasskeyErrors, ThrowOnError> =>
+	(options.client ?? client).put<RenameMyPasskeyResponses, RenameMyPasskeyErrors, ThrowOnError>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/passkeys/{id}',
+		...options,
+		headers: {
+			'Content-Type': 'application/json',
+			...options.headers
+		}
+	});
+
+/**
+ * Start registering a passkey
+ *
+ * Hand options to navigator.credentials.create, then POST the credential to /api/me/passkeys within two minutes. 503 when passkeys are off (no usable public URL).
+ */
+export const passkeyRegistration = <ThrowOnError extends boolean = false>(
+	options?: Options<PasskeyRegistrationData, ThrowOnError>
+): RequestResult<PasskeyRegistrationResponses, PasskeyRegistrationErrors, ThrowOnError> =>
+	(options?.client ?? client).post<
+		PasskeyRegistrationResponses,
+		PasskeyRegistrationErrors,
+		ThrowOnError
+	>({
+		security: [
+			{
+				in: 'cookie',
+				name: 'apothecary_session',
+				type: 'apiKey'
+			},
+			{
+				key: 'personalToken',
+				scheme: 'bearer',
+				type: 'http'
+			}
+		],
+		url: '/api/me/passkeys/challenge',
+		...options
 	});
 
 /**

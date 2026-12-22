@@ -62,7 +62,9 @@ postgres:
 access:
   # -- The UI's own address as browsers reach it (https://apothecary.example.com).
   # Derived from the ingress when that is enabled; set it when the HTTP
-  # Service is reached directly. Required with an apps domain.
+  # Service is reached directly. Required with an apps domain. Its host is
+  # also the passkeys' relying party: with an https address (or
+  # http://localhost) people can sign in with a passkey.
   publicURL: ""
   http:
     service:

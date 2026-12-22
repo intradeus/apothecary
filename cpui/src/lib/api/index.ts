@@ -35,6 +35,7 @@ import type {
 	Me,
 	Notice,
 	Permission,
+	Passkey,
 	SshKey,
 	Token,
 	TokenCall,
@@ -2050,6 +2051,34 @@ export const auth = {
 		),
 
 	removeSshKey: (id: string) => unwrapVoid(gen.deleteMySshKey({ path: { id } })),
+
+	// Passkeys (WebAuthn). A ceremony is a challenge the engine holds for two
+	// minutes and that takes one finish; `options` is the JSON form of the
+	// browser's options (core/webauthn decodes it), `credential` the JSON
+	// form of what the browser answered.
+
+	/** Begin a passkey sign-in. 503 when the instance has passkeys off. */
+	passkeyChallenge: async (): Promise<{ ceremony: string; options: unknown }> =>
+		await unwrap(gen.passkeyChallenge()),
+
+	/** Finish a passkey sign-in: the session cookie is set, as by login. */
+	passkeyLogin: async (ceremony: string, credential: unknown): Promise<Me> =>
+		map.toMe(await unwrap(gen.passkeyLogin({ body: { ceremony, credential } }))),
+
+	passkeys: async (): Promise<Passkey[]> => many(await unwrap(gen.listMyPasskeys()), map.toPasskey),
+
+	/** Begin registering a passkey on one's account. */
+	passkeyRegistration: async (): Promise<{ ceremony: string; options: unknown }> =>
+		await unwrap(gen.passkeyRegistration()),
+
+	addPasskey: async (ceremony: string, label: string, credential: unknown): Promise<Passkey> =>
+		map.toPasskey(await unwrap(gen.addMyPasskey({ body: { ceremony, label, credential } }))),
+
+	renamePasskey: async (id: string, label: string): Promise<Passkey> =>
+		map.toPasskey(await unwrap(gen.renameMyPasskey({ path: { id }, body: { label } }))),
+
+	/** A 400 when it is the account's last way to sign in. */
+	removePasskey: (id: string) => unwrapVoid(gen.deleteMyPasskey({ path: { id } })),
 
 	// The terminal client's sign-in (`apothecary login`): the browser sees
 	// the waiting sign-in by the code the terminal printed, and answers it.

@@ -1,7 +1,7 @@
 // Package auth is who a request is: user profiles, the ways a user proves
-// who they are (authentication methods: a password today; OAuth and
-// passkeys are more rows of the same table), browser sessions and personal
-// API tokens.
+// who they are (authentication methods: a password and passkeys today;
+// OAuth would be more rows of the same table), browser sessions and
+// personal API tokens.
 //
 // A user owns everything they configure — integrations, projects, tickets,
 // runs, channels, settings. What else they may see and do — a workshop
@@ -30,6 +30,9 @@ var (
 	ErrDisabled = errors.New("account disabled")
 	// ErrSetupDone refuses a second instance setup (409).
 	ErrSetupDone = errors.New("setup already done")
+	// ErrLastMethod refuses removing a user's last authentication method
+	// (400): nobody locks themselves out. It is an ErrInvalid.
+	ErrLastMethod error = invalidError{"this is your last way to sign in: add another before removing it"}
 	// ErrLastAdmin refuses taking admin away from the last enabled admin
 	// (400): someone must be able to manage accounts. It is an ErrInvalid.
 	ErrLastAdmin error = invalidError{"this is the last admin: make someone else an admin first"}
@@ -74,11 +77,14 @@ type User struct {
 // Disabled reports an account that may not sign in or act.
 func (u User) Disabled() bool { return u.DisabledAt != nil }
 
-// Method kinds. A kind is the shape of a proof: how a Verifier checks it and
-// what the row stores. Every kind shares one table, so adding one is a
-// Verifier and a login path, never a schema change.
+// Method kinds. A kind is the shape of a proof: how it is checked and what
+// the row stores. Every kind shares one table, so adding one is never a
+// schema change. A one-shot proof (a password) is a Verifier and goes
+// through SignIn; a passkey is a two-step ceremony with a server-issued
+// challenge, so it has its own begin/finish pair (passkey.go).
 const (
 	KindPassword = "password"
+	KindPasskey  = "passkey"
 )
 
 // Method is one way a user can authenticate.
@@ -157,6 +163,16 @@ type SSHKey struct {
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 }
 
+// Passkey is a WebAuthn credential a person registered to sign in with:
+// what the account page lists. The credential itself (its public key, sign
+// count, flags) stays in the method row's secret.
+type Passkey struct {
+	ID         string     `json:"id"`
+	Label      string     `json:"label"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+}
+
 // TokenCall is one call a personal token made: a write through the API,
 // or a tool of the MCP face. The act itself names the token's person, as
 // one made in a browser does; this names the token.
@@ -207,7 +223,19 @@ type DB interface {
 	GetMethod(ctx context.Context, userID, kind string) (Method, error)
 	FindMethodBySubject(ctx context.Context, kind, subject string) (Method, error)
 	ListMethods(ctx context.Context, userID string) ([]Method, error)
-	DeleteMethod(ctx context.Context, id string) error
+	// DeleteMethod is owner-scoped (another user's method, or none, is
+	// ErrNotFound) and refuses a user's last method (ErrLastMethod), decided
+	// in the same transaction as the delete and serialised per user: of two
+	// deletes of a user's last two methods at once, one is refused.
+	DeleteMethod(ctx context.Context, userID, id string) error
+	// UseMethod records a use that moves the method's state on (a passkey's
+	// sign count): it writes next as the secret, and last_used_at, only
+	// while the secret is still prev. ErrConflict when it is not (a
+	// concurrent use won), ErrNotFound when the method is gone.
+	UseMethod(ctx context.Context, id string, prev, next []byte, at time.Time) error
+	// SetMethodConfig replaces an owner's method's config (and updated_at)
+	// and nothing else; another user's method is ErrNotFound.
+	SetMethodConfig(ctx context.Context, userID, id string, config map[string]any, at time.Time) error
 
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)
@@ -236,7 +264,7 @@ type DB interface {
 	TouchSSHKey(ctx context.Context, id string, at time.Time) error
 }
 
-// Verifier checks a proof against a stored method of its kind.
+// Verifier checks a one-shot proof against a stored method of its kind.
 type Verifier interface {
 	Kind() string
 	// Verify returns ErrUnauthorized when the proof does not match.

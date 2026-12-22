@@ -74,7 +74,9 @@ documents each.
   ([requirements](kubernetes.md#cluster-requirements)).
 - **Access:** `APOTHECARY_PUBLIC_URL` (the UI's origin; channel messages —
   a gate, a question, a run waiting on its owner — and notices link back
-  to it; unset, they carry no link), `APOTHECARY_APPS_DOMAIN` (needs the
+  to it; unset, they carry no link; its host is also the passkeys' relying
+  party, so sign-in with a passkey needs it, on https or
+  `http://localhost`), `APOTHECARY_APPS_DOMAIN` (needs the
   public URL), `APOTHECARY_APPS_SCHEME`, `APOTHECARY_PORT_AUTOEXPOSE`,
   `APOTHECARY_SSH_LISTEN`, `APOTHECARY_SSH_ADVERTISE`,
   `APOTHECARY_CLI_TOKEN_IDLE` (the client's sign-in, default 7 days unused).

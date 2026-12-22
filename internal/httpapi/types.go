@@ -825,6 +825,35 @@ type SSHKeyRequest struct {
 	PublicKey string `json:"public_key"`
 }
 
+// PasskeyChallenge opens a passkey ceremony: the browser hands options to
+// navigator.credentials (create for a registration, get for a sign-in),
+// its binary fields base64url-encoded, and the finish names the ceremony.
+// It lives two minutes and takes one finish.
+type PasskeyChallenge struct {
+	Ceremony string          `json:"ceremony"`
+	Options  json.RawMessage `json:"options"`
+}
+
+// PasskeyLoginRequest finishes a sign-in: the ceremony and the browser's
+// PublicKeyCredential as JSON (its binary fields base64url-encoded).
+type PasskeyLoginRequest struct {
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
+}
+
+// PasskeyRegisterRequest finishes a registration: the ceremony, the
+// browser's new PublicKeyCredential as JSON, and what to call the passkey.
+type PasskeyRegisterRequest struct {
+	Ceremony   string          `json:"ceremony"`
+	Label      string          `json:"label"`
+	Credential json.RawMessage `json:"credential"`
+}
+
+// PasskeyRenameRequest relabels a passkey.
+type PasskeyRenameRequest struct {
+	Label string `json:"label"`
+}
+
 // RunSSH is how to reach a run's workspace over SSH (the run page's "Open in
 // VS Code" and "ssh" rows). Enabled false means the instance runs no SSH
 // door (Reason says so). Host and Port are the door's advertised address;
