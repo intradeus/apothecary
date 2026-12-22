@@ -2313,6 +2313,12 @@ describe('accounts', () => {
 				})
 			)
 		).toMatchObject({ publicKey: 'pk', lastUsedAt: undefined });
+		expect(
+			map.toPasskey(wire<Wire.Passkey>({ id: 'p', label: 'l', created_at: AT, last_used_at: '' }))
+		).toEqual({ id: 'p', label: 'l', createdAt: AT, lastUsedAt: undefined });
+		expect(
+			map.toPasskey(wire<Wire.Passkey>({ id: 'p', label: 'l', created_at: AT, last_used_at: AT }))
+		).toMatchObject({ lastUsedAt: AT });
 	});
 });
 

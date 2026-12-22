@@ -1,8 +1,13 @@
 <script lang="ts">
 	// The sign-in page: the one thing a browser without a session sees. A
-	// handle or an email, and a password. The engine throttles guessing; the
-	// page only relays what it says.
+	// handle or an email, and a password; or a passkey, when the instance
+	// has them on and the browser can use one: from the login field's
+	// autofill (a conditional request, armed while the page is open) or from
+	// its own button. The engine throttles guessing; the page only relays
+	// what it says.
+	import { onMount } from 'svelte';
 	import { errorMessage } from '$lib/core/errors';
+	import { autofillAvailable, cancelled } from '$lib/core/webauthn';
 	import { session } from '$lib/app/session.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import AuthGate from './AuthGate.svelte';
@@ -11,6 +16,74 @@
 	let password = $state('');
 	let busy = $state(false);
 	let error = $state('');
+
+	let pkBusy = $state(false);
+	let pkError = $state('');
+
+	// The autofill's conditional request. One at a time: it is aborted when
+	// its ceremony lapses (and armed again), before the button's own request,
+	// and when the page goes.
+	let autofill = false;
+	let gone = false;
+	let pending: AbortController | null = null;
+	let lapse: ReturnType<typeof setTimeout> | undefined;
+
+	function disarm() {
+		clearTimeout(lapse);
+		pending?.abort();
+		pending = null;
+	}
+
+	function arm() {
+		disarm();
+		if (gone || !autofill) return;
+		const ctl = new AbortController();
+		pending = ctl;
+		let begun = false;
+		session
+			.loginWithPasskey({
+				conditional: true,
+				signal: ctl.signal,
+				onBegin: (ms) => {
+					begun = true;
+					if (ms && !ctl.signal.aborted) lapse = setTimeout(arm, ms);
+				}
+			})
+			.catch((err) => {
+				if (ctl.signal.aborted) return; // ours: whoever aborted it goes on
+				if (!cancelled(err)) pkError = errorMessage(err);
+				// A failed attempt: offer the autofill again. No ceremony at
+				// all (passkeys off, throttled): stop, or it would ask forever.
+				if (begun) arm();
+			});
+	}
+
+	onMount(() => {
+		if (session.passkeyOffered) {
+			void autofillAvailable().then((ok) => {
+				autofill = ok;
+				arm();
+			});
+		}
+		return () => {
+			gone = true;
+			disarm();
+		};
+	});
+
+	async function withPasskey() {
+		disarm();
+		pkBusy = true;
+		pkError = '';
+		try {
+			await session.loginWithPasskey();
+		} catch (err) {
+			pkError = cancelled(err) ? t('auth.signIn.passkeyCancelled') : errorMessage(err);
+			arm();
+		} finally {
+			pkBusy = false;
+		}
+	}
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -43,7 +116,7 @@
 			id="si-login"
 			bind:value={login}
 			required
-			autocomplete="username"
+			autocomplete="username webauthn"
 			inputmode="email"
 			autocapitalize="none"
 			spellcheck="false"
@@ -63,11 +136,24 @@
 	</div>
 
 	{#snippet foot()}
+		{#if session.passkeyOffered}
+			<button
+				type="button"
+				class="passkey"
+				disabled={pkBusy}
+				aria-busy={pkBusy}
+				onclick={withPasskey}>{t('auth.signIn.passkey')}</button
+			>
+		{/if}
+		{#if pkError}<div class="error">{pkError}</div>{/if}
 		<p class="help">{t('auth.signIn.lockedOut')}</p>
 	{/snippet}
 </AuthGate>
 
 <style>
+	.passkey {
+		min-height: var(--hit);
+	}
 	.help {
 		margin: 0;
 		font-size: var(--fs-meta);

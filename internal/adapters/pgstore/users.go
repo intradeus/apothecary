@@ -235,9 +235,83 @@ func (s *Store) ListMethods(ctx context.Context, userID string) ([]auth.Method, 
 	return out, rows.Err()
 }
 
-func (s *Store) DeleteMethod(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM auth_methods WHERE id=$1`, id)
-	return err
+// DeleteMethod locks the owner's row first, so two deletes of one user's
+// methods queue: the second counts what the first left and, at the last
+// one, is refused.
+func (s *Store) DeleteMethod(ctx context.Context, userID, id string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	notFound := fmt.Errorf("method %s: %w", id, auth.ErrNotFound)
+	var locked string
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound
+	}
+	if err != nil {
+		return err
+	}
+	var all, mine int
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*), count(*) FILTER (WHERE id=$2) FROM auth_methods WHERE user_id=$1`, userID, id).Scan(&all, &mine); err != nil {
+		return err
+	}
+	if mine == 0 {
+		return notFound
+	}
+	if all == 1 {
+		return auth.ErrLastMethod
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_methods WHERE id=$1 AND user_id=$2`, id, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) UseMethod(ctx context.Context, id string, prev, next []byte, at time.Time) error {
+	if prev == nil {
+		prev = []byte{}
+	}
+	if next == nil {
+		next = []byte{}
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE auth_methods SET secret=$3, last_used_at=$4 WHERE id=$1 AND secret=$2`, id, prev, next, at)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_methods WHERE id=$1)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("method %s: %w", id, auth.ErrNotFound)
+	}
+	return fmt.Errorf("method %s changed: %w", id, auth.ErrConflict)
+}
+
+func (s *Store) SetMethodConfig(ctx context.Context, userID, id string, config map[string]any, at time.Time) error {
+	cfg := []byte("{}")
+	if config != nil {
+		var err error
+		if cfg, err = json.Marshal(config); err != nil {
+			return err
+		}
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE auth_methods SET config=$3, updated_at=$4 WHERE id=$1 AND user_id=$2`, id, userID, cfg, at)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("method %s: %w", id, auth.ErrNotFound)
+	}
+	return nil
 }
 
 // --- sessions -----------------------------------------------------------------

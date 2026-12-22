@@ -398,6 +398,11 @@ func TestOptionalFacesOfTheBoot(t *testing.T) {
 	if code, body := c.do("GET", "/api/auth/status", nil); code != http.StatusOK || !strings.Contains(body, `"version":"`+version+`"`) {
 		t.Errorf("status = %d %s", code, body)
 	}
+	// Plain http on a host that is not localhost is no relying party a
+	// browser accepts: passkeys stay off.
+	if _, body := c.do("GET", "/api/auth/status", nil); strings.Contains(body, `"passkey"`) {
+		t.Errorf("passkeys over plain http = %s", body)
+	}
 	if code, body := c.do("POST", "/api/cli/logins", map[string]string{"name": "apothecary CLI on laptop"}); code != http.StatusCreated ||
 		!strings.Contains(body, `"verification_url":"http://ui.test/cli-login?code=`) {
 		t.Errorf("cli login = %d %s", code, body)
@@ -413,6 +418,17 @@ func TestOptionalFacesOfTheBoot(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusNotFound || !strings.Contains(string(data), "nothing is exposed") {
 		t.Errorf("app host = %d %s", res.StatusCode, data)
+	}
+}
+
+// The public URL is the passkeys' relying party: with one a browser
+// accepts, the instance offers them.
+func TestPasskeysFollowThePublicURL(t *testing.T) {
+	boot := testBoot(t, pgtest.Empty(t))
+	boot.PublicURL = "https://apo.example"
+	a, _ := booted(t, boot, false)
+	if code, body := newClient(t, a).do("GET", "/api/auth/status", nil); code != http.StatusOK || !strings.Contains(body, `"methods":["passkey","password"]`) {
+		t.Errorf("status = %d %s", code, body)
 	}
 }
 

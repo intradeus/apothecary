@@ -620,6 +620,7 @@ func TestServerWithoutAuthIsClosed(t *testing.T) {
 	x.reserve(t)
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/auth/status"}, {"POST", "/api/auth/setup"}, {"POST", "/api/auth/login"},
+		{"POST", "/api/auth/passkey/challenge"}, {"POST", "/api/auth/passkey/login"},
 		{"GET", "/api/me"}, {"GET", "/api/runs"}, {"GET", "/api/users"},
 	} {
 		res, body := x.bare(t, c.method, c.path, "{}", nil)
@@ -704,6 +705,7 @@ func TestHandlersReportTheAccountStoreFailing(t *testing.T) {
 		{"GET", "/api/users", nil},
 		{"GET", "/api/me/tokens", nil},
 		{"GET", "/api/me/ssh-keys", nil},
+		{"GET", "/api/me/passkeys", nil},
 		{"POST", "/api/auth/logout", cookie},
 	} {
 		res, body := x.do(t, c.method, c.path, map[string]string{}, c.hdr)

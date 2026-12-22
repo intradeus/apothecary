@@ -199,7 +199,7 @@ func TestAuthMethods(t *testing.T) {
 	if theirs, _ := s.ListMethods(ctx, "u2"); len(theirs) != 0 {
 		t.Errorf("u2 lists u1's methods: %+v", theirs)
 	}
-	if err := s.DeleteMethod(ctx, "m3"); err != nil {
+	if err := s.DeleteMethod(ctx, "u1", "m3"); err != nil {
 		t.Fatal(err)
 	}
 	if mine, _ := s.ListMethods(ctx, "u1"); len(mine) != 1 {

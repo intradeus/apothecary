@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '$lib/api';
 import { client } from '$lib/api/generated/client.gen';
 import type { Me } from '$lib/domain';
@@ -11,7 +11,9 @@ vi.mock('$lib/api', () => ({
 			me: vi.fn(),
 			setup: vi.fn(),
 			login: vi.fn(),
-			logout: vi.fn()
+			logout: vi.fn(),
+			passkeyChallenge: vi.fn(),
+			passkeyLogin: vi.fn()
 		}
 	}
 }));
@@ -182,6 +184,76 @@ describe('signing in and out', () => {
 		vi.mocked(api.auth.me).mockResolvedValue(me({ name: 'New' }));
 		await session.refresh();
 		expect(session.user?.name).toBe('New');
+	});
+});
+
+describe('signing in with a passkey', () => {
+	const options = { publicKey: { challenge: 'AQID', timeout: 120000, rpId: 'apo.example' } };
+	const assertion = {
+		id: 'c',
+		rawId: new Uint8Array([1]).buffer,
+		type: 'public-key',
+		response: {
+			clientDataJSON: new Uint8Array([2]).buffer,
+			authenticatorData: new Uint8Array([3]).buffer,
+			signature: new Uint8Array([4]).buffer,
+			userHandle: null
+		}
+	};
+	let get: ReturnType<typeof vi.fn>;
+	beforeEach(() => {
+		get = vi.fn();
+		vi.stubGlobal('navigator', { credentials: { get } });
+		vi.mocked(api.auth.passkeyChallenge).mockResolvedValue({ ceremony: 'cer', options });
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('begins, asks the browser with the decoded options, finishes and signs in', async () => {
+		get.mockResolvedValue(assertion);
+		vi.mocked(api.auth.passkeyLogin).mockResolvedValue(me({ name: 'Pk' }));
+		const onBegin = vi.fn();
+		await session.loginWithPasskey({ onBegin });
+		expect(onBegin).toHaveBeenCalledWith(120000);
+		const arg = get.mock.calls[0][0];
+		expect(arg.mediation).toBeUndefined();
+		expect(arg.signal).toBeUndefined();
+		expect(Array.from(new Uint8Array(arg.publicKey.challenge))).toEqual([1, 2, 3]);
+		expect(arg.publicKey.rpId).toBe('apo.example');
+		expect(api.auth.passkeyLogin).toHaveBeenCalledWith('cer', {
+			id: 'c',
+			rawId: 'AQ',
+			type: 'public-key',
+			clientExtensionResults: {},
+			response: { clientDataJSON: 'Ag', authenticatorData: 'Aw', signature: 'BA', userHandle: null }
+		});
+		expect(session.user?.name).toBe('Pk');
+	});
+
+	it('asks in the autofill when conditional, with the signal', async () => {
+		get.mockResolvedValue(assertion);
+		vi.mocked(api.auth.passkeyLogin).mockResolvedValue(me());
+		const signal = new AbortController().signal;
+		await session.loginWithPasskey({ conditional: true, signal });
+		expect(get.mock.calls[0][0]).toMatchObject({ mediation: 'conditional', signal });
+	});
+
+	it('rejects a cancel without finishing', async () => {
+		get.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
+		await expect(session.loginWithPasskey()).rejects.toMatchObject({ name: 'NotAllowedError' });
+		get.mockResolvedValue(null);
+		await expect(session.loginWithPasskey()).rejects.toMatchObject({ name: 'NotAllowedError' });
+		expect(api.auth.passkeyLogin).not.toHaveBeenCalled();
+		expect(session.me).toBeNull();
+	});
+
+	it('offers passkeys only when the instance has them and the browser can', () => {
+		vi.stubGlobal('PublicKeyCredential', undefined);
+		session.methods = ['password', 'passkey'];
+		expect(session.passkeyOffered).toBe(false);
+		vi.stubGlobal('PublicKeyCredential', function () {});
+		expect(session.passkeyOffered).toBe(true);
+		session.methods = ['password'];
+		expect(session.passkeyOffered).toBe(false);
 	});
 });
 

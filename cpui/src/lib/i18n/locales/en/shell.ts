@@ -99,6 +99,8 @@ export default {
 	'auth.signIn.lede': 'Your workshops, tickets and runs are yours alone: sign in to see them.',
 	'auth.signIn.login': 'Handle or email',
 	'auth.signIn.action': 'Sign in',
+	'auth.signIn.passkey': 'Sign in with a passkey',
+	'auth.signIn.passkeyCancelled': 'Passkey sign-in was cancelled',
 	'auth.signIn.lockedOut':
 		'Locked out? Whoever runs the engine can reset a password from the terminal: apothecaryd user reset-password <handle>.',
 	'auth.setup.docTitle': 'Set up · Apothecary',

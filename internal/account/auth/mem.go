@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -386,10 +387,55 @@ func (m *Mem) ListMethods(_ context.Context, userID string) ([]Method, error) {
 	return out, nil
 }
 
-func (m *Mem) DeleteMethod(_ context.Context, id string) error {
+func (m *Mem) DeleteMethod(_ context.Context, userID, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	me, ok := m.methods[id]
+	if !ok || me.UserID != userID {
+		return fmt.Errorf("method %s: %w", id, ErrNotFound)
+	}
+	n := 0
+	for _, o := range m.methods {
+		if o.UserID == userID {
+			n++
+		}
+	}
+	if n == 1 {
+		return ErrLastMethod
+	}
 	delete(m.methods, id)
+	return nil
+}
+
+func (m *Mem) UseMethod(_ context.Context, id string, prev, next []byte, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	me, ok := m.methods[id]
+	if !ok {
+		return fmt.Errorf("method %s: %w", id, ErrNotFound)
+	}
+	if !bytes.Equal(me.Secret, prev) {
+		return fmt.Errorf("method %s changed: %w", id, ErrConflict)
+	}
+	at = instant(at)
+	me.Secret, me.LastUsedAt = append([]byte{}, next...), &at
+	m.methods[id] = me
+	return nil
+}
+
+func (m *Mem) SetMethodConfig(_ context.Context, userID, id string, config map[string]any, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	me, ok := m.methods[id]
+	if !ok || me.UserID != userID {
+		return fmt.Errorf("method %s: %w", id, ErrNotFound)
+	}
+	me.Config, me.UpdatedAt = config, at
+	row, err := methodRow(me)
+	if err != nil {
+		return err
+	}
+	m.methods[id] = row
 	return nil
 }
 

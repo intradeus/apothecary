@@ -24,6 +24,9 @@ import (
 type Service struct {
 	db        DB
 	verifiers map[string]Verifier
+	// passkeys is the WebAuthn relying party (passkey.go); nil while
+	// passkeys are off.
+	passkeys *passkeys
 
 	// SessionTTL is how long a browser stays signed in without activity;
 	// each request within it slides the expiry. Default 30 days.
@@ -56,11 +59,15 @@ func New(db DB) *Service {
 // Register adds a method kind this instance can verify.
 func (s *Service) Register(v Verifier) { s.verifiers[v.Kind()] = v }
 
-// Methods lists the kinds a person may sign in with, sorted.
+// Methods lists the kinds a person may sign in with, sorted: the
+// verifiers', and passkey once EnablePasskeys has run.
 func (s *Service) Methods() []string {
-	out := make([]string, 0, len(s.verifiers))
+	out := make([]string, 0, len(s.verifiers)+1)
 	for k := range s.verifiers {
 		out = append(out, k)
+	}
+	if s.passkeys != nil {
+		out = append(out, KindPasskey)
 	}
 	sort.Strings(out)
 	return out
@@ -299,6 +306,9 @@ func (s *Service) ListMethods(ctx context.Context, userID string) ([]Method, err
 // reset writes the secret first and signs out second, which means that in any
 // order the two land, one of them sees the other.
 func (s *Service) SignIn(ctx context.Context, kind, login, proof, userAgent string) (User, string, error) {
+	if kind == KindPasskey {
+		return User{}, "", invalidf("a passkey signs in through POST /api/auth/passkey/challenge, then POST /api/auth/passkey/login, not with a proof")
+	}
 	v, ok := s.verifiers[kind]
 	if !ok {
 		return User{}, "", invalidf("unknown authentication method %q", kind)

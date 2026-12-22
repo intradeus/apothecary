@@ -26,6 +26,7 @@ import type {
 	RuntimeOffer,
 	SandboxSize,
 	Me,
+	Passkey,
 	Permission,
 	SshKey,
 	Token,
@@ -1713,6 +1714,15 @@ export function toSshKey(w: Wire.SshKey): SshKey {
 		type: w.type,
 		publicKey: w.public_key,
 		fingerprint: w.fingerprint,
+		createdAt: w.created_at,
+		lastUsedAt: w.last_used_at || undefined
+	};
+}
+
+export function toPasskey(w: Wire.Passkey): Passkey {
+	return {
+		id: w.id,
+		label: w.label,
 		createdAt: w.created_at,
 		lastUsedAt: w.last_used_at || undefined
 	};
