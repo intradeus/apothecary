@@ -2,6 +2,21 @@
 
 Generated on each release by commitizen (`deploy/release.sh cut`, rules in `.cz.toml`). Do not edit released sections.
 
+## v7.4.0 (2026-12-24)
+
+### Features
+
+- **filestore**: store file blobs in S3-compatible object storage
+- **account**: sign in with a passkey alongside the password
+- **engine**: save each agent attempt's whole session history
+
+### Fixes
+
+- **filestore**: keep S3 sweep claims to their own keys and store clock
+- **account**: keep the passkey autofill from re-asking in a loop
+- **engine**: keep a tool call open across a notice in the history
+- **engine**: scrub every field of a session history, show its forms
+
 ## v7.3.0 (2026-12-21)
 
 ### Features
